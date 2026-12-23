@@ -275,7 +275,7 @@ private struct NewBudgetForm: View {
     @State private var editor = SettingsEditor(BudgetDraft())
 
     var body: some View {
-        DisclosureGroup(title) {
+        SettingsFold(title) {
             VStack(alignment: .leading, spacing: GS.Space.m) {
                 if scopes.count > 1 {
                     SettingsPicker("Agent", selection: $scope) {

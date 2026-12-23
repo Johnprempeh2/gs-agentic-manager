@@ -246,6 +246,8 @@ struct DemoMode {
             case "agentPipelines": [.agentPipelines("ag2")]
             case "instancePerson": [.instancePerson("u2")]
             case "environment": [.environment("en2")]
+            case "routine": [.routines, .routine("r1")]
+            case "newRoutine": [.routines, .routine(nil)]
             case "plugin": [.plugin("pl1")]
             case "exportPreview": [.exportCompany]
             case "importPreview", "importReplace": [.importCompany]

@@ -61,6 +61,29 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 125...125, date: "2026-12-23", headline: "See what a chat bot did",
+              changes: [
+                  "Connectors, a chat bot, What it did: its conversations and the task each one feeds.",
+                  "A message that failed can be tried again, and one that may not have arrived can be settled.",
+                  "Setting up and fixing chat bots no longer sends you to the website.",
+              ], tags: [.settings], tryIt: nil),
+        Build(builds: 124...124, date: "2026-12-23", headline: "Add your own keys",
+              changes: [
+                  "Settings, Your keys: add the keys agents use when they work for you.",
+                  "Owners and admins: ask everyone for a key, and see how many people have added theirs.",
+              ], tags: [.settings], tryIt: nil),
+        Build(builds: 123...123, date: "2026-12-23", headline: "Set up routines, and start polls",
+              changes: [
+                  "Settings, Routines: give an agent the same work every day, week or month, and choose the time.",
+                  "Change a routine, turn it off, or run it now.",
+                  "Chats with people: start a poll from the paperclip.",
+              ], tags: [.chat], tryIt: nil),
+        Build(builds: 122...122, date: "2026-12-23", headline: "React, pin and vote in your chats",
+              changes: [
+                  "Chats with people: hold a message to react to it or pin it.",
+                  "Pinned messages sit at the top of the chat. Tap to go to them.",
+                  "Polls: tap an option to vote, and see who chose what.",
+              ], tags: [.chat], tryIt: nil),
         Build(builds: 121...121, date: "2026-12-23", headline: "Run your group chats from the app",
               changes: [
                   "Tap the name at the top of a chat with people to see who is in it and to mute it.",

@@ -103,7 +103,7 @@ private struct SecretCard: View {
             if external {
                 Text("Its value is kept in another vault, so change it there.").font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
             } else {
-                DisclosureGroup("Replace the value") {
+                SettingsFold("Replace the value") {
                     VStack(alignment: .leading, spacing: GS.Space.m) {
                         SecureField("New value", text: $value.draft).textContentType(.oneTimeCode).privacySensitive()
                         SettingsSaveRow(editor: value, title: "Replace", valid: !value.draft.isEmpty) { typed in

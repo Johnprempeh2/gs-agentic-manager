@@ -45,6 +45,9 @@ struct ChatView: View {
     @State private var composerHadFocus = false
     /// Members, mute and leaving, for a chat with people.
     @State private var showsDetails = false
+    /// Its reactions, pins and polls.
+    @State private var social: ChatSocial?
+    @State private var startsPoll = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -143,7 +146,20 @@ struct ChatView: View {
             if findOpen, let find {
                 ChatFindBar(find: find, focused: $findFocused) { closeFind() }
                     .gsTransition(.move(edge: .top).combined(with: .opacity))
+            } else if let social {
+                ChatPinBar(pins: social.pins) { show($0) }
             }
+        }
+        .sheet(isPresented: $startsPoll) {
+            NewPollView { question, options, multiple in
+                try await social?.startPoll(question: question, options: options, multiple: multiple)
+                await model.loadNewer()
+            }
+        }
+        .alert("That did not work", isPresented: Binding(get: { social?.error != nil }, set: { if !$0 { social?.error = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(social?.error ?? "")
         }
         .onChange(of: model.messages.count) { find?.refresh() }
         .overlay(alignment: .bottom) {
@@ -253,6 +269,12 @@ struct ChatView: View {
         .chatActions(actions) { link = $0 }
         .task { await model.run() }
         .task {
+            guard hasDetails, let id = model.conversation.issueId else { return }
+            let fresh = ChatSocial(client: model.session.client, chatId: id)
+            social = fresh
+            await fresh.run()
+        }
+        .task {
             let cards = ChatActionsModel(session: model.session, conversation: model.conversation, onSessionEnded: model.onSessionEnded)
             actions = cards
             await cards.run()
@@ -318,7 +340,7 @@ struct ChatView: View {
         }
         let startsRun = ChatRun.starts(message, after: previous)
         MessageBubble(
-            message: message,
+            message: pollQuestion(message),
             showsAuthor: !message.fromMe && startsRun,
             startsRun: startsRun,
             endsRun: ChatRun.ends(message, before: next),
@@ -333,13 +355,40 @@ struct ChatView: View {
             onRetry: { Task { await model.retry(message) } },
             onSendNow: { Task { await model.sendNow() } },
             onDelete: { model.deleteQueued(message) },
-            companyId: model.conversation.company.id
+            companyId: model.conversation.company.id,
+            menu: message.status == .sent ? social.map { AnyView(ChatSocialMenu(social: $0, messageId: message.id)) } : nil
         )
         .padding(.top, ChatLayout.gapAbove(startsRun: startsRun, startsDay: ChatTime.startsNewDay(message, after: previous)))
         .id(message.id)
         // Yours rises from the composer, replies rise and fade in.
         .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .identity))
+        if let social {
+            ChatSocialRow(social: social, messageId: message.id, fromMe: message.fromMe, maxWidth: ChatLayout.bubbleMaxWidth(in: width))
+        }
         actionCards(for: message)
+    }
+
+    /// A poll's options are buttons under it, so its bubble keeps only the question.
+    private func pollQuestion(_ message: ChatModel.Message) -> ChatModel.Message {
+        guard let poll = social?.polls[message.id] else { return message }
+        return ChatModel.Message(id: message.id, body: "**Poll:** \(poll.question)", createdAt: message.createdAt, fromMe: message.fromMe,
+                                 author: message.author, status: message.status)
+    }
+
+    /// Goes to a pinned message, reading older ones first when it is further back.
+    private func show(_ pin: ChatPin) {
+        Task {
+            var pages = 0
+            while !model.messages.contains(where: { $0.id == pin.id }), model.mayHaveOlder, pages < 10 {
+                pages += 1
+                guard let count = try? await model.loadOlder(), count > 0 else { break }
+            }
+            guard model.messages.contains(where: { $0.id == pin.id }) else {
+                social?.error = "That message is too far back to show here."
+                return
+            }
+            withAnimation(reduceMotion ? nil : .snappy) { scrollPosition.scrollTo(id: pin.id, anchor: .center) }
+        }
     }
 
     /// How a bubble marks Find's words: nil when Find is closed or it holds none.
@@ -577,12 +626,12 @@ struct ChatView: View {
 
     @ViewBuilder
     private var typingRow: some View {
-        ChatAttachButton(model: model) {
+        ChatAttachButton(model: model, onVoiceNote: {
             // A voice note is an attachment (John, 17 Dec 2026); the mic dictates.
             composerFocused = false
             dictation.stop()
             Task { await recorder.start() }
-        }
+        }, onPoll: social == nil ? nil : { startsPoll = true })
         TextField(composerPrompt ?? "Message", text: $model.draft, axis: .vertical)
             .font(GS.font(size: 16, relativeTo: .body))
             // Grows to five lines, then scrolls, as in Messages.
@@ -699,6 +748,8 @@ struct MessageBubble: View {
     var onDelete: () -> Void = {}
     /// The chat's company, for reading a voice note's words aloud.
     var companyId: String? = nil
+    /// More for the long-press menu (reactions and pin).
+    var menu: AnyView? = nil
     /// Plays the voice note, when there is one; here so a failure shows under the bubble.
     @State var voice = VoiceNotePlayer()
     @Environment(\.gsamClient) private var client
@@ -869,6 +920,7 @@ struct MessageBubble: View {
                 if message.status == .queued { Button("Send now", systemImage: "arrow.up.circle", action: onSendNow) }
                 Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
             } else {
+                menu
                 // Copy and Share live here, not under the reply (APP-16).
                 Button("Copy", systemImage: "doc.on.doc", action: copy)
                 ShareLink(item: message.body) { Label("Share", systemImage: "square.and.arrow.up") }

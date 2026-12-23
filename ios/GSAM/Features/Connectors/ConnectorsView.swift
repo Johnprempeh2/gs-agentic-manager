@@ -210,7 +210,7 @@ struct ConnectorDetailView: View {
             Group {
                 VStack(spacing: 10) {
                     ConnectorTile(name: model.connector.name, logo: model.logo, size: 64)
-                    Text(model.connector.name).font(GS.font(.title3, .bold))
+                    Text(model.connector.name).font(GS.font(.title3, .bold)).multilineTextAlignment(.center)
                     Label(model.connector.state.label, systemImage: model.connector.state.symbol)
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(ConnectorRow.color(model.connector.state))
@@ -341,7 +341,7 @@ struct ConnectorDetailView: View {
             } else if !model.loaded {
                 ProgressView().frame(maxWidth: .infinity)
             } else if model.connector.isChannel {
-                WebSettingsRow(title: "Finish it on the website", symbol: "safari", url: context.webURL(path: "/{p}/apps"))
+                loadAgain
             }
             if model.canConfigure {
                 Button("Remove", role: .destructive) { confirmingDisconnect = true }.disabled(model.working)
@@ -384,9 +384,8 @@ struct ConnectorDetailView: View {
         if model.connector.isMailAccount {
             EmptyView()
         } else if model.connector.isChannel {
-            if model.canConfigure, model.loaded {
-                WebSettingsRow(title: "Bot and inbox settings", symbol: "bubble.left.and.bubble.right", url: context.webURL(path: "/{p}/apps"))
-            }
+            // Its own page is shown instead of this one, unless it did not load.
+            if model.loaded { loadAgain }
         } else if model.canReconnect {
             if model.connector.isOAuth, !model.connector.isAI {
                 Button { Task { await signInAgain() } } label: {
@@ -403,6 +402,12 @@ struct ConnectorDetailView: View {
                     SettingsLabel(title: model.connector.authKind == "none" ? "Set it up again" : "Replace the key", symbol: "key")
                 }
             }
+        }
+    }
+
+    private var loadAgain: some View {
+        Button { Task { await model.load() } } label: {
+            SettingsLabel(title: "Load its settings again", symbol: "arrow.clockwise", subtitle: "They did not arrive from your server")
         }
     }
 

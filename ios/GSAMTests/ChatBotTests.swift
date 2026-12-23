@@ -23,13 +23,43 @@ struct ChatBotTests {
             for method in app.methods {
                 switch app.flow(method) {
                 case let .chatBot(provider): here.insert(provider)
-                case .website: elsewhere.insert(method.provider ?? "?")
-                default: break
+                case .agentMail: break
+                default: if method.purpose == "channel" || method.transport == "chat_sdk" { elsewhere.insert(method.provider ?? "?") }
                 }
             }
         }
         #expect(here == ChatBot.providers)
         #expect(elsewhere.isEmpty)
+    }
+
+    @Test func aFailedMessageGoesAgainAndAnUnsureOneIsSettled() async throws {
+        func item(_ kind: String, _ status: String, _ rest: String = "") throws -> BotActivity {
+            try GSAMClient.decoder.decode(BotActivity.self, from: Data(#"{"id":"m1","kind":"\#(kind)","status":"\#(status)","summary":"s","createdAt":"2026-12-01T10:00:00.000Z"\#(rest)}"#.utf8))
+        }
+        let all = #","resolutionActions":["mark_delivered","retry_anyway","cancel"]"#
+        func file(_ phase: String) -> String { all + #","replayable":true,"fileTransfer":{"provider":"microsoft-teams","phase":"\#(phase)","filename":"a.pdf","version":3}"# }
+        #expect(try item("delivery", "failed", #","replayable":true"#).canGoAgain)
+        #expect(try !item("delivery", "failed", #","replayable":false"#).canGoAgain)
+        #expect(try !item("action", "failed", #","replayable":true"#).canGoAgain)
+        #expect(try !item("publication", "failed", file("expired")).canGoAgain)
+        #expect(try item("publication", "delivery_unknown", all).choices == [.arrived, .again, .drop])
+        #expect(try item("action", "delivery_unknown", #","resolutionActions":["cancel"]"#).choices == [.drop])
+        #expect(try item("publication", "published", all).choices.isEmpty)
+        // A file partway up may only be dropped, unless just its notice is unsure.
+        #expect(try item("publication", "delivery_unknown", file("upload_unknown")).choices == [.drop])
+        #expect(try item("publication", "delivery_unknown", file("file_info_unknown")).choices.count == 3)
+        #expect(try item("publication", "delivery_unknown", file("uploading")).choices.isEmpty)
+
+        let transport = FakeTransport()
+        transport.on("POST", json: "")
+        let client = ConnectorSetupTests.client(transport)
+        try await client.replay(item("delivery", "failed"), botId: "b1")
+        try await client.replay(item("publication", "failed"), botId: "b1")
+        try await client.settle(item("action", "delivery_unknown"), .again, botId: "b1")
+        try await client.settle(item("publication", "delivery_unknown", file("conflict")), .drop, botId: "b1")
+        #expect(transport.sent.map { $0.url?.path() } == ["deliveries/m1/replay", "publications/m1/replay", "actions/m1/resolve", "publications/m1/resolve"].map { "/api/chat-endpoints/b1/\($0)" })
+        let body = try #require(transport.sent.last?.httpBody)
+        #expect(try JSONDecoder().decode(JSONValue.self, from: body) == .object(["action": .string("cancel"), "fileTransfer": .object(["phase": .string("conflict"), "version": .number(3)])]))
     }
 
     @Test func stagesFollowTheServer() throws {

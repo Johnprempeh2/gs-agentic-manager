@@ -2,7 +2,7 @@ import Foundation
 
 /// Where a settings row goes inside the app.
 enum SettingsRoute: Hashable {
-    case profile, notifications, appearance, problems, whatsNew
+    case profile, personalKeys, notifications, appearance, problems, whatsNew
     case company, stopCompany, exportCompany, importCompany, deleteCompany, members, member(String), invites, secrets, integrations
     case skills, skill(String), skillText(String, String, editable: Bool)
     case agents, agentSetup(String), agentInstructions(String), agentFile(String, String, editable: Bool), hire
@@ -12,6 +12,7 @@ enum SettingsRoute: Hashable {
     case server(ServerSection), instanceAccess, instancePerson(String)
     case agentVariables(String), agentTiming(String), agentPermissions(String)
     case pipelineAccess, agentPipelines(String), keysNeeded, skillVersions(String, String, editable: Bool)
+    case routines, routine(String?)
     case environments, environment(String?), plugins, plugin(String), adapters, experimental
     case connectors, connectorCatalog, agentAccess, mailboxes
     case connector(Connector)
@@ -112,6 +113,9 @@ enum SettingsCatalog {
         // You
         SettingsItem(id: "profile", group: .you, title: "Your profile", symbol: "person.crop.circle",
                      keywords: ["name", "email", "account", "photo", "picture", "inbox tidy"], hiddenKey: "instance.profile", destination: .page(.profile)),
+        SettingsItem(id: "personalKeys", group: .you, title: "Your keys", symbol: "person.badge.key",
+                     subtitle: "Keys agents use when they work for you",
+                     keywords: ["secrets", "my secrets", "tokens", "api key", "credentials", "personal", "password"], needs: .write, destination: .page(.personalKeys)),
         SettingsItem(id: "notifications", group: .you, title: "Notifications", symbol: "bell.badge",
                      keywords: ["alerts", "push", "quiet hours", "pause", "summary", "morning", "evening", "briefing", "lock screen", "live activity", "badge", "decision alerts"],
                      destination: .page(.notifications)),
@@ -166,6 +170,9 @@ enum SettingsCatalog {
         SettingsItem(id: "agents", group: .agents, title: "Agents", symbol: "person.3.sequence",
                      subtitle: "Each agent's profile and settings",
                      keywords: ["team", "pause", "resume", "instructions", "runtime", "model", "permissions", "effort"], destination: .page(.agents)),
+        SettingsItem(id: "routines", group: .agents, title: "Routines", symbol: "arrow.triangle.2.circlepath",
+                     subtitle: "Work agents repeat at set times",
+                     keywords: ["schedule", "repeat", "recurring", "cron", "every day", "weekly", "daily", "timer", "automation"], destination: .page(.routines)),
         SettingsItem(id: "hire", group: .agents, title: "Hire an agent", symbol: "person.crop.circle.badge.plus",
                      keywords: ["new agent", "create", "add agent"], needs: .manager, destination: .page(.hire)),
 

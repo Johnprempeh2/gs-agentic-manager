@@ -1809,6 +1809,92 @@ describe("IssueProperties", () => {
     act(() => root.unmount());
   });
 
+  it("shows the full related-task total when the issue GET capped the list", async () => {
+    mockInstanceSettingsApi.getExperimental.mockResolvedValue({
+      enableTaskWatchdogs: false,
+      enableClassicTaskInterface: true,
+    });
+    // The server sends at most 20 related-work rows each way plus the total.
+    const firstPage = Array.from({ length: 20 }, (_, index) => ({
+      id: `related-${index + 1}`,
+      identifier: `RELATED-${index + 1}`,
+      title: `Related issue ${index + 1}`,
+      status: "todo" as const,
+      priority: "medium" as const,
+      assigneeAgentId: null,
+      assigneeUserId: null,
+    }));
+    const root = renderProperties(container, {
+      issue: createIssue({
+        relatedWork: {
+          outbound: firstPage.map((issue) => ({
+            issue,
+            mentionCount: 1,
+            sources: [{ kind: "description", sourceRecordId: null, label: "description", matchedText: issue.identifier }],
+          })),
+          inbound: [],
+          outboundTotal: 1452,
+          inboundTotal: 0,
+        },
+      }),
+      childIssues: [],
+      onUpdate: vi.fn(),
+      inline: true,
+    });
+
+    await waitForAssertion(() => {
+      expect(container.textContent).toContain("20 of 1,452");
+    });
+    const relatedRow = container.querySelector('[data-property-label="Related tasks"]')?.closest('[data-property-row="true"]');
+    expect(relatedRow?.textContent).toContain("RELATED-5");
+    expect(relatedRow?.textContent).toContain("Show 15 more");
+    expect(relatedRow?.textContent).toContain("20 of 1,452");
+
+    act(() => root.unmount());
+  });
+
+  it("does not show a related-task total when the list is complete", async () => {
+    mockInstanceSettingsApi.getExperimental.mockResolvedValue({
+      enableTaskWatchdogs: false,
+      enableClassicTaskInterface: true,
+    });
+    const root = renderProperties(container, {
+      issue: createIssue({
+        relatedWork: {
+          outbound: [
+            {
+              issue: {
+                id: "related-1",
+                identifier: "RELATED-1",
+                title: "Related issue 1",
+                status: "todo",
+                priority: "medium",
+                assigneeAgentId: null,
+                assigneeUserId: null,
+              },
+              mentionCount: 1,
+              sources: [{ kind: "description", sourceRecordId: null, label: "description", matchedText: "RELATED-1" }],
+            },
+          ],
+          inbound: [],
+          outboundTotal: 1,
+          inboundTotal: 0,
+        },
+      }),
+      childIssues: [],
+      onUpdate: vi.fn(),
+      inline: true,
+    });
+
+    await waitForAssertion(() => {
+      expect(container.textContent).toContain("RELATED-1");
+    });
+    const relatedRow = container.querySelector('[data-property-label="Related tasks"]')?.closest('[data-property-row="true"]');
+    expect(relatedRow?.textContent).not.toContain(" of ");
+
+    act(() => root.unmount());
+  });
+
   it("collapses long external URL rows until the more button is clicked", async () => {
     const externalObjects = Array.from({ length: 7 }, (_, index) => ({
       mentionCount: 1,

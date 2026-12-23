@@ -75,7 +75,7 @@ struct SettingsSaveRow<Draft: Equatable>: View {
                 if warning == nil { Task { await editor.save(save) } }
             } label: {
                 HStack {
-                    Text(title).font(GS.font(.body, .semibold))
+                    Text(title).font(GS.font(.body, .semibold)).multilineTextAlignment(.leading)
                     Spacer()
                     switch editor.phase {
                     case .saving: ProgressView()
@@ -229,6 +229,21 @@ extension View {
     }
 }
 
+/// A fold-out whose title stays on the left when it wraps.
+struct SettingsFold<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: () -> Content
+
+    init(_ title: String, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.content = content
+    }
+
+    var body: some View {
+        DisclosureGroup(content: content) { Text(title).multilineTextAlignment(.leading) }
+    }
+}
+
 /// A switch that saves as it is flipped and goes back when the server refuses.
 struct SettingsSwitch: View {
     let title: String
@@ -252,6 +267,8 @@ struct SettingsSwitch: View {
                 if let detail { Text(detail).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground) }
             }
         }
+        // The switch draws a little past its frame, and a fold-out clips it.
+        .padding(.trailing, 2)
         .disabled(runner.busy)
         .settingsWarning($warning) { _ in start(!isOn, sensitive: true) }
     }
