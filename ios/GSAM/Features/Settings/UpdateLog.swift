@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 111...111, date: "2026-12-23", headline: "The Greatstone wave",
+              changes: [
+                  "The Greatstone wave of time flows behind Today, sign-in, the welcome tour and the lock screen. It stays still when Reduce Motion is on, and rests in Low Power Mode.",
+                  "Open task, after you report a problem, has dark text on lime so you can read it. So does Try again when GSAM cannot be reached.",
+                  "The glow behind Settings and other pages is a clean green, no longer brown.",
+              ], tags: [.today, .accessibility, .fixes], tryIt: .today),
         Build(builds: 110...110, date: "2026-12-22", headline: "A brighter Today, and Clients in a moment",
               changes: [
                   "Today has a fresh green light behind it, and four numbers under your name: Decide, Unread, Updates and Blocked. Tap one to open it. The top decision card picks up the colour of its urgency.",
