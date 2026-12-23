@@ -194,7 +194,7 @@ enum DemoExtra {
             return #"{"id":"\#(id)","issueCommentId":null,"contentType":"\#(type)","byteSize":\#(requestBody?.count ?? 0),"originalFilename":"\#(name)","contentPath":"/api/attachments/\#(id)/content"}"#
         }
         return DemoInbox.body(path: path, query: query, method: method, empty: empty)
-            ?? DemoWorkspace.body(path: path, method: method, empty: empty)
+            ?? DemoWorkspace.body(path: path, query: query, method: method, empty: empty)
     }
 
     /// An agent reply with a heading, lists, a table and code, for the chat demo.

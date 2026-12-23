@@ -470,6 +470,8 @@ struct GSAMClient: Sendable {
         components.path = components.path.trimmingSuffix("/") + path
         if !query.isEmpty {
             components.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+            // Foundation leaves "+" alone, and the server reads it as a space.
+            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         }
         guard let url = components.url else { throw GSAMError.cannotReach }
 
@@ -518,7 +520,15 @@ enum ISO8601 {
     private nonisolated(unsafe) static let plain = ISO8601DateFormatter()
 
     static func parse(_ text: String) -> Date? {
-        withMilliseconds.date(from: text) ?? plain.date(from: text)
+        withMilliseconds.date(from: text) ?? plain.date(from: text) ?? postgres(text)
+    }
+
+    /// A date the server passed on as Postgres wrote it, such as
+    /// "2026-10-18 11:46:05.365083+01": one of those blanked all of Pipelines (APP-56).
+    private static func postgres(_ text: String) -> Date? {
+        guard let match = text.wholeMatch(of: /(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?([+-]\d{2})(?::?(\d{2}))?/) else { return nil }
+        let fraction = String((match.3.map(String.init) ?? "").padding(toLength: 3, withPad: "0", startingAt: 0))
+        return withMilliseconds.date(from: "\(match.1)T\(match.2).\(fraction)\(match.4):\(match.5 ?? "00")")
     }
 }
 

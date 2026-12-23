@@ -43,6 +43,8 @@ extension View {
 /// background or in Low Power Mode. 10 frames a second: it drifts too
 /// slowly for more to show.
 struct AuroraBackground: View {
+    /// Today's brighter light: clean greens all the way down the page.
+    var vivid = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
 
@@ -66,6 +68,7 @@ struct AuroraBackground: View {
     }
 
     private var colors: [Color] {
+        if vivid { return vividColors }
         let base = GS.background
         if scheme == .dark {
             let emerald = Color(red: 0.05, green: 0.20, blue: 0.14)
@@ -75,5 +78,21 @@ struct AuroraBackground: View {
         let mint = Color(red: 0.80, green: 0.93, blue: 0.82)
         let lime = Color(red: 0.90, green: 0.99, blue: 0.70)
         return [mint, lime, mint, base, mint.opacity(0.6), base, base, base, base]
+    }
+
+    /// Solid colours, so the lime stays green over black instead of turning
+    /// brown. The bottom row is the page colour, which the bottom fade matches.
+    private var vividColors: [Color] {
+        let base = GS.todayBackground
+        if scheme == .dark {
+            let emerald = Color(red: 0.03, green: 0.32, blue: 0.21)
+            let lime = Color(red: 0.17, green: 0.38, blue: 0.10)
+            let deep = Color(red: 0.04, green: 0.17, blue: 0.12)
+            return [emerald, lime, emerald, deep, emerald, deep, base, base, base]
+        }
+        let mint = Color(red: 0.68, green: 0.95, blue: 0.79)
+        let lime = Color(red: 0.86, green: 1.0, blue: 0.48)
+        let pale = Color(red: 0.90, green: 0.98, blue: 0.86)
+        return [mint, lime, mint, pale, mint, pale, base, base, base]
     }
 }

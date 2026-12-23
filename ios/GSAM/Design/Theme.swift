@@ -7,6 +7,8 @@ enum GS {
     // MARK: Colours
 
     static let background = dynamic(light: 0xE9EDE3, dark: 0x121212)
+    /// Today's own page colour: brighter than `background`, with a hint of green.
+    static let todayBackground = dynamic(light: 0xF6FAEF, dark: 0x0D1812)
     static let card = dynamic(light: 0xFFFFFF, dark: 0x161816)
     static let muted = dynamic(light: 0xE4E8DE, dark: 0x1E211E)
     static let foreground = dynamic(light: 0x121512, dark: 0xF5F5F5)
