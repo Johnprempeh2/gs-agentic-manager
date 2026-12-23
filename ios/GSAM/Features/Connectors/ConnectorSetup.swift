@@ -5,7 +5,7 @@ import Observation
 // what is sent, and whether the provider's sign-in really landed. The
 // endpoints and bodies are the website's own (`ConnectionSetupFlow`).
 
-/// The native steps for one method of one app. There is no "on the website" case.
+/// The native steps for one method of one app. Only chat bots and inboxes still go to the website.
 enum ConnectorFlow: Equatable, Sendable {
     /// The provider's sign-in, with nothing to register first.
     case signIn
@@ -18,13 +18,11 @@ enum ConnectorFlow: Equatable, Sendable {
     case serverURL
     /// Google Sheets shared one by one with the server's own account.
     case sharedSheets(robotEmail: String)
-    case chat(provider: String)
-    case email
-    case aiKey(provider: String)
+    /// A chat bot or an agent's inbox, whose setup the app does not have yet.
+    case website
+    case aiKey
     /// A Claude subscription, by the token `claude setup-token` prints.
     case aiToken
-    /// A subscription signed in by running a command on the server's computer.
-    case aiComputer(provider: String)
     /// Cannot work from here; the reason is shown instead of a button.
     case unavailable(String)
 
@@ -38,15 +36,12 @@ extension ConnectorCatalog.App {
     func flow(_ method: ConnectorCatalog.Method) -> ConnectorFlow {
         if !available { return .unavailable(availability?.reason ?? "\(name) is not set up on this GSAM server.") }
         if let ai = method.ai {
-            guard ai.method == "subscription" else { return .aiKey(provider: ai.provider) }
-            return ai.provider == "anthropic" ? .aiToken : .aiComputer(provider: ai.provider)
+            guard ai.method == "subscription" else { return .aiKey }
+            // The server takes these only from its own computer (`assertLocalOperator`).
+            return ai.provider == "anthropic" ? .aiToken
+                : .unavailable("A \(name) subscription is signed in on the computer that runs GSAM, with a command in its Terminal. From here, connect \(name) with an API key instead.")
         }
-        if method.purpose == "channel" || method.transport == "chat_sdk" {
-            guard let provider = method.provider else { return .unavailable("This version of the app does not know how to set up \(name). Update the app.") }
-            if provider == "agentmail" { return .email }
-            return ChannelGuide.providers.contains(provider) ? .chat(provider: provider)
-                : .unavailable("This version of the app does not know how to set up \(name). Update the app.")
-        }
+        if method.purpose == "channel" || method.transport == "chat_sdk" { return .website }
         if RemoteMCP.guide(app: slug, method: method.key) != nil { return .serverURL }
         switch method.auth {
         case "oauth":
@@ -466,6 +461,9 @@ final class ConnectModel {
                 connected = try await client.connector(id: existing.id)
                 return
             }
+            // The server keeps a draft's owner whatever is asked, so "only
+            // mine" on the company's draft would sign in the whole company.
+            if isDraft, existing?.isPersonal != personal { existing = nil }
             if existing == nil { existing = try await draft() }
             if let existing { body[existing.isDraft ? "resumeConnectionId" : "reconnectConnectionId"] = .string(existing.id) }
             if let oauthClient { body["oauthClient"] = oauthClient }
@@ -509,9 +507,7 @@ final class ConnectModel {
 
     /// An unfinished setup of the same app for the same person or company.
     private func draft() async throws -> Connector? {
-        try await client.connectors(companyId: companyId).first {
-            $0.isDraft && !$0.isChannel && $0.brandKey == app.slug && $0.isPersonal == personal
-        }
+        try await client.unfinished(app.slug, personal: personal, companyId: companyId)
     }
 
     private var credentialValues: [String: JSONValue] {

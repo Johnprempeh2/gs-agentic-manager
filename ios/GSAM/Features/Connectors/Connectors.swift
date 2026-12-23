@@ -32,6 +32,7 @@ struct Connector: Decodable, Identifiable, Hashable, Sendable {
     var pauseSuspendedAt: Date? = nil
     /// The parts of the config setup needs; it never holds a secret.
     var config: Source? = nil
+    var createdByUserId: String? = nil
     var transportConfig: Source? = nil
 
     /// Never fails the list: anything odd in the config reads as missing.
@@ -540,6 +541,17 @@ extension GSAMClient {
     /// this one request to the signed-in server and nowhere else.
     func connect(companyId: String, body: [String: JSONValue]) async throws -> ConnectResult {
         try await send("POST", "/api/companies/\(companyId)/tools/apps/connect", rawBody: try JSONEncoder().encode(body))
+    }
+
+    /// This app's unfinished setup, for the company or for the person signed
+    /// in. Never a teammate's own: its sign-in would land on the wrong person.
+    func unfinished(_ slug: String, personal: Bool, companyId: String) async throws -> Connector? {
+        for draft in try await connectors(companyId: companyId)
+        where draft.isDraft && !draft.isChannel && !draft.isAI && draft.brandKey == slug && draft.isPersonal == personal && draft.credentialPolicy != "per_agent" {
+            if !personal { return draft }
+            if let creator = draft.createdByUserId, try await connectorGrants(id: draft.id).currentUserId == creator { return draft }
+        }
+        return nil
     }
 
     /// Turns a connected app on for its agents, with these actions. Every

@@ -13,17 +13,20 @@ struct ConnectSheet: View {
     @State private var model: ConnectModel?
     @State private var agents: [Agent] = []
     @State private var others: [Connector] = []
+    @State private var unfinished: Connector?
     @State private var catalog: ConnectorCatalog?
     @State private var ready = false
+    @State private var webPage: WebPage?
 
     /// A connector being repaired keeps the way it connects.
     private var fixedMethod: Bool { existing != nil && existing?.isDraft == false }
     private var resumed: Connector? {
-        existing ?? others.first { $0.isDraft && !$0.isChannel && !$0.isAI && $0.brandKey == app.slug }
+        existing ?? unfinished
     }
     private var method: ConnectorCatalog.Method? {
         let key = methodKey ?? resumed?.config?.connectionMethodKey
-        return app.methods.first { $0.key == key } ?? app.bestMethod
+        return app.methods.first { $0.key == key }
+            ?? (fixedMethod ? app.methods.first { $0.auth == existing?.authKind } : nil) ?? app.bestMethod
     }
 
     var body: some View {
@@ -59,6 +62,8 @@ struct ConnectSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
             }
             .task { await prepare() }
+            .sheet(item: $webPage) { SafariView(url: $0.url).ignoresSafeArea() }
+            .environment(\.openSettingsWeb) { webPage = WebPage(url: $0) }
         }
         .interactiveDismissDisabled(model?.sending == true)
     }
@@ -71,6 +76,10 @@ struct ConnectSheet: View {
         self.agents = (await agents ?? []).filter { $0.status != "terminated" }
         self.others = await others ?? []
         self.catalog = await catalog
+        if existing == nil {
+            if context.canManage { unfinished = try? await client.unfinished(app.slug, personal: false, companyId: companyId) }
+            if unfinished == nil { unfinished = try? await client.unfinished(app.slug, personal: true, companyId: companyId) }
+        }
         ready = true
     }
 
@@ -82,12 +91,14 @@ struct ConnectSheet: View {
                 Label("This one cannot be set up from the app", systemImage: "iphone.slash").font(GS.font(.body, .semibold))
                 Text(reason).foregroundStyle(GS.mutedForeground)
             }
-        case let .chat(provider):
-            ChannelSetup(app: app, method: method, provider: provider, endpointId: nil, agents: agents, client: client, companyId: companyId)
-        case .email:
-            EmailSetup(app: app, method: method, connection: nil, agents: agents, client: client, companyId: companyId, canShare: context.canManage)
-        case .aiKey, .aiToken, .aiComputer:
-            AISetup(app: app, method: method, existing: existing, agents: agents, client: client, companyId: companyId, canShare: context.canManage)
+        case .website:
+            SettingsSection {
+                WebSettingsRow(title: "Set it up on the website", symbol: "safari", url: context.webURL(path: "/{p}/apps"),
+                               subtitle: "Chat bots and inboxes need more steps than the app has today.")
+            }
+        case .aiKey, .aiToken:
+            AISetup(model: AIConnectModel(app: app, method: method, existing: fixedMethod ? existing : nil, client: client, companyId: companyId, canShare: context.canManage),
+                    method: method, agents: agents, close: { dismiss() })
         default:
             Group {
                 if let model, model.method == method {
