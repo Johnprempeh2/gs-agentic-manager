@@ -43,6 +43,8 @@ struct ChatAttachButton: View {
     let model: ChatModel
     /// Records a voice note; offered in the menu when set.
     var onVoiceNote: (() -> Void)? = nil
+    /// Starts a poll; offered in chats with people.
+    var onPoll: (() -> Void)? = nil
     @State private var showingPhotos = false
     @State private var showingCamera = false
     @State private var showingFiles = false
@@ -58,6 +60,9 @@ struct ChatAttachButton: View {
             Button { showingFiles = true } label: { Label("Choose File", systemImage: "doc") }
             if let onVoiceNote {
                 Button(action: onVoiceNote) { Label("Voice Note", systemImage: "waveform") }
+            }
+            if let onPoll {
+                Button(action: onPoll) { Label("Poll", systemImage: "chart.bar") }
             }
         } label: {
             Image(systemName: "paperclip")

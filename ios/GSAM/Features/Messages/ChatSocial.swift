@@ -137,6 +137,13 @@ final class ChatSocial {
         await act { self.keep(try await self.client.vote(chatId: self.chatId, messageId: poll.commentId, optionIds: poll.choosing(option))) }
     }
 
+    func startPoll(question: String, options: [String], multiple: Bool) async throws {
+        try await client.change("POST", "/api/team-chats/\(chatId)/polls", [
+            "question": .string(question), "options": .array(options.map(JSONValue.string)), "multiple": .bool(multiple),
+        ])
+        await load()
+    }
+
     private func keep(_ list: [ChatPoll]) {
         let next = Dictionary(list.map { ($0.commentId, $0) }, uniquingKeysWith: { $1 })
         if next != polls { polls = next }
@@ -285,6 +292,72 @@ struct ChatPinBar: View {
             .padding(.vertical, 6)
             .accessibilityLabel("Pinned message from \(pin.author): \(pin.text)")
             .accessibilityHint("Goes to it in the chat")
+        }
+    }
+}
+
+/// A question and two to ten answers.
+struct NewPollView: View {
+    let start: (String, [String], Bool) async throws -> Void
+    @State private var question = ""
+    @State private var options = ["", ""]
+    @State private var multiple = false
+    @State private var sending = false
+    @State private var failure: String?
+    @Environment(\.dismiss) private var dismiss
+
+    /// The answers to send, or nil while it is not a poll yet (the server's own limits).
+    static func ready(_ question: String, _ options: [String]) -> [String]? {
+        let kept = options.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let title = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...200).contains(title.count), (2...10).contains(kept.count), kept.allSatisfy({ $0.count <= 80 }),
+              Set(kept.map { $0.lowercased() }).count == kept.count else { return nil }
+        return kept
+    }
+
+    var body: some View {
+        NavigationStack {
+            SettingsScroll {
+                SettingsSection {
+                    SettingsField(title: "Question", text: $question, prompt: "When shall we meet?", lines: 1...4)
+                }
+                SettingsSection {
+                    ForEach(options.indices, id: \.self) { SettingsField(title: "Answer \($0 + 1)", text: $options[$0]) }
+                    if options.count < 10 { Button("Add an answer", systemImage: "plus") { options.append("") } }
+                } header: {
+                    Text("Answers")
+                } footer: {
+                    Text("Two to ten, each different.")
+                }
+                SettingsSection {
+                    Toggle("People can choose more than one", isOn: $multiple)
+                    if let failure { Text(failure).foregroundStyle(GS.destructive) }
+                }
+            }
+            .font(GS.font(.body))
+            .tint(GS.primary)
+            .navigationTitle("New poll")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Send") { send() }.disabled(sending || Self.ready(question, options) == nil)
+                }
+            }
+        }
+        .interactiveDismissDisabled(sending || !question.isEmpty)
+    }
+
+    private func send() {
+        guard let kept = Self.ready(question, options) else { return }
+        sending = true
+        failure = nil
+        Task {
+            do {
+                try await start(question.trimmingCharacters(in: .whitespacesAndNewlines), kept, multiple)
+                dismiss()
+            } catch { failure = error.localizedDescription }
+            sending = false
         }
     }
 }

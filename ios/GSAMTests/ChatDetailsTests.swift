@@ -68,6 +68,11 @@ struct ChatDetailsTests {
         #expect(ChatPoll(commentId: "m", question: "", multiple: true, options: [], mine: ["b"], voted: 0, people: 0).choosing("a") == ["b", "a"])
     }
 
+    @Test func aPollNeedsAQuestionAndTwoDifferentAnswers() {
+        #expect(NewPollView.ready("When?", ["Now ", "", "Later"]) == ["Now", "Later"])
+        #expect(NewPollView.ready("When?", ["Now", "now"]) == nil && NewPollView.ready("When?", ["Now", ""]) == nil && NewPollView.ready(" ", ["a", "b"]) == nil)
+    }
+
     @Test func alwaysAllowIsSentOnlyWhenChosen() async throws {
         let transport = FakeTransport()
         transport.on("POST /api/issues/i1/interactions/x1/accept", json: "{}")

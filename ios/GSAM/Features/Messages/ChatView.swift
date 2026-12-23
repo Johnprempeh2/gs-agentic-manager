@@ -47,6 +47,7 @@ struct ChatView: View {
     @State private var showsDetails = false
     /// Its reactions, pins and polls.
     @State private var social: ChatSocial?
+    @State private var startsPoll = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -145,6 +146,12 @@ struct ChatView: View {
                     .gsTransition(.move(edge: .top).combined(with: .opacity))
             } else if let social {
                 ChatPinBar(pins: social.pins) { show($0) }
+            }
+        }
+        .sheet(isPresented: $startsPoll) {
+            NewPollView { question, options, multiple in
+                try await social?.startPoll(question: question, options: options, multiple: multiple)
+                await model.loadNewer()
             }
         }
         .alert("That did not work", isPresented: Binding(get: { social?.error != nil }, set: { if !$0 { social?.error = nil } })) {
@@ -616,12 +623,12 @@ struct ChatView: View {
 
     @ViewBuilder
     private var typingRow: some View {
-        ChatAttachButton(model: model) {
+        ChatAttachButton(model: model, onVoiceNote: {
             // A voice note is an attachment (John, 17 Dec 2026); the mic dictates.
             composerFocused = false
             dictation.stop()
             Task { await recorder.start() }
-        }
+        }, onPoll: social == nil ? nil : { startsPoll = true })
         TextField(composerPrompt ?? "Message", text: $model.draft, axis: .vertical)
             .font(GS.font(size: 16, relativeTo: .body))
             // Grows to five lines, then scrolls, as in Messages.

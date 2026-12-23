@@ -186,6 +186,15 @@ struct CalendarEntrySheet: View {
             if entry.kind == .routine, item.runCount > 1 {
                 detail("Runs", symbol: "clock", "\(item.runCount) times that day: \(item.times.prefix(8).joined(separator: ", "))\(item.times.count > 8 ? "…" : "")")
             }
+            if entry.kind == .routine {
+                Button {
+                    dismiss()
+                    NotificationRouter.shared.pendingLink = .open("gsam://settings/routines")
+                } label: {
+                    Label("Change routines", systemImage: "slider.horizontal.3").frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
+            }
             if let href = entry.href {
                 Button {
                     dismiss()

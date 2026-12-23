@@ -12,6 +12,7 @@ enum SettingsRoute: Hashable {
     case server(ServerSection), instanceAccess, instancePerson(String)
     case agentVariables(String), agentTiming(String), agentPermissions(String)
     case pipelineAccess, agentPipelines(String), keysNeeded, skillVersions(String, String, editable: Bool)
+    case routines, routine(String?)
     case environments, environment(String?), plugins, plugin(String), adapters, experimental
     case connectors, connectorCatalog, agentAccess, mailboxes
     case connector(Connector)
@@ -166,6 +167,9 @@ enum SettingsCatalog {
         SettingsItem(id: "agents", group: .agents, title: "Agents", symbol: "person.3.sequence",
                      subtitle: "Each agent's profile and settings",
                      keywords: ["team", "pause", "resume", "instructions", "runtime", "model", "permissions", "effort"], destination: .page(.agents)),
+        SettingsItem(id: "routines", group: .agents, title: "Routines", symbol: "arrow.triangle.2.circlepath",
+                     subtitle: "Work agents repeat at set times",
+                     keywords: ["schedule", "repeat", "recurring", "cron", "every day", "weekly", "daily", "timer", "automation"], destination: .page(.routines)),
         SettingsItem(id: "hire", group: .agents, title: "Hire an agent", symbol: "person.crop.circle.badge.plus",
                      keywords: ["new agent", "create", "add agent"], needs: .manager, destination: .page(.hire)),
 

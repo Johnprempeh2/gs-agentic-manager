@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 123...123, date: "2026-12-23", headline: "Set up routines, and start polls",
+              changes: [
+                  "Settings, Routines: give an agent the same work every day, week or month, and choose the time.",
+                  "Change a routine, turn it off, or run it now.",
+                  "Chats with people: start a poll from the paperclip.",
+              ], tags: [.chat], tryIt: nil),
         Build(builds: 122...122, date: "2026-12-23", headline: "React, pin and vote in your chats",
               changes: [
                   "Chats with people: hold a message to react to it or pin it.",
