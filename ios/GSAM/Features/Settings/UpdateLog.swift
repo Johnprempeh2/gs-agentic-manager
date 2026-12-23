@@ -61,6 +61,13 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 120...120, date: "2026-12-23", headline: "Answer emails from a task",
+              changes: [
+                  "Tasks: when someone emails an agent, read it on the task and reply by email. You can start from the agent's last message.",
+                  "Tasks: see when an email was not sent, and why.",
+                  "Connectors: choose whether an agent may send email alone, without the website.",
+                  "Steps for you: a warning when the steps involve money or a live system.",
+              ], tags: [.tasks, .decisions, .settings], tryIt: nil),
         Build(builds: 119...119, date: "2026-12-23", headline: "Change an agent's draft before you approve it",
               changes: [
                   "Drafts: tap the text to change it, then send your edits back. The agent uses your words exactly.",

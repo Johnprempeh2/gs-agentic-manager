@@ -37,7 +37,7 @@ enum DemoSettings {
         case ("POST", "/api/companies/c1/email/inboxes"):
             return #"{"id":"in2","companyId":"c1","connectionId":"cn-inbox-2","assignedAgentId":"ag2","address":"quartz@agentmail.to","status":"active","receiveMode":"websocket"}"#
         case ("GET", "/api/companies/c1/tools/policies"):
-            return #"{"policies":[{"policyType":"require_approval","enabled":true,"config":{"source":"app_gallery_finish","connectionId":"cn-gmail","catalogEntryId":"t3"}}]}"#
+            return #"{"policies":[{"policyType":"require_approval","enabled":true,"config":{"source":"app_gallery_finish","connectionId":"cn-gmail","catalogEntryId":"t3"}},{"id":"r1","name":"Email rule","policyType":"block","enabled":true,"selectors":{"agentId":"ag1","providerType":"agentmail","toolNames":["email.send","email.reply"]}}]}"#
         case ("GET", "/api/companies/c1/tools/agent-access"):
             return #"{"agents":[{"agentId":"ag1","name":"Everest","items":[{"kind":"connection","id":"i1","label":"Gmail","connectionId":"cn-gmail","state":"ok"},{"kind":"connection","id":"i2","label":"Microsoft 365","connectionId":"cn-m365","state":"failing","reason":"The sign-in expired"}]},{"agentId":"ag2","name":"Quartz","items":[{"kind":"secret","id":"i3","label":"FERNWAY_KEY","state":"expiring","reason":"Runs out in 6 days"}]}]}"#
         case ("GET", "/api/auth/profile"):
