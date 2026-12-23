@@ -104,13 +104,14 @@ import Testing
 
     // MARK: Web fallbacks stay on the signed-in server
 
+    /// No row opens the website today; this one stands in for the next.
+    private static let webRow = SettingsItem(id: "made-up", group: .connectors, title: "Made up", symbol: "globe", destination: .web("/{p}/apps/made-up"))
+
     @Test func everyWebFallbackOpensOnTheSignedInServer() throws {
         let client = GSAMClient(baseURL: Fixtures.baseURL, token: "t", transport: FakeTransport())
         let company = Company(id: "c1", name: "Greatstone", issuePrefix: "GRE")
         let context = SettingsContext(client: client, company: company, access: try Self.access(role: "owner", instanceAdmin: true))
-        let web = SettingsCatalog.all.filter(\.opensOnWeb)
-        #expect(!web.isEmpty)
-        for item in web {
+        for item in SettingsCatalog.all.filter(\.opensOnWeb) + [Self.webRow] {
             let url = try #require(context.webURL(item), "\(item.id)")
             #expect(url.scheme == "https", "\(item.id)")
             #expect(url.host() == Fixtures.baseURL.host(), "\(item.id)")
@@ -128,9 +129,8 @@ import Testing
     }
 
     @Test func noPrefixMeansNoCompanyPage() {
-        let item = SettingsCatalog.all.first { $0.id == "mailboxes" }!
-        #expect(item.webPath(prefix: nil) == nil)
-        #expect(item.webPath(prefix: "GRE") == "/GRE/apps/mailboxes")
+        #expect(Self.webRow.webPath(prefix: nil) == nil)
+        #expect(Self.webRow.webPath(prefix: "GRE") == "/GRE/apps/made-up")
     }
 
     // MARK: Native saves go to the website's endpoints
