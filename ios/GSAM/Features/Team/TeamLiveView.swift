@@ -97,7 +97,7 @@ struct TeamLiveView: View {
                     }
                 case .loaded:
                     if nodes.isEmpty {
-                        GSEmptyState(title: "No agents yet", symbol: "person.3", message: "Hire agents on the website; they show here.")
+                        GSEmptyState(title: "No agents yet", symbol: "person.3", message: "Hire one in Settings, under Agents.")
                     }
                 }
             }

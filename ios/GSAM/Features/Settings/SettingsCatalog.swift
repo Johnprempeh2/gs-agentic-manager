@@ -3,7 +3,12 @@ import Foundation
 /// Where a settings row goes inside the app.
 enum SettingsRoute: Hashable {
     case profile, notifications, appearance, problems, whatsNew
-    case company, agents, budgets, security, about, updateLog
+    case company, stopCompany, members, member(String), invites, secrets, integrations
+    case skills, skill(String), skillText(String, String, editable: Bool)
+    case agents, agentSetup(String), agentInstructions(String), agentFile(String, String, editable: Bool), hire
+    case budgets, costs, billing
+    case security, password(PasswordFlow.Purpose), signInHistory
+    case about, updateLog, support
     case connectors, connectorCatalog, agentAccess
     case connector(Connector)
 }
@@ -99,7 +104,7 @@ enum SettingsCatalog {
     static let all: [SettingsItem] = [
         // You
         SettingsItem(id: "profile", group: .you, title: "Your profile", symbol: "person.crop.circle",
-                     keywords: ["name", "email", "account"], hiddenKey: "instance.profile", destination: .page(.profile)),
+                     keywords: ["name", "email", "account", "photo", "picture", "inbox tidy"], hiddenKey: "instance.profile", destination: .page(.profile)),
         SettingsItem(id: "notifications", group: .you, title: "Notifications", symbol: "bell.badge",
                      keywords: ["alerts", "push", "quiet hours", "pause", "summary", "morning", "evening", "briefing", "lock screen", "live activity", "badge", "decision alerts"],
                      destination: .page(.notifications)),
@@ -116,26 +121,26 @@ enum SettingsCatalog {
 
         // Company
         SettingsItem(id: "company", group: .company, title: "Company", symbol: "building.2",
-                     subtitle: "Name, description, hiring approval",
-                     keywords: ["organisation", "organization", "rename", "approval", "hire"], destination: .page(.company)),
+                     subtitle: "Name, logo, working hours, hiring approval",
+                     keywords: ["organisation", "organization", "rename", "approval", "hire", "logo", "working hours", "timezone", "colour"], destination: .page(.company)),
         SettingsItem(id: "lead", group: .company, title: "Default lead", symbol: "star.circle",
                      keywords: ["lead agent", "chat", "ceo", "default chat agent"], needs: .manager, destination: .action(.defaultLead)),
         SettingsItem(id: "members", group: .company, title: "Members and roles", symbol: "person.2",
                      keywords: ["people", "team", "users", "permissions", "access", "owner", "admin", "viewer", "join requests"],
-                     needs: .manager, hiddenKey: "company.members", destination: .web("/{p}/company/settings/members")),
+                     needs: .manager, hiddenKey: "company.members", destination: .page(.members)),
         SettingsItem(id: "invites", group: .company, title: "Invite someone", symbol: "person.badge.plus",
                      keywords: ["invite", "add person", "join link"], needs: .manager, hiddenKey: "company.invites",
-                     destination: .web("/{p}/company/settings/members?tab=invites")),
+                     destination: .page(.invites)),
         SettingsItem(id: "secrets", group: .company, title: "Secrets", symbol: "key",
                      keywords: ["vault", "passwords", "tokens", "environment variables"], needs: .manager, hiddenKey: "company.secrets",
-                     destination: .web("/{p}/company/settings/secrets")),
+                     destination: .page(.secrets)),
         SettingsItem(id: "integrations", group: .company, title: "Integrations", symbol: "point.3.connected.trianglepath.dotted",
-                     keywords: ["webhooks", "calendar feed", "inbound", "hooks"], destination: .web("/{p}/company/settings/integrations")),
+                     keywords: ["webhooks", "calendar feed", "inbound", "hooks", "deadlines", "teams"], needs: .write, destination: .page(.integrations)),
         SettingsItem(id: "skills", group: .company, title: "Skills", symbol: "graduationcap",
-                     keywords: ["skill studio", "instructions"], destination: .web("/{p}/skills")),
+                     keywords: ["skill studio", "instructions"], destination: .page(.skills)),
         SettingsItem(id: "pause", group: .company, title: "Pause or archive the company", symbol: "pause.octagon",
                      keywords: ["danger", "stop everything", "archive", "delete", "resume"], needs: .manager,
-                     destination: .web("/{p}/company/settings")),
+                     destination: .page(.stopCompany)),
         SettingsItem(id: "export", group: .company, title: "Export the company", symbol: "square.and.arrow.up.on.square",
                      keywords: ["backup", "package", "download"], needs: .manager, hiddenKey: "company.export",
                      destination: .web("/{p}/company/export")),
@@ -146,9 +151,9 @@ enum SettingsCatalog {
         // Agents
         SettingsItem(id: "agents", group: .agents, title: "Agents", symbol: "person.3.sequence",
                      subtitle: "Each agent's profile and settings",
-                     keywords: ["team", "pause", "resume", "instructions", "runtime", "model"], destination: .page(.agents)),
+                     keywords: ["team", "pause", "resume", "instructions", "runtime", "model", "permissions", "effort"], destination: .page(.agents)),
         SettingsItem(id: "hire", group: .agents, title: "Hire an agent", symbol: "person.crop.circle.badge.plus",
-                     keywords: ["new agent", "create", "add agent"], needs: .manager, destination: .web("/{p}/agents/new")),
+                     keywords: ["new agent", "create", "add agent"], needs: .manager, destination: .page(.hire)),
 
         // Connectors
         SettingsItem(id: "connectors", group: .connectors, title: "Connectors", symbol: "app.connected.to.app.below.fill",
@@ -164,20 +169,22 @@ enum SettingsCatalog {
 
         // Budgets and usage
         SettingsItem(id: "budgets", group: .budgets, title: "Budgets and spend", symbol: "chart.pie",
-                     keywords: ["money", "cost", "limit", "monthly", "spend"], destination: .page(.budgets)),
-        SettingsItem(id: "costs", group: .budgets, title: "Costs and incidents", symbol: "chart.bar.doc.horizontal",
-                     keywords: ["usage", "tokens", "top-up", "policies"], destination: .web("/{p}/activity/costs")),
-        SettingsItem(id: "billing", group: .budgets, title: "Billing", symbol: "creditcard",
-                     keywords: ["invoice", "plan", "subscription", "payment"], destination: .web("/{p}/billing")),
+                     keywords: ["money", "cost", "limit", "monthly", "spend", "policies", "incidents", "top-up"], destination: .page(.budgets)),
+        SettingsItem(id: "costs", group: .budgets, title: "Costs", symbol: "chart.bar.doc.horizontal",
+                     keywords: ["usage", "tokens", "by agent", "by model"], destination: .page(.costs)),
+        SettingsItem(id: "billing", group: .budgets, title: "Plan and billing", symbol: "creditcard",
+                     keywords: ["invoice", "plan", "subscription", "payment"], destination: .page(.billing)),
 
         // Security
         SettingsItem(id: "security", group: .security, title: "Sign-in and devices", symbol: "lock.shield",
                      subtitle: "App lock, two-step sign-in, devices, API keys",
                      keywords: ["lock", "app lock", "face id", "touch id", "passcode", "2fa", "two-factor", "two step", "sessions", "devices", "sign out everywhere", "api keys", "tokens", "password"],
                      destination: .page(.security)),
+        SettingsItem(id: "password", group: .security, title: "Change password", symbol: "key.horizontal",
+                     keywords: ["new password", "forgot"], hiddenKey: "instance.profile", destination: .page(.password(.changePassword))),
         SettingsItem(id: "signInHistory", group: .security, title: "Sign-in history", symbol: "clock.arrow.circlepath",
                      keywords: ["login", "attempts", "audit"], hiddenKey: "instance.profile",
-                     destination: .web("/{p}/company/settings/instance/profile")),
+                     destination: .page(.signInHistory)),
 
         // Server (the instance's operators only)
         SettingsItem(id: "instanceAccess", group: .server, title: "Instance access", symbol: "person.badge.key",
@@ -203,7 +210,7 @@ enum SettingsCatalog {
         SettingsItem(id: "about", group: .about, title: "About GSAM", symbol: "info.circle",
                      keywords: ["version", "build", "server", "support"], destination: .page(.about)),
         SettingsItem(id: "support", group: .about, title: "Greatstone support", symbol: "lifepreserver",
-                     keywords: ["help", "ticket", "contact"], destination: .web("/{p}/company/settings/get-help")),
+                     keywords: ["help", "ticket", "contact"], destination: .page(.support)),
         SettingsItem(id: "website", group: .about, title: "Open GSAM on the web", symbol: "safari",
                      keywords: ["website", "browser", "admin"], destination: .action(.openWebsite)),
     ]
