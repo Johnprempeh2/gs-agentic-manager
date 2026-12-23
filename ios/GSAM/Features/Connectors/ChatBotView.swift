@@ -76,6 +76,9 @@ struct ChatBotSetup: View {
             SettingsSection {
                 Label("Your server needs a public address", systemImage: "network.slash").font(GS.font(.body, .semibold))
                 Text(blocked).foregroundStyle(GS.mutedForeground)
+                Text("If you run the server: give the setting below its public address, such as `https://gsam.example.com`, then restart it.")
+                CopyRow(title: "Server setting", value: "GSAM_CHAT_WEBHOOK_PUBLIC_URL")
+                Text("Then come back here to carry on.").foregroundStyle(GS.mutedForeground)
             }
         } else {
             if model.keepsKeys {
@@ -86,14 +89,17 @@ struct ChatBotSetup: View {
             }
             if model.provider == "slack", model.bot?.status == "draft" { slackApp }
             SettingsSection {
-                StepList(steps: guide.steps)
-                ForEach(guide.links, id: \.address) { ProviderLink(title: $0.title, address: $0.address) }
+                // The steps make a new app; a bot that exists only needs its keys.
+                if !model.keepsKeys { StepList(steps: guide.steps) }
+                ForEach(model.keepsKeys ? Array(guide.links.prefix(1)) : guide.links, id: \.address) { ProviderLink(title: $0.title, address: $0.address) }
                 if model.provider == "microsoft-teams" {
                     if let address = model.bot?.setup?.messagingEndpoint { CopyRow(title: "Messaging address", value: address) }
-                    Text("You need a work or school Microsoft 365 account that may add apps. Microsoft's pages are easier on a computer; everything here waits for you.")
-                        .font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
+                    if !model.keepsKeys {
+                        Text("You need a work or school Microsoft 365 account that may add apps. Microsoft's pages are easier on a computer; everything here waits for you.")
+                            .font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
+                    }
                 }
-            } header: { Text("In \(model.appName)") }
+            } header: { Text(model.keepsKeys ? "Where its keys are" : model.provider == "slack" ? "Then, in Slack" : "In \(model.appName)") }
             SettingsSection {
                 ForEach(model.fields, id: \.key) { ConnectorField(field: $0, text: $model.values[text: $0.key], saved: model.keepsKeys) }
                 if model.provider == "discord",
@@ -105,7 +111,7 @@ struct ChatBotSetup: View {
                     Text("With these, the bot receives every message in a team or group chat it is installed in. GSAM keeps only what its rules here let in. Tell the people who install it.")
                         .font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
                 }
-            } header: { Text("Paste what it gives you") } footer: {
+            } header: { Text(model.keepsKeys ? "New keys" : "Paste what it gives you") } footer: {
                 Text("Sent once to your GSAM server, which keeps it in its vault. Never saved on this device.")
             }
             SettingsSection {
@@ -128,7 +134,7 @@ struct ChatBotSetup: View {
             }
             .buttonStyle(.plain)
             .disabled(model.slackAppProblem != nil || model.working)
-        } header: { Text("1. Create the app") } footer: {
+        } header: { Text("First, create the app") } footer: {
             if let problem = model.slackAppProblem { Text(problem) }
         }
     }
@@ -165,7 +171,9 @@ struct ChatBotSetup: View {
         SettingsSection {
             main(model.provider == "slack" ? "Finish" : "It answered, finish", busy: "Checking…", enabled: model.provider != "slack" || model.isLinkedToMe) { await model.finish() }
         } footer: {
-            if model.provider == "slack", !model.isLinkedToMe { Text("Choose your Slack account first.") } else { Text("GSAM checks that the answer really arrived. You can also close this and come back later.") }
+            if model.provider == "slack" {
+                Text(model.isLinkedToMe ? "Your account is linked, so the bot can go live." : "Choose your Slack account first.")
+            } else { Text("GSAM checks that the answer really arrived. You can also close this and come back later.") }
         }
     }
 
@@ -243,9 +251,11 @@ struct ChatBotSettings: View {
             ChatPeople(model: model, people: model.people, title: "People", canChange: canChange)
             if model.provider == "slack", canChange {
                 SettingsSection {
-                    TextField("For example: answer briefly and in Spanish", text: $instructions, axis: .vertical).lineLimit(2 ... 8)
+                    TextField("For example: keep it short", text: $instructions, axis: .vertical).lineLimit(2 ... 8)
+                    let ready = instructions.tidy != (bot?.communicationInstructions ?? "") && instructions.count <= 4000 && !model.working
                     Button("Save") { Task { await model.set("communicationInstructions", .string(instructions.tidy)) } }
-                        .disabled(instructions.tidy == (bot?.communicationInstructions ?? "") || instructions.count > 4000 || model.working)
+                        .foregroundStyle(ready ? GS.primary : GS.mutedForeground)
+                        .disabled(!ready)
                 } header: { Text("How it writes in Slack") }
             }
         }
@@ -316,7 +326,7 @@ private struct ChatPeople: View {
                     if canChange {
                         GSAdaptiveStack(spacing: GS.Space.l) {
                             if person.isLinked {
-                                Button("Unlink", role: .destructive) { unlinking = person }
+                                Button("Unlink", role: .destructive) { unlinking = person }.foregroundStyle(GS.destructive)
                             } else {
                                 Button("This is me") { claiming = person }
                                 if model.stage != .test {
@@ -325,6 +335,7 @@ private struct ChatPeople: View {
                             }
                         }
                         .buttonStyle(.borderless)
+                        .foregroundStyle(GS.primary)
                         .disabled(model.working)
                     }
                     if let link, link.person == person.id, !person.isLinked {

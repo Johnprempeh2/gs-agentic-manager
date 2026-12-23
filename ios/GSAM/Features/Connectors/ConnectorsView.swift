@@ -229,14 +229,16 @@ struct ConnectorDetailView: View {
                 if let bot = model.bot, ChatBot.providers.contains(bot.provider), let client = context.client, let companyId = context.companyId {
                     ChatBotSettings(model: ChatBotModel(provider: bot.provider, appName: model.app?.name ?? model.connector.name, fields: [], bot: bot, client: client, companyId: companyId),
                                     canChange: model.canConfigure, replaceKey: model.app == nil ? nil : { settingUp = true }, changed: { Task { await model.load() } })
-                        .id("\(bot.id) \(bot.status)")
+                        // The app's name arrives with the catalog.
+                        .id("\(bot.id) \(bot.status) \(model.app?.name ?? "")")
                 } else {
                     health
                     agents
                 }
             }
 
-            if let grants = model.grants?.grants, !grants.isEmpty {
+            // A bot has keys, not a sign-in; who may write to it is above.
+            if !model.connector.isChatBot, let grants = model.grants?.grants, !grants.isEmpty {
                 SettingsSection {
                     ForEach(grants) { grant in
                         HStack {
@@ -269,7 +271,7 @@ struct ConnectorDetailView: View {
                     Button("Rename") { newName = model.connector.name; renaming = true }
                     Button("Disconnect \(model.connector.name)", role: .destructive) { confirmingDisconnect = true }
                 } footer: {
-                    Text("Agents lose access at once. The server keeps a record in the activity log.")
+                    Text("\(model.connector.isChatBot ? "The bot stops answering" : "Agents lose access") at once. The server keeps a record in the activity log.")
                 }
             }
         }
@@ -277,7 +279,7 @@ struct ConnectorDetailView: View {
         .confirmationDialog(model.connector.isDraft ? "Remove this unfinished setup?" : "Disconnect \(model.connector.name)?", isPresented: $confirmingDisconnect, titleVisibility: .visible) {
             Button(model.connector.isDraft ? "Remove" : "Disconnect", role: .destructive) { Task { await model.disconnect() } }
         } message: {
-            Text(model.connector.isDraft ? "Nothing uses it yet. You can start again any time." : "Every agent using it stops. You can connect it again later.")
+            Text(model.connector.isDraft ? "Nothing uses it yet. You can start again any time." : model.connector.isChatBot ? "It stops answering and its keys are deleted. You can set up a new one later." : "Every agent using it stops. You can connect it again later.")
         }
         .alert("Rename", isPresented: $renaming) {
             TextField("Name", text: $newName)
@@ -325,6 +327,8 @@ struct ConnectorDetailView: View {
                     Text("Finish setting up").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(GSPrimaryButtonStyle())
+            } else if !model.loaded {
+                ProgressView().frame(maxWidth: .infinity)
             } else if model.connector.isChannel {
                 WebSettingsRow(title: "Finish it on the website", symbol: "safari", url: context.webURL(path: "/{p}/apps"))
             }
@@ -367,7 +371,7 @@ struct ConnectorDetailView: View {
     @ViewBuilder
     private var fix: some View {
         if model.connector.isChannel {
-            if model.canConfigure {
+            if model.canConfigure, model.loaded {
                 WebSettingsRow(title: "Bot and inbox settings", symbol: "bubble.left.and.bubble.right", url: context.webURL(path: "/{p}/apps"))
             }
         } else if model.canReconnect {

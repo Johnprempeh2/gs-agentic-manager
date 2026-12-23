@@ -427,6 +427,8 @@ struct CopyRow: View {
                 Text(title).font(GS.font(.caption, .semibold)).foregroundStyle(GS.mutedForeground)
                 Text(value).font(.system(.footnote, design: .monospaced)).foregroundStyle(GS.foreground).textSelection(.enabled)
                     .lineLimit(value.count > 200 ? 4 : nil)
+                    // No language, so no hyphen is added where it wraps.
+                    .typesettingLanguage(.init(identifier: "zxx"))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)

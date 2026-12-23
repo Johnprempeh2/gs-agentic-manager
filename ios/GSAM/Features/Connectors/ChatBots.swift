@@ -175,7 +175,8 @@ final class ChatBotModel {
          repairing: Bool = false, pause: Duration = .seconds(2)) {
         self.provider = provider
         self.appName = appName
-        self.fields = fields
+        // IDs before secrets, as the steps ask for them.
+        self.fields = fields.filter { !$0.isSecret } + fields.filter(\.isSecret)
         self.client = client
         self.companyId = companyId
         self.repairing = repairing
@@ -206,7 +207,7 @@ final class ChatBotModel {
     var blocked: String? {
         guard let setup = bot?.setup, ["slack", "microsoft-teams"].contains(provider) else { return nil }
         guard let address = setup.webhookUrl ?? setup.messagingEndpoint, address.hasPrefix("https://") else {
-            return "\(appName) sends messages to your GSAM server over the internet, and this server has no public HTTPS address. Whoever runs the server can add one; then carry on here."
+            return "\(appName) sends messages to your GSAM server over the internet, and this server has no public HTTPS address yet."
         }
         return nil
     }
@@ -474,7 +475,7 @@ struct ChatGuide: Sendable {
         default: ChatGuide(
             steps: ["In Microsoft Entra, register an app for **this organisation only**. Copy its application and directory IDs, then make a client secret and copy its **value**.",
                     "In Azure, create an Azure Bot: **Single Tenant**, the same application ID, and the messaging address below. Add its **Microsoft Teams** channel.",
-                    "In Teams' developer page, create an app and add that bot for Personal, Team and Group chat. Merge in the settings below.",
+                    "In Teams' developer page, create an app and add that bot for Personal, Team and Group chat. Merge in the settings that appear below once you paste the application ID.",
                     "Download the package and install it in the team or chat where people will use it."],
             links: [("Open Microsoft Entra", "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"), ("Create an Azure Bot", "https://portal.azure.com/#create/Microsoft.AzureBot"), ("Open Teams' developer page", "https://dev.teams.microsoft.com/apps")],
             test: ["In a channel where the app is installed, start a new post that mentions **{bot}**.", "Choose your account under “Your account” below, then mention it in another new post.", "Reply once under that post, without a mention.", "When the agent has answered, come back and finish."],

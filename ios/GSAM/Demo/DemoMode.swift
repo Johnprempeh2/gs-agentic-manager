@@ -49,7 +49,7 @@ import UserNotifications
 /// `-GSAMCalendarAgents` to show the agents' work (off otherwise), `-GSAMCalendarHour 9` to open the grid at 9 am.
 /// `chatactions` is Everest's chat with decisions and link cards in the thread (a standalone host).
 /// `htmlviewer` opens the demo HTML deliverable in the safe HTML viewer.
-/// `settings` opens Settings over Today; `connectors` opens its Connectors, `connectorDetail` Gmail's page, `connectorCatalog` Add a connector, `connectGoogle`, `connectFields` and `connectKey` one app's setup (`-GSAMConnectApp <slug>` for any other), `connectDraft` an unfinished one, `connectPermissions` agents and actions, `connectAccess` every agent's access, `connectBot` a Telegram bot, `connectBotSetup` one waiting for its test, `updatelog` the Update log.
+/// `settings` opens Settings over Today; `connectors` opens its Connectors, `connectorDetail` Gmail's page, `connectorCatalog` Add a connector, `connectGoogle`, `connectFields` and `connectKey` one app's setup (`-GSAMConnectApp <slug>` for any other), `connectDraft` an unfinished one, `connectPermissions` agents and actions, `connectAccess` every agent's access, `connectBot` a chat bot, `connectBotSetup` one being set up (`-GSAMBotApp telegram|discord|slack|microsoft-teams`, `-GSAMBotStep connect|blocked|attention|verify|test`), `updatelog` the Update log.
 /// Add `-GSAMSettingsPage <row id>` to `settings` for any page by its catalog id (`members`, `hire`), or `member`, `agentSetup`, `agentInstructions`, `agentFile`, `skill`, `twoStep`, `twoStepOff`.
 /// `-GSAMDemoRole viewer` shows those pages read-only; `-GSAMDemoConflict YES` has a file change on the server while it is open.
 /// `notifications` opens Settings on Notifications.
@@ -59,6 +59,10 @@ import UserNotifications
 /// `newcompany` is a customer's brand-new company with "Get started" at 1 of 4; `newcompanydone` has all four done.
 /// Add `-GSAMTab projects|messages|needsYou|calendar` to open on another tab.
 struct DemoMode {
+    static var botApp: String { UserDefaults.standard.string(forKey: "GSAMBotApp") ?? "telegram" }
+    static var botStep: String { UserDefaults.standard.string(forKey: "GSAMBotStep") ?? "test" }
+    static var botAppName: String { botApp == "microsoft-teams" ? "Microsoft Teams" : botApp.capitalized }
+
     enum Screen: String {
         case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, reviewshots, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, projectdeliverables, projectdeliverablesall, taskmap, taskmapwide, calendar, settings, connectors, connectorDetail, connectorCatalog, connectGoogle, connectFields, connectKey, connectDraft, connectPermissions, connectAccess, connectBot, connectBotSetup, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting, chatsteer, chatfind, chatfindolder, desk, deskdeliverables, deskunlinked, focusproject, focussession, focustoday, focusnew, voicelong
     }
@@ -213,8 +217,8 @@ struct DemoMode {
         case .connectDraft: [.connectors, .connector(Connector(id: "cn-google-drive", name: "Google Drive for the organization", status: "draft"))]
         case .connectPermissions: [.connectors, .connector(Connector(id: "cn-gmail", name: "Gmail"))]
         case .connectAccess: [.connectors]
-        case .connectBot: [.connectors, .connector(Connector(id: "cn-bot-1", name: "Telegram: Everest", transport: "chat_sdk"))]
-        case .connectBotSetup: [.connectors, .connector(Connector(id: "cn-bot-2", name: "Telegram: Quartz", transport: "chat_sdk", chatStatus: "verifying"))]
+        case .connectBot: [.connectors, .connector(Connector(id: "cn-bot-1", name: "\(Self.botAppName): Everest", transport: "chat_sdk"))]
+        case .connectBotSetup: [.connectors, .connector(Connector(id: "cn-bot-2", name: "\(Self.botAppName): Quartz", transport: "chat_sdk", chatStatus: "verifying"))]
         case .updatelog: [.updateLog]
         case .notifications: [.notifications]
         case .applocksettings: [.security]

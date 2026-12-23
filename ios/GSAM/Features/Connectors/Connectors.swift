@@ -714,6 +714,8 @@ final class ConnectorDetailModel {
     var connector: Connector
     var grants: ConnectorGrants?
     var installs: ConnectorInstalls?
+    /// Until then, what the app can do itself is not known.
+    private(set) var loaded = false
     var working = false
     var note: String?
     var error: String?
@@ -772,6 +774,7 @@ final class ConnectorDetailModel {
             app = catalog?.app(for: connector)
             if connector.logo == .initials { galleryLogo = connector.logo(in: catalog) }
         }
+        loaded = true
     }
 
     func test() async {
