@@ -43,7 +43,8 @@ extension View {
 /// background or in Low Power Mode. 10 frames a second: it drifts too
 /// slowly for more to show.
 struct AuroraBackground: View {
-    /// Today's brighter light: clean greens all the way down the page.
+    /// Today's own light: clean greens all the way down the page. Low at
+    /// night, where the wave over it does the talking.
     var vivid = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
@@ -86,9 +87,9 @@ struct AuroraBackground: View {
     private var vividColors: [Color] {
         let base = GS.todayBackground
         if scheme == .dark {
-            let emerald = Color(red: 0.03, green: 0.32, blue: 0.21)
-            let lime = Color(red: 0.17, green: 0.38, blue: 0.10)
-            let deep = Color(red: 0.04, green: 0.17, blue: 0.12)
+            let emerald = Color(red: 0.02, green: 0.15, blue: 0.10)
+            let lime = Color(red: 0.06, green: 0.17, blue: 0.06)
+            let deep = Color(red: 0.03, green: 0.09, blue: 0.065)
             return [emerald, lime, emerald, deep, emerald, deep, base, base, base]
         }
         let mint = Color(red: 0.68, green: 0.95, blue: 0.79)

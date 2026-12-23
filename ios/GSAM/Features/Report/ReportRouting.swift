@@ -71,7 +71,12 @@ enum VendorSupport {
     /// Greatstone's own instance: its server, or its company on any server.
     static func isOwnInstance(server: URL, companyName: String?) -> Bool {
         if let host = server.host()?.lowercased(), ownInstanceHosts.contains(host) { return true }
-        return companyName?.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(ownCompanyName) == .orderedSame
+        return isOwnCompany(companyName)
+    }
+
+    /// Greatstone itself, not another company on its server.
+    static func isOwnCompany(_ name: String?) -> Bool {
+        name?.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(ownCompanyName) == .orderedSame
     }
 }
 

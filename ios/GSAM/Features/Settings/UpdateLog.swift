@@ -61,6 +61,11 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 127...127, date: "2026-12-23", headline: "A darker Today, with your logo",
+              changes: [
+                  "Today: a darker background at night, so the wave stands out.",
+                  "Your company's logo sits above the greeting.",
+              ], tags: [.today], tryIt: nil),
         Build(builds: 126...126, date: "2026-12-23", headline: "Email someone from any task",
               changes: [
                   "Any task: Email someone about this. It goes out from an agent's address and gets its own task for the answers.",
