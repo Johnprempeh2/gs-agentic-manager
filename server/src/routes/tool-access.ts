@@ -98,6 +98,8 @@ const ORGANIZATION_GRANT_DENIAL_REASON =
   "Only a company owner, administrator, or connection manager can share this credential with the organization.";
 const SHARED_CONNECTION_ENABLE_DENIAL_REASON =
   "Only a company owner, administrator, or connection manager can turn on a connection shared with the organization. Save it as a draft and ask a manager to turn it on.";
+const SHARED_CONNECTION_ENDPOINT_DENIAL_REASON =
+  "Only a company owner, administrator, or connection manager can change the address of a live connection shared with the organization. Turn it off with the change, then ask a manager to turn it on again.";
 type Heartbeat = ReturnType<typeof heartbeatService>;
 
 /** Allowlist (e.g. Google Sheets allowed spreadsheet ids) lives in connection config. */
@@ -2247,7 +2249,19 @@ function connectorEnrollmentPrincipal(req: Request): string {
     if (turnsOn && await hasOrganizationGrant(existing)) {
       await assertCanTurnOnSharedConnection(req, existing.companyId);
     }
-    const connection = await svc.updateConnection(existing.id, req.body);
+    const connection = await svc.updateConnection(existing.id, req.body, {
+      // GRE-9209: pointing a live shared connection at a new server is the
+      // same decision as turning it on. A connection this update leaves off
+      // needs a manager to turn it on again anyway, so the creator can still
+      // move it while turning it off.
+      onEndpointChange: async () => {
+        const staysOn = (req.body.enabled ?? existing.enabled) && (req.body.status ?? existing.status) === "active";
+        if (!staysOn) return;
+        if (!await hasOrganizationGrant(existing)) return;
+        if (await isToolConnectionManagerQuiet(req, existing.companyId)) return;
+        throw forbidden(SHARED_CONNECTION_ENDPOINT_DENIAL_REASON);
+      },
+    });
     const lifecycleChanges = classifyConnectionUpdate(
       { enabled: existing.enabled, config: existing.config },
       { enabled: connection.enabled, config: connection.config },

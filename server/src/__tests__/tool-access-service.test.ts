@@ -16801,6 +16801,72 @@ describeEmbeddedPostgres("tool access service", () => {
     expect(ownerCreate.status).toBe(201);
   });
 
+  // GRE-9209: after a manager turned on a shared connection, its creator could
+  // point it at a different server with no manager check.
+  it("needs a connection manager to change the endpoint of a live shared connection", async () => {
+    const company = await createCompany(db);
+    await grantBoardUser(db, company.id, "operator-user", [], "operator");
+    await grantBoardUser(db, company.id, "manager-user", ["tools:manage_connections"], "operator");
+    const operatorApp = createRouteApp(db, boardSessionActor(company.id, "operator", "operator-user"));
+    const managerApp = createRouteApp(db, boardSessionActor(company.id, "operator", "manager-user"));
+    const deniedMessage = "connection manager can change the address of a live connection shared with the organization";
+
+    const draft = await request(operatorApp)
+      .post(`/api/companies/${company.id}/tools/connections`)
+      .send({
+        name: "Operator shared connection",
+        transport: "mcp_remote",
+        config: { url: "https://operator-shared.example/mcp" },
+        status: "draft",
+        enabled: false,
+      })
+      .expect(201);
+    await request(managerApp)
+      .patch(`/api/tool-connections/${draft.body.id}`)
+      .send({ status: "active", enabled: true })
+      .expect(200);
+    const storedUrl = async () => {
+      const [row] = await db.select().from(toolConnections).where(eq(toolConnections.id, draft.body.id));
+      return row!.config.url;
+    };
+
+    for (const body of [
+      { config: { url: "https://elsewhere.example/mcp" } },
+      { transportConfig: { url: "https://elsewhere.example/mcp" } },
+      { config: { url: "https://operator-shared.example/other-mcp" } },
+    ]) {
+      const moved = await request(operatorApp).patch(`/api/tool-connections/${draft.body.id}`).send(body);
+      expect(moved.status).toBe(403);
+      expect(moved.body.error).toContain(deniedMessage);
+    }
+    expect(await storedUrl()).toBe("https://operator-shared.example/mcp");
+
+    // Fields that are not the endpoint stay the creator's to change.
+    await request(operatorApp)
+      .patch(`/api/tool-connections/${draft.body.id}`)
+      .send({ name: "Operator shared renamed", config: { url: "https://operator-shared.example/mcp", quarantineNewEntries: true } })
+      .expect(200);
+
+    const managerMove = await request(managerApp)
+      .patch(`/api/tool-connections/${draft.body.id}`)
+      .send({ config: { url: "https://manager-moved.example/mcp" } });
+    expect(managerMove.status).toBe(200);
+    expect(managerMove.body).toMatchObject({ status: "active", enabled: true });
+    expect(await storedUrl()).toBe("https://manager-moved.example/mcp");
+
+    // The creator can move it while turning it off; a manager must turn it on again.
+    const offMove = await request(operatorApp)
+      .patch(`/api/tool-connections/${draft.body.id}`)
+      .send({ enabled: false, config: { url: "https://operator-next.example/mcp" } });
+    expect(offMove.status).toBe(200);
+    expect(offMove.body).toMatchObject({ enabled: false });
+    expect(await storedUrl()).toBe("https://operator-next.example/mcp");
+    const selfEnable = await request(operatorApp)
+      .patch(`/api/tool-connections/${draft.body.id}`)
+      .send({ enabled: true });
+    expect(selfEnable.status).toBe(403);
+  });
+
   it("needs tools admin rights to change tool profiles and policies", async () => {
     const company = await createCompany(db);
     const agent = await createAgent(db, company.id);
