@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 126...126, date: "2026-12-23", headline: "Email someone from any task",
+              changes: [
+                  "Any task: Email someone about this. It goes out from an agent's address and gets its own task for the answers.",
+                  "Send files from the task with an email or a reply.",
+                  "When GSAM cannot tell if an email was sent, say what happened to it.",
+              ], tags: [.tasks], tryIt: nil),
         Build(builds: 125...125, date: "2026-12-23", headline: "See what a chat bot did",
               changes: [
                   "Connectors, a chat bot, What it did: its conversations and the task each one feeds.",

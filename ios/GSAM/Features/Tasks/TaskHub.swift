@@ -247,6 +247,8 @@ extension GSAMClient {
 @Observable
 final class TaskDeliverablesModel {
     private(set) var items: [TaskDeliverable] = []
+    /// Every file on the task, also one a deliverable already shows.
+    private(set) var files: [TaskAttachment] = []
     private(set) var isLoading = true
     private(set) var problem: String?
 
@@ -270,6 +272,7 @@ final class TaskDeliverablesModel {
         let errors: [Error] = [results.0.failure, results.1.failure, results.2.failure].compactMap { $0 }
         if errors.contains(where: { ($0 as? GSAMError) == .signedOut }) { onSessionEnded(); return }
         if errors.contains(where: { $0 is CancellationError }) { return }
+        if let fresh = try? results.2.get() { self.files = fresh }
         items = TaskDeliverable.merge(
             products: (try? results.0.get()) ?? [],
             documents: (try? results.1.get()) ?? [],

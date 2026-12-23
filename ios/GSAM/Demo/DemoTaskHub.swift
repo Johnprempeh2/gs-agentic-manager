@@ -5,6 +5,7 @@ import UIKit
 /// `-GSAMDemo taskdetail` / `taskedit`: the release task (t1) with every kind
 /// of deliverable (a deliverable to review, a pull request, its plan, a PDF,
 /// a picture and an HTML page) and the fields the Edit sheet reads.
+/// `-GSAMNoEmail YES`: the task is not an email conversation, so a new email starts here.
 /// Nil means "not mine".
 enum DemoTaskHub {
     static func response(path: String, method: String, body: Data?) -> Data? {
@@ -14,8 +15,9 @@ enum DemoTaskHub {
         case ("GET", "/api/issues/t1/work-products"): Data(workProducts.utf8)
         case ("GET", "/api/issues/t1/documents"): Data(documents.utf8)
         case ("GET", "/api/issues/t1/attachments"): Data(attachments.utf8)
-        case ("GET", "/api/companies/c1/email/tasks/t1"): Data(email.utf8)
-        case ("POST", "/api/companies/c1/email/send"): Data(#"{"id":"p2","outcome":"queued"}"#.utf8)
+        case ("GET", "/api/companies/c1/email/tasks/t1"): Data((UserDefaults.standard.bool(forKey: "GSAMNoEmail") ? "null" : email).utf8)
+        case ("POST", "/api/companies/c1/email/send"): Data(#"{"id":"p2","outcome":"queued","issueId":"t1"}"#.utf8)
+        case ("GET", "/api/companies/c1/email/deliveries/p2"): Data(#"{"id":"p2","outcome":"sent","issueId":"t1"}"#.utf8)
         case ("GET", "/api/companies/c1/labels"): Data(labels.utf8)
         case ("GET", "/api/companies/c1/deliverables/wp1"): Data(deliverable.utf8)
         case ("GET", "/api/demo/files/release-notes.md"): Data(notes.utf8)
@@ -41,7 +43,8 @@ enum DemoTaskHub {
          "endpoint":{"id":"in1","companyId":"c1","connectionId":"cn-inbox-1","assignedAgentId":"ag1","address":"everest@agentmail.to","status":"active"},
          "messages":[{"id":"m1","providerMessageId":"pm1","direction":"inbound","from":"Pat Morgan <pat@client.example>","to":["everest@agentmail.to","sam@client.example"],
            "text":"Hello,\\n\\nWhen does the new version go live, and do we need to do anything first?\\n\\nThanks,\\nPat","commentId":null,"timestamp":"\(DemoExtra.ago(4_800))"}],
-         "publications":[{"id":"p1","outcome":"failed","error":"The mailbox is full.","request":{"text":"Hello Pat, it goes live on Monday at 9:00."}}]}
+         "publications":[{"id":"p1","outcome":"failed","error":"The mailbox is full.","request":{"text":"Hello Pat, it goes live on Monday at 9:00."}},
+           {"id":"p3","outcome":"uncertain","createdAt":"\(DemoExtra.ago(600))","request":{"text":"Hello Pat, one more thing: nothing changes for you."}}]}
         """
     }
 
