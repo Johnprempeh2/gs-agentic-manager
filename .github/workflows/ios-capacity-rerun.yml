@@ -1,0 +1,46 @@
+# GRE-9674 (register row 906): rerun an iOS run once when a job lost its Mac.
+#
+# When an iOS run (ios.yml) ends red on its first attempt, this reads each red
+# job's annotations. If every one is only "The job was not acquired by Runner"
+# (GitHub's macOS arm64 pool was short of machines), it reruns the failed and
+# cancelled jobs once. A real test or build failure, a timeout, or a cancel by
+# a newer push is left red. The rule and its tests are in
+# scripts/ios-capacity-rerun.mjs and scripts/ios-capacity-rerun.test.mjs.
+#
+# Runs on a Linux runner (no Mac), only from the default branch's copy of this
+# file. No secrets: the token may only rerun Actions runs in this repository.
+
+name: iOS capacity rerun
+
+on:
+  workflow_run:
+    workflows: [iOS]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  rerun:
+    name: Rerun once after a capacity cancel
+    if: >-
+      github.event.workflow_run.run_attempt == 1 &&
+      contains(fromJSON('["failure", "cancelled", "timed_out"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ios-capacity-rerun.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Rerun if every red job lost its Mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          node scripts/ios-capacity-rerun.mjs
+          --repo "${{ github.repository }}"
+          --run "${{ github.event.workflow_run.id }}"
+          --attempt "${{ github.event.workflow_run.run_attempt }}"
