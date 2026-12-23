@@ -50,7 +50,8 @@ import UserNotifications
 /// `chatactions` is Everest's chat with decisions and link cards in the thread (a standalone host).
 /// `htmlviewer` opens the demo HTML deliverable in the safe HTML viewer.
 /// `settings` opens Settings over Today; `connectors` opens its Connectors, `connectorDetail` Gmail's page, `connectorCatalog` Add a connector, `updatelog` the Update log.
-/// Add `-GSAMSettingsPage <row id>` to `settings` for any page by its catalog id (`members`, `hire`), or `member`, `agentSetup`, `agentInstructions`, `agentFile`, `skill`, `twoStep`.
+/// Add `-GSAMSettingsPage <row id>` to `settings` for any page by its catalog id (`members`, `hire`), or `member`, `agentSetup`, `agentInstructions`, `agentFile`, `skill`, `twoStep`, `twoStepOff`.
+/// `-GSAMDemoRole viewer` shows those pages read-only; `-GSAMDemoConflict YES` has a file change on the server while it is open.
 /// `notifications` opens Settings on Notifications.
 /// `applock` is the lock screen over Today with Settings open; `applocksettings` is Settings › Sign-in and devices with the lock on.
 /// Both use a fake authenticator: demo mode never calls LocalAuthentication.
@@ -217,6 +218,7 @@ struct DemoMode {
             case "agentFile": [.agentFile("ag2", "AGENTS.md", editable: true)]
             case "skill": [.skills, .skill("sk1")]
             case "twoStep": [.password(.turnOnTwoStep)]
+            case "twoStepOff": [.password(.turnOffTwoStep)]
             case let id: SettingsView.path(forSection: id)
             }
         default: nil
@@ -355,6 +357,9 @@ struct DemoTransport: HTTPTransport {
         }
         if DemoFirstRun.covers(screen), let data = DemoFirstRun.response(screen: screen, path: path, method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if DemoSettingsPages.refuses(path: path) {
+            return (Data("{}".utf8), HTTPURLResponse(url: request.url!, statusCode: 403, httpVersion: nil, headerFields: nil)!)
         }
         if let data = DemoSettings.response(path: path, method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)

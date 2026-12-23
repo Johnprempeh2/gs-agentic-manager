@@ -3,13 +3,34 @@ import Foundation
 
 /// The editing settings pages with no server. Every name is made up.
 enum DemoSettingsPages {
+    /// `-GSAMDemoRole viewer` (or `operator`) shows the pages as that person sees them.
+    static var role: String { UserDefaults.standard.string(forKey: "GSAMDemoRole") ?? "owner" }
+    /// `-GSAMDemoConflict YES`: files change on the server after they are opened.
+    nonisolated(unsafe) private static var fileReads = 0
+
+    /// What the server answers 403 for someone who only works here.
+    static func refuses(path: String) -> Bool {
+        ["viewer", "operator"].contains(role) && ["members", "secrets", "calendar-feed", "inbound-task-hooks", "outbound-webhooks", "invites"].contains { path.hasSuffix("/c1/\($0)") }
+    }
+
     static func body(path: String, method: String) -> String? {
+        if method == "GET", path.hasSuffix("/instructions-bundle/file"), UserDefaults.standard.bool(forKey: "GSAMDemoConflict") {
+            fileReads += 1
+            if fileReads > 1 { return ##"{"path":"AGENTS.md","content":"# Mica\n\nRewritten by someone else."}"## }
+        }
         if method != "GET" {
             // A save on these pages is accepted; the pages that read an answer get one.
             switch path {
             case "/api/companies/c1/invites": return #"{"inviteUrl":"https://gsam.example/invite/demo","expiresAt":"2099-01-01T00:00:00.000Z"}"#
             case "/api/companies/c1/agent-hires": return #"{"agent":{"id":"ag2","name":"Sage","status":"idle"},"approval":null}"#
             case "/api/companies/c1/client-support/tickets": return ticket
+            case "/api/companies/c1/adapters/claude_local/test-environment", "/api/companies/c1/adapters/codex_local/test-environment":
+                return #"{"status":"pass","checks":[{"code":"demo_hello_probe_passed","level":"info"}]}"#
+            // Turning two-step on needs only the password; turning it off also asks for a code.
+            case "/api/auth/sign-in/email": return UserDefaults.standard.string(forKey: "GSAMSettingsPage") == "twoStepOff" ? #"{"twoFactorRedirect":true}"# : "{}"
+            case "/api/auth/two-factor/enable":
+                return #"{"totpURI":"otpauth://totp/GSAM:john%40example.com?secret=MADEUPKEYFORDEMO234567ABCDEFGHIJ&issuer=GSAM","backupCodes":["demo1-aaaaa","demo2-bbbbb","demo3-ccccc","demo4-ddddd","demo5-eeeee","demo6-fffff","demo7-ggggg","demo8-hhhhh","demo9-jjjjj","demo0-kkkkk"]}"#
+            case "/api/companies/c1/members/m2/handover": return handover
             default: return nil
             }
         }
@@ -19,6 +40,8 @@ enum DemoSettingsPages {
     private static func ago(_ seconds: TimeInterval) -> String { DemoExtra.ago(seconds) }
 
     private static let ticket = #"{"id":"tk1","kind":"support","title":"Reports arrive a day late","summary":"The Monday report came on Tuesday twice.","priority":"P2","status":"in_progress","hubOwner":"Robin","firstResponseAt":"\#(ago(7_200))","createdAt":"\#(ago(90_000))","replies":[{"id":"r1","body":"Thanks. We found the cause and are testing a fix.","sentAt":"\#(ago(7_200))"}],"attachments":[]}"#
+
+    private static let handover = #"{"items":[{"ref":"issue:1","kind":"issue","title":"Book the venue","detail":"Assigned task, moves to John."},{"ref":"issue:2","kind":"issue","title":"Send the sponsor pack","detail":"Assigned task, moves to John."},{"ref":"routine:1","kind":"routine","title":"Weekly numbers","detail":"Runs for Priya, moves to John.","warning":"It uses Priya's own Google account, so John needs to connect theirs."}],"blockers":[],"warnings":["Priya's personal AI account leaves with them."]}"#
 
     private static let pages: [String: String] = [
         "/api/companies/c1/members": """

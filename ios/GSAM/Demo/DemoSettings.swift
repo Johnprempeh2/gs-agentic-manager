@@ -15,7 +15,7 @@ enum DemoSettings {
         if let page = DemoSettingsPages.body(path: path, method: method) { return page }
         switch (method, path) {
         case ("GET", "/api/cli-auth/me"):
-            return #"{"user":{"id":"u1","name":"John","email":"john@example.com","twoFactorEnabled":true},"userId":"u1","companyIds":["c1"],"isInstanceAdmin":true,"memberships":[{"companyId":"c1","membershipRole":"owner","status":"active"}],"source":"board_key","keyId":"k1"}"#
+            return #"{"user":{"id":"u1","name":"John","email":"john@example.com","twoFactorEnabled":true},"userId":"u1","companyIds":["c1"],"isInstanceAdmin":\#(DemoSettingsPages.role == "owner"),"memberships":[{"companyId":"c1","membershipRole":"\#(DemoSettingsPages.role)","status":"active"}],"source":"board_key","keyId":"k1"}"#
         case ("GET", "/api/health"):
             return #"{"status":"ok","hiddenSettings":[]}"#
         case ("GET", "/api/companies/c1"):
