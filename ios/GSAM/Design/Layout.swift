@@ -119,8 +119,8 @@ struct GSGroupedCard<Content: View>: View {
 
 /// One glass capsule of segments, the chosen one filled in the brand colour.
 /// It replaces the system segmented control and the custom scope pills.
-/// The segments share the width while they fit; at large text sizes each
-/// takes its own width and the row scrolls sideways. VoiceOver reads each as
+/// The segments share the width while they fit; at large text sizes two stack,
+/// so neither choice is off screen, and more scroll sideways. VoiceOver reads each as
 /// a button, the chosen one "selected"; a change ticks the selection haptic.
 ///
 ///     GSPicker("Show", selection: $segment, options: [
@@ -171,25 +171,31 @@ struct GSPicker<Value: Hashable>: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            // Roomy and shared out; then tighter; then a row that scrolls.
+            // Roomy and shared out; then tighter; then two stack and more scroll.
             ViewThatFits(in: .horizontal) {
-                segments(fill: true, inset: GS.Space.l)
-                segments(fill: true, inset: GS.Space.s)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    segments(fill: false, inset: GS.Space.m)
+                plate(segments(fill: true, inset: GS.Space.l), Capsule())
+                plate(segments(fill: true, inset: GS.Space.s), Capsule())
+                if options.count == 2 {
+                    plate(VStack(spacing: GS.Space.xs) { ForEach(options) { segment($0, fill: true, inset: GS.Space.m, wraps: true) } },
+                          RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous))
+                } else {
+                    plate(ScrollView(.horizontal, showsIndicators: false) {
+                        segments(fill: false, inset: GS.Space.m)
+                    }, Capsule())
+                    .onAppear { proxy.scrollTo(selection, anchor: .center) }
                 }
-                .onAppear { proxy.scrollTo(selection, anchor: .center) }
             }
             .onChange(of: selection) { _, value in
                 withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(value, anchor: .center) }
             }
         }
-        .padding(GS.Space.xs)
-        .frame(minHeight: GS.Size.control)
-        .gsGlass(Capsule())
         .sensoryFeedback(.selection, trigger: selection)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
+    }
+
+    private func plate(_ content: some View, _ shape: some InsettableShape) -> some View {
+        content.padding(GS.Space.xs).frame(minHeight: GS.Size.control).gsGlass(shape)
     }
 
     private func segments(fill: Bool, inset: CGFloat) -> some View {
@@ -200,8 +206,9 @@ struct GSPicker<Value: Hashable>: View {
         }
     }
 
-    private func segment(_ option: Option, fill: Bool, inset: CGFloat) -> some View {
+    private func segment(_ option: Option, fill: Bool, inset: CGFloat, wraps: Bool = false) -> some View {
         let selected = option.value == selection
+        let shape = wraps ? AnyShape(RoundedRectangle(cornerRadius: GS.Radius.card - GS.Space.xs, style: .continuous)) : AnyShape(Capsule())
         return Button { select(option.value) } label: {
             HStack(spacing: GS.Space.xs) {
                 if let symbol = option.symbol { Image(systemName: symbol).imageScale(.small) }
@@ -214,18 +221,18 @@ struct GSPicker<Value: Hashable>: View {
                 }
             }
             .font(GS.font(.subheadline, .semibold))
-            .lineLimit(1)
-            .fixedSize()
+            .lineLimit(wraps ? nil : 1)
+            .fixedSize(horizontal: !wraps, vertical: true)
             .foregroundStyle(selected ? GS.primaryForeground : GS.foreground)
             .padding(.horizontal, inset)
             .frame(maxWidth: fill ? .infinity : nil, minHeight: GS.Size.control - 2 * GS.Space.xs)
             .background {
                 if selected {
-                    Capsule().fill(GS.primary)
+                    shape.fill(GS.primary)
                         .matchedGeometryEffect(id: "selected", in: namespace)
                 }
             }
-            .contentShape(Capsule())
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .id(option.value)

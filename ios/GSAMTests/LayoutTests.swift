@@ -38,6 +38,15 @@ import Testing
         #expect(writes == 1 && box.value == .one)
     }
 
+    /// At the largest text two choices stack; the row would run off the edge.
+    @Test func twoChoicesStackWhenTheyDoNotFit() {
+        func height(_ size: DynamicTypeSize) -> CGFloat {
+            let picker = GSPicker("Who", selection: .constant(1), options: [.init(1, "The company's"), .init(2, "Only mine")]).environment(\.dynamicTypeSize, size)
+            return UIHostingController(rootView: picker).sizeThatFits(in: CGSize(width: 340, height: 2000)).height
+        }
+        #expect(height(.accessibility5) > height(.large) * 2)
+    }
+
     @Test func voiceOverReadsEachSegmentAsAButtonAndTheChosenOneSelected() {
         #expect(GSPicker<Segment>.traits(selected: true) == [.isButton, .isSelected])
         #expect(GSPicker<Segment>.traits(selected: false) == .isButton)

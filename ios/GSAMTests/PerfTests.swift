@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import GSAM
 
@@ -57,6 +58,29 @@ import Testing
         client.agentsStore.clear()
         _ = try await client.agents(companyId: "c1")
         #expect(gate.count == 2)
+    }
+
+    /// The gap that made Today ask twice on a busy phone: the answer was no
+    /// longer shared, and not saved yet. It is saved while still shared.
+    @Test func anAnswerIsSavedBeforeItStopsBeingShared() async throws {
+        fake.on("GET /api/companies/c1/agents", json: #"[{"id":"ag1","name":"Everest","status":"idle"}]"#)
+        let client = client(fake)
+        let request = try client.makeRequest("GET", "/api/companies/c1/agents")
+        let url = try #require(request.url)
+        let shared = Mutex(0)
+        _ = try await client.inFlight.send(request, via: fake) { _, _ in
+            let waiting = client.inFlight.waiters(url)
+            shared.withLock { $0 = waiting }
+        }
+        #expect(shared.withLock { $0 } == 1)
+        #expect(client.inFlight.waiters(url) == 0)
+    }
+
+    @Test func aRefusedAgentsListIsNotSaved() async throws {
+        fake.on("GET /api/companies/c1/agents", json: "{}", status: 500)
+        let client = client(fake)
+        await #expect(throws: GSAMError.self) { try await client.agents(companyId: "c1") }
+        #expect(client.agentsStore.fresh("c1") == nil)
     }
 
     @Test func differentGETsAndPOSTsAreNeverShared() async throws {
