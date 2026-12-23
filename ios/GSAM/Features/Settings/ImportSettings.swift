@@ -430,7 +430,8 @@ private struct ImportForm: View {
             if context.access.instanceAdmin {
                 SettingsPicker("Where it goes", selection: $model.choices.into) {
                     Text("A new company").tag(String?.none)
-                    if let company = context.company { Text(company.name).tag(Optional(company.id)) }
+                    // Not its name: a long one is cut off in the menu at large text sizes.
+                    if let company = context.company { Text("This company").tag(Optional(company.id)) }
                 }
             } else if let company = context.company {
                 SettingsFact(title: "Where it goes", value: company.name)
