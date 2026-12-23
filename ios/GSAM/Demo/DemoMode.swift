@@ -49,7 +49,7 @@ import UserNotifications
 /// `-GSAMCalendarAgents` to show the agents' work (off otherwise), `-GSAMCalendarHour 9` to open the grid at 9 am.
 /// `chatactions` is Everest's chat with decisions and link cards in the thread (a standalone host).
 /// `htmlviewer` opens the demo HTML deliverable in the safe HTML viewer.
-/// `settings` opens Settings over Today; `connectors` opens its Connectors, `connectorDetail` Gmail's page, `connectorCatalog` Add a connector, `connectGoogle`, `connectFields` and `connectKey` one app's setup, `connectDraft` an unfinished one, `connectPermissions` agents and actions, `connectAccess` every agent's access, `connectBot` a Telegram bot, `connectBotSetup` one waiting for its test, `updatelog` the Update log.
+/// `settings` opens Settings over Today; `connectors` opens its Connectors, `connectorDetail` Gmail's page, `connectorCatalog` Add a connector, `connectGoogle`, `connectFields` and `connectKey` one app's setup (`-GSAMConnectApp <slug>` for any other), `connectDraft` an unfinished one, `connectPermissions` agents and actions, `connectAccess` every agent's access, `connectBot` a Telegram bot, `connectBotSetup` one waiting for its test, `updatelog` the Update log.
 /// Add `-GSAMSettingsPage <row id>` to `settings` for any page by its catalog id (`members`, `hire`), or `member`, `agentSetup`, `agentInstructions`, `agentFile`, `skill`, `twoStep`, `twoStepOff`.
 /// `-GSAMDemoRole viewer` shows those pages read-only; `-GSAMDemoConflict YES` has a file change on the server while it is open.
 /// `notifications` opens Settings on Notifications.
@@ -233,7 +233,7 @@ struct DemoMode {
         Self.opensConnect = switch screen {
         case .connectGoogle: "gmail"
         case .connectFields: "supabase"
-        case .connectKey: "stripe"
+        case .connectKey: UserDefaults.standard.string(forKey: "GSAMConnectApp") ?? "stripe"
         case .connectDraft, .connectBotSetup: "draft"
         case .connectPermissions: "permissions"
         case .connectAccess: "access"
