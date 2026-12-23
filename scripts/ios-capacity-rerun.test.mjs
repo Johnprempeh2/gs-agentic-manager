@@ -1,8 +1,9 @@
-// Tests for scripts/ios-capacity-rerun.mjs (GRE-9674). The annotation texts are
-// copied from run 51263963875 (main, 23 Dec 2026) and a real xcodebuild failure.
+// Tests for scripts/ios-capacity-rerun.mjs (GRE-9674, GRE-9688). The annotation
+// texts are copied from runs 51263963875 and 51303985410 (main, 23 Dec 2026) and
+// a real xcodebuild failure.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decideRerun } from "./ios-capacity-rerun.mjs";
+import { decideRerun, MAX_ATTEMPTS } from "./ios-capacity-rerun.mjs";
 
 const CAPACITY = "The job was not acquired by Runner of type hosted even after multiple attempts";
 const job = (name, conclusion, failureMessages = []) => ({ name, conclusion, failureMessages });
@@ -27,10 +28,31 @@ test("tests passed, release lost its Mac: rerun", () => {
   assert.equal(decision.rerun, true);
 });
 
-test("second attempt lost its Mac again: stays red", () => {
-  const decision = decideRerun({ attempt: 2, jobs: [job("Build and test (iPhone simulator)", "cancelled", [CAPACITY])] });
+test("second attempt lost its Mac again: rerun after a longer wait (run 51303985410)", () => {
+  const first = decideRerun({ attempt: 1, jobs: [job("Build and test (iPhone simulator)", "cancelled", [CAPACITY])] });
+  const second = decideRerun({ attempt: 2, jobs: [job("Build and test (iPhone simulator)", "cancelled", [CAPACITY])] });
+  assert.equal(second.rerun, true);
+  assert.ok(second.waitMinutes > first.waitMinutes);
+});
+
+test("third attempt lost its Mac: rerun a last time", () => {
+  const decision = decideRerun({ attempt: 3, jobs: [job("Build and test (iPhone simulator)", "cancelled", [CAPACITY])] });
+  assert.equal(decision.rerun, true);
+  assert.equal(MAX_ATTEMPTS, 4);
+});
+
+test("fourth attempt lost its Mac: stays red", () => {
+  const decision = decideRerun({ attempt: 4, jobs: [job("Build and test (iPhone simulator)", "cancelled", [CAPACITY])] });
   assert.equal(decision.rerun, false);
-  assert.match(decision.reason, /already rerun once/);
+  assert.match(decision.reason, /already rerun 3 times/);
+});
+
+test("a real failure on a rerun attempt is not rerun", () => {
+  const decision = decideRerun({
+    attempt: 2,
+    jobs: [job("Build and test (iPhone simulator)", "failure", ["Process completed with exit code 65."])],
+  });
+  assert.equal(decision.rerun, false);
 });
 
 test("a real test failure is not rerun", () => {
