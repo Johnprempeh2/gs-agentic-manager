@@ -709,9 +709,27 @@ export interface IssueRelatedWorkItem {
   sources: IssueReferenceSource[];
 }
 
+export type IssueRelatedWorkDirection = "outbound" | "inbound";
+
 export interface IssueRelatedWorkSummary {
   outbound: IssueRelatedWorkItem[];
   inbound: IssueRelatedWorkItem[];
+  /**
+   * Issue reads carry only the first ISSUE_RELATED_WORK_PREVIEW_LIMIT rows each
+   * way; these give the full counts. Page the rest from
+   * GET /api/issues/:id/related-work.
+   */
+  outboundTotal?: number;
+  inboundTotal?: number;
+}
+
+export interface IssueRelatedWorkPage {
+  direction: IssueRelatedWorkDirection;
+  items: IssueRelatedWorkItem[];
+  total: number;
+  offset: number;
+  limit: number;
+  nextOffset: number | null;
 }
 
 export interface IssueExecutionStagePrincipal {

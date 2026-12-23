@@ -116,6 +116,31 @@ export interface OrganisationListItem extends Organisation {
   pipelines: OrganisationPipelineStage[];
 }
 
+/** One row of GET .../organisations?view=summary: only what the list screen shows (GRE-9587). */
+export type OrganisationSummaryItem = Pick<
+  Organisation,
+  | "id"
+  | "name"
+  | "status"
+  | "domain"
+  | "website"
+  | "industry"
+  | "country"
+  | "accountOwnerUserId"
+  | "accountOwnerAgentId"
+  | "tags"
+  | "updatedAt"
+> & { contactCount: number };
+
+/** One page of GET .../organisations?limit=N. Send nextCursor back as cursor for the next page; null on the last. */
+export interface OrganisationListPage<T = OrganisationListItem | OrganisationSummaryItem> {
+  items: T[];
+  nextCursor: string | null;
+}
+
+/** GET .../organisations/counts: how many organisations match the filters, in all and by status. */
+export type OrganisationStatusCounts = { all: number } & Record<OrganisationStatus, number>;
+
 export interface OrganisationDetail extends Organisation {
   contacts: OrganisationContact[];
 }

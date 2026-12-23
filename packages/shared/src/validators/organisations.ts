@@ -177,21 +177,42 @@ export const setOrganisationWebsiteLinkSchema = z
   });
 export type SetOrganisationWebsiteLink = z.input<typeof setOrganisationWebsiteLinkSchema>;
 
+const organisationFilterFields = {
+  q: z.string().trim().max(200).optional(),
+  /** Only organisations with a live case in this pipeline (GRE-1540). */
+  pipelineId: z.string().guid().optional(),
+  /** Only organisations with a live case in this stage. */
+  stageId: z.string().guid().optional(),
+  includeArchived: z
+    .enum(["true", "false"])
+    .optional()
+    .transform((value) => value === "true"),
+};
+
+/**
+ * GET .../organisations. With no limit, cursor or view the answer is the full
+ * array as before. `limit` turns on paging ({ items, nextCursor }, by name then
+ * id); `view=summary` keeps only the list-screen fields (GRE-9587).
+ */
 export const listOrganisationsQuerySchema = z
   .object({
-    q: z.string().trim().max(200).optional(),
+    ...organisationFilterFields,
     status: organisationStatusSchema.optional(),
-    /** Only organisations with a live case in this pipeline (GRE-1540). */
-    pipelineId: z.string().guid().optional(),
-    /** Only organisations with a live case in this stage. */
-    stageId: z.string().guid().optional(),
-    includeArchived: z
-      .enum(["true", "false"])
-      .optional()
-      .transform((value) => value === "true"),
+    limit: z.coerce.number().int().min(1).max(200).optional(),
+    /** The nextCursor of the page before; opaque to the caller. */
+    cursor: z.string().min(1).max(1000).optional(),
+    view: z.enum(["full", "summary"]).optional(),
   })
-  .strict();
+  .strict()
+  .refine((value) => value.cursor === undefined || value.limit !== undefined, {
+    message: "Send limit with cursor",
+    path: ["limit"],
+  });
 export type ListOrganisationsQuery = z.infer<typeof listOrganisationsQuerySchema>;
+
+/** GET .../organisations/counts: the list filters except status (GRE-9587). */
+export const organisationCountsQuerySchema = z.object(organisationFilterFields).strict();
+export type OrganisationCountsQuery = z.infer<typeof organisationCountsQuerySchema>;
 
 export const createOrganisationContactSchema = z
   .object({

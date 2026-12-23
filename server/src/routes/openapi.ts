@@ -55,6 +55,7 @@ import {
   createIssueLabelSchema,
   addIssueCommentSchema,
   checkoutIssueSchema,
+  listIssueRelatedWorkQuerySchema,
   linkIssueApprovalSchema,
   setIssueTypingSchema,
   createIssueWorkProductSchema,
@@ -533,6 +534,7 @@ import {
   listCrmSyncConflictsQuerySchema,
   listCrmSyncEventsQuerySchema,
   listOrganisationsQuerySchema,
+  organisationCountsQuerySchema,
   listPipelineFieldsQuerySchema,
   mailboxAgentsSchema,
   mailboxConnectSchema,
@@ -5171,6 +5173,8 @@ registry.registerPath({
   path: "/api/issues/{id}",
   tags: ["issues"],
   summary: "Get an issue",
+  description:
+    "relatedWork carries at most 20 related tasks each way, plus outboundTotal and inboundTotal. Page the rest with GET /api/issues/{id}/related-work.",
   request: { params: z.object({ id: z.string() }) },
   responses: { 200: r.ok(), 401: r.unauthorized, 404: r.notFound },
 });
@@ -14688,6 +14692,15 @@ registerCurrentRoute({
 
 registerCurrentRoute({
   method: "get",
+  path: "/api/issues/{id}/related-work",
+  tags: ["issues"],
+  summary:
+    "Page one direction of an issue's related work. Issue reads carry only the first 20 rows each way plus outboundTotal and inboundTotal.",
+  query: listIssueRelatedWorkQuerySchema,
+});
+
+registerCurrentRoute({
+  method: "get",
   path: "/api/issues/{id}/diagnostics/blockers",
   tags: ["issues"],
   summary: "Get blocker diagnostics for an issue",
@@ -16572,8 +16585,17 @@ registerCurrentRoute({
   method: "get",
   path: "/api/companies/{companyId}/organisations",
   tags: ["organisations"],
-  summary: "List the company's organisations, with a search and status filter",
+  summary: "List the company's organisations, with a search and status filter; with limit, one page of { items, nextCursor }; view=summary keeps only the list fields",
   query: listOrganisationsQuerySchema,
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
+});
+
+registerCurrentRoute({
+  method: "get",
+  path: "/api/companies/{companyId}/organisations/counts",
+  tags: ["organisations"],
+  summary: "How many organisations match the list filters (not status), in all and by status",
+  query: organisationCountsQuerySchema,
   responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
 });
 

@@ -228,6 +228,11 @@ export type IssueReviewPolicy = (typeof ISSUE_REVIEW_POLICIES)[number];
 /** Who a blocked task is waiting on, beyond its unblock owner. */
 export const ISSUE_UNBLOCK_WAITING_ON = ["client", "board", "outside"] as const;
 export type IssueUnblockWaitingOn = (typeof ISSUE_UNBLOCK_WAITING_ON)[number];
+/** Related-work rows each way that an issue read carries inline (GRE-9593). */
+export const ISSUE_RELATED_WORK_PREVIEW_LIMIT = 20;
+export const ISSUE_RELATED_WORK_PAGE_MAX_LIMIT = 100;
+export const ISSUE_RELATED_WORK_DIRECTIONS = ["outbound", "inbound"] as const;
+
 export const ISSUE_WORK_MODES = ["standard", "ask", "planning", "skill_test"] as const;
 export type IssueWorkMode = (typeof ISSUE_WORK_MODES)[number];
 // onboarding_practice: a new person's Getting started practice task. Hidden from every list, never wakes an agent.

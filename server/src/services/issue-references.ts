@@ -10,12 +10,14 @@ import {
 } from "@greatstone/db";
 import type {
   IssueReferenceSource,
+  IssueRelatedWorkDirection,
+  IssueRelatedWorkPage,
   IssueReferenceSourceKind,
   IssueRelatedWorkItem,
   IssueRelatedWorkSummary,
   IssueRelationIssueSummary,
 } from "@greatstone/shared";
-import { extractIssueReferenceMatches } from "@greatstone/shared";
+import { ISSUE_RELATED_WORK_PREVIEW_LIMIT, extractIssueReferenceMatches } from "@greatstone/shared";
 import { notFound } from "../errors.js";
 
 const SOURCE_KIND_ORDER: Record<IssueReferenceSourceKind, number> = {
@@ -88,6 +90,39 @@ function emptySummary(): IssueRelatedWorkSummary {
   return {
     outbound: [],
     inbound: [],
+  };
+}
+
+/**
+ * The related-work shape issue responses carry: the first `limit` rows each way
+ * plus the full counts. Busy tasks have thousands of rows (GRE-9593).
+ */
+export function previewIssueReferenceSummary(
+  summary: IssueRelatedWorkSummary,
+  limit: number = ISSUE_RELATED_WORK_PREVIEW_LIMIT,
+): IssueRelatedWorkSummary {
+  return {
+    outbound: summary.outbound.slice(0, limit),
+    inbound: summary.inbound.slice(0, limit),
+    outboundTotal: summary.outboundTotal ?? summary.outbound.length,
+    inboundTotal: summary.inboundTotal ?? summary.inbound.length,
+  };
+}
+
+export function pageIssueReferenceSummary(
+  summary: IssueRelatedWorkSummary,
+  input: { direction: IssueRelatedWorkDirection; offset: number; limit: number },
+): IssueRelatedWorkPage {
+  const all = summary[input.direction];
+  const items = all.slice(input.offset, input.offset + input.limit);
+  const end = input.offset + items.length;
+  return {
+    direction: input.direction,
+    items,
+    total: all.length,
+    offset: input.offset,
+    limit: input.limit,
+    nextOffset: end < all.length ? end : null,
   };
 }
 

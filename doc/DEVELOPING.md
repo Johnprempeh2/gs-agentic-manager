@@ -100,6 +100,25 @@ tokens (`SANDBOX_OVERRIDE_REFUSED_KEYS`) and the run marker are refused; a name
 the scrub does not remove is ignored (set it directly). The start line lists
 what was applied, refused and ignored.
 
+#### Calling board routes on your own sandbox
+
+The local boundary refuses board-only routes to any process from an agent run,
+and that includes the sandbox your run started. To let a checker call them, a
+sandbox the dev runner started with `--data-dir` inside a run writes a fresh
+token, readable by your user only, to `<data-dir>/instances/default/sandbox-run-token`
+each time it starts. Send it as `X-GSAM-Sandbox-Token` with no `Authorization`
+header and the sandbox treats the call as its local board:
+
+```sh
+pnpm dev:once --data-dir ./tmp/sandbox   # note the port it prints
+curl -s -X POST -H "X-GSAM-Sandbox-Token: $(cat ./tmp/sandbox/instances/default/sandbox-run-token)" \
+  "http://127.0.0.1:<port>/api/..."
+```
+
+Only that sandbox accepts its token. A server started any other way (the live
+app, previews, `pnpm dev` without `--data-dir`, or outside a run) writes no
+token and keeps the usual rule (`server/src/middleware/sandbox-run-credential.ts`).
+
 Issue execution may also use project execution workspace policies and workspace runtime services for per-project worktrees, preview servers, and managed dev commands. Configure those through the project workspace/runtime surfaces rather than starting long-running unmanaged processes when a task needs a reusable service.
 
 ### Sandbox screenshots (`pnpm screenshots`)

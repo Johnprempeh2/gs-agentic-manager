@@ -373,7 +373,9 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
       assertInstanceAdmin(req);
       return;
     }
-    assertCompanyAccess(req, target.companyId);
+    // This import can overwrite the company: owners and admins only, as for
+    // exports. Members keep the safe routes (`/:companyId/imports`), which only add.
+    assertOwnerOrAdminForPerson(req, target.companyId);
   }
 
   async function assertSameCompanyCeoAgentOrBoard(req: Request, companyId: string, capability: string) {
