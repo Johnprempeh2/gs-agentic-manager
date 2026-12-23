@@ -64,8 +64,15 @@ extension GSAMClient {
     }
 
     func hiddenSettings() async -> Set<String> {
-        let health: ServerHealth? = try? await send("GET", "/api/health")
-        return Set(health?.hiddenSettings ?? [])
+        async let health: ServerHealth? = try? await send("GET", "/api/health")
+        async let pipelines = pipelinesAreOn()
+        return await Set(health?.hiddenSettings ?? []).union(pipelines ? [] : ["feature.pipelines"])
+    }
+
+    /// Pipelines are part of the server's plan; every page of theirs is refused without it.
+    func pipelinesAreOn() async -> Bool {
+        let features: JSONValue? = try? await send("GET", "/api/instance/settings/experimental")
+        return features?["enablePipelines"]?.bool ?? false
     }
 
     /// A website page on the signed-in server, for the settings the app opens

@@ -63,9 +63,9 @@ struct PluginFolder: Decodable, Equatable, Sendable {
     var problems: [Problem]? = nil
 }
 
-/// What an npm package may be called; the server checks it again.
+/// What an npm package may be called. Never a leading dash: npm would read it as an option.
 enum PackageName {
-    static func valid(_ name: String) -> Bool { name.range(of: "^(@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9~-][a-z0-9._~-]*$", options: .regularExpression) != nil }
+    static func valid(_ name: String) -> Bool { name.range(of: "^(@[a-z0-9~][a-z0-9._~-]*/)?[a-z0-9~][a-z0-9._~-]*$", options: .regularExpression) != nil }
 }
 
 extension GSAMClient {

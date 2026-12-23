@@ -114,6 +114,7 @@ struct AgentPermissionsView: View {
     struct Loaded {
         let agent: AgentSetup
         let memory: Bool
+        let pipelines: Bool
         let sites: [NamedThing]
         let projects: [NamedThing]
         let tasks: [NamedThing]
@@ -126,22 +127,25 @@ struct AgentPermissionsView: View {
                 SettingsLoad {
                     let agent = try await client.agentSetup(id: agentId)
                     async let memory = client.memoryIsOn(companyId: company)
+                    async let pipelines = client.pipelinesAreOn()
                     async let sites = client.named("website/sites", companyId: company)
                     guard agent.contained else {
-                        return await Loaded(agent: agent, memory: memory, sites: ((try? sites) ?? []).filter { $0.archivedAt == nil }, projects: [], tasks: [], extraProjects: [])
+                        return await Loaded(agent: agent, memory: memory, pipelines: pipelines, sites: ((try? sites) ?? []).filter { $0.archivedAt == nil }, projects: [], tasks: [], extraProjects: [])
                     }
                     async let projects = client.named("projects", companyId: company)
                     async let tasks = client.named("issues", companyId: company, query: ["limit": "200"])
                     async let extra = client.projectAccess(agentId: agentId)
-                    return await Loaded(agent: agent, memory: memory, sites: ((try? sites) ?? []).filter { $0.archivedAt == nil },
+                    return await Loaded(agent: agent, memory: memory, pipelines: pipelines, sites: ((try? sites) ?? []).filter { $0.archivedAt == nil },
                                         projects: (try? projects) ?? [], tasks: (try? tasks) ?? [], extraProjects: (try? extra) ?? [])
                 } content: { loaded, reload in
                     work(client, loaded.agent, reload).disabled(!context.canManage)
                     website(client, loaded, reload).disabled(!context.canManage)
                     if loaded.memory { memory(client, company, loaded.agent, reload).disabled(!context.canManage) }
                     trust(client, company, loaded, reload).disabled(!context.canManage)
-                    SettingsSection {
-                        SettingsLink(value: .agentPipelines(agentId)) { SettingsLabel(title: "Pipelines", symbol: "rectangle.split.3x1", subtitle: "What it may do on each one") }
+                    if loaded.pipelines {
+                        SettingsSection {
+                            SettingsLink(value: .agentPipelines(agentId)) { SettingsLabel(title: "Pipelines", symbol: "rectangle.split.3x1", subtitle: "What it may do on each one") }
+                        }
                     }
                 }
             }

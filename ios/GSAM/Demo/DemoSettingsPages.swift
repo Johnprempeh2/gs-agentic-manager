@@ -10,7 +10,8 @@ enum DemoSettingsPages {
 
     /// What the server answers 403 for someone who only works here.
     static func refuses(path: String) -> Bool {
-        ["viewer", "operator"].contains(role) && ["members", "secrets", "calendar-feed", "inbound-task-hooks", "outbound-webhooks", "invites"].contains { path.hasSuffix("/c1/\($0)") }
+        role != "owner" && ["/api/admin/", "/api/plugins", "/api/instance/sign-in", "/api/instance/run", "/api/instance/entitlements"].contains { path.hasPrefix($0) }
+            || ["viewer", "operator"].contains(role) && ["members", "secrets", "calendar-feed", "inbound-task-hooks", "outbound-webhooks", "invites"].contains { path.hasSuffix("/c1/\($0)") }
     }
 
     static func body(path: String, method: String) -> String? {
@@ -37,7 +38,7 @@ enum DemoSettingsPages {
             default: return nil
             }
         }
-        return pages[path]
+        return DemoServerPages.pages[path] ?? pages[path]
     }
 
     private static func ago(_ seconds: TimeInterval) -> String { DemoExtra.ago(seconds) }
@@ -58,13 +59,9 @@ enum DemoSettingsPages {
         "/api/companies/c1/join-requests": #"[{"id":"j1","requestType":"human","requestEmailSnapshot":"lena@example.com","requesterUser":{"id":"u9","name":"Lena Fox","email":"lena@example.com"},"createdAt":"\#(ago(3_600))"}]"#,
         "/api/companies/c1/users/me/inbox-agent-policy": #"{"mode":"allowlist","allowedAgentIds":["ag1"]}"#,
         "/api/auth/sign-in-history": #"{"events":[{"id":"e1","outcome":"signed_in","ipAddress":"81.2.69.160","userAgent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 15_2) Version/18.2 Safari/605.1.15","at":"\#(ago(3_600))"},{"id":"e2","outcome":"wrong_password","ipAddress":"81.2.69.160","userAgent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 15_2) Version/18.2 Safari/605.1.15","at":"\#(ago(3_700))"}]}"#,
-        "/api/agents/ag2": #"{"id":"ag2","name":"Mica","title":"Researcher","role":"general","status":"idle","reportsTo":"ag1","capabilities":"Market research, sources and short briefs.","adapterType":"claude_local","adapterConfig":{"model":"claude-opus-5-5","effort":"high"},"runtimeConfig":{"heartbeat":{"enabled":false},"aiConnection":{"provider":"anthropic","method":"subscription","mode":"responsible_user"}},"permissions":{"canCreateAgents":false},"access":{"canAssignTasks":true}}"#,
         "/api/companies/c1/ai-connections": #"{"currentUserId":"u1","connections":[{"id":"ai1","grantId":"gr1","provider":"anthropic","method":"subscription","name":"My Claude","ownership":"personal","isDefault":true,"status":"connected"},{"id":"ai2","grantId":"gr2","provider":"openai","method":"api_key","name":"Company OpenAI","ownership":"shared","isDefault":false,"status":"connected"}]}"#,
         "/api/companies/c1/adapters/claude_local/models": #"[{"id":"claude-opus-5-5","label":"Claude Opus 5.5"},{"id":"claude-sonnet-5","label":"Claude Sonnet 5"},{"id":"claude-haiku-4-5","label":"Claude Haiku 4.5"}]"#,
         "/api/companies/c1/adapters/codex_local/models": #"[{"id":"gpt-6-astra","label":"GPT-6 Astra"}]"#,
-        "/api/companies/c1/environments": "[]",
-        "/api/instance/settings/general": "{}",
-        "/api/instance/settings/experimental": "{}",
         "/api/agents/ag2/instructions-bundle": #"{"entryFile":"AGENTS.md","editable":true,"warnings":[],"files":[{"path":"AGENTS.md","isEntryFile":true,"editable":true},{"path":"TOOLS.md","isEntryFile":false,"editable":true}]}"#,
         "/api/agents/ag2/instructions-bundle/file": ##"{"path":"AGENTS.md","content":"# Mica\n\nYou are the researcher.\n\n- Start with the question, then find three good sources.\n- Say what you could not check.\n- Keep briefs to one page."}"##,
         "/api/companies/c1/budgets/overview": """

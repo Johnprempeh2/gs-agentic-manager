@@ -18,7 +18,7 @@ import Testing
     @Test func searchFindsSettingsByTheirWords() throws {
         let all = SettingsCatalog.visible(access: try Self.access(role: "owner", instanceAdmin: true), companyId: "c1")
         #expect(SettingsCatalog.search("quiet hours", in: all).map(\.id) == ["notifications"])
-        #expect(SettingsCatalog.search("2FA", in: all).map(\.id) == ["security"])
+        #expect(SettingsCatalog.search("2FA", in: all).map(\.id) == ["security", "serverSecurity"])
         #expect(SettingsCatalog.search("changelog", in: all).map(\.id) == ["updateLog"])
         #expect(SettingsCatalog.search("gmail", in: all).map(\.id) == ["connectors"])
         #expect(SettingsCatalog.search("  ", in: all).count == all.count)
@@ -94,6 +94,7 @@ import Testing
         let transport = FakeTransport()
         transport.on("GET /api/cli-auth/me", json: #"{"userId":"u1","companyIds":["c1"],"memberships":[{"companyId":"c1","membershipRole":"admin","status":"active"}],"isInstanceAdmin":false}"#)
         transport.on("GET /api/health", json: #"{"status":"ok","hiddenSettings":["company.secrets"]}"#)
+        transport.on("GET /api/instance/settings/experimental", json: #"{"enablePipelines":true}"#)
         let client = GSAMClient(baseURL: Fixtures.baseURL, token: "t", transport: transport)
         let access = try await client.settingsAccess()
         #expect(access.role(in: "c1") == "admin")
