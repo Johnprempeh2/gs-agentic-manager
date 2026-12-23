@@ -9,6 +9,10 @@ enum SettingsRoute: Hashable {
     case budgets, costs, billing
     case security, password(PasswordFlow.Purpose), signInHistory
     case about, updateLog, support
+    case server(ServerSection), instanceAccess, instancePerson(String)
+    case agentVariables(String), agentTiming(String), agentPermissions(String)
+    case pipelineAccess, agentPipelines(String), keysNeeded, skillVersions(String, String, editable: Bool)
+    case environments, environment(String?), plugins, plugin(String), adapters, experimental
     case connectors, connectorCatalog, agentAccess
     case connector(Connector)
 }
@@ -136,8 +140,12 @@ enum SettingsCatalog {
                      destination: .page(.secrets)),
         SettingsItem(id: "integrations", group: .company, title: "Integrations", symbol: "point.3.connected.trianglepath.dotted",
                      keywords: ["webhooks", "calendar feed", "inbound", "hooks", "deadlines", "teams"], needs: .write, destination: .page(.integrations)),
+        SettingsItem(id: "keysNeeded", group: .company, title: "What needs a key", symbol: "key.horizontal",
+                     keywords: ["integrations", "env file", "variables", "missing key", "waiting"], needs: .write, destination: .page(.keysNeeded)),
+        SettingsItem(id: "pipelineAccess", group: .agents, title: "Pipelines access", symbol: "checkmark.shield",
+                     keywords: ["cases", "crm", "view", "administer", "permissions"], hiddenKey: "feature.pipelines", destination: .page(.pipelineAccess)),
         SettingsItem(id: "skills", group: .company, title: "Skills", symbol: "graduationcap",
-                     keywords: ["skill studio", "instructions"], destination: .page(.skills)),
+                     keywords: ["skill studio", "instructions", "versions", "restore", "sharing"], destination: .page(.skills)),
         SettingsItem(id: "pause", group: .company, title: "Pause or archive the company", symbol: "pause.octagon",
                      keywords: ["danger", "stop everything", "archive", "delete", "resume"], needs: .manager,
                      destination: .page(.stopCompany)),
@@ -187,21 +195,40 @@ enum SettingsCatalog {
                      destination: .page(.signInHistory)),
 
         // Server (the instance's operators only)
+        SettingsItem(id: "serverSecurity", group: .server, title: "Server security", symbol: "lock.trianglebadge.exclamationmark",
+                     subtitle: "Two-step for everyone, failed sign-ins",
+                     keywords: ["require 2fa", "everyone", "two factor", "sign-in activity", "username", "logs", "wrong password"],
+                     needs: .instanceAdmin, destination: .page(.server(.security))),
+        SettingsItem(id: "serverRuns", group: .server, title: "How much agents run at once", symbol: "speedometer",
+                     keywords: ["run limits", "concurrent", "most", "memory", "disk", "queue", "waiting", "slow", "ram"],
+                     needs: .instanceAdmin, hiddenKey: "instance.general.runAdmission", destination: .page(.server(.runs))),
+        SettingsItem(id: "serverAI", group: .server, title: "AI access route", symbol: "arrow.triangle.branch",
+                     keywords: ["claude", "codex", "subscription", "api key", "chatgpt", "openai", "every agent"],
+                     needs: .instanceAdmin, hiddenKey: "instance.general.aiAccessRoute", destination: .page(.server(.ai))),
+        SettingsItem(id: "serverVoice", group: .server, title: "Voice calls", symbol: "phone.bubble",
+                     keywords: ["speech", "voice", "call", "vocabulary", "transcript", "longest call"],
+                     needs: .instanceAdmin, hiddenKey: "instance.general.voiceCalls", destination: .page(.server(.voice))),
+        SettingsItem(id: "serverBackups", group: .server, title: "Backups and data", symbol: "externaldrive.badge.timemachine",
+                     keywords: ["backup", "retention", "how long", "feedback sharing", "privacy"],
+                     needs: .instanceAdmin, destination: .page(.server(.backups))),
+        SettingsItem(id: "serverTeams", group: .server, title: "Board email and team catalogue", symbol: "envelope.open",
+                     keywords: ["meeting reminders", "slippage", "why requests", "kpi", "greatstone teams", "catalog"],
+                     needs: .instanceAdmin, destination: .page(.server(.teams))),
         SettingsItem(id: "instanceAccess", group: .server, title: "Instance access", symbol: "person.badge.key",
-                     keywords: ["instance admin", "users", "promote"], needs: .instanceAdmin, hiddenKey: "instance.access",
-                     destination: .web("/{p}/company/settings/instance/access")),
+                     keywords: ["instance admin", "users", "promote", "operator", "company access"], needs: .instanceAdmin, hiddenKey: "instance.access",
+                     destination: .page(.instanceAccess)),
         SettingsItem(id: "environments", group: .server, title: "Environments", symbol: "server.rack",
-                     keywords: ["sandbox", "runtime", "docker"], needs: .instanceAdmin, hiddenKey: "instance.environments",
-                     destination: .web("/{p}/company/settings/instance/environments")),
+                     keywords: ["sandbox", "runtime", "docker", "ssh", "where agents run", "default environment"], needs: .instanceAdmin, hiddenKey: "instance.environments",
+                     destination: .page(.environments)),
         SettingsItem(id: "plugins", group: .server, title: "Plugins", symbol: "puzzlepiece.extension",
-                     keywords: ["extensions", "install"], needs: .instanceAdmin, hiddenKey: "instance.plugins",
-                     destination: .web("/{p}/company/settings/instance/plugins")),
+                     keywords: ["extensions", "add-ons", "install", "npm"], needs: .instanceAdmin, hiddenKey: "instance.plugins",
+                     destination: .page(.plugins)),
         SettingsItem(id: "adapters", group: .server, title: "Adapters", symbol: "cpu",
-                     keywords: ["claude", "codex", "cursor", "runtimes"], needs: .instanceAdmin, hiddenKey: "instance.adapters",
-                     destination: .web("/{p}/company/settings/instance/adapters")),
+                     keywords: ["claude", "codex", "cursor", "runtimes", "install", "npm"], needs: .instanceAdmin, hiddenKey: "instance.adapters",
+                     destination: .page(.adapters)),
         SettingsItem(id: "experimental", group: .server, title: "Experimental", symbol: "flask",
-                     keywords: ["labs", "beta", "flags"], needs: .instanceAdmin, hiddenKey: "instance.experimental",
-                     destination: .web("/{p}/company/settings/instance/experimental")),
+                     keywords: ["labs", "beta", "flags", "prompt injection", "board secretary", "isolated workspaces", "plan", "entitlements"], needs: .instanceAdmin, hiddenKey: "instance.experimental",
+                     destination: .page(.experimental)),
 
         // About
         SettingsItem(id: "updateLog", group: .about, title: "Update log", symbol: "list.bullet.rectangle.portrait",

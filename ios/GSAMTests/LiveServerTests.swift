@@ -148,10 +148,10 @@ struct LiveServerTests {
         #expect(try await client.agents(companyId: company).count == 2)
 
         try await client.updateAgent(id: fern.id, ["name": .string("Fern Vale"), "title": .null, "capabilities": .string("Writes briefs."), "reportsTo": .null])
-        try await client.setAgentPermissions(id: fern.id, createAgents: false, assignTasks: false)
+        try await client.setAgentPermissions(fern, creates: false, assigns: false)
         #expect(try await client.agentSetup(id: fern.id).access?.canAssignTasks == false)
         // The page locks this switch: an agent that hires always gives tasks.
-        try await client.setAgentPermissions(id: fern.id, createAgents: true, assignTasks: false)
+        try await client.setAgentPermissions(fern, creates: true, assigns: false)
         fern = try await client.agentSetup(id: fern.id)
         #expect(fern.name == "Fern Vale" && fern.title == nil && fern.capabilities == "Writes briefs." && fern.reportsTo == nil)
         #expect(fern.permissions?.canCreateAgents == true && fern.access?.canAssignTasks == true)
