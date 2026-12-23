@@ -15644,8 +15644,7 @@ registerCurrentRoute({
   method: "get",
   path: "/api/tools/oauth/callback",
   tags: ["tool-access"],
-  summary: "Handle a tool app OAuth callback",
-  description: "Requires the board user the state belongs to. A signed-out browser gets a page that passes the answer to the phone app, which calls this again with its own sign-in.",
+  summary: "Handle a tool app OAuth callback, or pass it to the phone app from a signed-out browser",
 });
 
 registerCurrentRoute({
