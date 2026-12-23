@@ -693,6 +693,41 @@ describe.sequential("company portability routes", () => {
     expect(mockLogActivity).not.toHaveBeenCalled();
   });
 
+  it.sequential("lets only owners and admins use the import that can overwrite a company", async () => {
+    const person = (membershipRole: string) => ({
+      type: "board",
+      userId: `company-${membershipRole}`,
+      companyIds: [companyId],
+      memberships: [{ companyId, status: "active", membershipRole }],
+      source: "session",
+      isInstanceAdmin: false,
+    });
+    const paths = [
+      "/api/companies/import/preview",
+      "/api/companies/import",
+    ];
+
+    const operator = await createApp(person("operator"));
+    for (const path of paths) {
+      const res = await request(operator).post(path).send(importRequest);
+      expect(res.status, path).toBe(403);
+      expect(res.body.error, path).toContain("Owner or admin role required");
+    }
+    expect(mockCompanyPortabilityService.previewImport).not.toHaveBeenCalled();
+    expect(mockCompanyPortabilityService.importBundle).not.toHaveBeenCalled();
+
+    // The safe route refuses to overwrite, so members keep it.
+    mockCompanyPortabilityService.previewImport.mockResolvedValue({ ok: true });
+    const safe = `/api/companies/${companyId}/imports/preview`;
+    expect((await request(operator).post(safe).send(importRequest)).status).toBe(200);
+    expect((await request(operator).post(safe).send({ ...importRequest, collisionStrategy: "replace" })).status).toBe(403);
+
+    for (const role of ["owner", "admin"]) {
+      const res = await request(await createApp(person(role))).post(paths[0]).send(importRequest);
+      expect(res.status, `${role}: ${JSON.stringify(res.body)}`).toBe(200);
+    }
+  });
+
   it.sequential("rejects replace collision strategy on CEO-safe import routes", async () => {
     const app = await createApp({
       type: "agent",
