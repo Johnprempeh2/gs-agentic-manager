@@ -26,7 +26,7 @@ import type {
   MailboxSearchInput,
   MailboxSummary,
 } from "@greatstone/shared";
-import { badRequest, forbidden, notFound, unprocessable } from "../errors.js";
+import { badRequest, conflict, forbidden, notFound, unprocessable } from "../errors.js";
 import {
   isAllowedContentType,
   MAX_ATTACHMENT_BYTES,
@@ -167,8 +167,8 @@ export function mailboxService(
   const oauthFetch: OAuthFetch = options.fetch ?? ((url, init) => fetch(url, init));
   const secrets = secretService(db);
 
-  async function rows(companyId: string) {
-    return db
+  async function rows(companyId: string, reader: Db = db) {
+    return reader
       .select()
       .from(toolConnections)
       .where(
@@ -457,13 +457,21 @@ export function mailboxService(
     const id = await db.transaction(async (tx) => {
       const db = tx as unknown as Db;
       await db.execute(
-        sql`select pg_advisory_xact_lock(hashtextextended(${`mailbox:${companyId}:${input.key}`}, 0))`,
+        sql`select pg_advisory_xact_lock(hashtextextended(${`mailbox:${companyId}`}, 0))`,
       );
       const [previous] = await db
         .select({ id: toolConnections.id })
         .from(toolConnections)
         .where(and(eq(toolConnections.companyId, companyId), eq(toolConnections.uid, uid)));
       if (previous) return previous.id;
+      const address = input.config.address.toLowerCase();
+      const added = (await rows(companyId, db)).some(
+        (row) => (row.config as unknown as MailboxConfig).address.toLowerCase() === address,
+      );
+      if (added)
+        throw conflict(`${input.config.address} is already added. Remove it first to add it another way.`, {
+          code: "mailbox_exists",
+        });
       const secret = await secretService(db).create(companyId, {
         name: `Mailbox ${input.secretPath === PASSWORD_PATH ? "password" : "sign-in"} ${input.config.address} ${randomUUID().slice(0, 8)}`,
         // The `tool_app.` namespace marks the secret as owned by this
@@ -475,7 +483,9 @@ export function mailboxService(
       });
       const tools = toolAccessService(db);
       const app = await tools.createApplication(companyId, {
-        name: `Mailbox ${input.config.address}`.slice(0, 200),
+        // Names are unique in a company and a removed mailbox keeps its own, so
+        // the address alone would stop it from ever being added again.
+        name: `Mailbox ${input.config.address.slice(0, 180)} ${randomUUID().slice(0, 8)}`,
         applicationKey: `mailbox:${input.key}`,
         type: "chat",
         status: "active",
