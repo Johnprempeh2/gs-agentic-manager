@@ -55,6 +55,8 @@ enum AgentHarness {
             config["maxTurnsPerRun"] = .number(1000)
             config["dangerouslySkipPermissions"] = .bool(true)
         case "codex_local":
+            // The website names Codex's standard model (GSAM_RUNNER_DEFAULT_MODELS).
+            if model.isEmpty { config["model"] = .string("gpt-5.6-sol") }
             config["search"] = .bool(false)
             config["fastMode"] = .bool(false)
             config["dangerouslyBypassApprovalsAndSandbox"] = .bool(true)

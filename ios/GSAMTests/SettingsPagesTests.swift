@@ -186,6 +186,7 @@ import Testing
         // ui/src/components/new-agent/NewAgentSetup.tsx sends the same.
         guard case let .object(config)? = sent["adapterConfig"], case let .object(runtime)? = sent["runtimeConfig"] else { Issue.record("no config"); return }
         #expect(config["dangerouslyBypassApprovalsAndSandbox"] == .bool(true))
+        #expect(config["model"] == .string("gpt-5.6-sol"))
         #expect(runtime["aiConnection"] == account.json)
     }
 
