@@ -219,7 +219,7 @@ struct MembersSettingsView: View {
             ForEach(members) { member in
                 SettingsLink(value: .member(member.id)) {
                     HStack(spacing: GS.Space.m) {
-                        Avatar(name: member.name, size: 40)
+                        Avatar(name: member.name, size: 40).settingsPicture(width: 40)
                         SettingsFact(
                             title: member.name + (member.principalId == me ? " (you)" : ""),
                             detail: member.status == "active" ? member.user?.email : member.statusLabel,

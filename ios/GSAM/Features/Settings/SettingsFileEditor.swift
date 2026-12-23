@@ -41,6 +41,8 @@ private struct FileForm: View {
     let write: (String) async throws -> Void
     @State private var editor: SettingsEditor<String>
     @State private var conflicted = false
+    @State private var leaving = false
+    @Environment(\.dismiss) private var dismiss
     @FocusState private var typing: Bool
 
     init(text: String, canEdit: Bool, note: String?, read: @escaping () async throws -> String, write: @escaping (String) async throws -> Void) {
@@ -53,20 +55,20 @@ private struct FileForm: View {
 
     var body: some View {
         if canEdit {
-            SettingsSection {
-                SettingsSaveRow(editor: editor) { try await save($0, overwrite: false) }
-                if conflicted {
-                    Button("Save mine over it", role: .destructive) { Task { await editor.save { try await save($0, overwrite: true) } } }
-                    Button("Drop mine and load the new one") {
-                        Task {
-                            guard let text = try? await read() else { return }
-                            editor.reset(to: text)
-                            conflicted = false
+            if case let .failed(reason) = editor.phase {
+                SettingsSection {
+                    Text(reason).foregroundStyle(GS.destructive)
+                    if conflicted {
+                        Button("Save mine over it", role: .destructive) { Task { await editor.save { try await save($0, overwrite: true) } } }
+                        Button("Drop mine and load the new one") {
+                            Task {
+                                guard let text = try? await read() else { return }
+                                editor.reset(to: text)
+                                conflicted = false
+                            }
                         }
                     }
                 }
-            } footer: {
-                if let note { Text(note) }
             }
             SettingsSection {
                 TextField("File text", text: $editor.draft, axis: .vertical)
@@ -74,12 +76,19 @@ private struct FileForm: View {
                     .lineLimit(12...)
                     .focused($typing)
                     .autocorrectionDisabled()
+            } footer: {
+                if let note { Text(note) }
             }
-            .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") { typing = false }
-                }
+            .announcesSaves(editor)
+            // Unsaved text: the back button asks, and no swipe skips the question.
+            .navigationBarBackButtonHidden(editor.dirty)
+            .interactiveDismissDisabled(editor.dirty)
+            .toolbar { bar }
+            .confirmationDialog("Leave without saving?", isPresented: $leaving, titleVisibility: .visible) {
+                Button("Leave without saving", role: .destructive) { dismiss() }
+                Button("Keep editing", role: .cancel) {}
+            } message: {
+                Text("What you typed in this file will be lost.")
             }
         } else {
             SettingsSection {
@@ -89,6 +98,30 @@ private struct FileForm: View {
             } footer: {
                 Text(note ?? "You can read this but not change it.")
             }
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var bar: some ToolbarContent {
+        if editor.dirty {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("Back", systemImage: "chevron.backward") {
+                    typing = false
+                    leaving = true
+                }
+            }
+        }
+        ToolbarItem(placement: .confirmationAction) {
+            if editor.phase == .saving {
+                ProgressView().accessibilityLabel("Saving")
+            } else {
+                Button(editor.phase == .saved ? "Saved" : "Save") { Task { await editor.save { try await save($0, overwrite: false) } } }
+                    .disabled(!editor.dirty)
+            }
+        }
+        ToolbarItemGroup(placement: .keyboard) {
+            Spacer()
+            Button("Done") { typing = false }
         }
     }
 

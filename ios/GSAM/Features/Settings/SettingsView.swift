@@ -481,7 +481,7 @@ struct SettingsLabel: View {
 
     var body: some View {
         HStack(spacing: GS.Space.m) {
-            SettingsIcon(symbol: symbol)
+            SettingsIcon(symbol: symbol).settingsPicture(width: SettingsIcon.size)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).foregroundStyle(GS.foreground)
                 if let subtitle {
@@ -512,7 +512,7 @@ struct SettingsLabel: View {
 
 /// An iOS Settings style tile in the brand colours.
 struct SettingsIcon: View {
-    /// The tile's usual side; rows' dividers start past it.
+    /// The tile's usual side.
     static let size: CGFloat = 30
     let symbol: String
     var size: CGFloat = SettingsIcon.size
@@ -601,6 +601,19 @@ struct SettingsScroll<Content: View>: View {
     }
 }
 
+/// How far a row's picture pushes its text in; nothing for a plain row.
+private struct SettingsTextInset: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+extension View {
+    /// Says a row starts with a picture this wide, so its divider clears it.
+    func settingsPicture(width: CGFloat) -> some View {
+        preference(key: SettingsTextInset.self, value: width + GS.Space.m)
+    }
+}
+
 /// One group of rows on a glass card, with a Montserrat header and footer.
 /// Rows are padded and divided here; an empty group draws nothing.
 struct SettingsSection<Content: View, Header: View, Footer: View>: View {
@@ -631,9 +644,12 @@ struct SettingsSection<Content: View, Header: View, Footer: View>: View {
                                 .padding(.vertical, GS.Space.s)
                                 .frame(maxWidth: .infinity, minHeight: GS.Size.row, alignment: .leading)
                                 .padding(.horizontal, GS.Space.l)
-                            if index < rows.count - 1 {
-                                Divider().overlay(GS.border).padding(.leading, GS.Space.l + SettingsIcon.size + GS.Space.m)
-                            }
+                                // The divider starts where this row's text does.
+                                .overlayPreferenceValue(SettingsTextInset.self, alignment: .bottom) { inset in
+                                    if index < rows.count - 1 {
+                                        Divider().overlay(GS.border).padding(.leading, GS.Space.l + inset)
+                                    }
+                                }
                         }
                     }
                     .gsGlass(cornerRadius: GS.Radius.card)

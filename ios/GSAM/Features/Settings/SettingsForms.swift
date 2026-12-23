@@ -88,7 +88,14 @@ struct SettingsSaveRow<Draft: Equatable>: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .onChange(of: editor.phase) { _, phase in
+        .announcesSaves(editor)
+    }
+}
+
+extension View {
+    /// Says and taps how a save went, wherever its button is.
+    func announcesSaves<Draft: Equatable>(_ editor: SettingsEditor<Draft>) -> some View {
+        onChange(of: editor.phase) { _, phase in
             switch phase {
             case .saved: AccessibilityNotification.Announcement("Saved").post()
             case let .failed(reason): AccessibilityNotification.Announcement("Not saved. \(reason)").post()
