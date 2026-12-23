@@ -7,10 +7,11 @@ allowBuilds:
 
 # @daytonaio/sdk accepts tar ^7.5.23 || ^8.0.0. Published installs resolve the
 # newest tar 8. This pin makes the source lockfile resolve the SDK's tar to
-# 8.1.7, a tar 8 release with the December tar advisory fixes. The ws floor
+# 8.1.10, a tar 8 release with the December tar advisory fixes and the
+# GHSA-4fq2-59rh-c7cw fix (first patched in 8.1.9). The ws floor
 # matches the root workspace: socket.io-client > engine.io-client still asks
 # for ws ~8.21.0, which has advisory GHSA-37g9-w4hg-h9qr (fixed in 8.23.0).
 # pnpm 9 reads package.json#pnpm.overrides; keep the two lists equal.
 overrides:
-  "@daytonaio/sdk>tar": "8.1.7"
+  "@daytonaio/sdk>tar": "8.1.10"
   "ws@>=8.0.0 <9.0.0": "8.23.1"
