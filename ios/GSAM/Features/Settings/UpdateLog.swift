@@ -61,6 +61,13 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 112...112, date: "2026-12-23", headline: "Connect your apps from the app",
+              changes: [
+                  "Gmail, Google Drive and the other Google apps can be set up here. The app walks you through what Google needs, asks for your company\u{2019}s client ID and secret, opens the sign-in and tells you how it went.",
+                  "Slack tools, Notion, Linear, Stripe, Supabase, Shopify and most other apps connect here too, by sign-in, key or address. Keys now go to the right place and setup finishes properly.",
+                  "An unfinished connector says Finish setting up or Remove. One whose sign-in ran out says Sign in again.",
+                  "Agents and actions: choose which agents use an app, and which actions are off, ask first or allowed.",
+              ], tags: [.workspace, .settings, .fixes], tryIt: nil),
         Build(builds: 111...111, date: "2026-12-23", headline: "The Greatstone wave",
               changes: [
                   "The Greatstone wave of time flows behind Today, sign-in, the welcome tour and the lock screen. It stays still when Reduce Motion is on, and rests in Low Power Mode.",
