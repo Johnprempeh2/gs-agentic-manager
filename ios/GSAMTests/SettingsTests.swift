@@ -99,7 +99,7 @@ import Testing
         let access = try await client.settingsAccess()
         #expect(access.role(in: "c1") == "admin")
         #expect(access.canManageCompany("c1"))
-        #expect(await client.hiddenSettings() == ["company.secrets"])
+        #expect(await client.hiddenSettings() == ["company.secrets", "feature.companyDeletion"])
     }
 
     // MARK: Web fallbacks stay on the signed-in server
@@ -128,9 +128,9 @@ import Testing
     }
 
     @Test func noPrefixMeansNoCompanyPage() {
-        let item = SettingsCatalog.all.first { $0.id == "export" }!
+        let item = SettingsCatalog.all.first { $0.id == "mailboxes" }!
         #expect(item.webPath(prefix: nil) == nil)
-        #expect(item.webPath(prefix: "GRE") == "/GRE/company/export")
+        #expect(item.webPath(prefix: "GRE") == "/GRE/apps/mailboxes")
     }
 
     // MARK: Native saves go to the website's endpoints
@@ -209,6 +209,6 @@ import Testing
 
     @Test func earlyBuildsReadAsARange() {
         #expect(UpdateLog.all.last?.label == "Builds 1–8")
-        #expect(UpdateLog.all[0].label == "Build 115")
+        #expect(UpdateLog.all[0].label == "Build 116")
     }
 }

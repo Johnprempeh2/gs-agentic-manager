@@ -34,7 +34,8 @@ All paths are under `/api`. The "Who" column names the check the server runs. Th
 | Company · Agent hours | Hourly wage | PATCH `{minimumWageHourlyCents}` | owner/admin | **Native** (Company) | |
 | Company · Default lead | Default chat agent | PATCH `/companies/:id {defaultChatAgentId}` | owner/admin | **Native** (the app's existing lead picker, via `gsam://settings/lead`) | |
 | Company · Pause / resume | Reason, operator | POST `/companies/:id/pause`, `/resume` | `assertCompanyOwnerOrAdmin` | **Native** (Pause or archive) | |
-| Company · Archive / delete | — | POST `/companies/:id/archive`, DELETE `/companies/:id` | owner/admin | **Native** (archive only) | Delete is on the website's Companies page only; the app does not offer it. |
+| Company · Archive | — | POST `/companies/:id/archive` | owner/admin | **Native** (Pause or archive) | |
+| Company · Delete | The company's name, typed | DELETE `/companies/:id` | owner or instance admin, and only when `GET /health` → `features.companyDeletionEnabled` | **Native** (Delete the company) + typed name + Face ID | On the website it is on the Companies page. |
 | Company · Agents & work tab | runAdmission, team catalog filter/add mode, interaction governance | PATCH `/instance/settings/general`; PATCH `/companies/:id {interactionResolverGovernance}` | instance admin; owner/admin | **Native** (How much agents run at once; Board email and teams; Company) | A group is read again before it is saved, since the server replaces it whole. Lower limits warn first. |
 | Company · Security tab | requireTwoStepSignIn, censorUsernameInLogs, sign-in activity | PATCH `/instance/settings/general`; GET `/instance/sign-in-activity` | instance admin | **Native** (Server security) | Two-step for everyone warns about lock-outs. The server refuses it until the operator has their own on. |
 | Company · Backups & data tab | backupRetention, feedback sharing | PATCH `/instance/settings/general` | instance admin | **Native** (Backups and data) | Keeping backups for less time warns first. |
@@ -49,7 +50,8 @@ All paths are under `/api`. The "Who" column names the check the server runs. Th
 | Instance access | Promote/demote, per-user company access | `/admin/users/*` | instance admin | **Native** + Face ID (Instance access) | |
 | Fleet (hub only) | Instances, licences, orders | `/fleet/*` | instance admin | — | Greatstone hub only. Returns 404 elsewhere. |
 | Get help (`/company/settings/get-help`) | Support tickets | GET/POST `/companies/:id/client-support/tickets` | board + company access | **Native** (Get help) | |
-| Export / Import | Package export/import | POST `/companies/:id/exports`, `/companies/import` | owner/admin; import needs instance admin for a new company | Web | Complex. Import is hidden on cloud. |
+| Export | What goes | POST `/companies/:id/exports/preview`, `/exports`; GET `/export/fidelity` | owner/admin | **Native** + Face ID | Shows what is in the file first. The phone also blanks secret-looking values and, unless asked, every setting's value. The file is deleted when the share sheet closes. |
+| Import | File, target, clashes, what to bring, paused start | POST `/companies/import/preview`, `/companies/import?async=1`, `/companies/import/transfers…` (over 48 MB); GET `/companies/import/jobs/:id` | owner/admin in the app; a new company needs instance admin | **Native** + Face ID | Shows every change first. Hidden on cloud. From a file only: the website also takes a GitHub link, single files and new names. |
 | Experimental | Instance feature flags, plan, board secretary | PATCH `/instance/settings/experimental`; `/instance/entitlements` | instance admin | **Native** (Experimental) | |
 | Plugins | Install/enable/config/folders/remove | `/plugins/*` | instance admin | **Native** (Plugins) | Installing names the package or folder, asks, then Face ID. Logs and job history are not shown. |
 | Adapters | Install/offer/override/reload/update/remove | `/adapters/*` | instance admin | **Native** (Adapters) | Turning one off says how many agents use it. |
@@ -99,4 +101,4 @@ All paths are under `/api`. The "Who" column names the check the server runs. Th
 
 ## Still on the website
 
-`SettingsWebTests` holds the list and fails if a row is added: export and import.
+No row. `SettingsWebTests` fails if one is added. Inside Mailboxes, signing in with Google or Microsoft still opens the website.

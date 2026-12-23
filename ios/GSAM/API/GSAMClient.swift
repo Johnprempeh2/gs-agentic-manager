@@ -459,6 +459,8 @@ struct GSAMClient: Sendable {
         "settings_operator_managed", "operator_approval_required", "not_entitled",
         // Two-step for everyone: set up your own first.
         "TWO_STEP_SELF_REQUIRED",
+        // Whole-company changes this server or this role does not allow.
+        "company_deletion_disabled", "cloud_managed", "owner_required",
     ]
 
     /// Throws the app's error for a status other than 2xx.

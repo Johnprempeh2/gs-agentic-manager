@@ -431,7 +431,7 @@ private struct MailComposer: UIViewControllerRepresentable {
     }
 }
 
-private struct ShareSheet: UIViewControllerRepresentable {
+struct ShareSheet: UIViewControllerRepresentable {
     let items: [Any]
     let done: (Bool) -> Void
 

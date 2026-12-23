@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 116...116, date: "2026-12-23", headline: "Move, copy or delete a company from Settings",
+              changes: [
+                  "Export a company: choose the parts, see what the file holds, then share it. Passwords and secret values are taken out of the exported settings.",
+                  "Import a company: see every change first. Keep both is the default, and nothing is overwritten unless you choose it.",
+                  "Delete a company, if your server allows it: type its name and confirm it is you. This cannot be undone.",
+              ], tags: [.settings, .security], tryIt: nil),
         Build(builds: 115...115, date: "2026-12-23", headline: "Talk to your agents from Telegram, Slack, Discord and Teams",
               changes: [
                   "Set up a chat bot in Connectors: choose the agent, follow the steps and paste the keys. An unfinished bot can be picked up later.",

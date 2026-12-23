@@ -35,6 +35,9 @@ enum DemoSettingsPages {
             case "/api/auth/two-factor/enable":
                 return #"{"totpURI":"otpauth://totp/GSAM:john%40example.com?secret=MADEUPKEYFORDEMO234567ABCDEFGHIJ&issuer=GSAM","backupCodes":["demo1-aaaaa","demo2-bbbbb","demo3-ccccc","demo4-ddddd","demo5-eeeee","demo6-fffff","demo7-ggggg","demo8-hhhhh","demo9-jjjjj","demo0-kkkkk"]}"#
             case "/api/companies/c1/members/m2/handover": return handover
+            case "/api/companies/c1/exports/preview", "/api/companies/c1/exports": return DemoCompanyPackage.export
+            case "/api/companies/import/preview": return DemoCompanyPackage.preview
+            case "/api/companies/import": return #"{"job":{"id":"demo","status":"running"}}"#
             default: return nil
             }
         }
