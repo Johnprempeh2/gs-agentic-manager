@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 122...122, date: "2026-12-23", headline: "React, pin and vote in your chats",
+              changes: [
+                  "Chats with people: hold a message to react to it or pin it.",
+                  "Pinned messages sit at the top of the chat. Tap to go to them.",
+                  "Polls: tap an option to vote, and see who chose what.",
+              ], tags: [.chat], tryIt: nil),
         Build(builds: 121...121, date: "2026-12-23", headline: "Run your group chats from the app",
               changes: [
                   "Tap the name at the top of a chat with people to see who is in it and to mute it.",

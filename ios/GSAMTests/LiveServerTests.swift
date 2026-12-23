@@ -331,6 +331,21 @@ struct LiveServerTests {
         await mine.listen(sage, true)
         #expect(mine.error == nil && mine.chat?.muted == true && mine.members("agent").first?.listening == true)
 
+        // A message is reacted to and pinned, and Ama votes in a poll.
+        let said: Made = try await owner.client.change("POST", "/api/issues/\(chat.id)/comments", ["body": .string("Ready to go?")])
+        let poll: Made = try await owner.client.change("POST", "/api/team-chats/\(chat.id)/polls", ["question": .string("When?"), "options": .array([.string("Now"), .string("Later")])])
+        let social = ChatSocial(client: ama.client, chatId: chat.id)
+        await social.react(said.id, "🎉")
+        await social.pin(said.id)
+        await social.load()
+        #expect(social.error == nil && social.reactions[said.id]?.first?.mine == true && social.pins.map(\.id) == [said.id])
+        let open = try #require(social.polls[poll.id])
+        await social.vote(open, open.options[1].id)
+        #expect(social.error == nil && social.polls[poll.id]?.options[1].voters.count == 1)
+        await social.react(said.id, "🎉")
+        await social.pin(said.id)
+        #expect(social.reactions.isEmpty && social.pins.isEmpty)
+
         // Ama sees it, unmuted for her, and leaves; the agent is taken out.
         let theirs = details(ama.client, them)
         await theirs.load()
