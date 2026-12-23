@@ -42,6 +42,10 @@ jobs:
   # red with no failure. Screenshots now wait for the tests, so main asks for
   # at most 2 Macs at once (test + release, then screenshots). When the tests
   # fail, screenshots are skipped: the run is red anyway.
+  # GRE-9674: test and release still started together and both lost their
+  # Mac (run 51263963875). Main now asks for ONE Mac at a time: test, then
+  # release, then screenshots. A job cancelled with "not acquired by Runner"
+  # is rerun once by ios-capacity-rerun.yml; a real failure is not.
   test:
     name: Build and test (iPhone simulator)
     # macos-26 ships Xcode 26 and the iOS 26 SDK, which the app now uses
@@ -103,6 +107,7 @@ jobs:
 
   release:
     name: Release build for a device (unsigned)
+    needs: test
     if: github.event_name != 'pull_request'
     # Catches what only a TestFlight build would hit: the app icon,
     # the merged Info.plist and whole-module Release compilation.
@@ -132,7 +137,7 @@ jobs:
 
   screenshots:
     name: Screenshots (light and dark)
-    needs: test
+    needs: release
     if: github.event_name != 'pull_request'
     runs-on: macos-26
     timeout-minutes: 30
