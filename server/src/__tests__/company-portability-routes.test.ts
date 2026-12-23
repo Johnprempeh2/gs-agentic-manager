@@ -693,6 +693,41 @@ describe.sequential("company portability routes", () => {
     expect(mockLogActivity).not.toHaveBeenCalled();
   });
 
+  it.sequential("lets only owners and admins import into an existing company", async () => {
+    const person = (membershipRole: string) => ({
+      type: "board",
+      userId: `company-${membershipRole}`,
+      companyIds: [companyId],
+      memberships: [{ companyId, status: "active", membershipRole }],
+      source: "session",
+      isInstanceAdmin: false,
+    });
+    const paths = [
+      "/api/companies/import/preview",
+      "/api/companies/import",
+      `/api/companies/${companyId}/imports/preview`,
+      `/api/companies/${companyId}/imports/apply`,
+    ];
+
+    const operator = await createApp(person("operator"));
+    for (const path of paths) {
+      const res = await request(operator).post(path).send(importRequest);
+      expect(res.status, path).toBe(403);
+      expect(res.body.error, path).toContain("Owner or admin role required");
+    }
+    expect(mockCompanyPortabilityService.previewImport).not.toHaveBeenCalled();
+    expect(mockCompanyPortabilityService.importBundle).not.toHaveBeenCalled();
+
+    mockCompanyPortabilityService.previewImport.mockResolvedValue({ ok: true });
+    for (const role of ["owner", "admin"]) {
+      const app = await createApp(person(role));
+      for (const path of [paths[0], paths[2]]) {
+        const res = await request(app).post(path).send(importRequest);
+        expect(res.status, `${role} ${path}: ${JSON.stringify(res.body)}`).toBe(200);
+      }
+    }
+  });
+
   it.sequential("rejects replace collision strategy on CEO-safe import routes", async () => {
     const app = await createApp({
       type: "agent",

@@ -373,7 +373,8 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
       assertInstanceAdmin(req);
       return;
     }
-    assertCompanyAccess(req, target.companyId);
+    // An import can overwrite the company: owners and admins only, as for exports.
+    assertOwnerOrAdminForPerson(req, target.companyId);
   }
 
   async function assertSameCompanyCeoAgentOrBoard(req: Request, companyId: string, capability: string) {
@@ -1215,6 +1216,7 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
   router.post("/:companyId/imports/preview", async (req, res) => {
     const companyId = req.params.companyId as string;
     await assertSameCompanyCeoAgentOrBoard(req, companyId, "company imports");
+    assertOwnerOrAdminForPerson(req, companyId);
     const body = companyPortabilityPreviewSchema.parse(req.body);
     if (body.target.mode === "existing_company" && body.target.companyId !== companyId) {
       throw forbidden("Safe import route can only target the route company");
@@ -1232,6 +1234,7 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
   router.post("/:companyId/imports/apply", async (req, res) => {
     const companyId = req.params.companyId as string;
     await assertSameCompanyCeoAgentOrBoard(req, companyId, "company imports");
+    assertOwnerOrAdminForPerson(req, companyId);
     const body = companyPortabilityImportSchema.parse(req.body);
     if (body.target.mode === "existing_company" && body.target.companyId !== companyId) {
       throw forbidden("Safe import route can only target the route company");
