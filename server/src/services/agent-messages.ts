@@ -38,6 +38,7 @@ import type { StorageService } from "../storage/types.js";
 import { instanceSettingsService } from "./instance-settings.js";
 import { resolveVoiceCallSettings, speechClientFor } from "./voice-calls/calls.js";
 import { synthesizeVoiceNote } from "./voice-calls/voice-notes.js";
+import { claudeSpokenRewriteRunner, rewriteForSpeech } from "./voice-calls/spoken-rewrite.js";
 import { teamChatService } from "./team-chats.js";
 import { personalChatTitleFor } from "./personal-chat-title.js";
 
@@ -112,11 +113,22 @@ export function agentMessageService(
   // Approvals already tried on the phone in this process, so a refused send is not retried every sweep.
   const phoneApprovalAttempts = new Set<string>();
   const voiceNote = options.voiceNote ?? (async (text: string) => {
-    const speech = speechClientFor(resolveVoiceCallSettings(process.env, (await instanceSettingsService(db).getGeneral()).voiceCalls));
+    const settings = resolveVoiceCallSettings(process.env, (await instanceSettingsService(db).getGeneral()).voiceCalls);
+    const speech = speechClientFor(settings);
     if (!speech) throw new Error("speech is not set up (Settings > Organisation > Voice calls)");
     const health = await speech.health();
     if (!health.ok) throw new Error(health.detail ?? "the voice service is not running");
-    return synthesizeVoiceNote(speech, text, AbortSignal.timeout(120_000));
+    // Said the way a person would say it, not the written message read out
+    // (John, 23 Dec 2026): morning briefs were spoken word for word, task
+    // codes, colons and all, which is much of why they sounded robotic.
+    const spoken = await rewriteForSpeech(text, {
+      run: process.env.GSAM_PHONE_VOICE_REWRITE === "off"
+        ? null
+        : claudeSpokenRewriteRunner({ command: settings.brainCommand, model: "haiku", allowApiKey: settings.allowHostApiKey }),
+      signal: AbortSignal.timeout(45_000),
+      onError: (error) => logger.warn({ error: error instanceof Error ? error.message : String(error) }, "spoken rewrite failed; speaking the tidied message"),
+    });
+    return synthesizeVoiceNote(speech, spoken.text, AbortSignal.timeout(120_000));
   });
   const push = options.push ?? pushNotificationService(db);
   const chats = options.chats ?? teamChatService(db);

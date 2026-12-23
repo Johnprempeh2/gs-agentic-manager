@@ -2047,9 +2047,12 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
         deleteBranch: options.deleteBranch,
       });
       if (cleanup.cleaned && workspace.mode === "shared_workspace") {
+        // Detaching changes nothing a person sees, so keep updatedAt. Moving it
+        // made old idle tasks look freshly updated to the idle and backlog
+        // checks (GRE-9666).
         await db
           .update(issues)
-          .set({ executionWorkspaceId: null, updatedAt: now() })
+          .set({ executionWorkspaceId: null })
           .where(and(
             eq(issues.companyId, workspace.companyId),
             eq(issues.executionWorkspaceId, workspace.id),

@@ -173,6 +173,12 @@ jobs:
       - name: Only fork-owned workflows
         run: node scripts/check-fork-workflows.mjs
 
+      # GRE-9674, GRE-9688: the iOS capacity rerun rule (a "not acquired by
+      # Runner" cancel on attempts 1 to 3 is rerun; a real failure or attempt 4
+      # is not).
+      - name: iOS capacity rerun rule
+        run: node --test scripts/ios-capacity-rerun.test.mjs
+
       # GRE-7809: every *.test.ts, *.test.tsx and *.test.mjs file is run by a
       # vitest lane or a step here, or listed with a reason in
       # scripts/test-reach-allow.txt (which may only shrink). Under a second.

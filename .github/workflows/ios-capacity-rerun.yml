@@ -1,0 +1,52 @@
+# GRE-9674 (register row 906): rerun an iOS run when a job lost its Mac.
+# GRE-9688 (register row 910): up to 3 reruns with a wait, not only one
+# (run 51303985410 lost its Mac on attempts 1 and 2).
+#
+# When an iOS run (ios.yml) ends red on attempt 1, 2 or 3, this reads each red
+# job's annotations. If every one is only "The job was not acquired by Runner"
+# (GitHub's macOS arm64 pool was short of machines), it waits 5, 10 or 15
+# minutes and reruns the failed and cancelled jobs. A real test or build
+# failure, a timeout, or a cancel by a newer push is left red, and so is a
+# capacity cancel on attempt 4. The rule and its tests are in
+# scripts/ios-capacity-rerun.mjs and scripts/ios-capacity-rerun.test.mjs.
+#
+# Runs on a Linux runner (no Mac), only from the default branch's copy of this
+# file. No secrets: the token may only rerun Actions runs in this repository.
+
+name: iOS capacity rerun
+
+on:
+  workflow_run:
+    workflows: [iOS]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  rerun:
+    name: Rerun after a capacity cancel
+    # The attempt limit is also in the script (MAX_ATTEMPTS); this only saves
+    # starting a runner for attempt 4.
+    if: >-
+      github.event.workflow_run.run_attempt < 4 &&
+      contains(fromJSON('["failure", "cancelled", "timed_out"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    # The longest wait is 15 minutes (on the Linux runner, no Mac minutes).
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ios-capacity-rerun.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Rerun if every red job lost its Mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          node scripts/ios-capacity-rerun.mjs
+          --repo "${{ github.repository }}"
+          --run "${{ github.event.workflow_run.id }}"
+          --attempt "${{ github.event.workflow_run.run_attempt }}"
