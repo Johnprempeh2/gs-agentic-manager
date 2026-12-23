@@ -61,6 +61,13 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 117...117, date: "2026-12-23", headline: "Mailboxes, email addresses for agents, and the GitHub and iMessage bots",
+              changes: [
+                  "Mailboxes: add one, check it, and choose which agents may use it. Signing in with Google or Microsoft still opens the website.",
+                  "AgentMail: give an agent its own email address. It cannot send on its own until an owner lifts that rule.",
+                  "GitHub: people can work with an agent from issues and pull requests, with your own review rules.",
+                  "iMessage: people can text an agent. You need a Photon account.",
+              ], tags: [.settings, .chat, .team], tryIt: nil),
         Build(builds: 116...116, date: "2026-12-23", headline: "Move, copy or delete a company from Settings",
               changes: [
                   "Export a company: choose the parts, see what the file holds, then share it. Passwords and secret values are taken out of the exported settings.",
