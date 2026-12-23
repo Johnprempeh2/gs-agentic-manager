@@ -13,7 +13,6 @@
 #   decided #<PR> <YYYY-MM-DD decided> port|wait|not-ours <task> [note]
 # A PR with a decided line is not sent again (a later line for the same PR wins).
 # Remove the decided line with its PR line.
-#22508 2026-11-25 request actor leaks into skill source auto-sync
 #23271 2026-12-01 new agents get unscoped tool-management grants
 #23284 2026-12-01 local agent processes inherit the full server env
 #23407 2026-12-02 Compose Postgres port published beyond loopback
@@ -40,7 +39,6 @@
 #25049 2026-12-14 issue create dedup returns an issue the actor cannot read (our route returns the sibling with no issue:read check)
 #25854 2026-12-18 SSRF guard misses expanded IPv4-mapped IPv6 (our guard matches only ::ffff: forms)
 #26277 2026-12-20 agent canAssignTasks=false not enforced; skills:create kept on permission update
-decided #22508 2026-12-08 not-ours GRE-7784 skill-source-sync and work-scheduler not in our tree
 decided #22580 2026-12-08 port GRE-7784 decodeDuplexLine parses with no size check
 decided #23271 2026-12-08 not-ours GRE-7784 no tool-management grant in our tree
 decided #23284 2026-12-16 not-ours GRE-7784 gap already closed: GRE-7175 (merged 2026-12-06, before this wait) put every local adapter spawn through the agent-host-env.ts allowlist; GRE-8794/8795/8800 (merged 2026-12-16) extended it to strip provider keys on SSH/sandbox targets too. adapter-host-env-spread-guard.test.ts passes: no adapter spreads raw process.env into a child env. Nothing left here to port.

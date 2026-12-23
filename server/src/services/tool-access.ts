@@ -3523,6 +3523,30 @@ export function toolAccessService(
   }
 
   /**
+   * GRE-9209: where a connection sends its calls — the server address, any
+   * token exchange address, and a local server's template. Full URLs, so a
+   * new path on the same host counts as a new endpoint.
+   */
+  function connectionEndpoints(config: Record<string, unknown>): string[] {
+    const values = [
+      config.url ?? config.endpoint ?? config.remoteUrl,
+      ...configuredTokenBrokerExchangeUrls(config),
+      config.templateId,
+    ];
+    const endpoints = new Set<string>();
+    for (const value of values) {
+      if (typeof value === "string" && value.trim()) endpoints.add(value.trim());
+    }
+    return [...endpoints].sort();
+  }
+
+  function sameEndpoints(before: Record<string, unknown>, after: Record<string, unknown>): boolean {
+    const a = connectionEndpoints(before);
+    const b = connectionEndpoints(after);
+    return a.length === b.length && a.every((endpoint, index) => endpoint === b[index]);
+  }
+
+  /**
    * GRE-8794: a saved credential stays bound to the origin it was saved for.
    * Moving a connection that still holds a credential (its own refs, an
    * external credential, or a live grant's credential) is refused.
@@ -19041,7 +19065,11 @@ export function toolAccessService(
     updateConnection: async (
       connectionId: string,
       input: UpdateToolConnection,
-      options?: { reauthorize?: () => Promise<void> },
+      options?: {
+        reauthorize?: () => Promise<void>;
+        /** Runs before any write when the update changes an endpoint (GRE-9209). */
+        onEndpointChange?: () => Promise<void>;
+      },
     ): Promise<ToolConnection> => {
       const existing = await getConnectionRow(connectionId);
       if (input.enabled === true && !existing.enabled) {
@@ -19062,6 +19090,11 @@ export function toolAccessService(
       const config = normalizeGoogleSheetsConnectionConfig(
         input.config ?? input.transportConfig ?? existing.config,
       );
+      // Calls go to `config`'s endpoint; a body with only `transportConfig`
+      // lands in `config` too, so this one comparison covers both fields.
+      if (options?.onEndpointChange && !sameEndpoints(asRecord(existing.config), config)) {
+        await options.onEndpointChange();
+      }
       await assertCredentialDestinationUnchanged(existing, config, input);
       if (existing.transport === "mcp_remote")
         await assertRemoteConnectionEndpointsAllowed(config);
