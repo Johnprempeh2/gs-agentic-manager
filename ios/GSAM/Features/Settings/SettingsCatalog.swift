@@ -149,7 +149,7 @@ enum SettingsCatalog {
                      keywords: ["cases", "crm", "view", "administer", "permissions"], hiddenKey: "feature.pipelines", destination: .page(.pipelineAccess)),
         SettingsItem(id: "skills", group: .company, title: "Skills", symbol: "graduationcap",
                      keywords: ["skill studio", "instructions", "versions", "restore", "sharing"], destination: .page(.skills)),
-        SettingsItem(id: "pause", group: .company, title: "Pause or archive the company", symbol: "pause.octagon",
+        SettingsItem(id: "pause", group: .company, title: "Pause or archive the company", symbol: "pause.circle",
                      keywords: ["danger", "stop everything", "archive", "resume"], needs: .manager,
                      destination: .page(.stopCompany)),
         SettingsItem(id: "export", group: .company, title: "Export the company", symbol: "square.and.arrow.up.on.square",
