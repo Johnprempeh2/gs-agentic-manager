@@ -137,6 +137,7 @@ import { ExpandRelationListButton, RemovableIssueReferencePill } from "./relatio
 import { IssueMemoryRow } from "./IssueMemoryRow";
 import { Badge } from "@/components/ui/badge";
 import {
+  RelationListTotalLabel,
   TaskDetailReferencesPanel,
   TaskDetailSubtasksPanel,
   type TaskDetailRelationItem,
@@ -730,6 +731,15 @@ export function IssueProperties({
     })) ?? [],
     [issue.relatedWork?.inbound],
   );
+  // The issue GET carries at most ISSUE_RELATED_WORK_PREVIEW_LIMIT related-work
+  // rows each way plus the full count. When the count is higher than the rows
+  // we hold, the lists above are only the first page and say so ("20 of N").
+  const relatedWorkOutboundTotal = issue.relatedWork?.outboundTotal ?? null;
+  const relatedWorkInboundTotal = issue.relatedWork?.inboundTotal ?? null;
+  const relatedTasksCappedTotal =
+    relatedWorkOutboundTotal != null && relatedWorkOutboundTotal > (issue.relatedWork?.outbound.length ?? 0)
+      ? relatedWorkOutboundTotal
+      : null;
   const projectLink = (id: string | null) => {
     if (!id) return null;
     const project = projects?.find((p) => p.id === id) ?? null;
@@ -2765,6 +2775,7 @@ export function IssueProperties({
                 expanded={relatedTasksExpanded}
                 onClick={() => setRelatedTasksExpanded((expanded) => !expanded)}
               />
+              <RelationListTotalLabel shown={relatedTasks.length} total={relatedTasksCappedTotal} />
             </div>
           </PropertyRow>
         ) : null}
@@ -3424,7 +3435,9 @@ export function IssueProperties({
         <TabsContent value="references">
           <TaskDetailReferencesPanel
             referenced={panelReferencedTasks}
+            referencedTotal={relatedWorkOutboundTotal}
             mentionedIn={panelMentionedInTasks}
+            mentionedInTotal={relatedWorkInboundTotal}
             issueLinkState={issueLinkState}
           />
         </TabsContent>

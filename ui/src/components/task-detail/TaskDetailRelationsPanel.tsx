@@ -8,12 +8,39 @@ import {
   rememberIssueDetailLocationState,
 } from "@/lib/issueDetailBreadcrumb";
 import { Link } from "@/lib/router";
+import { formatNumber } from "@/lib/utils";
 
 export interface TaskDetailRelationItem {
   id: string;
   identifier?: string | null;
   title: string;
   status?: string | null;
+}
+
+/**
+ * "20 of 1,452" when a relation list is only the first page. The issue GET
+ * carries at most ISSUE_RELATED_WORK_PREVIEW_LIMIT related-work rows each way
+ * plus the full count; without this label a reader takes the page for the
+ * whole list. Renders nothing when the list is complete or the total is unknown.
+ */
+export function RelationListTotalLabel({
+  shown,
+  total,
+  className,
+}: {
+  shown: number;
+  total: number | null | undefined;
+  className?: string;
+}) {
+  if (total == null || total <= shown) return null;
+  return (
+    <span
+      className={className ?? "text-xs text-muted-foreground tabular-nums"}
+      title={`Only the first ${formatNumber(shown)} of ${formatNumber(total)} related tasks are loaded here. Open the Related work tab for the full list.`}
+    >
+      {formatNumber(shown)} of {formatNumber(total)}
+    </span>
+  );
 }
 
 export function RelationNavigationList({
@@ -205,18 +232,25 @@ export function TaskDetailSubtasksPanel({
 
 export function TaskDetailReferencesPanel({
   referenced,
+  referencedTotal,
   mentionedIn,
+  mentionedInTotal,
   issueLinkState,
 }: {
   referenced: TaskDetailRelationItem[];
+  /** Full outbound count from the issue GET when `referenced` is only the first page. */
+  referencedTotal?: number | null;
   mentionedIn: TaskDetailRelationItem[];
+  /** Full inbound count from the issue GET when `mentionedIn` is only the first page. */
+  mentionedInTotal?: number | null;
   issueLinkState?: unknown;
 }) {
   return (
     <div className="flex flex-col gap-6">
       <section className="flex flex-col gap-2" aria-labelledby="task-referenced-heading">
-        <h3 id="task-referenced-heading" className="text-xs font-medium text-muted-foreground">
+        <h3 id="task-referenced-heading" className="flex items-baseline gap-1.5 text-xs font-medium text-muted-foreground">
           Referenced
+          <RelationListTotalLabel shown={referenced.length} total={referencedTotal} className="font-normal tabular-nums" />
         </h3>
         <RelationNavigationList
           items={referenced}
@@ -226,8 +260,9 @@ export function TaskDetailReferencesPanel({
         />
       </section>
       <section className="flex flex-col gap-2" aria-labelledby="task-mentioned-in-heading">
-        <h3 id="task-mentioned-in-heading" className="text-xs font-medium text-muted-foreground">
+        <h3 id="task-mentioned-in-heading" className="flex items-baseline gap-1.5 text-xs font-medium text-muted-foreground">
           Mentioned in
+          <RelationListTotalLabel shown={mentionedIn.length} total={mentionedInTotal} className="font-normal tabular-nums" />
         </h3>
         <RelationNavigationList
           items={mentionedIn}
