@@ -265,6 +265,32 @@ struct LiveServerTests {
         #expect(try await secret() == nil)
     }
 
+    /// An admin asks for a key; each person adds, replaces and removes their own.
+    @Test func everyoneAddsTheirOwnKey() async throws {
+        let (owner, company) = try await LiveServer.shared.newCompany("Own keys")
+        let client = owner.client
+        func mine() async throws -> PersonalKey { try #require(try await client.personalKeys(companyId: company).first) }
+
+        try await client.askForPersonalKey(companyId: company, PersonalKeyDraft(name: "Design tool key", about: "Drafts", help: "Ask Kai"))
+        var entry = try await mine()
+        #expect(entry.definition.key == "DESIGN_TOOL_KEY" && entry.definition.usageGuidance == "Ask Kai" && entry.missing)
+        #expect(try await client.personalKeyCount(companyId: company, id: entry.id) == PersonalKeyCount(configuredCount: 0, missingCount: 1))
+
+        try await client.savePersonalKey(companyId: company, entry, value: "invented-1")
+        entry = try await mine()
+        #expect(entry.state == "Added")
+        #expect(try await client.personalKeyCount(companyId: company, id: entry.id).configuredCount == 1)
+        try await client.savePersonalKey(companyId: company, entry, value: "invented-2")
+
+        try await client.setPersonalKeyKind(companyId: company, id: entry.id, on: false)
+        #expect(try await mine().state == "Not in use")
+        try await client.setPersonalKeyKind(companyId: company, id: entry.id, on: true)
+        try await client.removePersonalKey(companyId: company, id: try #require(entry.secret).id)
+        #expect(try await mine().missing)
+        try await client.deletePersonalKeyKind(companyId: company, id: entry.id)
+        #expect(try await client.personalKeys(companyId: company).isEmpty)
+    }
+
     // MARK: Drafts and steps
 
     @Test func anEditedDraftAndATypedSecretArrive() async throws {

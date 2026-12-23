@@ -166,7 +166,7 @@ private struct TicketCard: View {
             }
             ForEach(ticket.attachments ?? []) { SettingsFact(title: $0.name, detail: $0.sentAt == nil ? "Not sent yet" : "Sent") }
             if canEdit {
-                DisclosureGroup("Change the words") {
+                SettingsFold("Change the words") {
                     VStack(alignment: .leading, spacing: GS.Space.m) {
                         SettingsField(title: "Title", text: $editor.draft.title)
                         SettingsField(title: "What happened", text: $editor.draft.summary, lines: 3...10)

@@ -521,7 +521,7 @@ private struct ImportForm: View {
             SettingsSection {
                 ForEach(lost) { row($0) }
                 if rest.count > 8 {
-                    DisclosureGroup("\(rest.count.formatted()) \(lost.isEmpty ? "" : "more ")added or kept") { LazyVStack(alignment: .leading, spacing: GS.Space.m) { ForEach(rest) { row($0) } }.padding(.top, GS.Space.s) }
+                    SettingsFold("\(rest.count.formatted()) \(lost.isEmpty ? "" : "more ")added or kept") { LazyVStack(alignment: .leading, spacing: GS.Space.m) { ForEach(rest) { row($0) } }.padding(.top, GS.Space.s) }
                 } else {
                     ForEach(rest) { row($0) }
                 }

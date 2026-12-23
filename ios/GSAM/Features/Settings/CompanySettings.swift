@@ -221,7 +221,7 @@ private struct CompanyForm: View {
     /// Nine kinds of card, each with a usual audience and a limit; folded away.
     private var answerRules: some View {
         SettingsSection {
-            DisclosureGroup("Who may answer agents' cards") {
+            SettingsFold("Who may answer agents' cards") {
                 ForEach(AnswerRule.kinds, id: \.key) { kind in
                     VStack(alignment: .leading, spacing: GS.Space.xs) {
                         Text(kind.title).font(GS.font(.subheadline, .semibold))

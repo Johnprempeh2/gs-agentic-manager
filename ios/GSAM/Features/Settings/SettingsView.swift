@@ -400,6 +400,7 @@ struct SettingsView: View {
         case let .member(id): MemberSettingsView(context: context, memberId: id)
         case .invites: InvitesSettingsView(context: context)
         case .secrets: SecretsSettingsView(context: context)
+        case .personalKeys: PersonalKeysView(context: context)
         case .integrations: IntegrationsSettingsView(context: context)
         case .skills: SkillsSettingsView(context: context)
         case let .skill(id): SkillSettingsView(context: context, skillId: id)

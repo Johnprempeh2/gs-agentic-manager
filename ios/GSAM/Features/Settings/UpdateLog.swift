@@ -61,6 +61,11 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 124...124, date: "2026-12-23", headline: "Add your own keys",
+              changes: [
+                  "Settings, Your keys: add the keys agents use when they work for you.",
+                  "Owners and admins: ask everyone for a key, and see how many people have added theirs.",
+              ], tags: [.settings], tryIt: nil),
         Build(builds: 123...123, date: "2026-12-23", headline: "Set up routines, and start polls",
               changes: [
                   "Settings, Routines: give an agent the same work every day, week or month, and choose the time.",

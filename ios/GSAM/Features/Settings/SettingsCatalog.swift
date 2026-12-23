@@ -2,7 +2,7 @@ import Foundation
 
 /// Where a settings row goes inside the app.
 enum SettingsRoute: Hashable {
-    case profile, notifications, appearance, problems, whatsNew
+    case profile, personalKeys, notifications, appearance, problems, whatsNew
     case company, stopCompany, exportCompany, importCompany, deleteCompany, members, member(String), invites, secrets, integrations
     case skills, skill(String), skillText(String, String, editable: Bool)
     case agents, agentSetup(String), agentInstructions(String), agentFile(String, String, editable: Bool), hire
@@ -113,6 +113,9 @@ enum SettingsCatalog {
         // You
         SettingsItem(id: "profile", group: .you, title: "Your profile", symbol: "person.crop.circle",
                      keywords: ["name", "email", "account", "photo", "picture", "inbox tidy"], hiddenKey: "instance.profile", destination: .page(.profile)),
+        SettingsItem(id: "personalKeys", group: .you, title: "Your keys", symbol: "person.badge.key",
+                     subtitle: "Keys agents use when they work for you",
+                     keywords: ["secrets", "my secrets", "tokens", "api key", "credentials", "personal", "password"], needs: .write, destination: .page(.personalKeys)),
         SettingsItem(id: "notifications", group: .you, title: "Notifications", symbol: "bell.badge",
                      keywords: ["alerts", "push", "quiet hours", "pause", "summary", "morning", "evening", "briefing", "lock screen", "live activity", "badge", "decision alerts"],
                      destination: .page(.notifications)),
