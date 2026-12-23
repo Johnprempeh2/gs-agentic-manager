@@ -474,7 +474,7 @@ struct SettingsView: View {
         if companyId == nil { companyId = self.companies.first?.id }
         if !startPath.isEmpty, path.isEmpty { path = startPath }
         #if DEBUG
-        if let page = DemoMode.settingsPage {
+        if !Task.isCancelled, let page = DemoMode.settingsPage {
             DemoMode.settingsPage = nil
             path = page
         }
