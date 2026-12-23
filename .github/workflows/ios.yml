@@ -46,6 +46,9 @@ jobs:
   # Mac (run 51263963875). Main now asks for ONE Mac at a time: test, then
   # release, then screenshots. A job cancelled with "not acquired by Runner"
   # is rerun once by ios-capacity-rerun.yml; a real failure is not.
+  # GRE-9688: run 51303985410 lost its Mac on both attempts, so the rerun now
+  # tries up to 3 times with a growing wait. The jobs stay on macos-26: the app
+  # needs Xcode 26 (see below), and macos-15 only has Xcode 16.
   test:
     name: Build and test (iPhone simulator)
     # macos-26 ships Xcode 26 and the iOS 26 SDK, which the app now uses
