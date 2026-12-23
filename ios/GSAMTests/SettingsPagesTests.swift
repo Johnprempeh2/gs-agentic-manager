@@ -169,7 +169,7 @@ import Testing
             AIAccount(id: id, grantId: "g", provider: "anthropic", method: "subscription", name: id, ownership: ownership, isDefault: isDefault, status: status)
         }
         let labels = AIAccount.choices([account("a", "personal", isDefault: true), account("b", "personal"), account("c", "shared"), account("d", "shared", status: "expired")]).map(\.label)
-        #expect(labels == ["Claude: each person's own account", "Claude: c"])
+        #expect(labels == ["Claude (personal)", "Claude: c"])
     }
 
     @Test func hiringSendsTheWebsitesDefaults() async throws {

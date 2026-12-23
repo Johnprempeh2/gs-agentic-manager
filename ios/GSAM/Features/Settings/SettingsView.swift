@@ -713,10 +713,20 @@ struct SettingsPicker<Value: Hashable, Options: View>: View {
     }
 
     var body: some View {
-        LabeledContent(title) {
-            Picker(title, selection: $selection) { options }
-                .labelsHidden()
-                .pickerStyle(.menu)
+        // A menu picker does not report the height of a wrapped value, so rows
+        // overlapped: a value too long for the line goes under its title.
+        ViewThatFits(in: .horizontal) {
+            HStack { name; Spacer(minLength: GS.Space.s); picker.fixedSize() }
+            VStack(alignment: .leading, spacing: 0) { name; picker.fixedSize() }
+            VStack(alignment: .leading, spacing: 0) { name; picker.lineLimit(1) }
         }
+    }
+
+    private var name: some View { Text(title).accessibilityHidden(true) }
+
+    private var picker: some View {
+        Picker(title, selection: $selection) { options }
+            .labelsHidden()
+            .pickerStyle(.menu)
     }
 }

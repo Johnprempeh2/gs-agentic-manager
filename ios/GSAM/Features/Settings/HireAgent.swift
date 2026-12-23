@@ -152,7 +152,7 @@ private struct HireForm: View {
                     hired = try await client.hireAgent(companyId: company, draft, team: loaded.team)
                 }
             } footer: {
-                Text("It starts with no monthly limit and wakes only when it has work. Set a limit in Budgets.")
+                Text("Personal means the account of whoever gives it work. It starts with no monthly limit and wakes only when it has work. Set a limit in Budgets.")
             }
             .task(id: harness) {
                 editor.draft.model = ""

@@ -181,7 +181,7 @@ struct SettingsActionButton: View {
         Button(role: role) {
             if question == nil { start() } else { asking = true }
         } label: {
-            Text(title).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            Text(title).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }
         .disabled(runner.busy)
         .confirmationDialog(question ?? "", isPresented: $asking, titleVisibility: .visible) {

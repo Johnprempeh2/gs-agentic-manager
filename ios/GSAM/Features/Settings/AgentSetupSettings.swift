@@ -117,7 +117,7 @@ struct AIAccount: Decodable, Equatable, Identifiable, Sendable {
                         "\(harness): \(account.name)")
             }
             guard account.isDefault == true, seen.insert(account.provider).inserted else { return nil }
-            return (AIBinding(provider: account.provider, method: account.method, mode: "responsible_user"), "\(harness): each person's own account")
+            return (AIBinding(provider: account.provider, method: account.method, mode: "responsible_user"), "\(harness) (personal)")
         }
     }
 }
@@ -383,7 +383,7 @@ private struct AgentSetupForm: View {
         } header: {
             Text("Model")
         } footer: {
-            Text(harness == agent.adapterType ? "Applies from the agent's next piece of work."
+            Text(harness == agent.adapterType ? "Applies from the agent's next piece of work. Personal means the account of whoever gave it the work."
                 : "This account moves \(agent.name) from \(AgentHarness.name(agent.adapterType)) to \(AgentHarness.name(harness)). Its past conversation stays behind.")
         }
         .disabled(!canEdit)

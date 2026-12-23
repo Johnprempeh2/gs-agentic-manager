@@ -126,7 +126,7 @@ private struct NewTicketForm: View {
         switch editor.draft.kind {
         case "upgrade": "This does not approve a purchase or any spend. A person at Greatstone contacts you to agree it."
         case "quality-review": "Optional and separate from support. Greatstone reviews the quality of your setup."
-        default: "Greatstone gets the title, details, kind and urgency. Nothing else leaves your server."
+        default: "Greatstone gets the title, details, kind, urgency and any picture you add. Nothing else leaves your server."
         }
     }
 }
