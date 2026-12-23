@@ -67,7 +67,7 @@ enum UpdateLog {
                   "Manage each bot: pause it, replace its keys, choose who may write to it, and turn channels on or off.",
                   "Slack and Teams need a public address on your server. The setup says so, and shows the setting to add.",
                   "Your list of agents is no longer downloaded twice when the app opens.",
-              ], tags: [.settings, .messages], tryIt: nil),
+              ], tags: [.settings, .chat], tryIt: nil),
         Build(builds: 114...114, date: "2026-12-23", headline: "Run your server from Settings",
               changes: [
                   "Server: require two-step sign-in for everyone, choose who can open GSAM, and set how many agents run at once.",
