@@ -122,6 +122,37 @@ describe("OAuth callback hardening (upstream #25881)", () => {
     expect(mockToolAccessSvc.peekOAuthState).toHaveBeenCalledTimes(2);
   });
 
+  it("gives a signed-out browser only a page that opens the phone app", async () => {
+    const { toolAccessRoutes } = await import("../routes/tool-access.js");
+    const app = express();
+    app.use((req, _res, next) => {
+      req.actor = { type: "none", source: "none" } as typeof req.actor;
+      next();
+    });
+    app.use("/api", toolAccessRoutes({} as never, {}));
+    app.use(errorHandler);
+
+    const nasty = `c&"><script>alert(1)</script>`;
+    const res = await request(app)
+      .get("/api/tools/oauth/callback")
+      .query({ state: "s1", code: nasty, error_description: "provider prose" })
+      .expect(200);
+    expect(res.text).not.toContain("<script");
+    expect(res.text).not.toContain("provider prose");
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(res.headers["referrer-policy"]).toBe("no-referrer");
+    expect(parseCsp(res.headers["content-security-policy"]!).get("default-src")).toEqual(["'none'"]);
+    const link = new URL(res.text.match(/href="([^"]+)"/)![1]!.replaceAll("&amp;", "&"));
+    expect(link.protocol).toBe("gsam:");
+    expect(link.searchParams.get("code")).toBe(nasty);
+    expect(mockToolAccessSvc.peekOAuthState).not.toHaveBeenCalled();
+    expect(mockToolAccessSvc.completeOAuthCallback).not.toHaveBeenCalled();
+
+    // Without a state there is nothing to finish.
+    const bare = await request(app).get("/api/tools/oauth/callback");
+    expect(bare.status).toBeGreaterThanOrEqual(401);
+  });
+
   it("ignores untrusted returnTo origins on the agent start-authorization endpoint", async () => {
     const { toolAccessRoutes } = await import("../routes/tool-access.js");
     mockToolAccessSvc.startAuthorizationForAgent.mockResolvedValue({
