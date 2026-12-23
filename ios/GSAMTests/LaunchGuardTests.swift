@@ -69,6 +69,21 @@ import UIKit
         #expect(await requestsAfterInits() == 0)
     }
 
+    @Test func buildingTheConnectorSetupWritesNothingAndCallsNoOne() async {
+        let client = GSAMClient(baseURL: Fixtures.baseURL, token: "t", transport: transport)
+        let method = ConnectorCatalog.Method(key: "k", auth: "oauth", ownershipModes: ["customer"])
+        let app = ConnectorCatalog.App(slug: "gmail", name: "Gmail", methods: [method]), connector = Connector(id: "a", name: "Gmail")
+        let writes = settingsWrites {
+            _ = ConnectModel(app: app, method: method, client: client, companyId: "c1", canShare: true)
+            _ = AIConnectModel(app: app, method: method, existing: nil, client: client, companyId: "c1", canShare: true)
+            _ = ProviderSignIn(connector: connector, client: client, companyId: "c1")
+            _ = ConnectorPermissionsView(connector: connector, client: client, companyId: "c1")
+            _ = AgentAccessView(client: client, companyId: "c1")
+        }
+        #expect(writes == 0)
+        #expect(await requestsAfterInits() == 0)
+    }
+
     @Test func buildingEachTabWritesNothingAndCallsNoOne() async {
         let session = session
         let decisions = DecisionsModel(session: session)

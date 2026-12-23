@@ -20,7 +20,9 @@ final class FakeTransport: HTTPTransport, @unchecked Sendable {
 
     /// Replies in order for requests whose "METHOD path" contains `match`;
     /// the last reply repeats.
-    func on(_ match: String, _ replies: Reply...) {
+    func on(_ match: String, _ replies: Reply...) { on(match, replies) }
+
+    func on(_ match: String, _ replies: [Reply]) {
         lock.withLock { routes.append((match, replies)) }
     }
 

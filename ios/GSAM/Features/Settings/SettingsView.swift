@@ -38,8 +38,8 @@ struct SettingsContext {
 }
 
 /// Settings: everything the website lets this person change, grouped like
-/// iOS Settings and searchable. Simple settings edit here; complex or risky
-/// ones open the exact website page, marked "Opens on the web".
+/// iOS Settings and searchable. Everything edits here except the few rows
+/// `SettingsWebTests` lists, which are marked "Opens on the web".
 struct SettingsView: View {
     @Environment(\.account) private var account
     @Environment(\.gsamClient) private var client
@@ -70,8 +70,8 @@ struct SettingsView: View {
     static func path(forSection section: String?) -> [SettingsRoute] {
         switch section {
         case FirstRun.addConnectorSection: [.connectors, .connectorCatalog]
-        case "connectors": [.connectors]
-        default: []
+        // A section is a row's id in the catalog, such as `hire` or `members`.
+        default: SettingsCatalog.all.first { $0.id == section }.flatMap { if case let .page(route) = $0.destination { [route] } else { nil } } ?? []
         }
     }
 
@@ -382,13 +382,45 @@ struct SettingsView: View {
         case .problems: ProblemsSettingsView()
         case .whatsNew: WhatsNewList { dismiss() }
         case .company: CompanySettingsView(context: context)
+        case .stopCompany: CompanyStopSettingsView(context: context)
+        case .members: MembersSettingsView(context: context)
+        case let .member(id): MemberSettingsView(context: context, memberId: id)
+        case .invites: InvitesSettingsView(context: context)
+        case .secrets: SecretsSettingsView(context: context)
+        case .integrations: IntegrationsSettingsView(context: context)
+        case .skills: SkillsSettingsView(context: context)
+        case let .skill(id): SkillSettingsView(context: context, skillId: id)
+        case let .skillText(id, name, editable):
+            if let client, let companyId {
+                SettingsFileEditor(title: name, canEdit: editable) { try await client.skillText(companyId: companyId, id: id) } write: {
+                    try await client.saveSkillText(companyId: companyId, id: id, $0)
+                }
+            }
         case .agents: AgentsSettingsView(context: context)
+        case let .agentSetup(id): AgentSetupView(context: context, agentId: id)
+        case let .agentInstructions(id): AgentInstructionsView(context: context, agentId: id)
+        case let .agentFile(id, file, editable):
+            if let client {
+                SettingsFileEditor(title: file, canEdit: editable, note: editable ? "Used from the agent's next piece of work." : nil) {
+                    try await client.instructionsFile(agentId: id, path: file)
+                } write: {
+                    try await client.saveInstructionsFile(agentId: id, path: file, content: $0)
+                }
+            }
+        case .hire: HireAgentView(context: context)
         case .budgets: BudgetsSettingsView(context: context)
+        case .costs: CostsSettingsView(context: context)
+        case .billing: BillingSettingsView(context: context)
         case .security: SecuritySettingsView(context: context)
+        case let .password(purpose): PasswordFlowView(purpose: purpose, context: context)
+        case .signInHistory: SignInHistoryView(context: context)
+        case .support: SupportSettingsView(context: context)
         case .about: AboutSettingsView(context: context, webPage: $webPage)
         case .updateLog: UpdateLogView { dismiss() }
         case .connectors: connectorsPage
         case .connectorCatalog: catalogPage
+        case .agentAccess:
+            if let client, let companyId { AgentAccessView(client: client, companyId: companyId) } else { ProgressView() }
         case let .connector(connector):
             if let client { ConnectorDetailView(model: ConnectorDetailModel(connector: connector, client: client, companyId: companyId), context: context) }
         }
@@ -451,7 +483,7 @@ struct SettingsLabel: View {
 
     var body: some View {
         HStack(spacing: GS.Space.m) {
-            SettingsIcon(symbol: symbol)
+            SettingsIcon(symbol: symbol).settingsPicture(width: SettingsIcon.size)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).foregroundStyle(GS.foreground)
                 if let subtitle {
@@ -482,7 +514,7 @@ struct SettingsLabel: View {
 
 /// An iOS Settings style tile in the brand colours.
 struct SettingsIcon: View {
-    /// The tile's usual side; rows' dividers start past it.
+    /// The tile's usual side.
     static let size: CGFloat = 30
     let symbol: String
     var size: CGFloat = SettingsIcon.size
@@ -575,6 +607,19 @@ struct SettingsScroll<Content: View>: View {
     }
 }
 
+/// How far a row's picture pushes its text in; nothing for a plain row.
+private struct SettingsTextInset: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+extension View {
+    /// Says a row starts with a picture this wide, so its divider clears it.
+    func settingsPicture(width: CGFloat) -> some View {
+        preference(key: SettingsTextInset.self, value: width + GS.Space.m)
+    }
+}
+
 /// One group of rows on a glass card, with a Montserrat header and footer.
 /// Rows are padded and divided here; an empty group draws nothing.
 struct SettingsSection<Content: View, Header: View, Footer: View>: View {
@@ -605,9 +650,12 @@ struct SettingsSection<Content: View, Header: View, Footer: View>: View {
                                 .padding(.vertical, GS.Space.s)
                                 .frame(maxWidth: .infinity, minHeight: GS.Size.row, alignment: .leading)
                                 .padding(.horizontal, GS.Space.l)
-                            if index < rows.count - 1 {
-                                Divider().overlay(GS.border).padding(.leading, GS.Space.l + SettingsIcon.size + GS.Space.m)
-                            }
+                                // The divider starts where this row's text does.
+                                .overlayPreferenceValue(SettingsTextInset.self, alignment: .bottom) { inset in
+                                    if index < rows.count - 1 {
+                                        Divider().overlay(GS.border).padding(.leading, GS.Space.l + inset)
+                                    }
+                                }
                         }
                     }
                     .gsGlass(cornerRadius: GS.Radius.card)
@@ -687,10 +735,20 @@ struct SettingsPicker<Value: Hashable, Options: View>: View {
     }
 
     var body: some View {
-        LabeledContent(title) {
-            Picker(title, selection: $selection) { options }
-                .labelsHidden()
-                .pickerStyle(.menu)
+        // A menu picker does not report the height of a wrapped value, so rows
+        // overlapped: a value too long for the line goes under its title.
+        ViewThatFits(in: .horizontal) {
+            HStack { name; Spacer(minLength: GS.Space.s); picker.fixedSize() }
+            VStack(alignment: .leading, spacing: 0) { name; picker.fixedSize() }
+            VStack(alignment: .leading, spacing: 0) { name; picker.lineLimit(1) }
         }
+    }
+
+    private var name: some View { Text(title).accessibilityHidden(true) }
+
+    private var picker: some View {
+        Picker(title, selection: $selection) { options }
+            .labelsHidden()
+            .pickerStyle(.menu)
     }
 }

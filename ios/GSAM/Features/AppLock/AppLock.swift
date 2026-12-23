@@ -316,6 +316,7 @@ struct LockScreen: View {
                 .disabled(lock.authenticating)
                 .accessibilityLabel("Unlock")
                 .accessibilityHint("Asks for \(lock.method.spoken)")
+                .frame(maxWidth: 420)
                 .padding(.horizontal, 32)
                 .padding(.bottom, 24)
                 .gsTransition(.move(edge: .bottom).combined(with: .opacity))

@@ -108,7 +108,7 @@ import Testing
         let company = Company(id: "c1", name: "Greatstone", issuePrefix: "GRE")
         let context = SettingsContext(client: client, company: company, access: try Self.access(role: "owner", instanceAdmin: true))
         let web = SettingsCatalog.all.filter(\.opensOnWeb)
-        #expect(web.count >= 15)
+        #expect(!web.isEmpty)
         for item in web {
             let url = try #require(context.webURL(item), "\(item.id)")
             #expect(url.scheme == "https", "\(item.id)")
@@ -127,9 +127,9 @@ import Testing
     }
 
     @Test func noPrefixMeansNoCompanyPage() {
-        let item = SettingsCatalog.all.first { $0.id == "members" }!
+        let item = SettingsCatalog.all.first { $0.id == "export" }!
         #expect(item.webPath(prefix: nil) == nil)
-        #expect(item.webPath(prefix: "GRE") == "/GRE/company/settings/members")
+        #expect(item.webPath(prefix: "GRE") == "/GRE/company/export")
     }
 
     // MARK: Native saves go to the website's endpoints
@@ -208,6 +208,6 @@ import Testing
 
     @Test func earlyBuildsReadAsARange() {
         #expect(UpdateLog.all.last?.label == "Builds 1–8")
-        #expect(UpdateLog.all[0].label == "Build 111")
+        #expect(UpdateLog.all[0].label == "Build 113")
     }
 }

@@ -247,7 +247,6 @@ struct MessagesView: View {
                             link = action.link(prefix: session.companies.first?.issuePrefix)
                         }
                         .buttonStyle(GSPrimaryButtonStyle())
-                        .accessibilityHint(action == .hireAgent ? "Opens on the web" : "")
                     }
                 } else {
                     GSEmptyState(

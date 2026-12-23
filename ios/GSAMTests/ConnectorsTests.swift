@@ -74,10 +74,6 @@ import UIKit
         #expect(catalog.filtered("pay", category: nil).map(\.slug) == ["stripe"])
         #expect(catalog.filtered("commerce", category: nil).map(\.slug) == ["stripe"])
         #expect(catalog.categories == ["commerce", "communication"])
-        #expect(catalog.apps[0].methods[0].connectsNatively)
-        #expect(catalog.apps[1].methods[0].connectsNatively)
-        // Chat providers have their own setup on the website.
-        #expect(!catalog.apps[2].methods[0].connectsNatively)
     }
 
     // MARK: OAuth stays on the same server
@@ -100,41 +96,6 @@ import UIKit
         #expect(ConnectorOAuth.safeSignInURL("https://provider.example/consent", server: server) == nil)
     }
 
-    @Test func connectingWithOAuthAsksThisServerAndOpensTheProvider() async throws {
-        let transport = FakeTransport()
-        let start = "https://login.microsoftonline.com/authorize?redirect_uri=https%3A%2F%2Fgsam.example.ts.net%3A3100%2Fapi%2Ftools%2Foauth%2Fcallback"
-        transport.on("POST /api/companies/c1/tools/apps/connect", json: #"{"connectionId":"n1","auth":{"kind":"oauth","startUrl":"\#(start)"}}"#)
-        let method = ConnectorCatalog.Method(key: "oauth", auth: "oauth")
-        let app = ConnectorCatalog.App(slug: "m365", name: "Microsoft 365", methods: [method])
-        let model = ConnectModel(app: app, method: method, client: Self.client(transport), companyId: "c1", canShare: true)
-        await model.submit()
-
-        #expect(model.signInURL?.host() == "login.microsoftonline.com")
-        #expect(!model.needsWeb)
-        #expect(model.connectedId == "n1")
-        let sent = try #require(transport.sent.first)
-        #expect(sent.url?.host() == Fixtures.baseURL.host())
-        #expect(sent.url?.port == Fixtures.baseURL.port)
-        #expect(sent.value(forHTTPHeaderField: "Authorization") == "Bearer secret-board-token")
-        let body = try JSONSerialization.jsonObject(with: sent.httpBody ?? Data()) as? [String: Any]
-        #expect(body?["galleryKey"] as? String == "m365")
-        #expect(body?["grantKind"] as? String == "organization")
-        #expect(body?["credentialValues"] == nil)
-    }
-
-    @Test func aSignInThatLeavesTheServerOpensTheWebsiteInstead() async {
-        let transport = FakeTransport()
-        transport.on("POST /api/companies/c1/tools/apps/connect", json: #"{"connectionId":"n1","auth":{"kind":"oauth","startUrl":"https://provider.example/auth?redirect_uri=https%3A%2F%2Fother.example%2Fapi%2Ftools%2Foauth%2Fcallback"}}"#)
-        let method = ConnectorCatalog.Method(key: "oauth", auth: "oauth")
-        let model = ConnectModel(app: .init(slug: "x", name: "X", methods: [method]), method: method, client: Self.client(transport), companyId: "c1", canShare: false)
-        await model.submit()
-        #expect(model.signInURL == nil)
-        #expect(model.needsWeb)
-        // A member who may not share connects just for themselves.
-        let body = try? JSONSerialization.jsonObject(with: transport.sent.first?.httpBody ?? Data()) as? [String: Any]
-        #expect(body?["grantKind"] as? String == "user")
-    }
-
     @Test func reconnectAsksThisServerForAFreshSignIn() async throws {
         let transport = FakeTransport()
         transport.on("POST /api/tools/oauth/b/start", json: #"{"connectionId":"b","authorizationUrl":"https://x.example/a"}"#)
@@ -151,7 +112,10 @@ import UIKit
     @Test func anAPIKeyGoesToTheConnectEndpointAndIsNeverKept() async throws {
         let secret = "am_live_TOP-SECRET-\(UUID().uuidString)"
         let transport = FakeTransport()
+        transport.on("GET /api/companies/c1/tools/connections", json: #"{"connections":[]}"#)
         transport.on("POST /api/companies/c1/tools/apps/connect", json: #"{"connectionId":"n2","auth":null}"#)
+        transport.on("POST /api/companies/c1/tools/apps/n2/finish", json: "{}")
+        transport.on("GET /api/tool-connections/n2", json: #"{"id":"n2","name":"AgentMail","status":"active","enabled":true}"#)
         let cacheDir = FileManager.default.temporaryDirectory.appending(path: "connector-cache-\(UUID().uuidString)")
         let client = Self.client(transport, cache: ResponseCache(directory: cacheDir))
         let field = ConnectorCatalog.Field(key: "apiKey", label: "API key", type: "password", required: true, secret: true)
@@ -163,14 +127,13 @@ import UIKit
         await model.submit()
 
         // The right endpoint, once, on this server.
-        #expect(transport.sent.count == 1)
-        let sent = try #require(transport.sent.first)
-        #expect(sent.httpMethod == "POST")
+        #expect(transport.sent.count { String(data: $0.httpBody ?? Data(), encoding: .utf8)?.contains(secret) == true } == 1)
+        let sent = try #require(transport.sent.first { $0.httpMethod == "POST" })
         #expect(sent.url?.absoluteString == "https://gsam.example.ts.net:3100/api/companies/c1/tools/apps/connect")
         let body = try JSONSerialization.jsonObject(with: sent.httpBody ?? Data()) as? [String: Any]
-        #expect((body?["credentialValues"] as? [String: String])?["apiKey"] == secret)
+        #expect((body?["credentialValues"] as? [String: String])?["credentials.apiKey"] == secret)
         #expect(body?["connectionMethodKey"] as? String == "api_key")
-        #expect(model.connectedId == "n2")
+        #expect(model.connected?.id == "n2")
 
         // Gone from the form, and saved nowhere on the device.
         #expect(model.values.isEmpty)
@@ -185,7 +148,8 @@ import UIKit
 
     @Test func aFailedConnectStillForgetsTheKey() async {
         let transport = FakeTransport()
-        transport.on("POST /api/companies/c1/tools/apps/connect", json: #"{"error":"That key was refused"}"#, status: 422)
+        transport.on("GET /api/companies/c1/tools/connections", json: #"{"connections":[]}"#)
+        transport.on("POST /api/companies/c1/tools/apps/connect", json: #"{"error":"That key was refused: sk_live_x"}"#, status: 422)
         let field = ConnectorCatalog.Field(key: "apiKey", label: "Key", type: "password", required: true)
         let method = ConnectorCatalog.Method(key: "k", auth: "api_key", credentialFields: [field])
         let model = ConnectModel(app: .init(slug: "s", name: "S", methods: [method]), method: method, client: Self.client(transport), companyId: "c1", canShare: true)
@@ -193,7 +157,8 @@ import UIKit
         await model.submit()
         #expect(model.values.isEmpty)
         #expect(model.error?.contains("That key was refused") == true)
-        #expect(model.connectedId == nil)
+        #expect(model.error?.contains("sk_live_x") == false)
+        #expect(model.connected == nil)
     }
 
     // MARK: Face ID before disconnecting

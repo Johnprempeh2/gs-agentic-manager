@@ -1,4 +1,4 @@
-# GSAM settings map: website → iPhone (APP-24, 19 Dec 2026)
+# GSAM settings map: website → iPhone (APP-24, updated 23 Dec 2026)
 
 Every settings page on the website, what it changes, the API behind it, who may change it, and where it lives in the iPhone app.
 
@@ -29,25 +29,25 @@ All paths are under `/api`. The "Who" column names the check the server runs. Th
 | Page | Fields | API (read / save) | Who may change | Native now? | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Company · General (`/company/settings`) | Name, description | GET `/companies/:id` · PATCH `/companies/:id {name, description}` | owner/admin/operator (`assertSameCompanyCeoAgentOrOwnerAdmin`) | **Native** (Company) | On cloud, a rename renumbers task prefixes. The app shows the prefix read-only. |
-| Company · Logo | Logo upload/remove | POST `/companies/:id/logo` (multipart), then PATCH `{logoAssetId}` | owner/admin | Web | Later native candidate: PhotosPicker plus a multipart upload. |
+| Company · Logo | Logo upload/remove | POST `/companies/:id/logo` (multipart), then PATCH `{logoAssetId}` | owner/admin | **Native** (Company) | |
 | Company · Hiring | Board approves new hires | PATCH `/companies/:id {requireBoardApprovalForNewAgents}` | owner/admin | **Native** (toggle) | |
-| Company · Agent hours | Hourly wage | PATCH `{minimumWageHourlyCents}` | owner/admin | Web | Later native candidate: a number field. |
+| Company · Agent hours | Hourly wage | PATCH `{minimumWageHourlyCents}` | owner/admin | **Native** (Company) | |
 | Company · Default lead | Default chat agent | PATCH `/companies/:id {defaultChatAgentId}` | owner/admin | **Native** (the app's existing lead picker, via `gsam://settings/lead`) | |
-| Company · Pause / resume | Reason, operator | POST `/companies/:id/pause`, `/resume` | `assertCompanyOwnerOrAdmin` | Web | Risky: it stops every run and connection. |
-| Company · Archive / delete | — | POST `/companies/:id/archive`, DELETE `/companies/:id` | owner/admin | Web | Risky. |
+| Company · Pause / resume | Reason, operator | POST `/companies/:id/pause`, `/resume` | `assertCompanyOwnerOrAdmin` | **Native** (Pause or archive) | |
+| Company · Archive / delete | — | POST `/companies/:id/archive`, DELETE `/companies/:id` | owner/admin | **Native** (archive only) | Delete is on the website's Companies page only; the app does not offer it. |
 | Company · Agents & work tab | runAdmission, team catalog filter/add mode, interaction governance | PATCH `/instance/settings/general`; PATCH `/companies/:id {interactionResolverGovernance}` | instance admin; owner/admin | Web (via the Company page) | Complex. |
 | Company · Security tab | requireTwoStepSignIn, censorUsernameInLogs, sign-in activity | PATCH `/instance/settings/general` | instance admin | Web | Risky. |
 | Company · Backups & data tab | backupRetention, feedback sharing | PATCH `/instance/settings/general` | instance admin | Web | Later native candidate: pickers. |
 | Company · AI access route / voice calls | Route, voice settings | POST `/companies/:id/ai-route-change-requests`; PATCH `/instance/settings/general {voiceCalls}` | operator applies; owner/admin request | Web | Complex. |
-| Members (`/company/settings/members`) | Role, status, grants, archive/handover/restore, reset 2FA, join requests | GET `/companies/:id/members`, `/join-requests`; PATCH `/members/:memberId[/role-and-grants]`, POST `…/archive` etc. | `users:manage_permissions`; `joins:approve` | Web ("Members and roles") | Later native candidate: a read-only member list. That needs `users:manage_permissions`, so only owners. |
-| Invites (`?tab=invites`) | Join type, role, message | POST `/companies/:id/invites`; POST `/invites/:id/revoke` | `users:invite` | Web ("Invite someone") | Later native candidate: share sheet for an invite link. |
-| Secrets (`/company/settings/secrets`) | Company secrets, vaults, user secrets, proposals | GET/POST `/companies/:id/secrets`, PATCH/DELETE `/secrets/:id` | owner/admin/operator (`assertSecretDefinitionAdmin`) | Web | Never on the phone: secret values. |
-| Integrations (`/company/settings/integrations`) | Read-only hub | list GETs | — | Web | |
+| Members (`/company/settings/members`) | Role, status, grants, archive/handover/restore, reset 2FA, join requests | GET `/companies/:id/members`, `/join-requests`; PATCH `/members/:memberId[/role-and-grants]`, POST `…/archive` etc. | `users:manage_permissions`; `joins:approve` | **Native** (Members and roles) | |
+| Invites (`?tab=invites`) | Join type, role, message | POST `/companies/:id/invites`; POST `/invites/:id/revoke` | `users:invite` | **Native** (Invite someone) | |
+| Secrets (`/company/settings/secrets`) | Company secrets, vaults, user secrets, proposals | GET/POST `/companies/:id/secrets`, PATCH/DELETE `/secrets/:id` | owner/admin/operator (`assertSecretDefinitionAdmin`) | **Native** (Secrets; values are typed, sent and cleared, never read back) | |
+| Integrations (`/company/settings/integrations`) | Read-only hub | list GETs | — | **Native** (Integrations) | |
 | Pipelines access | Agent × pipeline matrix | PUT `/companies/:id/pipeline-access/agents/:agentId` | `users:manage_permissions` | — | Experimental (`enablePipelines`). Reached from the web Company page. |
 | Environments (`/company/settings/instance/environments`) | CRUD, probe, default | `/companies/:id/environments`, `/environments/:id` | instance admin | Web (Server group) | Complex. |
 | Instance access | Promote/demote, per-user company access | `/admin/users/*` | instance admin | Web (Server group) | Risky. |
 | Fleet (hub only) | Instances, licences, orders | `/fleet/*` | instance admin | — | Greatstone hub only. Returns 404 elsewhere. |
-| Get help (`/company/settings/get-help`) | Support tickets | GET/POST `/companies/:id/client-support/tickets` | board + company access | Web ("Greatstone support") | Later native candidate: this is how clients reach Greatstone. |
+| Get help (`/company/settings/get-help`) | Support tickets | GET/POST `/companies/:id/client-support/tickets` | board + company access | **Native** (Get help) | |
 | Export / Import | Package export/import | POST `/companies/:id/exports`, `/companies/import` | owner/admin; import needs instance admin for a new company | Web | Complex. Import is hidden on cloud. |
 | Experimental | Instance feature flags | PATCH `/instance/settings/experimental` | instance admin | Web (Server group) | Instance-wide toggles. |
 | Plugins | Install/enable/config | `/plugins/*` | instance admin | Web (Server group) | Complex. |
@@ -55,34 +55,34 @@ All paths are under `/api`. The "Who" column names the check the server runs. Th
 | Plugin settings pages | Plugin UI | — | — | — | Plugin-rendered. |
 | **Connectors / Apps** (`/apps`) | List, health, last used, errors | GET `/companies/:id/tools/connections` | any member (server filters personal ones) | **Native** (Connectors) | States: connected, needs attention (`requiresReauthorization`, draft, health `degraded/failed/error/missing_secret`), off (`enabled=false`, disabled, company pause). |
 | Connectors · catalog | Search, categories | GET `/companies/:id/tools/gallery` | board + company access | **Native** (Add a connector) | |
-| Connectors · connect (OAuth) | — | POST `/companies/:id/tools/apps/connect {galleryKey, connectionMethodKey, grantKind}` → `auth.startUrl` | members connect personally; shared needs `tools:manage_connections` | **Native** | Opens in `ASWebAuthenticationSession`, sharing Safari cookies, only if all of these hold: HTTPS; no cloud hand-off; `redirect_uri` is this server's `/api/tools/oauth/callback`. Otherwise it opens on the web. |
-| Connectors · connect (API key) | Credential fields | same endpoint, `credentialValues` | same | **Native** (plain key fields only) | `SecureField`. Sent once and cleared from the form. Never stored, cached or logged. Tenant/extension fields, chat providers and AI logins open on the web. |
+| Connectors · connect (OAuth) | Own sign-in app where the provider needs one | POST `/companies/:id/tools/apps/connect {galleryKey, connectionMethodKey, grantKind, oauthClient?, resumeConnectionId?}` → `auth.startUrl`; PUT `/tool-connections/:id/installs` | members connect personally; shared needs `tools:manage_connections` | **Native** | Opens in the in-app Safari sheet (it has the GSAM login the callback needs) only if all of these hold: HTTPS; no cloud hand-off; `redirect_uri` is this server's `/api/tools/oauth/callback`. Otherwise the app says why it did not. The result is read from the connection and `tool_app.oauth_failed`. |
+| Connectors · connect (key, address, settings) | Credential, tenant and extension fields | same endpoint, `credentialValues` by config path, `configValues`, `link`; then POST `/tools/apps/:id/finish` | same | **Native** | `SecureField`. Sent once and cleared from the form. Never stored, cached or logged. AI logins use POST `/companies/:id/ai-connections`. Chat bots and inboxes open on the web. |
 | Connectors · reconnect (OAuth) | — | POST `/tools/oauth/:id/start {asCurrentUser?}` | configure, or own personal grant | **Native** ("Sign in again") | Same URL rule as connect. |
-| Connectors · reconnect (API key) | New key | POST `/tool-connections/:id/reconnect` | configure | Web ("Fix it on the web") | Later native candidate: needs the gallery method's fields. |
+| Connectors · reconnect (API key) | New key | POST `/tool-connections/:id/reconnect` | configure | **Native** ("Replace the key") | |
 | Connectors · test | — | POST `/tool-connections/:id/health-check` | configure (personal: access) | **Native** | |
 | Connectors · pause/resume | enabled | PATCH `/tool-connections/:id {enabled}`; POST `/reenable-after-pause` | `canConfigure` | **Native** (toggle) | |
-| Connectors · who may use it | Grants, installs | GET `/tool-connections/:id/grants`, `/installs` | read: board | **Read** | Choosing agents and actions (POST `/companies/:id/tools/apps/:id/finish`) is on the web: profiles, ask-first and per-tool review. |
+| Connectors · who may use it | Grants, installs, actions | GET `/grants`, `/installs`, `/catalog`, `/tools/profiles`, `/tools/policies`; POST `/companies/:id/tools/apps/:id/finish` | read: board; edit: `canConfigure` | **Native** ("Agents and actions") | Every save sends the whole set. |
 | Connectors · remove a sign-in | — | DELETE `/tool-connections/:id/grants/:grantId` | own grant, creator or manager (`capabilities.canRevoke`) | **Native** + Face ID | |
 | Connectors · disconnect | — | DELETE `/tool-connections/:id` | `canConfigure` | **Native** + confirmation + Face ID | |
 | Mailboxes (`/apps/mailboxes`) | Connect, agents, drafts | `/companies/:id/mailboxes/*` | `tools:manage_connections` | Web | |
-| Agent access (`/apps/access`) | Tool profiles, policies | `/companies/:id/tools/*` | tools permissions | Web | Complex. |
+| Agent access (`/apps/access`) | What each agent can reach, and whether it works | GET `/companies/:id/tools/agent-access` | tools permissions | **Native** | A row opens that connector's agents and actions. |
 | Gateways, BYO, advanced (`/apps/gateways`, `/apps/advanced/*`) | — | — | tools:admin | — | Reached from the web Apps page. |
-| Costs / budgets (`/activity/costs`, `/activity/budgets`) | Spend, policies, incidents | GET `/companies/:id/budgets/overview`; POST `/budgets/policies` | owner/admin within the authority ceiling | **Read** + Web | |
+| Costs / budgets (`/activity/costs`, `/activity/budgets`) | Spend, policies, incidents | GET `/companies/:id/budgets/overview`; POST `/budgets/policies` | owner/admin within the authority ceiling | **Native** (Budgets, Costs) | |
 | Company monthly budget | budgetMonthlyCents | PATCH `/companies/:id/budgets {budgetMonthlyCents}` | `assertBudgetWriter` (owner/admin) + ceiling | **Native** (number) | Deliberately not PATCH `/companies/:id`, which skips the ceiling. |
-| Agent budgets | budgetMonthlyCents | PATCH `/agents/:id/budgets` | owner/admin | Read (Budgets); edit in the agent profile on the web | Later native candidate. |
-| Billing (`/billing`) | Account, cancel | GET `/instance/billing-account` | billing operator; owner/admin cancel | Web | Money: web only. |
+| Agent budgets | budgetMonthlyCents | PATCH `/agents/:id/budgets` | owner/admin | **Native** (Budgets) | |
+| Billing (`/billing`) | Account, cancel | GET `/instance/billing-account` | billing operator; owner/admin cancel | **Read** (Plan and billing) | Plan, usage and invoices. No payment in the app (App Store rules); changes go through a support ticket. |
 | Notifications (`/notifications`) | Decisions, tasks, chat, summaries, quiet hours, pause | GET/PATCH `/companies/:id/notification-preferences` | board + company access (viewers are read-only) | **Native** (existing NotificationSettingsView) | |
 | Profile (`/company/settings/instance/profile`) | Name | GET/PATCH `/auth/profile {name}` | self | **Native** | |
-| Profile · avatar | Image | POST `/companies/:id/assets/images`, PATCH `/auth/profile {image}` | self | Web | Later native candidate. |
-| Profile · two-step sign-in | Enable/disable | POST `/auth/two-factor/enable {password}` etc.; GET `/auth/two-step-status` | self, browser session only | **Read** + Web | Needs the password and a browser session, so it can't be done with the app's key. |
+| Profile · avatar | Image | POST `/companies/:id/assets/images`, PATCH `/auth/profile {image}` | self | **Native** (Your profile) | |
+| Profile · two-step sign-in | Enable/disable | POST `/auth/two-factor/enable {password}` etc.; GET `/auth/two-step-status` | self, browser session only | **Native** + Face ID | The app's key cannot do it, so the page signs in with the password for that one change, in memory only, then signs out. |
 | Profile · signed-in devices | Sessions | GET `/auth/sessions`; POST `/auth/sessions/:id/revoke`, `/revoke-others` | self | **Native** + Face ID | The app signs in with a key, so every website sign-in is revocable here. |
-| Profile · sign-in history | Events | GET `/auth/sign-in-history` | self | Web | Later native candidate. |
+| Profile · sign-in history | Events | GET `/auth/sign-in-history` | self | **Native** (Sign-in history) | |
 | API keys (no web page) | Personal board keys | GET `/board-api-keys`; DELETE `/board-api-keys/:id` | self | **Native** + Face ID | This device's key (`keyId` from `/cli-auth/me`) is marked and can't be revoked here. Use Sign out. |
 | Keyboard shortcuts | Toggle | PATCH `/auth/preferences` | self | — | Web-only feature. |
 | Appearance | Theme | localStorage (web) / `@AppStorage` (app) | self | **Native** | Per device. |
-| Skills (`/skills`) | Company skills | `/companies/:id/skills` | skill policy | Web | Complex. |
-| Agents (`/agents/:id/:tab`) | name, title, icon, reportsTo, adapter, runtime, instructions, budget, status | GET `/agents/:id`; PATCH `/agents/:id` | company access; pause/budget need board; adapter changes need `agents:configure` | **Native** list → the agent's profile (pause, make lead, chat). Web for runtime and instructions (long-press). | Later native candidate: name and title. |
-| Hire an agent (`/agents/new`) | Wizard | POST `/companies/:id/agents` | `agents:create` | Web | |
+| Skills (`/skills`) | Company skills | `/companies/:id/skills` | skill policy | **Native** (SKILL.md, add, delete) | Versions, tests, sharing and extra files stay on the website; nothing in the app links there. |
+| Agents (`/agents/:id/:tab`) | name, title, icon, reportsTo, adapter, runtime, instructions, budget, status | GET `/agents/:id`; PATCH `/agents/:id` | company access; pause/budget need board; adapter changes need `agents:configure` | **Native** (Agents) | Details, AI account, model, effort, permissions, instructions, let go. Environment, environment variables, timeouts and timers are not in the app. |
+| Hire an agent (`/agents/new`) | Wizard | POST `/companies/:id/agent-hires` | `agents:create` | **Native** (Hire an agent) | Uses an AI account that is already connected; tested first with POST `/companies/:id/adapters/:type/test-environment`, then POST `/companies/:id/agent-hires`. |
 | Commerce, Releases | Read-only views | — | — | — | Not settings. |
 
 ## App-only settings (no website page)
@@ -96,16 +96,6 @@ All paths are under `/api`. The "Who" column names the check the server runs. Th
 | What's new (highlights), Update log (full history) | You / About |
 | Show the tour | You |
 
-## Later native candidates
+## Still on the website
 
-In rough order of value:
-1. Get help tickets.
-2. Logo and avatar upload.
-3. Agent name and title.
-4. Agent budgets.
-5. Read-only member list.
-6. Invite link share sheet.
-7. Sign-in history.
-8. API-key reconnect.
-9. Agent hours.
-10. Backup retention.
+`SettingsWebTests` holds the list and fails if a row is added. Server pages (instance access, environments, plugins, adapters, experimental), export and import, mailboxes, and agent access to apps.

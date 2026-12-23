@@ -30,20 +30,48 @@ struct Connector: Decodable, Identifiable, Hashable, Sendable {
     var requiresReauthorization: Bool? = nil
     /// Set while a company pause holds it off; it comes back one by one.
     var pauseSuspendedAt: Date? = nil
-    /// Only `sourceTemplateKey` is read: the gallery slug its logo is found by.
+    /// The parts of the config setup needs; it never holds a secret.
     var config: Source? = nil
+    var createdByUserId: String? = nil
     var transportConfig: Source? = nil
 
-    /// Never fails the list: anything odd in the config reads as no key.
+    /// Never fails the list: anything odd in the config reads as missing.
     struct Source: Decodable, Hashable, Sendable {
+        /// The gallery slug.
         var sourceTemplateKey: String?
+        var connectionMethodKey: String?
+        /// Tenant field answers as text ("true" for a ticked box).
+        var methodConfig: [String: String] = [:]
+        /// The company's own sign-in app, when it registered one.
+        var clientId: String?
+        /// Set by the server each time a provider sign-in lands.
+        var connectedAt: String?
+        /// The agent a `per_agent` sign-in belongs to.
+        var subjectAgentId: String?
+        /// A chat or email connection's provider.
+        var provider: String?
 
-        private enum Keys: String, CodingKey { case sourceTemplateKey }
+        private enum Keys: String, CodingKey { case sourceTemplateKey, connectionMethodKey, methodConfig, oauth, provider }
+        private struct OAuth: Decodable {
+            var clientId: String?
+            var clientRegistrationSource: String?
+            var connectedAt: String?
+            var connectorSubjectAgentId: String?
+        }
 
         init(sourceTemplateKey: String? = nil) { self.sourceTemplateKey = sourceTemplateKey }
 
         init(from decoder: Decoder) throws {
-            sourceTemplateKey = try? decoder.container(keyedBy: Keys.self).decode(String.self, forKey: .sourceTemplateKey)
+            guard let values = try? decoder.container(keyedBy: Keys.self) else { return }
+            sourceTemplateKey = try? values.decode(String.self, forKey: .sourceTemplateKey)
+            connectionMethodKey = try? values.decode(String.self, forKey: .connectionMethodKey)
+            methodConfig = ((try? values.decode([String: JSONValue].self, forKey: .methodConfig)) ?? [:]).compactMapValues(\.fieldText)
+            provider = try? values.decode(String.self, forKey: .provider)
+            let oauth = try? values.decode(OAuth.self, forKey: .oauth)
+            // Only a client someone typed; one the server registered itself is not theirs to reuse.
+            clientId = oauth?.clientRegistrationSource == "manual" ? oauth?.clientId : nil
+            connectedAt = oauth?.connectedAt
+            subjectAgentId = oauth?.connectorSubjectAgentId
         }
     }
 
@@ -87,8 +115,10 @@ struct Connector: Decodable, Identifiable, Hashable, Sendable {
     static let attentionHealth: Set<String> = ["degraded", "failed", "error", "missing_secret"]
 
     var state: State {
+        // A draft is off on the server too, but it is waiting for you, not paused.
+        if isDraft { return .needsAttention }
         if !enabled || status == "disabled" || pauseSuspendedAt != nil { return .off }
-        if requiresReauthorization == true || status == "draft" || Self.attentionHealth.contains(healthStatus ?? "") {
+        if requiresReauthorization == true || Self.attentionHealth.contains(healthStatus ?? "") {
             return .needsAttention
         }
         return .connected
@@ -100,8 +130,8 @@ struct Connector: Decodable, Identifiable, Hashable, Sendable {
         case .off:
             return pauseSuspendedAt != nil ? "Paused with the company" : "Paused. Agents cannot use it."
         case .needsAttention:
+            if isDraft { return "Setup not finished" }
             if requiresReauthorization == true { return "Sign in again" }
-            if status == "draft" { return "Setup not finished" }
             if healthStatus == "missing_secret" { return "The key is missing" }
             return healthMessage ?? lastError ?? "The last check failed"
         case .connected:
@@ -112,6 +142,11 @@ struct Connector: Decodable, Identifiable, Hashable, Sendable {
     }
 
     var isOAuth: Bool { authKind == "oauth" }
+    var isDraft: Bool { status == "draft" }
+    var isPersonal: Bool { credentialPolicy == "per_user" }
+    var isAI: Bool { connectionPurpose == "ai" }
+    /// A chat bot or an agent's inbox: it has its own setup and settings.
+    var isChannel: Bool { connectionPurpose == "channel" || transport == "chat_sdk" }
 }
 
 struct ConnectorList: Decodable, Sendable {
@@ -123,7 +158,16 @@ struct ConnectorList: Decodable, Sendable {
 struct ConnectorGrants: Decodable, Equatable, Sendable {
     struct Grant: Decodable, Equatable, Identifiable, Sendable {
         struct Tenant: Decodable, Equatable, Sendable { var name: String? = nil }
-        struct Can: Decodable, Equatable, Sendable { var canRevoke: Bool? = nil }
+        struct Can: Decodable, Equatable, Sendable {
+            var canRevoke: Bool? = nil
+            var canEditAudience: Bool? = nil
+        }
+        struct Member: Decodable, Equatable, Sendable {
+            /// The person; the server names only people here.
+            let subjectId: String
+            /// `team` when they come with a team rather than by name.
+            var source: String? = nil
+        }
         let id: String
         /// `organization`, `user` or `agent`.
         let kind: String
@@ -131,17 +175,33 @@ struct ConnectorGrants: Decodable, Equatable, Sendable {
         var subjectAgentId: String? = nil
         var providerTenant: Tenant? = nil
         var capabilities: Can? = nil
+        /// Who may use a shared sign-in; empty means everyone.
+        var members: [Member]? = nil
+        var teamIds: [String]? = nil
     }
 
     struct Can: Decodable, Equatable, Sendable {
         var canConfigure: Bool? = nil
         var canManageAgentInstalls: Bool? = nil
+        var canConnectAsCurrentUser: Bool? = nil
+        var canSetCompanyInstall: Bool? = nil
+        var editableAgentIds: [String]? = nil
+    }
+
+    struct Person: Decodable, Equatable, Identifiable, Sendable {
+        let userId: String
+        var name: String? = nil
+        var email: String? = nil
+        var id: String { userId }
+        var label: String { name ?? email ?? "A teammate" }
     }
 
     var grants: [Grant] = []
     /// The server's answer for this person and this connector.
     var capabilities: Can? = nil
     var currentUserId: String? = nil
+    /// Everyone a shared sign-in could be limited to.
+    var members: [Person]? = nil
 }
 
 struct ConnectorInstalls: Decodable, Equatable, Sendable {
@@ -165,6 +225,16 @@ struct ConnectorCatalog: Decodable, Sendable {
         struct Availability: Decodable, Equatable, Sendable {
             var available: Bool = true
             var reason: String? = nil
+            /// The account Google Sheets are shared with, when the server has one.
+            var robotEmail: String? = nil
+        }
+        /// What to arrange with the provider before connecting.
+        struct Prerequisite: Decodable, Equatable, Sendable {
+            let title: String
+            let description: String
+            var steps: [String]? = nil
+            let actionLabel: String
+            let actionUrl: String
         }
         let slug: String
         let name: String
@@ -176,6 +246,8 @@ struct ConnectorCatalog: Decodable, Sendable {
         var logoUrl: String? = nil
         var methods: [Method] = []
         var availability: Availability? = nil
+        var setupPrerequisite: Prerequisite? = nil
+        var docsUrl: String? = nil
 
         var id: String { slug }
         var available: Bool { availability?.available ?? true }
@@ -185,54 +257,95 @@ struct ConnectorCatalog: Decodable, Sendable {
     }
 
     struct Method: Decodable, Equatable, Sendable {
+        struct Placement: Decodable, Equatable, Sendable { var location: String? = nil }
+        struct Links: Decodable, Equatable, Sendable {
+            var register: String? = nil
+            var keys: String? = nil
+            var settings: String? = nil
+            var docs: String? = nil
+        }
+        struct Profile: Decodable, Equatable, Sendable {
+            let key: String
+            let label: String
+            var description: String? = nil
+        }
+        struct Login: Decodable, Equatable, Sendable {
+            let provider: String
+            let method: String
+        }
+
         let key: String
         var label: String? = nil
         /// `oauth`, `api_key` or `none`.
         let auth: String
+        /// `tool`, `channel` or `ai`.
         var purpose: String? = nil
-        /// Chat and email providers have their own setup on the website.
+        /// A chat or email provider.
         var provider: String? = nil
+        var transport: String? = nil
         var whenToUse: String = ""
+        var guidanceMd: String? = nil
+        var warnings: [String]? = nil
+        var consoleLinks: Links? = nil
+        var capabilityProfile: Profile? = nil
+        /// Whose sign-in it can be; missing means the company's or one person's.
+        var grantKinds: [String]? = nil
+        /// `customer` (own app), `dcr` (the server registers itself), …
+        var ownershipModes: [String]? = nil
+        /// Set when the sign-in goes through GSAM's cloud service.
+        var oauthStrategy: String? = nil
+        var keyPlacement: Placement? = nil
+        var ai: Login? = nil
         var credentialFields: [Field]? = nil
         var tenantFields: [Field]? = nil
         var extensionFields: [Field]? = nil
     }
 
     struct Field: Decodable, Equatable, Sendable {
+        struct Option: Decodable, Equatable, Sendable {
+            let value: String
+            var label: String? = nil
+        }
+        struct Validation: Decodable, Equatable, Sendable {
+            var pattern: String? = nil
+            var maxLength: Int? = nil
+        }
         let key: String
         let label: String
+        /// `text`, `password`, `textarea`, `datetime`, `select` or `checkbox`.
         var type: String = "text"
         var required: Bool? = nil
         var placeholder: String? = nil
         var secret: Bool? = nil
         var hidden: Bool? = nil
         var advanced: Bool? = nil
+        var helperMd: String? = nil
+        var options: [Option]? = nil
+        var defaultValue: JSONValue? = nil
+        var validation: Validation? = nil
 
         /// Key fields always type into a secure field.
         var isSecret: Bool { secret == true || type == "password" }
     }
 
+    /// What this person may set up, from the server.
+    struct Can: Decodable, Equatable, Sendable {
+        var canCreateOrganizationGrant: Bool? = nil
+        var canSetCompanyInstall: Bool? = nil
+    }
+    var capabilities: Can? = nil
     var apps: [App] = []
 }
 
-extension ConnectorCatalog.Method {
-    /// The phone sets up plain sign-ins and plain keys. Anything with extra
-    /// fields, a chat provider or an AI login opens the website's setup.
-    var connectsNatively: Bool {
-        guard purpose != "ai", provider == nil else { return false }
-        let needsMore = (tenantFields ?? []).contains { $0.required == true }
-            || (extensionFields ?? []).contains { $0.required == true }
-        guard !needsMore else { return false }
-        switch auth {
-        case "oauth": return true
-        case "api_key": return !(credentialFields ?? []).isEmpty && (credentialFields ?? []).allSatisfy { ["text", "password"].contains($0.type) }
-        default: return false
+extension JSONValue {
+    /// A form field's text for a stored answer; nil for anything a field cannot hold.
+    var fieldText: String? {
+        switch self {
+        case let .string(text): text
+        case let .bool(on): on ? "true" : "false"
+        case let .number(number): number.rounded() == number && abs(number) < 1e15 ? String(Int64(number)) : String(number)
+        default: nil
         }
-    }
-
-    /// The fields the phone shows: required ones and plain optional ones.
-    var visibleFields: [ConnectorCatalog.Field] {
-        (credentialFields ?? []).filter { $0.hidden != true && ($0.advanced != true || $0.required == true) }
     }
 }
 
@@ -336,7 +449,7 @@ final class ConnectorGallery {
         return Dictionary(missing.map { ($0.id, $0.logo(in: catalog)) }, uniquingKeysWith: { first, _ in first })
     }
 
-    private func catalog(client: GSAMClient, companyId: String) async -> ConnectorCatalog? {
+    func catalog(client: GSAMClient, companyId: String) async -> ConnectorCatalog? {
         let key = Self.key(client, companyId)
         if let catalog = kept[key] { return catalog }
         if let task = asking[key] { return await task.value }
@@ -349,16 +462,30 @@ final class ConnectorGallery {
     }
 }
 
-/// What connecting answered: an OAuth sign-in to open, or nothing more.
+/// What connecting answered: an OAuth sign-in to open, or the actions to turn on.
 struct ConnectResult: Decodable, Sendable {
     struct Auth: Decodable, Sendable {
         let kind: String
         var startUrl: String? = nil
         var handoff: JSONValue? = nil
+        /// The provider only takes an app the company registered itself.
         var manualClientRequired: Bool? = nil
+        var manualClientReason: String? = nil
     }
+    struct Action: Decodable, Sendable {
+        let catalogEntryId: String
+        var riskLevel: String? = nil
+    }
+    struct Actions: Decodable, Sendable {
+        var readOnly: [Action]? = nil
+        var canMakeChanges: [Action]? = nil
+        var all: [Action] { (readOnly ?? []) + (canMakeChanges ?? []) }
+    }
+    struct Defaults: Decodable, Sendable { var askFirstRiskLevels: [String]? = nil }
     let connectionId: String
     var auth: Auth? = nil
+    var actions: Actions? = nil
+    var suggestedDefaults: Defaults? = nil
 }
 
 struct OAuthStart: Decodable, Sendable {
@@ -411,30 +538,104 @@ extension GSAMClient {
         let _: Ignored = try await send("DELETE", "/api/tool-connections/\(connectorId)/grants/\(grantId)")
     }
 
-    /// Starts a new connection. Keys go in the body of this one request to
-    /// the signed-in server and nowhere else.
-    func connect(companyId: String, app: String, method: String, credentials: [String: String]?, personal: Bool) async throws -> ConnectResult {
+    /// Starts, resumes or reconnects a connection. Keys go in the body of
+    /// this one request to the signed-in server and nowhere else.
+    func connect(companyId: String, body: [String: JSONValue]) async throws -> ConnectResult {
+        try await send("POST", "/api/companies/\(companyId)/tools/apps/connect", rawBody: try JSONEncoder().encode(body))
+    }
+
+    /// This app's unfinished setup, for the company or for the person signed
+    /// in. Never a teammate's own: its sign-in would land on the wrong person.
+    func unfinished(_ slug: String, personal: Bool, companyId: String) async throws -> Connector? {
+        for draft in try await connectors(companyId: companyId)
+        where draft.isDraft && !draft.isChannel && !draft.isAI && draft.brandKey == slug && draft.isPersonal == personal && draft.credentialPolicy != "per_agent" {
+            if !personal { return draft }
+            if let creator = draft.createdByUserId, try await connectorGrants(id: draft.id).currentUserId == creator { return draft }
+        }
+        return nil
+    }
+
+    /// Turns a connected app on for its agents, with these actions. Every
+    /// save replaces the whole set, so callers always send all of it.
+    func finishConnector(companyId: String, id: String, enabled: [String], askFirst: [String], reviewed: [String]? = nil, access: ConnectorAccess) async throws {
         var body: [String: JSONValue] = [
-            "galleryKey": .string(app),
-            "connectionMethodKey": .string(method),
-            "grantKind": .string(personal ? "user" : "organization"),
+            "enabledCatalogEntryIds": .strings(enabled),
+            "askFirstCatalogEntryIds": .strings(askFirst),
+            "access": access.agentIds.map { .object(["agentIds": .strings($0.sorted())]) } ?? .string("all_agents"),
         ]
-        if let credentials, !credentials.isEmpty { body["credentialValues"] = .object(credentials.mapValues(JSONValue.string)) }
-        return try await send("POST", "/api/companies/\(companyId)/tools/apps/connect", rawBody: try JSONEncoder().encode(body))
+        if let reviewed { body["reviewedCatalogEntryIds"] = .strings(reviewed) }
+        let _: Ignored = try await send("POST", "/api/companies/\(companyId)/tools/apps/\(id)/finish", rawBody: try JSONEncoder().encode(body))
+    }
+
+    func setInstalls(id: String, companyId: String, access: ConnectorAccess) async throws {
+        try await setInstalls(id: id, access.agentIds.map { ids in ids.sorted().map { .init(targetType: "agent", targetId: $0) } }
+            ?? [.init(targetType: "company", targetId: companyId)])
+    }
+
+    func setInstalls(id: String, _ installs: [ConnectorInstalls.Install]) async throws {
+        let rows = installs.map { JSONValue.object(["targetType": .string($0.targetType), "targetId": .string($0.targetId)]) }
+        let _: Ignored = try await send("PUT", "/api/tool-connections/\(id)/installs", rawBody: try JSONEncoder().encode(["installs": JSONValue.array(rows)]))
+    }
+
+    /// Replaces the key of a connector that stays as it is otherwise.
+    func replaceKey(connectorId: String, credentials: [String: JSONValue]) async throws {
+        let _: Ignored = try await send("POST", "/api/tool-connections/\(connectorId)/reconnect", rawBody: try JSONEncoder().encode(["credentialValues": credentials]))
+    }
+
+    func renameConnector(id: String, name: String) async throws -> Connector {
+        try await send("PATCH", "/api/tool-connections/\(id)", body: ["name": name])
+    }
+
+    /// Who may use a shared sign-in; nobody named means everyone. Teams stay as they are.
+    func setAudience(connectorId: String, grantId: String, userIds: [String]) async throws {
+        let _: Ignored = try await send("PUT", "/api/tool-connections/\(connectorId)/grants/\(grantId)/members",
+                                        rawBody: try JSONEncoder().encode(["memberUserIds": userIds]))
     }
 
     /// A fresh provider sign-in for an OAuth connector (reconnect).
     func startOAuth(_ connector: Connector) async throws -> OAuthStart {
-        let body: [String: JSONValue] = connector.credentialPolicy == "per_user" ? ["asCurrentUser": .bool(true)] : [:]
+        let body: [String: JSONValue] = switch connector.credentialPolicy {
+        case "per_user": ["asCurrentUser": .bool(true)]
+        case "per_agent": connector.config?.subjectAgentId.map { ["asAgentId": .string($0)] } ?? [:]
+        default: [:]
+        }
         return try await send("POST", "/api/tools/oauth/\(connector.id)/start", rawBody: try JSONEncoder().encode(body))
     }
+
+    /// The last sign-in the server refused for this connector, newest first.
+    func lastSignInFailure(companyId: String, connectorId: String) async throws -> SignInFailure? {
+        let rows: [SignInFailure] = try await send("GET", "/api/companies/\(companyId)/activity", query: [
+            "action": "tool_app.oauth_failed", "entityType": "tool_connection", "entityId": connectorId, "limit": "1",
+        ])
+        return rows.first
+    }
+}
+
+/// One `tool_app.oauth_failed` row of the activity log. The server writes the message itself.
+struct SignInFailure: Decodable, Sendable {
+    struct Details: Decodable, Sendable {
+        var code: String? = nil
+        var message: String? = nil
+    }
+    let id: String
+    var details: Details? = nil
+}
+
+/// Which agents: `agentIds` nil means every agent, now and later.
+struct ConnectorAccess: Equatable, Sendable {
+    var agentIds: Set<String>?
+    static let everyone = ConnectorAccess(agentIds: nil)
+}
+
+extension JSONValue {
+    static func strings(_ values: [String]) -> JSONValue { .array(values.map(JSONValue.string)) }
 }
 
 /// The provider sign-in the phone may open itself. It must be HTTPS, need no
 /// cloud hand-off, and send the provider back to this same GSAM server's
 /// callback, so the account lands on the server the app is signed in to.
-/// Anything else opens on the website instead. The app's token is never
-/// attached: the system browser session carries only the provider's page.
+/// Anything else is not opened at all. The app's token is never
+/// attached: the browser sheet carries only the provider's page.
 enum ConnectorOAuth {
     static let callbackPath = "/api/tools/oauth/callback"
 
@@ -508,6 +709,8 @@ final class ConnectorDetailModel {
     var disconnected = false
     /// Its gallery logo when the bundle has none.
     var galleryLogo: ConnectorLogo?
+    /// Its gallery entry: how it was connected and what that takes.
+    var app: ConnectorCatalog.App?
     let client: GSAMClient
     let gate: SensitiveGate
     let companyId: String?
@@ -526,6 +729,15 @@ final class ConnectorDetailModel {
     /// Only what the server says this person may change.
     var canConfigure: Bool { grants?.capabilities?.canConfigure == true }
 
+    /// Signing in again: your own sign-in is yours to renew, a shared one a manager's.
+    var canReconnect: Bool {
+        connector.isPersonal ? grants != nil && grants?.capabilities?.canConnectAsCurrentUser != false : canConfigure
+    }
+
+    var method: ConnectorCatalog.Method? {
+        app?.methods.first { $0.key == connector.config?.connectionMethodKey }
+    }
+
     func load() async {
         async let fresh = try? client.connector(id: connector.id)
         async let grants = try? client.connectorGrants(id: connector.id)
@@ -534,7 +746,9 @@ final class ConnectorDetailModel {
         self.grants = await grants
         self.installs = await installs
         if let companyId {
-            galleryLogo = await gallery.logos(for: [connector], client: client, companyId: companyId)[connector.id]
+            let catalog = await gallery.catalog(client: client, companyId: companyId)
+            app = catalog?.app(for: connector)
+            if connector.logo == .initials { galleryLogo = connector.logo(in: catalog) }
         }
     }
 
@@ -558,6 +772,20 @@ final class ConnectorDetailModel {
         }
     }
 
+    func rename(_ name: String) async {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, name != connector.name else { return }
+        await run { [self] in connector = try await client.renameConnector(id: connector.id, name: name) }
+    }
+
+    /// Everyone when `userIds` is empty.
+    func setAudience(_ grant: ConnectorGrants.Grant, userIds: Set<String>) async {
+        await run { [self] in
+            try await client.setAudience(connectorId: connector.id, grantId: grant.id, userIds: userIds.sorted())
+            grants = try await client.connectorGrants(id: connector.id)
+        }
+    }
+
     func revoke(_ grant: ConnectorGrants.Grant) async {
         guard await gate.allow("Remove access to \(connector.name)") else { return }
         await run { [self] in
@@ -570,59 +798,6 @@ final class ConnectorDetailModel {
         working = true
         error = nil
         defer { working = false }
-        do { try await body() } catch { self.error = error.localizedDescription }
-    }
-}
-
-/// Adding one app. Key values live here only until they are sent, then are
-/// cleared; they are never saved, cached or logged.
-@MainActor
-@Observable
-final class ConnectModel {
-    let app: ConnectorCatalog.App
-    let method: ConnectorCatalog.Method
-    var values: [String: String] = [:]
-    /// "Just me" instead of the whole company.
-    var personal: Bool
-    var sending = false
-    var error: String?
-    /// The provider sign-in to open, once the server made the connection.
-    var signInURL: URL?
-    /// No native way on: the website's setup page.
-    var needsWeb = false
-    var connectedId: String?
-    let client: GSAMClient
-    let companyId: String
-
-    init(app: ConnectorCatalog.App, method: ConnectorCatalog.Method, client: GSAMClient, companyId: String, canShare: Bool) {
-        self.app = app
-        self.method = method
-        self.client = client
-        self.companyId = companyId
-        personal = !canShare
-    }
-
-    var ready: Bool {
-        method.visibleFields.filter { $0.required == true }.allSatisfy { !(values[$0.key] ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
-    }
-
-    func submit() async {
-        guard ready, !sending else { return }
-        // Out of the form before the request goes; never kept after.
-        let credentials = method.auth == "api_key" ? values.filter { !$0.value.isEmpty } : nil
-        values = [:]
-        sending = true
-        error = nil
-        defer { sending = false }
-        do {
-            let result = try await client.connect(companyId: companyId, app: app.slug, method: method.key, credentials: credentials, personal: personal)
-            connectedId = result.connectionId
-            if let auth = result.auth, auth.kind == "oauth" {
-                signInURL = ConnectorOAuth.safeSignInURL(auth.startUrl, handoff: auth.handoff, server: client.baseURL)
-                needsWeb = signInURL == nil
-            }
-        } catch {
-            self.error = error.localizedDescription
-        }
+        do { try await body() } catch { self.error = ConnectorProblem.text(error) }
     }
 }
