@@ -46,8 +46,8 @@
           "label": "Company domain",
           "type": "text",
           "required": false,
-          "placeholder": "greatstone",
-          "helperMd": "Optional. The part before .pipedrive.com in your Pipedrive address, for example greatstone for greatstone.pipedrive.com.",
+          "placeholder": "yourcompany",
+          "helperMd": "Optional. The part before .pipedrive.com in your Pipedrive address, for example yourcompany for yourcompany.pipedrive.com.",
           "validation": {
             "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,62}$",
             "maxLength": 63
