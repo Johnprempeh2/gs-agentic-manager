@@ -99,11 +99,15 @@ function chatApps(path, request, body, json) {
     if (wrong) return json({ message: "Forbidden" }, 403);
     const asked = path.slice("/api.agentmail.to/v0/".length), [, id, what] = asked.split("/").map(decodeURIComponent);
     if (/send|reply/.test(asked)) {
+      // "LOSE" in the words: it goes out, but the answer never reaches the server.
+      const lost = /LOSE/.test(sent().text), mark = JSON.stringify(sent().headers);
+      if (lost && mail.messages.some((m) => JSON.stringify(m.headers) === mark)) return json({ message: "Down" }, 502);
       mail.sends.push(asked);
       const answered = mail.messages.find((m) => asked.includes(`/${encodeURIComponent(m.message_id)}/reply`));
       const message = { inbox_id: id, thread_id: answered?.thread_id ?? randomUUID(), message_id: randomUUID(), from: id, subject: answered?.subject ?? sent().subject,
-        to: sent().to, cc: sent().cc, text: sent().text, headers: sent().headers, labels: ["sent"], timestamp: new Date().toISOString(), created_at: new Date().toISOString() };
+        to: sent().to, cc: sent().cc, text: sent().text, files: sent().attachments?.length ?? 0, headers: sent().headers, labels: ["sent"], timestamp: new Date().toISOString(), created_at: new Date().toISOString() };
       mail.messages.push(message);
+      if (lost) return json({ message: "Down" }, 502);
       return json({ message_id: message.message_id, thread_id: message.thread_id });
     }
     // The key an inbox was given says which inbox it is for.

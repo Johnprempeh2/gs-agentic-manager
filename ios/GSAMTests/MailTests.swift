@@ -185,6 +185,31 @@ struct MailTests {
         #expect(try ConnectorSetupTests.body(transport, "\(path)/send")["idempotencyKey"] as? String != first["idempotencyKey"] as? String)
     }
 
+    @Test func aNewEmailNeedsWholeAddressesAndTakesItsFiles() async throws {
+        #expect(TaskEmailModel.addresses("pat@a.example, Sam <sam@b.example>;x@c.example") == ["pat@a.example", "sam@b.example", "x@c.example"])
+        for wrong in ["", " , ", "pat", "pat@a", "pat@a.example sam@b.example", "pat@a.example, sam"] { #expect(TaskEmailModel.addresses(wrong) == nil, "\(wrong)") }
+
+        let transport = FakeTransport(), path = "/api/companies/c1/email"
+        transport.on("GET \(path)/tasks/t1", json: "null")
+        transport.on("GET \(path)/inboxes", json: #"[{"id":"in0","connectionId":"n0","assignedAgentId":"a0","address":"old@a.example","status":"paused"},{"id":"in1","connectionId":"n1","assignedAgentId":"a1","address":"sage@a.example","status":"active"}]"#)
+        transport.on("POST \(path)/send", json: #"{"id":"p1","issueId":"t2","outcome":"queued"}"#)
+        transport.on("GET \(path)/deliveries/p1", json: #"{"id":"p1","issueId":"t2","outcome":"sent"}"#)
+        let model = TaskEmailModel(client: ConnectorSetupTests.client(transport), companyId: "c1", issueId: "t1")
+        await model.load()
+        #expect(model.isNew && model.inboxes.map(\.id) == ["in1"])
+        model.to = "Pat <pat@a.example>"
+        model.text = "Hello"
+        #expect(!model.isReady)
+        model.subject = " Hi "
+        model.fileIds = ["f1"]
+        #expect(await model.send())
+        let body = try ConnectorSetupTests.body(transport, "\(path)/send")
+        #expect(body["parentIssueId"] as? String == "t1" && body["endpointId"] as? String == "in1" && body["subject"] as? String == "Hi")
+        #expect(body["to"] as? [String] == ["pat@a.example"] && body["attachmentIds"] as? [String] == ["f1"])
+        #expect(body["conversationId"] == nil && body["replyAll"] == nil)
+        #expect(model.written?.issueId == "t2" && model.text.isEmpty && model.fileIds.isEmpty)
+    }
+
     @Test func aKeyForOneInboxUsesThatInbox() async throws {
         let transport = FakeTransport()
         transport.on("POST /api/companies/c1/email/connections/n1/inspect", json: #"{"scope":{"scope_type":"inbox"},"inboxes":[{"inbox_id":"one@agentmail.to"}],"domains":[]}"#)

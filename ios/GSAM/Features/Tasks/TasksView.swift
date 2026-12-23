@@ -414,7 +414,8 @@ struct TaskDetailView: View {
                             }
                         }
                     )
-                    TaskEmailSection(model: email, agentName: email.thread.flatMap { names(agents)[$0.endpoint.assignedAgentId] } ?? "The agent", agentWords: agentWords)
+                    TaskEmailSection(model: email, agentName: email.thread.flatMap { names(agents)[$0.endpoint.assignedAgentId] } ?? "The agent", agentWords: agentWords,
+                                     agentNames: names(agents), files: deliverables.files)
                     TaskDeliverablesSection(model: deliverables, company: row.company, names: names(agents))
                 }),
                 composerPrompt: "Comment"

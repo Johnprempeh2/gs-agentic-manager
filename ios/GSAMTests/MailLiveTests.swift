@@ -192,6 +192,44 @@ struct MailLiveTests {
         #expect(!last.isInbound && last.text == "We open on Monday." && last.to == ["pat@client.example"], "\(last)")
         #expect(answer.thread?.unsettled.isEmpty == true)
         #expect(try await sends(lab).filter { $0.hasSuffix("/reply") }.count == 1)
+
+        // A new email about a task, with one of its files, gets its own task.
+        let file = try await lab.client.uploadAttachment(companyId: lab.company, issueId: task.id, commentId: nil, data: Data("Prices".utf8), filename: "prices.txt", contentType: "text/plain")
+        let fresh = TaskEmailModel(client: lab.client, companyId: lab.company, issueId: task.id)
+        await fresh.load()
+        #expect(fresh.isNew && fresh.inbox?.id == made.id)
+        fresh.to = "Lee <lee@client.example>"
+        fresh.subject = "Our prices"
+        fresh.text = "They are in the file."
+        fresh.fileIds = [file.id]
+        #expect(await fresh.send(), "\(fresh.error ?? "")")
+        for _ in 0 ..< 20 where fresh.written?.outcome == "queued" { try await _Concurrency.Task.sleep(for: .seconds(1)) }
+        #expect(["sent", "delivered"].contains(fresh.written?.outcome ?? ""), "\(String(describing: fresh.written))")
+        let own = try #require(fresh.written?.issueId)
+        #expect(own != task.id)
+        struct Outbox: Decodable { struct Mail: Decodable { let message_id: String; let text: String?; let files: Int? }; let messages: [Mail] }
+        func outbox() async throws -> [Outbox.Mail] { try JSONDecoder().decode(Outbox.self, from: try await URLSession.shared.data(from: lab.provider.appending(path: "agentmail/seen")).0).messages }
+        #expect(try await outbox().first { $0.text == "They are in the file." }?.files == 1)
+
+        // The server lost the answer to two replies: a person says what happened to each, and nothing goes out again.
+        for (words, arrived) in [("LOSE one", true), ("LOSE two", false)] {
+            answer.text = words
+            #expect(await answer.send(), "\(answer.error ?? "")")
+            func lost() -> TaskEmailThread.Delivery? { answer.thread?.publications.first { $0.request?.text == words } }
+            for _ in 0 ..< 20 where lost()?.outcome != "uncertain" { try await _Concurrency.Task.sleep(for: .seconds(1)); await answer.load() }
+            let delivery = try #require(lost())
+            if arrived {
+                await answer.settle(delivery, messageId: "made-up")
+                #expect(answer.error != nil && lost()?.outcome == "uncertain")
+                let id = try #require(try await outbox().first { $0.text == words }?.message_id)
+                for _ in 0 ..< 5 where lost()?.outcome == "uncertain" { await answer.settle(delivery, messageId: id); try await _Concurrency.Task.sleep(for: .seconds(1)) }
+                #expect(["sent", "delivered"].contains(lost()?.outcome ?? ""), "\(answer.error ?? "")")
+            } else {
+                for _ in 0 ..< 5 where lost()?.outcome == "uncertain" { await answer.settle(delivery); try await _Concurrency.Task.sleep(for: .seconds(1)) }
+                #expect(lost()?.outcome == "failed", "\(answer.error ?? "")")
+            }
+            #expect(try await outbox().filter { $0.text == words }.count == 1)
+        }
         // The person's reply did not lift the rule, and the switch does.
         await page.load()
         #expect(page.sendsAlone == false)
