@@ -36,7 +36,7 @@ import Testing
        {"clientKey":"p","title":"Parent","description":null,"priority":"high"},{"clientKey":"c","parentClientKey":"p","title":"Child"},{"clientKey":"x","title":"Other"}]}},
      {"id":"int-v","kind":"request_item_verdicts","status":"pending","payload":{"version":1,"prompt":"Review these","items":[{"id":"i-1","label":"One"},{"id":"i-2","label":"Two"}]}},
      {"id":"int-d","kind":"request_draft_review","status":"pending","payload":{"version":1,"purpose":"Email to Northwind","body":"Hello","subject":"Hi","recipients":["a@b.c"]}},
-     {"id":"int-s","kind":"request_steps","status":"pending","payload":{"version":1,"title":"Add the DNS record","why":"Mail needs it.","minutes":5,"risk":"low",
+     {"id":"int-s","kind":"request_steps","status":"pending","payload":{"version":1,"title":"Add the DNS record","why":"Mail needs it.","minutes":5,"risk":"money_or_live",
        "steps":[{"text":"Open the DNS page","link":{"label":"DNS","url":"https://example.com"},"copy":["v=spf1"]}],"secret":null,"progress":{"tickedSteps":[0]}}},
      {"id":"int-desk","kind":"request_confirmation","status":"pending","payload":{"version":1,"prompt":"Run it","atDesk":{"command":"gh auth login"}}},
      {"id":"int-done","kind":"request_confirmation","status":"accepted","payload":{"version":1,"prompt":"Old"}}]
@@ -58,6 +58,8 @@ import Testing
         let byId = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
         #expect(byId["int-q"]?.openQuestions?.first?.prompt == "Go?")
         #expect(byId["int-c"]?.payload?.acceptLabel == "Ship")
+        #expect(byId["int-c"]?.payload?.riskWarning == nil)
+        #expect(byId["int-s"]?.payload?.riskWarning == "These steps involve money or a live system.")
         #expect(byId["int-c"]?.payload?.rejectRequiresReason == true)
         #expect(byId["int-c"]?.whyText == "Because.")
         #expect(byId["int-b"]?.payload?.options?.map(\.id) == ["a", "b"])
@@ -184,6 +186,40 @@ import Testing
         await model.lastSend?.value
         #expect(model.answered == ["int-c"])
         #expect(model.error == nil)
+    }
+
+    @Test func aDraftGoesBackEditedAndAStepSendsItsSecret() async throws {
+        transport.on("POST /api/issues/i1/interactions/", json: "{}")
+        try await client().answer(QuestionRef(issueId: "i1", interactionId: "int-d"), with: .accept(editedBody: "Hello all", learnFromEdits: false))
+        let edited = body(transport.sent.last)
+        #expect(edited?.count == 2)
+        #expect(edited?["editedBody"] as? String == "Hello all")
+        #expect(edited?["learnFromEdits"] as? Bool == false)
+
+        try await client().answer(QuestionRef(issueId: "i1", interactionId: "int-s"), with: .accept(secretValue: "typed"))
+        #expect(body(transport.sent.last) as? [String: String] == ["secretValue": "typed"])
+    }
+
+    /// Someone else answered while the person was editing: never say their edits went.
+    @Test(arguments: [("Hello", false), ("Hello all", true)])
+    func editsCountAsSentOnlyWhenTheServerHasThem(final: String, sent: Bool) async throws {
+        transport.on("POST /api/issues/i1/interactions/int-d/accept", FakeTransport.Reply(status: 409, body: #"{"error":"Interaction is no longer pending"}"#))
+        transport.on("GET /api/issues/i1/interactions",
+                     FakeTransport.Reply(body: Self.interactions),
+                     FakeTransport.Reply(body: #"[{"id":"int-d","kind":"request_draft_review","status":"accepted","payload":{"body":"Hello"},"result":{"version":1,"outcome":"accepted","draft":{"originalBody":"Hello","finalBody":"\#(final)","edited":true}}}]"#))
+        let model = AnswerChecklistModel(decision: try Self.decision(items: [Self.item("int-d", "request_draft_review")]), client: client(),
+                                         authenticator: FakeAuthenticator(.approved))
+        model.isUnlocked = { true }
+        await model.load()
+        model.drafts["int-d"] = "Hello all"
+        #expect(model.hasUnsentEdits)
+
+        model.send(.accept(editedBody: "Hello all", learnFromEdits: true), for: model.items[0], label: "Send edits")
+        await model.lastSend?.value
+        #expect(model.answered.contains("int-d") == sent)
+        #expect((model.error == nil) == sent)
+        #expect(model.drafts["int-d"] == "Hello all")
+        #expect(model.hasUnsentEdits == !sent)
     }
 
     // MARK: Safety

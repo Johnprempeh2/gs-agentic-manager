@@ -11,7 +11,9 @@ enum InteractionAnswer: Equatable, Sendable {
     /// `ask_user_questions`: POST …/respond.
     case questions([QuestionAnswer])
     /// Confirm, create the picked tasks, or confirm the picked options: POST …/accept.
-    case accept(selectedOptionIds: [String]? = nil, selectedClientKeys: [String]? = nil)
+    /// Also a draft as written or edited, and steps done (with the secret they ask for).
+    case accept(selectedOptionIds: [String]? = nil, selectedClientKeys: [String]? = nil,
+                editedBody: String? = nil, learnFromEdits: Bool? = nil, secretValue: String? = nil)
     /// Decline, skip the tasks, or "I can't": POST …/reject.
     case decline(reason: String?)
     /// `request_item_verdicts`: POST …/verdicts.
@@ -38,10 +40,13 @@ extension GSAMClient {
         switch answer {
         case let .questions(answers):
             return try await answerQuestions(ref, answers: answers)
-        case let .accept(optionIds, clientKeys):
+        case let .accept(optionIds, clientKeys, editedBody, learn, secret):
             path = base + "/accept"
             if let optionIds { body["selectedOptionIds"] = .array(optionIds.map(JSONValue.string)) }
             if let clientKeys { body["selectedClientKeys"] = .array(clientKeys.map(JSONValue.string)) }
+            if let editedBody { body["editedBody"] = .string(editedBody) }
+            if let learn { body["learnFromEdits"] = .bool(learn) }
+            if let secret { body["secretValue"] = .string(secret) }
         case let .decline(reason):
             path = base + "/reject"
             if let reason, !reason.isEmpty { body["reason"] = .string(reason) }
@@ -163,6 +168,9 @@ final class AnswerChecklistModel {
     /// The ask being sent now.
     private(set) var sending: String?
     var error: String?
+    /// Drafts the person changed and has not sent, by interaction id. Kept here so going back does not lose them.
+    var drafts: [String: String] = [:]
+    var hasUnsentEdits: Bool { drafts.keys.contains { !answered.contains($0) } }
     /// The send after Face ID, so tests can wait for it.
     @ObservationIgnored private(set) var lastSend: Task<Void, Never>?
 
@@ -239,19 +247,23 @@ final class AnswerChecklistModel {
             onSessionEnded()
         } catch {
             // A retry after a lost answer: the server already has it.
-            if await isClosed(ref) {
-                answered.insert(item.id)
+            if let closed = await closed(ref) {
+                if case let .accept(_, _, edited?, _, _) = answer, closed.result?.draft?.finalBody != edited {
+                    self.error = "This draft was already answered, so your edits were not sent. Copy them if you still need them."
+                } else {
+                    answered.insert(item.id)
+                }
             } else {
                 self.error = error.localizedDescription
             }
         }
     }
 
-    private func isClosed(_ ref: QuestionRef) async -> Bool {
+    private func closed(_ ref: QuestionRef) async -> AgentQuestionSet? {
         guard let all = try? await client.interactions(issueId: ref.issueId),
               let current = all.first(where: { $0.id == ref.interactionId })
-        else { return false }
-        return current.status != "pending"
+        else { return nil }
+        return current.status == "pending" ? nil : current
     }
 }
 
@@ -272,6 +284,7 @@ struct QuestionAnswerSheet: View {
     @State private var model: AnswerChecklistModel
     @State private var path: [String] = []
     @State private var link: AppLink?
+    @State private var leaving = false
 
     init(decision: CompanyDecision, client: GSAMClient, session: Session? = nil,
          onSessionEnded: @escaping @MainActor () -> Void = {}, onAnswered: @escaping () -> Void) {
@@ -290,7 +303,7 @@ struct QuestionAnswerSheet: View {
                 .navigationTitle("Answer")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Close") { close() } }
+                    ToolbarItem(placement: .cancellationAction) { Button("Close") { if model.hasUnsentEdits { leaving = true } else { close() } } }
                 }
                 .navigationDestination(for: String.self) { id in
                     if let item = model.items.first(where: { $0.id == id }) {
@@ -319,6 +332,11 @@ struct QuestionAnswerSheet: View {
             }
         }
         .presentationDetents([.large])
+        .interactiveDismissDisabled(model.hasUnsentEdits)
+        .confirmationDialog("Close without sending your edits?", isPresented: $leaving, titleVisibility: .visible) {
+            Button("Discard my edits", role: .destructive) { close() }
+            Button("Keep editing", role: .cancel) {}
+        }
     }
 
     private func close() {
@@ -369,8 +387,9 @@ struct QuestionAnswerSheet: View {
                 VStack(spacing: 10) {
                     ForEach(items) { item in
                         let isDone = model.answered.contains(item.id)
+                        let edited = model.drafts[item.id] != nil
                         AnswerOptionCard(
-                            title: item.headline, detail: isDone ? "Answered" : item.kindLabel,
+                            title: item.headline, detail: isDone ? "Answered" : edited ? "Your edits are not sent yet" : item.kindLabel,
                             symbol: isDone ? "checkmark.circle.fill" : item.symbol, picked: isDone,
                             hint: isDone ? nil : "Opens it to answer"
                         ) { if !isDone { path.append(item.id) } }
@@ -427,7 +446,6 @@ struct AnswerPageContext {
     var payload: AgentQuestionSet.Payload { item.payload ?? AgentQuestionSet.Payload() }
     var sending: Bool { model.sending == item.id }
     func send(_ answer: InteractionAnswer, label: String) { model.send(answer, for: item, label: label) }
-    func openChat() { if let task = decision.card.task { link = .task(prefix: decision.company.issuePrefix, id: task.id) } }
 }
 
 /// One ask's page: the task, the prompt, the answer, the agent's reasons, and the pinned footer.
@@ -498,17 +516,19 @@ private struct DeclinePrompt: ViewModifier {
     @Binding var isPresented: Bool
     let title: String
     let required: Bool
+    var prompt: String? = nil
+    var message: String? = nil
     let onDecline: (String?) -> Void
     @State private var reason = ""
 
     func body(content: Content) -> some View {
         content.alert(title, isPresented: $isPresented) {
-            TextField(required ? "Why (needed)" : "Why (optional)", text: $reason)
+            TextField(prompt ?? (required ? "Why (needed)" : "Why (optional)"), text: $reason)
             Button("Send", role: .destructive) { onDecline(reason.trimmed.isEmpty ? nil : reason.trimmed) }
                 .disabled(required && reason.trimmed.isEmpty)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(required ? "Say briefly why. The agent reads it." : "The agent reads your reason, if you give one.")
+            Text(message ?? (required ? "Say briefly why. The agent reads it." : "The agent reads your reason, if you give one."))
         }
     }
 }
@@ -686,62 +706,98 @@ private struct VerdictsPage: View {
 
 // MARK: request_draft_review
 
-/// The draft as written; edits stay on the website.
+/// The draft, to approve, to change and send back, or to have rewritten.
 private struct DraftReviewPage: View {
     let context: AnswerPageContext
-    @State private var declining = false
+    @State private var redrafting = false
+    @State private var learn = true
 
     var body: some View {
         let payload = context.payload
+        let original = payload.body ?? ""
+        let agent = context.decision.card.waiting?.name ?? "The agent"
         let to = (payload.recipients ?? []).joined(separator: ", ")
-        AnswerPage(context: context, instruction: "Approve it as written, or decline. To edit it, open the task on the computer.") {
-            VStack(alignment: .leading, spacing: 8) {
-                if !to.isEmpty {
-                    Text("To: \(to)").font(GS.font(.footnote, .semibold)).foregroundStyle(GS.mutedForeground)
+        let text = Binding(get: { context.model.drafts[context.item.id] ?? original },
+                           set: { context.model.drafts[context.item.id] = $0 == original ? nil : $0 })
+        let edited = context.model.drafts[context.item.id] != nil
+        AnswerPage(context: context, instruction: "Approve it, or tap the text to change it.") {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !to.isEmpty {
+                        Text("To: \(to)").font(GS.font(.footnote, .semibold)).foregroundStyle(GS.mutedForeground)
+                    }
+                    if let subject = payload.subject, !subject.isEmpty {
+                        Text(subject).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
+                    }
+                    TextField("The draft", text: text, axis: .vertical)
+                        .font(GS.font(.body))
+                        .foregroundStyle(GS.foreground)
+                        .accessibilityLabel("Draft text")
+                        .disabled(context.sending)
                 }
-                if let subject = payload.subject, !subject.isEmpty {
-                    Text(subject).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(GS.card))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(edited ? GS.primary : GS.border))
+                if edited {
+                    Toggle("Let \(context.decision.card.waiting?.name ?? "the agent") learn from my edits", isOn: $learn)
+                        .font(GS.font(.subheadline))
+                        .tint(GS.primary)
+                    Button("Undo my edits") { context.model.drafts[context.item.id] = nil }
+                        .font(GS.font(.subheadline, .semibold))
+                        .foregroundStyle(GS.primary)
+                        .frame(minHeight: 44)
                 }
-                Text(payload.body ?? "")
-                    .font(GS.font(.body))
-                    .foregroundStyle(GS.foreground)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(GS.card))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(GS.border))
+            .disabled(context.sending)
         } footer: {
-            Button { declining = true } label: { AnswerSecondaryLabel(text: "Decline") }
+            Button { redrafting = true } label: { AnswerSecondaryLabel(text: "Rewrite") }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Ask for a rewrite")
                 .disabled(context.sending)
-            AnswerSendButton(title: "Approve as written", sending: context.sending) { context.send(.accept(), label: "Approve") }
-                .disabled(context.sending)
+            AnswerSendButton(title: edited ? "Send edits" : "Approve", sending: context.sending) {
+                context.send(edited ? .accept(editedBody: text.wrappedValue, learnFromEdits: learn) : .accept(),
+                             label: edited ? "Send edits" : "Approve")
+            }
+            .disabled(context.sending || text.wrappedValue.trimmed.isEmpty)
         }
-        .modifier(DeclinePrompt(isPresented: $declining, title: "Decline the draft?", required: false) {
-            context.send(.decline(reason: $0), label: "Decline")
+        .modifier(DeclinePrompt(isPresented: $redrafting, title: "Ask for a rewrite?", required: false, prompt: "What to change (optional)",
+                                message: edited ? "\(agent) starts again from your note. Your own edits are not sent." : "\(agent) writes a new version from your note.") {
+            context.send(.decline(reason: $0), label: "Ask for a rewrite")
         })
     }
 }
 
 // MARK: request_steps
 
-/// Steps for John, ticked as he goes; Done tells the agent. A step that needs
-/// a secret typed in opens the chat instead (the website takes secrets).
+/// Steps for a person, ticked as they go; Done tells the agent. A secret they
+/// ask for goes straight to the server's encrypted secrets, and is kept nowhere here.
 private struct StepsPage: View {
     let context: AnswerPageContext
-    @State private var ticked: Set<Int> = []
+    @State private var ticked: Set<Int>
     @State private var cannot = false
+    @State private var secretValue = ""
+
+    init(context: AnswerPageContext) {
+        self.context = context
+        _ticked = State(initialValue: Set(context.payload.progress?.tickedSteps ?? []))
+    }
 
     var body: some View {
         let payload = context.payload
         let steps = payload.steps ?? []
-        let needsSecret = payload.secret.map { $0 != .null } ?? false
+        let secret = payload.secret
+        let blocked = secret != nil && payload.secretAccess?.addresseeCanSave == false
         let minutes = payload.minutes.map { "About \(Int($0.rounded())) min" }
-        AnswerPage(context: context, instruction: [minutes, needsSecret ? "It needs a secret typed on the computer" : nil]
-            .compactMap(\.self).joined(separator: " · ")) {
+        AnswerPage(context: context, instruction: minutes ?? "") {
             VStack(spacing: 10) {
+                if let warning = payload.riskWarning {
+                    Label { Text(warning).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground) } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(payload.risk == "careful" ? GS.status("todo") : GS.destructive)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 4)
+                }
                 ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                     let on = ticked.contains(index)
                     VStack(alignment: .leading, spacing: 8) {
@@ -772,20 +828,48 @@ private struct StepsPage: View {
                         }
                     }
                 }
+                if let secret { secretField(secret, whoCan: blocked ? payload.secretAccess?.whoCan ?? [] : nil) }
             }
         } footer: {
-            if needsSecret {
-                AnswerSendButton(title: "Open chat", sending: false) { context.openChat() }
-            } else {
-                Button { cannot = true } label: { AnswerSecondaryLabel(text: "I can't") }
-                    .buttonStyle(.plain)
-                    .disabled(context.sending)
-                AnswerSendButton(title: "Done", sending: context.sending) { context.send(.accept(), label: "Done") }
-                    .disabled(context.sending)
+            Button { cannot = true } label: { AnswerSecondaryLabel(text: "I can't") }
+                .buttonStyle(.plain)
+                .disabled(context.sending)
+            AnswerSendButton(title: "Done", sending: context.sending) {
+                context.send(.accept(secretValue: secret == nil ? nil : secretValue.trimmed), label: "Done")
             }
+            .disabled(context.sending || blocked || (secret != nil && secretValue.trimmed.isEmpty))
         }
+        .onDisappear { secretValue = "" }
         .modifier(DeclinePrompt(isPresented: $cannot, title: "Can't do these steps?", required: true) {
             context.send(.decline(reason: $0), label: "I can't")
         })
+    }
+
+    /// `whoCan` is set when this person may not save it: only a manager of the company's secrets can.
+    @ViewBuilder
+    private func secretField(_ secret: AgentQuestionSet.Payload.StepsSecret, whoCan: [String]?) -> some View {
+        let typed = secretValue.trimmed
+        VStack(alignment: .leading, spacing: 8) {
+            Label(secret.secretName, systemImage: "key").font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
+            Text(secret.description).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
+            if let whoCan {
+                Text("Only someone who manages this company's secrets can save it" + (whoCan.isEmpty ? "." : ": \(whoCan.joined(separator: ", ")).")).font(GS.font(.subheadline))
+            } else {
+                let prefix = secret.expectedPrefix ?? ""
+                SecureField(prefix.isEmpty ? "Paste it here" : "Starts with \(prefix)", text: $secretValue)
+                    .plainTyping()
+                    .accessibilityLabel(secret.secretName)
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border))
+                if !prefix.isEmpty, !typed.isEmpty, !typed.hasPrefix(prefix) {
+                    Text("This usually starts with \(prefix). Check you copied the right one; you can still save it.").font(GS.font(.footnote)).foregroundStyle(GS.foreground)
+                }
+                Text("Saved straight into your server's encrypted secrets. Nobody, including the agent, sees it here.").font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(GS.card))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(GS.border))
     }
 }

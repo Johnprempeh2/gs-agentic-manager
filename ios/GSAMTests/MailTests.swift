@@ -137,6 +137,54 @@ struct MailTests {
         #expect(try ConnectorSetupTests.body(transport, "PATCH /api/companies/c1/tools/policies/r1")["enabled"] as? Bool == true)
     }
 
+    @Test func onlyTheRulesThatStopTheAgentAreLifted() async throws {
+        let transport = FakeTransport()
+        let stop = #""policyType":"block","enabled":true,"selectors":{"agentId":"a1","providerType":"agentmail","toolNames":["email.send","email.reply"]}"#
+        transport.on("GET /api/companies/c1/tools/policies", json: #"{"policies":[{"id":"r1","name":"One",\#(stop)},{"id":"r2","name":"Other","policyType":"block","enabled":true,"selectors":{"agentId":"a1","toolNames":["delete"]}}]}"#)
+        transport.on("PATCH /api/companies/c1/tools/policies/r1", json: "{}")
+        try await ConnectorSetupTests.client(transport).letSendAlone(companyId: "c1", agentId: "a1")
+        let sent = try ConnectorSetupTests.body(transport, "PATCH /api/companies/c1/tools/policies/r1")
+        #expect(sent["enabled"] as? Bool == false && sent.count == 1)
+    }
+
+    @Test func anAgentsWordsBecomePlainEmail() {
+        #expect(TaskEmailModel.plain("The **pricing** slide.\n\nSee [the deck](https://example.com/deck) or https://example.com/faq") ==
+            "The pricing slide.\n\nSee the deck (https://example.com/deck) or https://example.com/faq")
+    }
+
+    @Test func aReplyGoesToWhoWroteAndIsNeverSentTwice() async throws {
+        let transport = FakeTransport()
+        let path = "/api/companies/c1/email"
+        transport.on("GET \(path)/tasks/t0", json: "null")
+        let none = TaskEmailModel(client: ConnectorSetupTests.client(transport), companyId: "c1", issueId: "t0")
+        await none.load()
+        #expect(none.thread == nil && !none.canReply)
+
+        transport.on("GET \(path)/tasks/t1", json: #"""
+        {"conversationId":"cv1","issueId":"t1","subject":"Hi","endpoint":{"id":"in1","connectionId":"cn1","assignedAgentId":"a1","address":"sage@agentmail.to","status":"active"},
+         "messages":[{"id":"m1","providerMessageId":"pm1","direction":"inbound","from":"Pat <pat@example.com>","to":["Sage@agentmail.to","sam@example.com"],"cc":["PAT@example.com"],"text":"Hello","timestamp":"2026-12-23T06:00:00.000Z"},
+          {"id":"m2","providerMessageId":"pm2","direction":"outbound","from":"sage@agentmail.to","to":["pat@example.com"],"text":"Hi","timestamp":"2026-12-23T06:01:00.000Z"}],
+         "publications":[{"id":"p0","outcome":"failed","createdAt":"2026-12-23T05:00:00.000Z"},{"id":"p1","outcome":"sent","createdAt":"2026-12-23T06:01:00.000Z"},{"id":"p2","outcome":"failed","createdAt":"2026-12-23T07:00:00.000Z"}]}
+        """#)
+        transport.on("POST \(path)/send", json: "{}", status: 500)
+        let model = TaskEmailModel(client: ConnectorSetupTests.client(transport), companyId: "c1", issueId: "t1")
+        await model.load()
+        #expect(model.canReply && model.hasMoreRecipients && model.recipients == ["pat@example.com"])
+        #expect(model.thread?.unsettled.map(\.id) == ["p2"])
+        model.toEveryone = true
+        #expect(model.recipients == ["pat@example.com", "sam@example.com"])
+        model.text = " Monday. "
+        #expect(await model.send() == false)
+        #expect(model.error != nil && model.text == " Monday. ")
+        let first = try ConnectorSetupTests.body(transport, "\(path)/send")
+        #expect(first["text"] as? String == "Monday." && first["replyToMessageId"] as? String == "pm1" && first["replyAll"] as? Bool == true)
+        #expect(await model.send() == false)
+        #expect(try ConnectorSetupTests.body(transport, "\(path)/send")["idempotencyKey"] as? String == first["idempotencyKey"] as? String)
+        model.text = "Tuesday."
+        #expect(await model.send() == false)
+        #expect(try ConnectorSetupTests.body(transport, "\(path)/send")["idempotencyKey"] as? String != first["idempotencyKey"] as? String)
+    }
+
     @Test func aKeyForOneInboxUsesThatInbox() async throws {
         let transport = FakeTransport()
         transport.on("POST /api/companies/c1/email/connections/n1/inspect", json: #"{"scope":{"scope_type":"inbox"},"inboxes":[{"inbox_id":"one@agentmail.to"}],"domains":[]}"#)

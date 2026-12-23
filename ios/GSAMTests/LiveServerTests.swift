@@ -265,6 +265,50 @@ struct LiveServerTests {
         #expect(try await secret() == nil)
     }
 
+    // MARK: Drafts and steps
+
+    @Test func anEditedDraftAndATypedSecretArrive() async throws {
+        struct Made: Decodable { let id: String }
+        struct Closed: Decodable {
+            struct Result: Decodable {
+                struct Draft: Decodable { let finalBody: String; let edited: Bool; let learnFromEdits: Bool }
+                struct Secret: Decodable { let secretName: String }
+                var draft: Draft?
+                var secret: Secret?
+            }
+            let id: String, status: String
+            var result: Result?
+        }
+        let (owner, company) = try await LiveServer.shared.newCompany("Drafts")
+        let issue = try JSONDecoder().decode(Made.self, from: try await owner.post("/api/companies/\(company)/issues", ["title": .string("Write to the clients")])).id
+        func ask(_ kind: String, _ payload: [String: JSONValue]) async throws -> QuestionRef {
+            let made = try await owner.post("/api/issues/\(issue)/interactions", ["kind": .string(kind), "payload": .object(payload)])
+            return QuestionRef(issueId: issue, interactionId: try JSONDecoder().decode(Made.self, from: made).id)
+        }
+        let draft = try await ask("request_draft_review", ["version": .number(1), "purpose": .string("Email to clients"), "body": .string("Hello,\n\nWe open Monday.")])
+        let steps = try await ask("request_steps", [
+            "version": .number(1), "title": .string("Make a key"), "why": .string("To send it"), "minutes": .number(2), "risk": .string("safe"),
+            "steps": .array([.object(["text": .string("Make the key")])]),
+            "secret": .object(["secretName": .string("MAIL_KEY"), "description": .string("Sends the email"), "expectedPrefix": .string("em_")]),
+        ])
+        let open = try await owner.client.interactions(issueId: issue)
+        #expect(open.filter(\.isAnswerableHere).count == 2)
+        #expect(open.first { $0.id == steps.interactionId }?.payload?.secret?.secretName == "MAIL_KEY")
+
+        try await owner.client.answer(draft, with: .accept(editedBody: "Hello all,\n\nWe open Tuesday.", learnFromEdits: false))
+        await #expect(throws: (any Error).self) { try await owner.client.answer(steps, with: .accept()) }
+        try await owner.client.answer(steps, with: .accept(secretValue: "em_invented"))
+
+        let closed: [Closed] = try await owner.client.send("GET", "/api/issues/\(issue)/interactions")
+        let sent = try #require(closed.first { $0.id == draft.interactionId })
+        #expect(sent.status == "accepted" && sent.result?.draft?.finalBody == "Hello all,\n\nWe open Tuesday.")
+        #expect(sent.result?.draft?.edited == true && sent.result?.draft?.learnFromEdits == false)
+        #expect(closed.first { $0.id == steps.interactionId }?.result?.secret?.secretName == "MAIL_KEY")
+        #expect(try await owner.client.secrets(companyId: company).contains { $0.name == "MAIL_KEY" && $0.status == "active" })
+        // The app reads the answered cards too.
+        #expect(try await owner.client.interactions(issueId: issue).first { $0.id == draft.interactionId }?.result?.draft?.finalBody == sent.result?.draft?.finalBody)
+    }
+
     // MARK: Company and money
 
     @Test func company() async throws {
