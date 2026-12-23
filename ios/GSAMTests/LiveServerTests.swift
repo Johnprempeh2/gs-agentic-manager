@@ -311,6 +311,36 @@ struct LiveServerTests {
 
     // MARK: Company and money
 
+    /// A group chat from the app: members, mute, when the agent joins in, and leaving.
+    @Test func aGroupChatIsRunFromTheApp() async throws {
+        let (owner, company) = try await LiveServer.shared.newCompany("Rooms")
+        let ama = try await LiveServer.shared.newPerson("Ama Member")
+        try await ama.accept(try await owner.client.createInvite(companyId: company, role: .operator))
+        struct Made: Decodable { let id: String }
+        let agent: Made = try await owner.client.change("POST", "/api/companies/\(company)/agents", ["name": .string("Sage"), "adapterType": .string("process")])
+        let me = try #require(try await owner.client.account().userId), them = try #require(try await ama.client.account().userId)
+        let chat = try await owner.client.createGroupChat(companyId: company, title: "Ops", userIds: [], agentIds: [agent.id])
+
+        func details(_ client: GSAMClient, _ id: String?) -> ChatDetailsModel { ChatDetailsModel(client: client, chatId: chat.id, companyId: company, me: id) }
+        let mine = details(owner.client, me)
+        await mine.load()
+        #expect(mine.error == nil && mine.addablePeople.map(\.id) == [them])
+        #expect(await mine.add(people: [them], agents: []))
+        await mine.mute(true)
+        let sage = try #require(mine.members("agent").first)
+        await mine.listen(sage, true)
+        #expect(mine.error == nil && mine.chat?.muted == true && mine.members("agent").first?.listening == true)
+
+        // Ama sees it, unmuted for her, and leaves; the agent is taken out.
+        let theirs = details(ama.client, them)
+        await theirs.load()
+        #expect(theirs.chat?.muted == false && theirs.members("user").count == 2)
+        #expect(await theirs.leave())
+        #expect(try await ama.client.teamChats(companyId: company).isEmpty)
+        await mine.remove(sage)
+        #expect(mine.error == nil && mine.chat?.members.map(\.id) == [me])
+    }
+
     @Test func company() async throws {
         let (owner, id) = try await LiveServer.shared.newCompany("Company")
         let client = owner.client

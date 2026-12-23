@@ -25,7 +25,7 @@ struct Conversation: Equatable, Identifiable, Sendable {
     var unreadCount: Int
     var muted: Bool
     /// Who wrote what: agent and user ids to names, for group messages.
-    let names: [String: String]
+    var names: [String: String]
     /// The agent's gem (agent chats).
     var avatarPath: String? = nil
     /// The agent is running right now: the live dot.

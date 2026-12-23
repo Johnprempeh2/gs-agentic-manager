@@ -39,6 +39,13 @@ final class ChatModel {
     }
 
     private(set) var conversation: Conversation
+
+    /// Someone joined or the reader muted it. A person who left keeps their name on old messages.
+    func membersChanged(_ chat: TeamChatSummary) {
+        for member in chat.members { conversation.names[member.id] = member.name }
+        conversation.muted = chat.muted
+    }
+
     private(set) var messages: [Message] = []
     private(set) var isLoading = true
     /// The last page was full, so there may be older messages (Find in chat loads them).

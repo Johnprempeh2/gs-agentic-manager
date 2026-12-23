@@ -13,7 +13,7 @@ enum InteractionAnswer: Equatable, Sendable {
     /// Confirm, create the picked tasks, or confirm the picked options: POST …/accept.
     /// Also a draft as written or edited, and steps done (with the secret they ask for).
     case accept(selectedOptionIds: [String]? = nil, selectedClientKeys: [String]? = nil,
-                editedBody: String? = nil, learnFromEdits: Bool? = nil, secretValue: String? = nil)
+                editedBody: String? = nil, learnFromEdits: Bool? = nil, secretValue: String? = nil, rememberAction: Bool? = nil)
     /// Decline, skip the tasks, or "I can't": POST …/reject.
     case decline(reason: String?)
     /// `request_item_verdicts`: POST …/verdicts.
@@ -40,13 +40,14 @@ extension GSAMClient {
         switch answer {
         case let .questions(answers):
             return try await answerQuestions(ref, answers: answers)
-        case let .accept(optionIds, clientKeys, editedBody, learn, secret):
+        case let .accept(optionIds, clientKeys, editedBody, learn, secret, remember):
             path = base + "/accept"
             if let optionIds { body["selectedOptionIds"] = .array(optionIds.map(JSONValue.string)) }
             if let clientKeys { body["selectedClientKeys"] = .array(clientKeys.map(JSONValue.string)) }
             if let editedBody { body["editedBody"] = .string(editedBody) }
             if let learn { body["learnFromEdits"] = .bool(learn) }
             if let secret { body["secretValue"] = .string(secret) }
+            if let remember { body["rememberAction"] = .bool(remember) }
         case let .decline(reason):
             path = base + "/reject"
             if let reason, !reason.isEmpty { body["reason"] = .string(reason) }
@@ -248,7 +249,7 @@ final class AnswerChecklistModel {
         } catch {
             // A retry after a lost answer: the server already has it.
             if let closed = await closed(ref) {
-                if case let .accept(_, _, edited?, _, _) = answer, closed.result?.draft?.finalBody != edited {
+                if case let .accept(_, _, edited?, _, _, _) = answer, closed.result?.draft?.finalBody != edited {
                     self.error = "This draft was already answered, so your edits were not sent. Copy them if you still need them."
                 } else {
                     answered.insert(item.id)
@@ -541,6 +542,8 @@ private struct DeclinePrompt: ViewModifier {
 private struct ConfirmationPage: View {
     let context: AnswerPageContext
     @State private var confirm: Bool?
+    /// A tool approval: do not ask again for this action.
+    @State private var always = false
     @State private var note = ""
 
     var body: some View {
@@ -556,6 +559,17 @@ private struct ConfirmationPage: View {
                 AnswerOptionCard(title: no, symbol: confirm == false ? "largecircle.fill.circle" : "circle", picked: confirm == false,
                                  hint: "Choose one") { confirm = confirm == false ? nil : false }
             }
+            if confirm == true, let scope = payload.toolAction?.rememberActionScope {
+                Toggle(isOn: $always) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Always allow this").font(GS.font(.body, .medium)).foregroundStyle(GS.foreground)
+                        Text(scope).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .tint(GS.primary)
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(GS.card))
+            }
             if confirm == false, takesNote {
                 AnswerNoteField(title: payload.rejectReasonLabel ?? (needsReason ? "Why not" : "Add a note (optional)"),
                                 placeholder: payload.declineReasonPlaceholder ?? "Type, or tap the mic on the keyboard to talk", text: $note)
@@ -563,7 +577,7 @@ private struct ConfirmationPage: View {
         } footer: {
             AnswerSendButton(title: confirm == false ? no : yes, sending: context.sending) {
                 if confirm == true {
-                    context.send(.accept(), label: yes)
+                    context.send(.accept(rememberAction: always && payload.toolAction?.rememberActionScope != nil ? true : nil), label: yes)
                 } else {
                     context.send(.decline(reason: takesNote && !note.trimmed.isEmpty ? note.trimmed : nil), label: no)
                 }

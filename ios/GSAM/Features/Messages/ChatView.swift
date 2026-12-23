@@ -43,6 +43,9 @@ struct ChatView: View {
     @FocusState private var findFocused: Bool
     /// The composer had the keyboard when Find opened, so Done gives it back.
     @State private var composerHadFocus = false
+    /// Members, mute and leaving, for a chat with people.
+    @State private var showsDetails = false
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -163,12 +166,13 @@ struct ChatView: View {
                 // The agent's gem (or a person's initials) beside the name, so you always see who you are talking to.
                 // On a narrow phone, with Find, Call and Catch me up beside it, a short name that
                 // would truncate drops the gem instead; a long name truncates either way.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { headerAvatar; headerTitle }
-                    headerTitle
-                    HStack(spacing: 8) { headerAvatar; headerTitle }
+                if hasDetails {
+                    Button { showsDetails = true } label: { headerBar.contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Shows who is here, and mute")
+                } else {
+                    headerBar
                 }
-                .accessibilityElement(children: headerTask == nil ? .combine : .contain)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { openFind() } label: {
@@ -180,6 +184,14 @@ struct ChatView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     VoiceCallButton(session: model.session, conversation: model.conversation)
                 }
+            }
+        }
+        .sheet(isPresented: $showsDetails) {
+            if let id = model.conversation.issueId {
+                ChatDetailsView(
+                    model: ChatDetailsModel(client: model.session.client, chatId: id, companyId: model.conversation.company.id, me: model.session.account.userId),
+                    title: model.conversation.name, onChange: { model.membersChanged($0) }, onLeft: { dismiss() }
+                )
             }
         }
         .sensoryFeedback(.warning, trigger: recorder.error) { _, new in new != nil }
@@ -357,6 +369,18 @@ struct ChatView: View {
 
     /// John's last message, while the agent has not answered it.
     private var awaitingReply: ChatModel.Message? { ReplyStatus.awaiting(model.messages, conversation: model.conversation) }
+
+    /// A chat with people. An agent's chat and a task's comments have pages of their own.
+    private var hasDetails: Bool { model.conversation.kind != .agent && model.conversation.id.hasPrefix("chat:") }
+
+    private var headerBar: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { headerAvatar; headerTitle }
+            headerTitle
+            HStack(spacing: 8) { headerAvatar; headerTitle }
+        }
+        .accessibilityElement(children: headerTask == nil ? .combine : .contain)
+    }
 
     private var headerAvatar: some View {
         Avatar(
