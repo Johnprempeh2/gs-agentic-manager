@@ -76,7 +76,9 @@ final class InFlightGETs: @unchecked Sendable {
     private let lock = NSLock()
     private var answers: [String: (task: Answer, waiters: Int)] = [:]
 
-    func send(_ request: URLRequest, via transport: HTTPTransport) async throws -> (Data, URLResponse) {
+    /// `landed` runs once, before the answer stops being shared: what it saves
+    /// is there for the next caller, with no moment in between to ask again.
+    func send(_ request: URLRequest, via transport: HTTPTransport, landed: (@Sendable (Data, URLResponse) -> Void)? = nil) async throws -> (Data, URLResponse) {
         guard request.httpMethod == "GET", let key = request.url?.absoluteString else {
             return try await transport.send(request)
         }
@@ -85,7 +87,11 @@ final class InFlightGETs: @unchecked Sendable {
                 answers[key]?.waiters += 1
                 return shared.task
             }
-            let task = Task { try await transport.send(request) }
+            let task = Task {
+                let answer = try await transport.send(request)
+                landed?(answer.0, answer.1)
+                return answer
+            }
             answers[key] = (task, 1)
             return task
         }
@@ -218,7 +224,8 @@ struct GSAMClient: Sendable {
 
     func agents(companyId: String) async throws -> [Agent] {
         if let fresh = agentsStore.fresh(companyId) { return fresh }
-        let agents: [Agent] = try await send("GET", "/api/companies/\(companyId)/agents")
+        let agents: [Agent] = try await send("GET", "/api/companies/\(companyId)/agents", landed: { [agentsStore] in agentsStore.keep($0, for: companyId) })
+        // Again for an answer saved from before, when the server is out of reach.
         agentsStore.keep(agents, for: companyId)
         return agents
     }
@@ -400,7 +407,8 @@ struct GSAMClient: Sendable {
         body: [String: String]? = nil,
         rawBody: Data? = nil,
         contentType: String = "application/json",
-        timeout: TimeInterval = 20
+        timeout: TimeInterval = 20,
+        landed: (@Sendable (Response) -> Void)? = nil
     ) async throws -> Response {
         var request = try makeRequest(method, path, query: query, body: body, rawBody: rawBody, contentType: contentType)
         request.timeoutInterval = timeout
@@ -411,7 +419,13 @@ struct GSAMClient: Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await inFlight.send(request, via: transport)
+            (data, response) = try await inFlight.send(request, via: transport, landed: landed.map { landed in
+                { data, response in
+                    guard let http = response as? HTTPURLResponse, (try? Self.check(http, data: data)) != nil,
+                          let value = try? Self.decode(Response.self, from: data) else { return }
+                    landed(value)
+                }
+            })
         } catch is CancellationError {
             throw CancellationError()
         } catch {
