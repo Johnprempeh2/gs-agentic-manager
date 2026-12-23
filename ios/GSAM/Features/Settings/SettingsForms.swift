@@ -285,8 +285,8 @@ extension GSAMClient {
     }
 
     /// The same when the answer does not matter.
-    func change(_ method: String, _ path: String, _ fields: [String: JSONValue] = [:]) async throws {
-        let _: Ignored = try await change(method, path, fields)
+    func change(_ method: String, _ path: String, _ fields: [String: JSONValue] = [:], timeout: TimeInterval = 20) async throws {
+        let _: Ignored = try await change(method, path, fields, timeout: timeout)
     }
 
     /// One file and its text fields as a form upload.

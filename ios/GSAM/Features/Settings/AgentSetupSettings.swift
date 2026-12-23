@@ -44,7 +44,7 @@ enum AgentHarness {
         names[type] ?? type.replacingOccurrences(of: "_", with: " ").capitalized
     }
 
-    static func name(provider: String) -> String { byProvider[provider].map(name) ?? provider.capitalized }
+    static func name(provider: String) -> String { byProvider[provider].map { name($0) } ?? provider.capitalized }
 
     /// A new agent's starting configuration, the same as the website's.
     static func newConfig(_ type: String, model: String) -> [String: JSONValue] {

@@ -50,6 +50,7 @@ import UserNotifications
 /// `chatactions` is Everest's chat with decisions and link cards in the thread (a standalone host).
 /// `htmlviewer` opens the demo HTML deliverable in the safe HTML viewer.
 /// `settings` opens Settings over Today; `connectors` opens its Connectors, `connectorDetail` Gmail's page, `connectorCatalog` Add a connector, `updatelog` the Update log.
+/// Add `-GSAMSettingsPage <row id>` to `settings` for any page by its catalog id (`members`, `hire`), or `member`, `agentSetup`, `agentInstructions`, `agentFile`, `skill`, `twoStep`.
 /// `notifications` opens Settings on Notifications.
 /// `applock` is the lock screen over Today with Settings open; `applocksettings` is Settings › Sign-in and devices with the lock on.
 /// Both use a fake authenticator: demo mode never calls LocalAuthentication.
@@ -209,6 +210,15 @@ struct DemoMode {
         case .updatelog: [.updateLog]
         case .notifications: [.notifications]
         case .applocksettings: [.security]
+        case .settings: switch UserDefaults.standard.string(forKey: "GSAMSettingsPage") {
+            case "member": [.members, .member("m2")]
+            case "agentSetup": [.agents, .agentSetup("ag2")]
+            case "agentInstructions": [.agentInstructions("ag2")]
+            case "agentFile": [.agentFile("ag2", "AGENTS.md", editable: true)]
+            case "skill": [.skills, .skill("sk1")]
+            case "twoStep": [.password(.turnOnTwoStep)]
+            case let id: SettingsView.path(forSection: id)
+            }
         default: nil
         }
         if screen == .outbox { Self.seedOutbox() }

@@ -59,6 +59,8 @@ struct PasswordSession: Sendable {
         let _: GSAMClient.Ignored? = try? await post("/sign-out", [:])
     }
 
+    private struct Refusal: Decodable { var message: String? = nil; var error: String? = nil }
+
     private func post<Response: Decodable>(_ path: String, _ fields: [String: JSONValue]) async throws -> Response {
         var request = try client.makeRequest("POST", "/api/auth" + path, rawBody: try JSONEncoder().encode(fields))
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
@@ -68,7 +70,6 @@ struct PasswordSession: Sendable {
         do { (data, response) = try await client.transport.send(request) } catch { throw GSAMError.cannotReach }
         guard let http = response as? HTTPURLResponse else { throw GSAMError.unreadableResponse }
         guard (200 ..< 300).contains(http.statusCode) else {
-            struct Refusal: Decodable { var message: String? = nil; var error: String? = nil }
             let refusal = try? JSONDecoder().decode(Refusal.self, from: data)
             // A 401 here is a wrong password, never "your GSAM sign-in ended".
             throw PasswordRefusal(message: refusal?.message ?? refusal?.error ?? "GSAM refused that (\(http.statusCode)). Try again.")

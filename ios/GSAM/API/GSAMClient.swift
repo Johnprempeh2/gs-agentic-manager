@@ -540,7 +540,7 @@ enum ISO8601 {
     }
 }
 
-private extension String {
+extension String {
     func trimmingSuffix(_ suffix: String) -> String {
         hasSuffix(suffix) ? String(dropLast(suffix.count)) : self
     }

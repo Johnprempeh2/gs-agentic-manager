@@ -38,8 +38,8 @@ struct SettingsContext {
 }
 
 /// Settings: everything the website lets this person change, grouped like
-/// iOS Settings and searchable. Simple settings edit here; complex or risky
-/// ones open the exact website page, marked "Opens on the web".
+/// iOS Settings and searchable. Everything edits here except the few rows
+/// `SettingsWebTests` lists, which are marked "Opens on the web".
 struct SettingsView: View {
     @Environment(\.account) private var account
     @Environment(\.gsamClient) private var client
@@ -70,8 +70,8 @@ struct SettingsView: View {
     static func path(forSection section: String?) -> [SettingsRoute] {
         switch section {
         case FirstRun.addConnectorSection: [.connectors, .connectorCatalog]
-        case "connectors": [.connectors]
-        default: []
+        // A section is a row's id in the catalog, such as `hire` or `members`.
+        default: SettingsCatalog.all.first { $0.id == section }.flatMap { if case let .page(route) = $0.destination { [route] } else { nil } } ?? []
         }
     }
 
@@ -382,9 +382,39 @@ struct SettingsView: View {
         case .problems: ProblemsSettingsView()
         case .whatsNew: WhatsNewList { dismiss() }
         case .company: CompanySettingsView(context: context)
+        case .stopCompany: CompanyStopSettingsView(context: context)
+        case .members: MembersSettingsView(context: context)
+        case let .member(id): MemberSettingsView(context: context, memberId: id)
+        case .invites: InvitesSettingsView(context: context)
+        case .secrets: SecretsSettingsView(context: context)
+        case .integrations: IntegrationsSettingsView(context: context)
+        case .skills: SkillsSettingsView(context: context)
+        case let .skill(id): SkillSettingsView(context: context, skillId: id)
+        case let .skillText(id, name, editable):
+            if let client, let companyId {
+                SettingsFileEditor(title: name, canEdit: editable) { try await client.skillText(companyId: companyId, id: id) } write: {
+                    try await client.saveSkillText(companyId: companyId, id: id, $0)
+                }
+            }
         case .agents: AgentsSettingsView(context: context)
+        case let .agentSetup(id): AgentSetupView(context: context, agentId: id)
+        case let .agentInstructions(id): AgentInstructionsView(context: context, agentId: id)
+        case let .agentFile(id, file, editable):
+            if let client {
+                SettingsFileEditor(title: file, canEdit: editable, note: editable ? "Used from the agent's next piece of work." : nil) {
+                    try await client.instructionsFile(agentId: id, path: file)
+                } write: {
+                    try await client.saveInstructionsFile(agentId: id, path: file, content: $0)
+                }
+            }
+        case .hire: HireAgentView(context: context)
         case .budgets: BudgetsSettingsView(context: context)
+        case .costs: CostsSettingsView(context: context)
+        case .billing: BillingSettingsView(context: context)
         case .security: SecuritySettingsView(context: context)
+        case let .password(purpose): PasswordFlowView(purpose: purpose, context: context)
+        case .signInHistory: SignInHistoryView(context: context)
+        case .support: SupportSettingsView(context: context)
         case .about: AboutSettingsView(context: context, webPage: $webPage)
         case .updateLog: UpdateLogView { dismiss() }
         case .connectors: connectorsPage

@@ -215,7 +215,7 @@ import UserNotifications
         #expect(FirstRunStep.alerts.action(liveAgents: 1) == .turnOnAlerts)
 
         #expect(FirstRunAction.chooseLead.link(prefix: "NWL") == .lead)
-        #expect(FirstRunAction.hireAgent.link(prefix: "NWL") == .web("/NWL/agents/new"))
+        #expect(FirstRunAction.hireAgent.link(prefix: "NWL") == .settings("hire"))
         #expect(FirstRunAction.addConnector.link(prefix: "NWL") == .settings("add-connector"))
         #expect(FirstRunAction.newProject.link(prefix: "NWL") == nil)
 
