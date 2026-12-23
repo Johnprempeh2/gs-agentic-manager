@@ -154,6 +154,38 @@ import Testing
 
     /// APP-55: with a pinned row, the header is one height wherever the list
     /// is, so nothing at the top can move the list back and forth.
+    /// The system's prominent button writes white on our lime in dark mode
+    /// (TestFlight, 22 Dec 2026). Use `GSPrimaryButtonStyle`, or set the text colour.
+    @Test func noSystemProminentButtonWithoutItsOwnTextColour() throws {
+        let app = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "GSAM")
+        let files = try #require(FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil))
+        var swift = 0
+        for case let file as URL in files where file.pathExtension == "swift" {
+            swift += 1
+            let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
+            for (n, line) in lines.enumerated() where line.contains(".borderedProminent") || line.contains(".glassProminent") {
+                let after = lines[n ..< min(n + 4, lines.count)].joined()
+                #expect(after.contains("primaryForeground"), "\(file.lastPathComponent):\(n + 1)")
+            }
+        }
+        #expect(swift > 50, "The app's source was not found")
+    }
+
+    /// The tide only moves outward, keeps its brightness in range and never
+    /// jumps where an arc is recycled.
+    @Test func theTideFlowsOutwardWithoutPopping() {
+        #expect(TideField.arcs(at: nil) == TideField.arcs(at: nil))
+        #expect(TideField.arcs(at: nil).contains { $0.crest > 0.5 }, "The still picture shows the crest")
+        for step in 0 ..< 400 {
+            let t = 820_000_000 + Double(step) / 20
+            let now = TideField.arcs(at: t), next = TideField.arcs(at: t + 0.05)
+            #expect(now.allSatisfy { (0 ... 1).contains($0.opacity) && (0 ... 1).contains($0.crest) })
+            for arc in now where arc.reach < 0.98 {
+                #expect(next.contains { $0.reach > arc.reach && $0.reach - arc.reach < 0.001 && abs($0.opacity - arc.opacity) < 0.08 })
+            }
+        }
+    }
+
     @Test func aPinnedRowsHeaderKeepsOneHeightWhileScrolling() async throws {
         struct Screen: View {
             var body: some View {
