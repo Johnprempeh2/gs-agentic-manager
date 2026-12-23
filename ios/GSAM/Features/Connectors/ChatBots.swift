@@ -227,7 +227,7 @@ final class ChatBotModel {
         case ("telegram", "botToken"):
             value.wholeMatch(of: /\d+:\S+/) == nil ? "The token looks like 123456789:AA… Copy all of it from BotFather." : nil
         case ("discord", "applicationId"), ("discord", "guildId"):
-            value.wholeMatch(of: /\d{15,22}/) == nil ? "The \(field.label) is a long number, such as 123456789012345678." : nil
+            value.wholeMatch(of: /\d{17,20}/) == nil ? "The \(field.label) is a long number, such as 123456789012345678." : nil
         case ("slack", "botToken"):
             value.hasPrefix("xoxb-") ? nil : "The Bot User OAuth Token starts with xoxb-. It is under OAuth & Permissions."
         case ("slack", "signingSecret"):
@@ -484,8 +484,8 @@ struct ChatGuide: Sendable {
 
     /// Adds the bot to a server with only the permissions it needs.
     static func discordInstall(applicationId: String, guildId: String) -> String? {
-        guard applicationId.wholeMatch(of: /\d{15,22}/) != nil else { return nil }
-        let server = guildId.wholeMatch(of: /\d{15,22}/) == nil ? "" : "&guild_id=\(guildId)&disable_guild_select=true"
+        guard applicationId.wholeMatch(of: /\d{17,20}/) != nil else { return nil }
+        let server = guildId.wholeMatch(of: /\d{17,20}/) == nil ? "" : "&guild_id=\(guildId)&disable_guild_select=true"
         return "https://discord.com/oauth2/authorize?client_id=\(applicationId)&permissions=309237763136&scope=bot\(server)"
     }
 

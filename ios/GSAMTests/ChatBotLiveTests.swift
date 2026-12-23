@@ -1,0 +1,221 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import GSAM
+
+/// Chat bots against a real server whose calls to the chat apps go to
+/// `pretend-provider.mjs` (start it with `node --import
+/// ios/scripts/pretend-chat-apps.mjs`, `GSAM_CHAT_WEBHOOK_PUBLIC_URL` set to
+/// a made-up https address, and `SLACK_API_URL` to the provider's `/slack.com/api/`).
+@MainActor
+@Suite("Chat bots against a real server", .serialized, .enabled(if: ConnectorLab.addresses != nil))
+struct ChatBotLiveTests {
+    private struct Named: Decodable { let id: String }
+    private struct Seen: Decodable {
+        struct Webhook: Decodable { let url: String; let secret_token: String }
+        struct Message: Decodable { let text: String }
+        let webhook: Webhook?
+        let messages: [Message]
+    }
+
+    private let pause = Duration.milliseconds(200)
+
+    private func model(_ lab: ConnectorLab, _ provider: String, agent: Int = 0) async throws -> ChatBotModel {
+        let app = try #require(try await lab.client.connectorCatalog(companyId: lab.company).apps.first { app in app.methods.contains { app.flow($0) == .chatBot(provider: provider) } })
+        let method = try #require(app.methods.first { app.flow($0) == .chatBot(provider: provider) })
+        let model = ChatBotModel(provider: provider, appName: app.name, fields: method.keyFields, client: lab.client, companyId: lab.company, pause: pause)
+        model.agentId = lab.agents[agent]
+        return model
+    }
+
+    private func listed(_ lab: ConnectorLab, _ model: ChatBotModel) async throws -> Connector? {
+        try await lab.client.connectors(companyId: lab.company).first { $0.id == model.bot?.connectionId }
+    }
+
+    private func eventually(_ what: Comment, _ check: () async throws -> Bool) async throws {
+        for _ in 0 ..< 100 {
+            if try await check() { return }
+            try await Task.sleep(for: pause)
+        }
+        Issue.record(what)
+    }
+
+    /// What a chat app would send to the server's public address.
+    private func deliver(_ lab: ConnectorLab, _ address: String, _ body: Data, _ headers: [String: String]) async throws -> Int {
+        let server = try #require(ConnectorLab.addresses).server
+        var request = URLRequest(url: server.appending(path: try #require(URL(string: address)).path()))
+        request.httpMethod = "POST"
+        request.httpBody = body
+        headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
+        return (try await URLSession.shared.data(for: request).1 as? HTTPURLResponse)?.statusCode ?? 0
+    }
+
+    @Test func telegramFromNothingToAnsweringAndGone() async throws {
+        let lab = try await ConnectorLab.shared()
+        let script = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "scripts/pretend-agent.mjs").path()
+        let agent: Named = try await lab.client.send("POST", "/api/companies/\(lab.company)/agents", rawBody: try JSONEncoder().encode([
+            "name": JSONValue.string("Echo"), "adapterType": .string("process"),
+            "adapterConfig": .object(["command": .string("node"), "args": .strings([script])]),
+        ]))
+        let model = try await model(lab, "telegram")
+        model.agentId = agent.id
+        await model.create()
+        #expect(model.error == nil)
+        #expect(model.stage == .connect)
+
+        // A wrong token is refused in words, without the token, and stays fixable.
+        model.values["botToken"] = "7001:wrong-made-up-token"
+        await model.connect()
+        let words = try #require(model.error)
+        #expect(!words.contains("wrong-made-up-token"), "\(words)")
+        #expect(model.stage == .connect)
+        #expect(model.values["botToken"] == nil)
+        #expect(try await listed(lab, model)?.state != .connected)
+
+        model.values["botToken"] = "7001:good-made-up-token"
+        await model.connect()
+        #expect(model.error == nil)
+        #expect(model.stage == .test)
+        #expect(model.bot?.botUsername == "sage_test_bot")
+        // The keys work, the bot is unproven: not "connected" in the list.
+        #expect(try await listed(lab, model)?.isDraft == true)
+
+        await model.finish()
+        #expect(model.error?.contains("Send the test message") == true)
+        #expect(model.stage == .test)
+
+        let seen = try await URLSession.shared.data(from: lab.provider.appending(path: "telegram/seen")).0
+        let hook = try #require(try JSONDecoder().decode(Seen.self, from: seen).webhook)
+        func say(_ id: Int, _ text: String) async throws {
+            let person: [String: Any] = ["id": 501, "is_bot": false, "first_name": "Pat", "username": "pat_test"]
+            let body = try JSONSerialization.data(withJSONObject: ["update_id": id, "message": [
+                "message_id": id, "date": Int(Date.now.timeIntervalSince1970), "text": text, "from": person, "chat": ["id": 501, "type": "private", "first_name": "Pat", "username": "pat_test"],
+            ] as [String: Any]])
+            #expect(try await deliver(lab, hook.url, body, ["Content-Type": "application/json", "X-Telegram-Bot-Api-Secret-Token": hook.secret_token]) == 200)
+        }
+        try await say(1, "/start")
+        try await eventually("nobody appeared after /start") { await model.look(); return !model.people.isEmpty }
+        let me = try #require(model.candidates.first)
+        #expect(!me.isLinked)
+        await model.linkMe(me)
+        #expect(model.error == nil)
+        #expect(model.isLinkedToMe)
+
+        try await say(2, "Help me test this")
+        try await eventually("the bot never went live") { await model.finish(); return model.stage == .done }
+        let messages = try JSONDecoder().decode(Seen.self, from: try await URLSession.shared.data(from: lab.provider.appending(path: "telegram/seen")).0).messages
+        #expect(messages.contains { $0.text.contains("Hello from the pretend agent") })
+        let connector = try #require(try await listed(lab, model))
+        #expect(connector.state == .connected && !connector.isDraft)
+
+        // Changes are read back by a page that knows nothing.
+        await model.set("allowDirectMessages", .bool(false))
+        await model.set("allowUnlinkedPeople", .bool(true))
+        #expect(model.error == nil)
+        let read = try await lab.client.chatBot(id: try #require(model.bot?.id))
+        #expect(read.allowDirectMessages == false && read.allowUnlinkedPeople == true)
+        await model.setPaused(true)
+        #expect(model.error == nil && model.bot?.status == "paused")
+        #expect(try await listed(lab, model)?.state == .off)
+        await model.setPaused(false)
+        #expect(model.error == nil && model.bot?.status == "active")
+        await model.unlink(try #require(model.people.first))
+        #expect(!model.isLinkedToMe)
+
+        let page = lab.page(connector)
+        await page.load()
+        #expect(page.bot?.id == model.bot?.id)
+        await page.disconnect()
+        #expect(page.disconnected)
+        #expect(try await listed(lab, model) == nil)
+    }
+
+    @Test func discordFindsItsChannelsAndKeepsThem() async throws {
+        let lab = try await ConnectorLab.shared()
+        let model = try await model(lab, "discord")
+        await model.create()
+        model.values = ["applicationId": "100000000000000001", "guildId": "100000000000000002", "botToken": "wrong-token"]
+        await model.connect()
+        #expect(model.error != nil && model.stage == .connect)
+        #expect(model.values == ["applicationId": "100000000000000001", "guildId": "100000000000000002"])
+        model.values["botToken"] = "made-up-token"
+        await model.connect()
+        #expect(model.error == nil)
+        #expect(model.stage == .test)
+        await model.look()
+        #expect(model.rooms.map(\.label).count == 2)
+        let room = try #require(model.rooms.first)
+        #expect(!room.enabled)
+        await model.setRoom(room, true)
+        #expect(model.error == nil)
+        #expect(try await lab.client.chatRooms(botId: try #require(model.bot?.id)).first { $0.id == room.id }?.enabled == true)
+        await model.finish()
+        #expect(model.error != nil && model.stage == .test)
+        try await remove(lab, model)
+    }
+
+    @Test func slackWaitsForSlackThenForYou() async throws {
+        let lab = try await ConnectorLab.shared()
+        let model = try await model(lab, "slack")
+        await model.create()
+        model.slackApp = SlackApp(appName: "Sage", botName: "sage", command: "/sage")
+        let page = try #require(await model.slackCreationPage(), "\(model.error ?? model.blocked ?? "")")
+        #expect(page.host() == "api.slack.com")
+        #expect(try await lab.client.chatBot(id: try #require(model.bot?.id)).setup?.slackApp == model.slackApp)
+
+        model.values = ["botToken": "xoxb-made-up", "signingSecret": "made-up-signing-secret"]
+        await model.connect()
+        #expect(model.error == nil)
+        #expect(model.stage == .verify)
+        await model.look()
+        #expect(model.stage == .verify)
+
+        let address = try #require(model.bot?.setup?.webhookUrl)
+        func signed(_ body: String, _ type: String) async throws -> Int {
+            let time = "\(Int(Date.now.timeIntervalSince1970))"
+            let mark = HMAC<SHA256>.authenticationCode(for: Data("v0:\(time):\(body)".utf8), using: SymmetricKey(data: Data("made-up-signing-secret".utf8)))
+            return try await deliver(lab, address, Data(body.utf8), ["Content-Type": type, "X-Slack-Request-Timestamp": time, "X-Slack-Signature": "v0=" + mark.map { String(format: "%02x", $0) }.joined()])
+        }
+        #expect(try await signed(#"{"type":"url_verification","challenge":"made-up"}"#, "application/json") == 200)
+        try await eventually("Slack's check was not noticed") { await model.look(); return model.stage == .test }
+
+        await model.finish()
+        #expect(model.stage == .test && model.error != nil)
+        #expect(try await signed("command=%2Fsage&text=connect&team_id=T100&team_domain=fernway&user_id=U501&user_name=pat&channel_id=C100&channel_name=help&trigger_id=1.2&api_app_id=A100&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2Fmade-up", "application/x-www-form-urlencoded") == 200)
+        try await eventually("the account did not appear") { await model.look(); return !model.candidates.isEmpty }
+        await model.linkMe(try #require(model.candidates.first))
+        #expect(model.error == nil && model.isLinkedToMe)
+        await model.finish()
+        #expect(model.error == nil && model.stage == .done)
+
+        await model.set("communicationInstructions", .string("Answer briefly."))
+        #expect(try await lab.client.chatBot(id: try #require(model.bot?.id)).communicationInstructions == "Answer briefly.")
+        try await remove(lab, model)
+    }
+
+    @Test func teamsChecksItsSecretAndWaitsForTheTest() async throws {
+        let lab = try await ConnectorLab.shared()
+        let model = try await model(lab, "microsoft-teams")
+        await model.create()
+        #expect(model.blocked == nil)
+        #expect(model.bot?.setup?.messagingEndpoint?.hasPrefix("https://chat.test.example/") == true)
+        model.values = ["clientId": UUID().uuidString.lowercased(), "tenantId": UUID().uuidString.lowercased(), "clientSecret": "wrong-secret"]
+        await model.connect()
+        #expect(model.error?.contains("Microsoft") == true)
+        model.values["clientSecret"] = "made-up-secret"
+        await model.connect()
+        #expect(model.error == nil && model.stage == .test)
+        await model.finish()
+        #expect(model.error != nil && model.stage == .test)
+        await model.set("allowGroupChats", .bool(true))
+        #expect(try await lab.client.chatBot(id: try #require(model.bot?.id)).allowGroupChats == true)
+        try await remove(lab, model)
+    }
+
+    private func remove(_ lab: ConnectorLab, _ model: ChatBotModel) async throws {
+        let page = lab.page(try #require(try await listed(lab, model)))
+        await page.disconnect()
+        #expect(page.error == nil && page.disconnected)
+        #expect(try await listed(lab, model) == nil)
+    }
+}
