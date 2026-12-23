@@ -8,13 +8,15 @@ const EVEREST = "984cbd30-8f71-4d80-a19e-a7d934e8e694";
 const PLATFORM = "3429e204-0cb7-4d02-8fd2-945b1061f26a";
 const ENV = { GSAM_API_URL: "http://gsam.test/api", GSAM_API_KEY: "k", GSAM_COMPANY_ID: "c1", GSAM_RUN_ID: "r1" };
 const URL = "https://github.com/o/r/actions/runs/";
+// Monday 06:00 UTC, ten hours after the Sunday 20:00 cron that runRow() started.
+const NOW = Date.parse("2026-12-21T06:00:00Z");
 
-const runRow = (id, conclusion, status = "completed") => ({
+const runRow = (id, conclusion, status = "completed", createdAt = "2026-12-20T20:00:00Z") => ({
   databaseId: id,
   status,
   conclusion,
   url: `${URL}${id}`,
-  createdAt: "2026-12-21T04:00:00Z",
+  createdAt,
   headSha: "abcdef0123456789",
 });
 
@@ -68,14 +70,33 @@ const quiet = () => {};
 
 test("no scheduled run yet: nothing is sent", async () => {
   const api = fakeApi();
-  const res = await run([], { env: ENV, fetchImpl: api.impl, gh: fakeGh(null).gh, log: quiet });
+  const res = await run([], { env: ENV, fetchImpl: api.impl, gh: fakeGh(null).gh, log: quiet, now: NOW });
   assert.equal(res.action, "none");
   assert.equal(api.calls.length, 0);
 });
 
+test("newest run more than 3 days old reads as stale, not as a pass, and sends nothing", async () => {
+  const api = fakeApi({ issues: [{ id: "open", identifier: "GRE-2", title: TASK_TITLE, status: "todo" }] });
+  const out = [];
+  // Last week's pass: the cron did not start this week (GRE-9675).
+  const lastWeek = runRow(20, "success", "completed", "2026-12-13T20:00:00Z");
+  const res = await run([], { env: ENV, fetchImpl: api.impl, gh: fakeGh(lastWeek).gh, log: (l) => out.push(l), now: NOW });
+  assert.equal(res.action, "stale");
+  assert.equal(api.calls.length, 0);
+  assert.ok(out.some((l) => l.startsWith("STALE: newest scheduled run 20 started 7.4 days ago")));
+  assert.ok(!out.some((l) => l.startsWith("PASS")));
+});
+
+test("a run just under 3 days old is fresh and read as normal", async () => {
+  const api = fakeApi();
+  const fresh = runRow(21, "success", "completed", "2026-12-18T06:00:01Z");
+  const res = await run([], { env: ENV, fetchImpl: api.impl, gh: fakeGh(fresh).gh, log: quiet, now: NOW });
+  assert.equal(res.action, "pass");
+});
+
 test("run still in progress: nothing is sent", async () => {
   const api = fakeApi();
-  const res = await run([], { env: ENV, fetchImpl: api.impl, gh: fakeGh(runRow(5, null, "in_progress")).gh, log: quiet });
+  const res = await run([], { env: ENV, fetchImpl: api.impl, gh: fakeGh(runRow(5, null, "in_progress")).gh, log: quiet, now: NOW });
   assert.equal(res.action, "pending");
   assert.equal(api.calls.length, 0);
 });
@@ -83,7 +104,7 @@ test("run still in progress: nothing is sent", async () => {
 test("first failure creates one task with the run link, failed step and FAIL line, Keystone review", async () => {
   const api = fakeApi();
   const { gh, calls } = fakeGh(runRow(11, "failure"));
-  const res = await run([], { env: ENV, fetchImpl: api.impl, gh, log: quiet });
+  const res = await run([], { env: ENV, fetchImpl: api.impl, gh, log: quiet, now: NOW });
   assert.equal(res.action, "created");
   assert.ok(calls[0].includes("--event schedule --branch main"));
   const posts = api.posts();
@@ -111,7 +132,7 @@ test("second failing week comments on the open task instead of opening another",
     ],
     comments: [{ body: "Weekly Metric budgets run **failure**: [run 11](x)" }],
   });
-  const res = await run([], { env: ENV, fetchImpl: api.impl, gh: fakeGh(runRow(12, "failure")).gh, log: quiet });
+  const res = await run([], { env: ENV, fetchImpl: api.impl, gh: fakeGh(runRow(12, "failure")).gh, log: quiet, now: NOW });
   assert.equal(res.action, "commented");
   assert.equal(res.issue, "GRE-2");
   const posts = api.posts();
@@ -125,7 +146,7 @@ test("the same failed run twice adds nothing the second time", async () => {
     issues: [{ id: "open", identifier: "GRE-2", title: TASK_TITLE, status: "todo" }],
     comments: [{ body: "Weekly Metric budgets run **failure**: [run 12](x)" }],
   });
-  const res = await run([], { env: ENV, fetchImpl: api.impl, gh: fakeGh(runRow(12, "failure")).gh, log: quiet });
+  const res = await run([], { env: ENV, fetchImpl: api.impl, gh: fakeGh(runRow(12, "failure")).gh, log: quiet, now: NOW });
   assert.equal(res.action, "already-reported");
   assert.equal(api.posts().length, 0);
 });
@@ -134,27 +155,27 @@ test("the run that opened the task is not added again as a comment", async () =>
   const api = fakeApi({
     issues: [{ id: "open", identifier: "GRE-2", title: TASK_TITLE, status: "todo", description: "... [run 12](x) ..." }],
   });
-  const res = await run([], { env: ENV, fetchImpl: api.impl, gh: fakeGh(runRow(12, "failure")).gh, log: quiet });
+  const res = await run([], { env: ENV, fetchImpl: api.impl, gh: fakeGh(runRow(12, "failure")).gh, log: quiet, now: NOW });
   assert.equal(res.action, "already-reported");
   assert.equal(api.posts().length, 0);
 });
 
 test("a timed-out or cancelled run counts as a failure", async () => {
   const api = fakeApi();
-  const res = await run([], { env: ENV, fetchImpl: api.impl, gh: fakeGh(runRow(13, "timed_out")).gh, log: quiet });
+  const res = await run([], { env: ENV, fetchImpl: api.impl, gh: fakeGh(runRow(13, "timed_out")).gh, log: quiet, now: NOW });
   assert.equal(res.action, "created");
   assert.match(api.posts()[0].body.description, /\*\*timed_out\*\*/);
 });
 
 test("pass with an open task notes the pass once; pass with none sends nothing", async () => {
   const open = fakeApi({ issues: [{ id: "open", identifier: "GRE-2", title: TASK_TITLE, status: "todo" }] });
-  const res = await run([], { env: ENV, fetchImpl: open.impl, gh: fakeGh(runRow(14, "success")).gh, log: quiet });
+  const res = await run([], { env: ENV, fetchImpl: open.impl, gh: fakeGh(runRow(14, "success")).gh, log: quiet, now: NOW });
   assert.equal(res.action, "pass-noted");
   assert.equal(open.posts().length, 1);
   assert.match(open.posts()[0].body.body, /passed: \[run 14\]/);
 
   const none = fakeApi();
-  const res2 = await run([], { env: ENV, fetchImpl: none.impl, gh: fakeGh(runRow(14, "success")).gh, log: quiet });
+  const res2 = await run([], { env: ENV, fetchImpl: none.impl, gh: fakeGh(runRow(14, "success")).gh, log: quiet, now: NOW });
   assert.equal(res2.action, "pass");
   assert.equal(none.posts().length, 0);
 });
@@ -162,7 +183,7 @@ test("pass with an open task notes the pass once; pass with none sends nothing",
 test("dry run on a failure prints the task and sends nothing", async () => {
   const api = fakeApi();
   const out = [];
-  const res = await run(["--dry-run"], { env: ENV, fetchImpl: api.impl, gh: fakeGh(runRow(15, "failure")).gh, log: (l) => out.push(l) });
+  const res = await run(["--dry-run"], { env: ENV, fetchImpl: api.impl, gh: fakeGh(runRow(15, "failure")).gh, log: (l) => out.push(l), now: NOW });
   assert.equal(res.action, "created");
   assert.equal(api.posts().length, 0);
   assert.ok(out.some((l) => l.startsWith("[dry run] would create task")));

@@ -9,6 +9,8 @@
 //     so a failure every week keeps one task, not one per run.
 //   - passed: notes the pass on the open breach task, if any. The owner closes it.
 //   - no run yet, or still running: prints that and changes nothing.
+//   - newest run started more than 3 days ago: prints STALE and changes nothing, so a
+//     late or skipped cron does not read last week's result as this week's (GRE-9675).
 //
 // Usage:
 //   node scripts/metric-budgets-breach-task.mjs [--assignee <agent name or id>] [--dry-run]
@@ -26,6 +28,8 @@ export const TASK_TITLE = "Metric budgets weekly run failed: UI speed or skill-p
 export const DEFAULT_ASSIGNEE = "Everest";
 const CLOSED = new Set(["done", "cancelled"]);
 const MAX_FAIL_LINES = 30;
+// The cron is weekly (Sunday evening); the routine reads it on Monday morning.
+export const STALE_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
 
 const USAGE = `Usage: node scripts/metric-budgets-breach-task.mjs [--assignee <agent name or id>] (default ${DEFAULT_ASSIGNEE}) [--dry-run]`;
 
@@ -138,7 +142,7 @@ async function alreadyNamed(api, issue, runId) {
 }
 
 /** Returns { action, ... }. `log` receives the output lines. */
-export async function run(argv, { env = process.env, fetchImpl = fetch, gh = defaultGh, log = console.log } = {}) {
+export async function run(argv, { env = process.env, fetchImpl = fetch, gh = defaultGh, log = console.log, now = Date.now() } = {}) {
   const opts = parseArgs(argv);
   if (opts.help) {
     log(USAGE);
@@ -151,6 +155,12 @@ export async function run(argv, { env = process.env, fetchImpl = fetch, gh = def
   if (!latest) {
     log(`No scheduled ${WORKFLOW} run on main yet. Nothing to do.`);
     return { action: "none" };
+  }
+  const ageMs = now - Date.parse(latest.createdAt);
+  if (!(ageMs <= STALE_AFTER_MS)) {
+    const days = Number.isFinite(ageMs) ? `${(ageMs / 86_400_000).toFixed(1)} days` : "an unknown time";
+    log(`STALE: newest scheduled run ${latest.databaseId} started ${days} ago (${latest.createdAt}): ${latest.url}. This week's run is missing or late; no result is read.`);
+    return { action: "stale", run: latest };
   }
   if (latest.status !== "completed") {
     log(`Latest scheduled run ${latest.databaseId} is ${latest.status}: ${latest.url}. Check again when it ends.`);
