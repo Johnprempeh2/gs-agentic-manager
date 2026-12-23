@@ -21,6 +21,8 @@ struct SettingsContext {
     var client: GSAMClient?
     var company: Company?
     var access: SettingsAccess = .none
+    /// The list of companies changed: read it again and show this one, or any.
+    var companiesChanged: @MainActor (_ show: String?) async -> Void = { _ in }
 
     var companyId: String? { company?.id }
     var canManage: Bool { companyId.map(access.canManageCompany) ?? false }
@@ -76,7 +78,15 @@ struct SettingsView: View {
     }
 
     private var context: SettingsContext {
-        SettingsContext(client: client, company: companies.first { $0.id == companyId }, access: access)
+        SettingsContext(client: client, company: companies.first { $0.id == companyId }, access: access) { show in
+            // Also who may do what there: an importer owns the new company.
+            async let access = try? client?.settingsAccess()
+            let companies = (try? await client?.companies()) ?? self.companies.filter { $0.id != companyId || show != nil }
+            if let access = await access { self.access = access }
+            self.companies = companies
+            companyId = companies.first { $0.id == show }?.id ?? companies.first?.id
+            path = []
+        }
     }
 
     private var items: [SettingsItem] {
@@ -383,6 +393,9 @@ struct SettingsView: View {
         case .whatsNew: WhatsNewList { dismiss() }
         case .company: CompanySettingsView(context: context)
         case .stopCompany: CompanyStopSettingsView(context: context)
+        case .exportCompany: ExportCompanyView(context: context)
+        case .importCompany: ImportCompanyView(context: context)
+        case .deleteCompany: DeleteCompanyView(context: context)
         case .members: MembersSettingsView(context: context)
         case let .member(id): MemberSettingsView(context: context, memberId: id)
         case .invites: InvitesSettingsView(context: context)

@@ -6,7 +6,9 @@ enum DemoServerPages {
     private static func ago(_ seconds: TimeInterval) -> String { DemoExtra.ago(seconds) }
 
     static let pages: [String: String] = [
-        "/api/health": #"{"status":"ok","hiddenSettings":[],"deploymentMode":"authenticated","deploymentExposure":"private"}"#,
+        "/api/companies/c1/export/fidelity": #"{"warnings":[{"code":"approvals_not_exported","severity":"warning","message":"14 approvals are not included in the export bundle."},{"code":"cost_history_not_exported","severity":"warning","message":"2310 cost events are not included in the export bundle."}]}"#,
+        "/api/companies/import/jobs/demo": #"{"job":{"id":"demo","status":"succeeded","importResult":{"company":{"id":"c1","name":"Fernway"},"agents":[{"action":"created"},{"action":"updated"}],"skills":[{"action":"created"}],"projects":[],"routines":[],"warnings":[]}}}"#,
+        "/api/health": #"{"status":"ok","hiddenSettings":[],"deploymentMode":"authenticated","deploymentExposure":"private","features":{"companyDeletionEnabled":true}}"#,
         "/api/instance/settings/general": #"{"censorUsernameInLogs":true,"runAdmission":{"maxConcurrentRuns":6,"minAvailableMemoryMb":2048,"minFreeDiskGb":20},"voiceCalls":{"speech":"local","voice":"bf_emma","vocabulary":["Fernway","Birch & Co"]},"feedbackDataSharingPreference":"not_allowed"}"#,
         "/api/instance/settings/experimental": #"{"enablePipelines":true,"enableEnvironments":true,"enableStrategyBoard":true,"strategyBoardSecretaryAgentId":"ag2","enableFirstTaskPlanProposal":true}"#,
         "/api/instance/run-admission/status": #"{"maxConcurrentRuns":6,"defaultMaxConcurrentRuns":6,"running":4,"queued":2}"#,

@@ -271,7 +271,7 @@ extension LiveServerTests {
 
     // MARK: Agent extras
 
-    private func hire(_ client: GSAMClient, _ company: String, _ name: String, env: JSONFields = [:]) async throws -> String {
+    func hire(_ client: GSAMClient, _ company: String, _ name: String, env: JSONFields = [:]) async throws -> String {
         struct Hired: Decodable { struct Made: Decodable { let id: String }; let agent: Made }
         let hired: Hired = try await client.change("POST", "/api/companies/\(company)/agent-hires", [
             "name": .string(name), "adapterType": .string("process"), "adapterConfig": .object(["command": .string("true"), "env": .object(env)]),

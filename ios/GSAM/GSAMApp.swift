@@ -10,6 +10,7 @@ struct GSAMApp: App {
     init() {
         GS.applyAppearance()
         DecisionAlerts.register()
+        ExportFile.sweep()
         #if DEBUG
         if let demo = DemoMode.fromLaunchArguments() {
             _store = State(initialValue: demo.makeStore())
