@@ -71,6 +71,8 @@ struct AgentQuestionSet: Decodable, Equatable, Sendable, Identifiable {
         struct Progress: Decodable, Equatable, Sendable { let tickedSteps: [Int] }
         struct ToolAction: Decodable, Equatable, Sendable {
             var previewMarkdown: String? = nil
+            /// What "always allow" would cover; nil when the server does not offer it.
+            var rememberActionScope: String? = nil
         }
         struct SecretProposal: Decodable, Equatable, Sendable {
             var justification: String? = nil

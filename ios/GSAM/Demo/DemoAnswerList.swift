@@ -39,7 +39,7 @@ enum DemoAnswerList {
         """
         [{"id":"int-confirm","kind":"request_confirmation","status":"pending","payload":{"version":1,
           "prompt":"Send the launch email to all 42 clients on Monday at 9:00?","acceptLabel":"Yes, send Monday","rejectLabel":"Not yet",
-          "allowDeclineReason":true,"detailsMarkdown":"1. Problem now: clients hear about the portal from their account manager, one by one. 2. Change: one email to every client, with their sign-in link. 3. My recommendation: send Monday, when most clients read email."}},
+          "allowDeclineReason":true,"toolAction":{"rememberActionScope":"This agent may use this action with different arguments on this connection within this project."},"detailsMarkdown":"1. Problem now: clients hear about the portal from their account manager, one by one. 2. Change: one email to every client, with their sign-in link. 3. My recommendation: send Monday, when most clients read email."}},
          {"id":"int-tasks","kind":"suggest_tasks","status":"pending","summary":"These would finish the launch. Untick any you want to leave out.","payload":{"version":1,"tasks":[
           {"clientKey":"faq","title":"Write the portal FAQ","description":"Ten common questions, from sign-in to invoices."},
           {"clientKey":"video","title":"Record a two-minute walkthrough","description":"Screen recording of the first sign-in."},

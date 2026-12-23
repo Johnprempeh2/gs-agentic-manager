@@ -11,6 +11,8 @@ enum DemoChats {
         }
         if path.hasSuffix("/user-directory") { return empty ? #"{"users":[]}"# : people }
         if path.hasSuffix("/team-chats/direct"), method == "POST" { return direct }
+        if path.hasPrefix("/api/team-chats/tc2") { return direct }
+        if path.hasPrefix("/api/team-chats/") { return group }
         return nil
     }
 
@@ -22,6 +24,11 @@ enum DemoChats {
      {"principalId":"u4","status":"active","membershipRole":"member","user":{"id":"u4","name":null,"email":"priya@example.com","image":null}},
      {"principalId":"u5","status":"suspended","membershipRole":null,"user":{"id":"u5","name":"Old board","email":null,"image":null}}
     ]}
+    """
+
+    private static let group = """
+    {"id":"tc1","identifier":"GRE-9001","kind":"group","title":"Ops room","members":[{"type":"user","id":"u1","name":"John"},{"type":"user","id":"u2","name":"Ben Carter"},
+     {"type":"agent","id":"ag1","name":"Everest","listening":true},{"type":"agent","id":"ag3","name":"Ridge","listening":false}],"unreadCount":0,"muted":false}
     """
 
     private static var direct: String {

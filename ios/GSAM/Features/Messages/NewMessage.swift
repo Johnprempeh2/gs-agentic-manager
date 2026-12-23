@@ -163,13 +163,13 @@ struct NewGroupView: View {
             if !everyone.isEmpty {
                 SettingsSection("People") {
                     ForEach(everyone) { person in
-                        pickRow(person.name, picked: people.contains(person.id)) { people.formSymmetricDifference([person.id]) }
+                        ChatPickRow(name: person.name, picked: people.contains(person.id)) { people.formSymmetricDifference([person.id]) }
                     }
                 }
             }
             SettingsSection("Agents") {
                 ForEach(agents.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { agent in
-                    pickRow(agent.name, picked: chosenAgents.contains(agent.id)) { chosenAgents.formSymmetricDifference([agent.id]) }
+                    ChatPickRow(name: agent.name, picked: chosenAgents.contains(agent.id)) { chosenAgents.formSymmetricDifference([agent.id]) }
                 }
             }
         }
@@ -190,24 +190,6 @@ struct NewGroupView: View {
         } message: {
             Text(error ?? "")
         }
-    }
-
-    private func pickRow(_ name: String, picked: Bool, toggle: @escaping () -> Void) -> some View {
-        Button(action: toggle) {
-            HStack(spacing: 12) {
-                Avatar(name: name, size: 36)
-                Text(name)
-                    .font(GS.font(.body))
-                    .foregroundStyle(GS.foreground)
-                Spacer()
-                Image(systemName: picked ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(picked ? GS.primary : GS.mutedForeground)
-                    .accessibilityHidden(true)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(picked ? .isSelected : [])
     }
 
     private func create() {
