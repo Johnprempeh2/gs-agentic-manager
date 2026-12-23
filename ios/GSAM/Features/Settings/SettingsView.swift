@@ -389,6 +389,8 @@ struct SettingsView: View {
         case .updateLog: UpdateLogView { dismiss() }
         case .connectors: connectorsPage
         case .connectorCatalog: catalogPage
+        case .agentAccess:
+            if let client, let companyId { AgentAccessView(client: client, companyId: companyId) } else { ProgressView() }
         case let .connector(connector):
             if let client { ConnectorDetailView(model: ConnectorDetailModel(connector: connector, client: client, companyId: companyId), context: context) }
         }

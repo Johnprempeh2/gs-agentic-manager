@@ -46,13 +46,11 @@ struct ConnectSheet: View {
                     ProgressView().frame(maxWidth: .infinity)
                 } else if let method {
                     if app.methods.count > 1, !fixedMethod {
-                        SettingsSection {
-                            SettingsPicker("How", selection: Binding(get: { method.key }, set: { methodKey = $0 })) {
-                                ForEach(app.methods, id: \.key) { Text(app.methodName($0)).tag($0.key) }
-                            }
-                        } footer: {
-                            Text([method.whenToUse, method.capabilityProfile?.description].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " "))
+                        SettingsSection("How to connect") {
+                            ForEach(app.methods, id: \.key) { choice($0, chosen: $0.key == method.key) }
                         }
+                        // Not while a sign-in is under way for the other one.
+                        .disabled(model?.sending == true || model?.signIn != nil || model?.connected != nil)
                     }
                     steps(method).id(method.key)
                 }
@@ -62,10 +60,29 @@ struct ConnectSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
             }
             .task { await prepare() }
+            .task(id: ready ? method?.key : nil) { makeModel() }
             .sheet(item: $webPage) { SafariView(url: $0.url).ignoresSafeArea() }
             .environment(\.openSettingsWeb) { webPage = WebPage(url: $0) }
         }
         .interactiveDismissDisabled(model?.sending == true)
+    }
+
+    private func choice(_ method: ConnectorCatalog.Method, chosen: Bool) -> some View {
+        Button { methodKey = method.key } label: {
+            HStack(spacing: GS.Space.m) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(app.methodName(method)).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
+                    if !method.whenToUse.isEmpty { Text(method.whenToUse).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground) }
+                }
+                .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Image(systemName: chosen ? "checkmark.circle.fill" : "circle").foregroundStyle(chosen ? GS.primary : GS.mutedForeground)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
     private func prepare() async {
@@ -100,19 +117,19 @@ struct ConnectSheet: View {
             AISetup(model: AIConnectModel(app: app, method: method, existing: fixedMethod ? existing : nil, client: client, companyId: companyId, canShare: context.canManage),
                     method: method, agents: agents, close: { dismiss() })
         default:
-            Group {
-                if let model, model.method == method {
-                    ConnectForm(model: model, agents: agents, close: { dismiss() })
-                }
-            }
-            .task(id: method.key) {
-                guard model?.method != method else { return }
-                model = ConnectModel(app: app, method: method, client: client, companyId: companyId,
-                                     canShare: catalog?.capabilities?.canCreateOrganizationGrant ?? context.canManage,
-                                     mayShareWithAll: catalog?.capabilities?.canSetCompanyInstall ?? context.canManage,
-                                     existing: resumed, others: others, catalog: catalog)
+            if let model, model.method == method {
+                ConnectForm(model: model, agents: agents, close: { dismiss() })
             }
         }
+    }
+
+    /// The form's model, once what it starts from has loaded.
+    private func makeModel() {
+        guard ready, let method, model?.method != method else { return }
+        model = ConnectModel(app: app, method: method, client: client, companyId: companyId,
+                             canShare: catalog?.capabilities?.canCreateOrganizationGrant ?? context.canManage,
+                             mayShareWithAll: catalog?.capabilities?.canSetCompanyInstall ?? context.canManage,
+                             existing: resumed, others: others, catalog: catalog)
     }
 }
 
@@ -201,7 +218,7 @@ private struct ConnectForm: View {
         } header: {
             Text("1. Register your own sign-in app")
         } footer: {
-            Text("\(app.name) lets each company sign in through an app it registered. Create one of the type “Web application” and add this redirect address exactly as it is.")
+            Text("\(app.name) lets each company sign in through an app it registered. Create one\(method.consoleLinks?.register?.contains("cloud.google.com") == true ? " of the type “Web application”" : "") and add this redirect address exactly as it is.")
         }
         SettingsSection {
             clientFields
