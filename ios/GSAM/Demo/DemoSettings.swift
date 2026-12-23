@@ -58,7 +58,7 @@ enum DemoSettings {
             return connector(id) ?? "{}"
         case ("GET", "grants"):
             return """
-            {"grants":[{"id":"g1","kind":"organization","subjectUserId":null,"providerTenant":{"name":"ops@greatstone.example"},"capabilities":{"canRevoke":true,"canEditAudience":true}},
+            {"grants":[{"id":"g1","kind":"organization","subjectUserId":null,"providerTenant":{"name":"ops@greatstone.example"},"members":[{"subjectType":"user","subjectId":"u2","source":"direct"}],"capabilities":{"canRevoke":true,"canEditAudience":true}},
                        {"id":"g2","kind":"user","subjectUserId":"u1","providerTenant":{"name":"john@greatstone.example"},"capabilities":{"canRevoke":true,"canEditAudience":false}}],
              "capabilities":{"canConfigure":true,"canManageAgentInstalls":true,"canConnectAsCurrentUser":true},"currentUserId":"u1","members":[{"userId":"u1","name":"John"},{"userId":"u2","name":"Ama Fern"}]}
             """

@@ -163,7 +163,8 @@ struct ConnectorGrants: Decodable, Equatable, Sendable {
             var canEditAudience: Bool? = nil
         }
         struct Member: Decodable, Equatable, Sendable {
-            let userId: String
+            /// The person; the server names only people here.
+            let subjectId: String
             /// `team` when they come with a team rather than by name.
             var source: String? = nil
         }

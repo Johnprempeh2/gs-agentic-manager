@@ -1,5 +1,7 @@
 import Foundation
+import SwiftUI
 import Testing
+import UIKit
 @testable import GSAM
 
 /// Setting up every connector in the app, over the website's own catalog
@@ -95,6 +97,50 @@ struct ConnectorSetupTests {
                 #expect(model.values.isEmpty && model.clientSecret.isEmpty, "\(name) kept a secret")
             }
         }
+    }
+
+    /// The setup sheet once showed only its header: the form was never made.
+    /// This puts the real sheet on a screen and waits for its fields.
+    @Test(arguments: [("gmail", "Client ID"), ("stripe", nil), ("zapier", nil)] as [(String, String?)])
+    func theSetupFormAppears(slug: String, field: String?) async throws {
+        let transport = FakeTransport()
+        transport.on("GET /api/companies/c1/tools/connections", json: #"{"connections":[]}"#)
+        transport.on("GET /api/companies/c1/agents", json: "[]")
+        let app = try #require(Self.catalog.apps.first { $0.slug == slug })
+        let client = Self.client(transport)
+        let window = UIWindow(windowScene: try await PerfHarnessTests().windowScene())
+        window.rootViewController = UIHostingController(rootView: ConnectSheet(app: app, client: client, companyId: "c1", context: SettingsContext(client: client)))
+        // Tall, so a lazy page makes all of it.
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 4000)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        func fields(_ view: UIView) -> [UITextField] { (view as? UITextField).map { [$0] } ?? view.subviews.flatMap(fields) }
+        var shown: [UITextField] = []
+        for _ in 0 ..< 100 {
+            shown = fields(window).filter { field == nil || $0.placeholder == field }
+            if !shown.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(!shown.isEmpty, "\(app.name)'s form has no fields")
+    }
+
+    /// What the server really answers when a provider turns a key away.
+    @Test(arguments: [(502, "Internal server error", "The provider did not accept this"), (422, "This app needs you to sign in.", "Stripe did not accept this key")])
+    func aRefusedKeyIsSaidPlainly(status: Int, server: String, words: String) async throws {
+        let transport = FakeTransport()
+        transport.on("GET /api/companies/c1/tools/connections", json: #"{"connections":[]}"#)
+        transport.on("POST /api/companies/c1/tools/apps/connect", json: #"{"error":"\#(server)"}"#, status: status)
+        let model = try Self.model("stripe", "mcp-api-key", transport)
+        model.values["authorization"] = "rk_made_up"
+        await model.submit()
+        #expect(model.error?.hasPrefix(words) == true, "\(model.error ?? "")")
+    }
+
+    /// The server's own shape of who may use a sign-in, from a real answer.
+    @Test func aNamedAudienceIsRead() throws {
+        let grants = try GSAMClient.decoder.decode(ConnectorGrants.self, from: Data(#"{"grants":[{"id":"g1","kind":"organization","members":[{"id":"m1","companyId":"c1","grantId":"g1","subjectType":"user","subjectId":"u2","source":"direct","createdAt":"2026-12-23T01:00:00.000Z"}]}],"capabilities":{"canConfigure":true},"members":[{"userId":"u2","name":"Ama Fern"}]}"#.utf8))
+        #expect(grants.grants.first?.members?.map(\.subjectId) == ["u2"])
+        #expect(grants.capabilities?.canConfigure == true)
     }
 
     // MARK: Google

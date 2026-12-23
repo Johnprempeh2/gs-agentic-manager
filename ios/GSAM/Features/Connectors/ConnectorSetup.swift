@@ -187,6 +187,8 @@ enum ConnectorProblem {
     static func text(_ error: Error, hiding secrets: [String] = []) -> String {
         var text = switch error as? GSAMError {
         case .forbidden: "Your login may not change this connector. Ask an owner or admin of the company."
+        // The server keeps a provider's own words to itself where secrets were sent.
+        case .server(502, _): "The provider did not accept this, or your GSAM server could not reach it. Check what you entered, then try again."
         case let .server(_, message?): message
         default: error.localizedDescription
         }
@@ -493,7 +495,9 @@ final class ConnectModel {
             }
             connected = try await client.connector(id: result.connectionId)
         } catch {
-            self.error = ConnectorProblem.text(error, hiding: secrets)
+            // A provider that also has a sign-in answers a wrong key by asking for one.
+            let keyRefused = !credentials.isEmpty && error as? GSAMError == .server(status: 422, message: "This app needs you to sign in.")
+            self.error = keyRefused ? "\(app.name) did not accept this key. Check it and what it is allowed to do, then try again." : ConnectorProblem.text(error, hiding: secrets)
             // The server keeps what it could as a draft; the next try continues it.
             if existing == nil { existing = try? await draft() }
         }
@@ -585,11 +589,11 @@ extension ConnectorOAuth {
         return "\(url.scheme ?? "https")://\(host)\(url.port.map { ":\($0)" } ?? "")"
     }
 
-    /// What to register with the provider. The server reaches loopback as "localhost".
+    /// What to register with the provider: a server people sign in to keeps its own address as it is.
     static func redirectAddress(server: URL) -> String {
         var parts = URLComponents()
         parts.scheme = server.scheme
-        parts.host = server.scheme == "http" && ["127.0.0.1", "::1", "[::1]"].contains(server.host() ?? "") ? "localhost" : server.host()
+        parts.host = server.host()
         parts.port = server.port
         parts.path = callbackPath
         return parts.string ?? ""

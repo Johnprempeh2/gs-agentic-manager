@@ -284,7 +284,7 @@ struct ConnectorDetailView: View {
             }
         }
         .sheet(item: $limiting) { grant in
-            AudienceSheet(people: model.grants?.members ?? [], chosen: Set((grant.members ?? []).filter { $0.source != "team" }.map(\.userId))) { ids in
+            AudienceSheet(people: model.grants?.members ?? [], chosen: Set((grant.members ?? []).filter { $0.source != "team" }.map(\.subjectId))) { ids in
                 Task { await model.setAudience(grant, userIds: ids) }
             }
         }
