@@ -107,6 +107,15 @@ struct AgentQuestionSet: Decodable, Equatable, Sendable, Identifiable {
         var title: String? = nil
         var why: String? = nil
         var minutes: Double? = nil
+        /// `safe`, `careful` or `money_or_live`.
+        var risk: String? = nil
+        var riskWarning: String? {
+            switch risk {
+            case "careful": "Take care with these steps."
+            case "money_or_live": "These steps involve money or a live system."
+            default: nil
+            }
+        }
         var steps: [Step]? = nil
         /// A secret the person types in. Only its name comes back.
         var secret: StepsSecret? = nil

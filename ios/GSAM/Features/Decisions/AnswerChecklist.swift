@@ -791,6 +791,13 @@ private struct StepsPage: View {
         let minutes = payload.minutes.map { "About \(Int($0.rounded())) min" }
         AnswerPage(context: context, instruction: minutes ?? "") {
             VStack(spacing: 10) {
+                if let warning = payload.riskWarning {
+                    Label { Text(warning).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground) } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(payload.risk == "careful" ? GS.status("todo") : GS.destructive)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 4)
+                }
                 ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                     let on = ticked.contains(index)
                     VStack(alignment: .leading, spacing: 8) {

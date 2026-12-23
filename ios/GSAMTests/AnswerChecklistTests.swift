@@ -36,7 +36,7 @@ import Testing
        {"clientKey":"p","title":"Parent","description":null,"priority":"high"},{"clientKey":"c","parentClientKey":"p","title":"Child"},{"clientKey":"x","title":"Other"}]}},
      {"id":"int-v","kind":"request_item_verdicts","status":"pending","payload":{"version":1,"prompt":"Review these","items":[{"id":"i-1","label":"One"},{"id":"i-2","label":"Two"}]}},
      {"id":"int-d","kind":"request_draft_review","status":"pending","payload":{"version":1,"purpose":"Email to Northwind","body":"Hello","subject":"Hi","recipients":["a@b.c"]}},
-     {"id":"int-s","kind":"request_steps","status":"pending","payload":{"version":1,"title":"Add the DNS record","why":"Mail needs it.","minutes":5,"risk":"low",
+     {"id":"int-s","kind":"request_steps","status":"pending","payload":{"version":1,"title":"Add the DNS record","why":"Mail needs it.","minutes":5,"risk":"money_or_live",
        "steps":[{"text":"Open the DNS page","link":{"label":"DNS","url":"https://example.com"},"copy":["v=spf1"]}],"secret":null,"progress":{"tickedSteps":[0]}}},
      {"id":"int-desk","kind":"request_confirmation","status":"pending","payload":{"version":1,"prompt":"Run it","atDesk":{"command":"gh auth login"}}},
      {"id":"int-done","kind":"request_confirmation","status":"accepted","payload":{"version":1,"prompt":"Old"}}]
@@ -58,6 +58,8 @@ import Testing
         let byId = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
         #expect(byId["int-q"]?.openQuestions?.first?.prompt == "Go?")
         #expect(byId["int-c"]?.payload?.acceptLabel == "Ship")
+        #expect(byId["int-c"]?.payload?.riskWarning == nil)
+        #expect(byId["int-s"]?.payload?.riskWarning == "These steps involve money or a live system.")
         #expect(byId["int-c"]?.payload?.rejectRequiresReason == true)
         #expect(byId["int-c"]?.whyText == "Because.")
         #expect(byId["int-b"]?.payload?.options?.map(\.id) == ["a", "b"])

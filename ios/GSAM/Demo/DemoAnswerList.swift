@@ -47,7 +47,7 @@ enum DemoAnswerList {
          {"id":"int-draft","kind":"request_draft_review","status":"pending","payload":{"version":1,"purpose":"Launch email to clients","channel":"email",
           "subject":"Your new client portal is ready","recipients":["clients@example.com"],
           "body":"Hello,\\n\\nYour client portal opens on Monday. You can see your projects, invoices and files in one place.\\n\\nYour sign-in link is below. It takes about a minute.\\n\\nKind regards,\\nThe team"}},
-         {"id":"int-steps","kind":"request_steps","status":"pending","payload":{"version":1,"title":"Create the email sending key","why":"The launch email goes out through it.","minutes":3,"risk":"low",
+         {"id":"int-steps","kind":"request_steps","status":"pending","payload":{"version":1,"title":"Create the email sending key","why":"The launch email goes out through it.","minutes":3,"risk":"money_or_live",
           "steps":[{"text":"Open the API keys page","link":{"label":"API keys","url":"https://example.com"}},{"text":"Create a key named Portal launch","copy":["Portal launch"],"expect":"The key shows once."}],
           "secret":{"secretName":"EMAIL_API_KEY","description":"Lets Everest send the launch email.","expectedPrefix":"em_"},"secretAccess":{"addresseeCanSave":true,"whoCan":[]},"progress":{"tickedSteps":[0]}}},
          {"id":"old","kind":"ask_user_questions","status":"answered","payload":{"questions":[]}}]
