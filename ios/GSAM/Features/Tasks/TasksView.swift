@@ -362,6 +362,7 @@ struct TaskDetailView: View {
     @State private var nudge: NudgeState = .ready
     @State private var nudgeFailures = 0
     @State private var deliverables: TaskDeliverablesModel
+    @State private var email: TaskEmailModel
     @State private var editing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -374,6 +375,7 @@ struct TaskDetailView: View {
         self.onSessionEnded = onSessionEnded
         _chat = State(initialValue: ChatModel(conversation: Self.conversation(for: row), session: session, onSessionEnded: onSessionEnded))
         _deliverables = State(initialValue: TaskDeliverablesModel(issueId: row.id, session: session, onSessionEnded: onSessionEnded))
+        _email = State(initialValue: TaskEmailModel(client: session.client, companyId: row.company.id, issueId: row.id))
     }
 
     var body: some View {
@@ -412,6 +414,7 @@ struct TaskDetailView: View {
                             }
                         }
                     )
+                    TaskEmailSection(model: email, agentName: email.thread.flatMap { names(agents)[$0.endpoint.assignedAgentId] } ?? "The agent", agentWords: agentWords)
                     TaskDeliverablesSection(model: deliverables, company: row.company, names: names(agents))
                 }),
                 composerPrompt: "Comment"
@@ -436,12 +439,20 @@ struct TaskDetailView: View {
         .sensoryFeedback(.success, trigger: changes)
         .sensoryFeedback(.error, trigger: nudgeFailures)
         .task { await model.loadAgents(for: row.company) }
+        // A new email or answer arrives as a comment too.
+        .task(id: chat.messages.last?.id) { await email.load() }
         .task {
             await deliverables.load()
             #if DEBUG
             if DemoMode.opensTaskEdit { DemoMode.opensTaskEdit = false; editing = true }
             #endif
         }
+    }
+
+    /// The agent's last words here, leaving out the emails the task also shows as comments.
+    private var agentWords: String? {
+        let mails = Set(email.thread?.messages.compactMap(\.commentId) ?? [])
+        return chat.messages.last { !$0.fromMe && $0.author != nil && !mails.contains($0.id) }?.body
     }
 
     /// Who made each deliverable: the company's agents and the signed-in user.

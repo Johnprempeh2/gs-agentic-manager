@@ -33,7 +33,7 @@ const tools = [
 // throwaway server is sent here by `pretend-chat-apps.mjs`. Every token but
 // one that says "wrong" is accepted.
 const telegram = { messages: [] };
-const mail = { inboxes: [], sends: [] };
+const mail = { inboxes: [], sends: [], messages: [] };
 const github = {
   permissions: { issues: "write", pull_requests: "write", metadata: "read", contents: "read", checks: "write" },
   installed: false,
@@ -89,10 +89,23 @@ function chatApps(path, request, body, json) {
     }[path.split("/").at(-1)] ?? { ok: true }, 200, { "x-oauth-scopes": slackScopes });
   }
   if (path === "/agentmail/seen") return json(mail);
+  if (path === "/agentmail/arrive") {
+    const now = new Date().toISOString();
+    mail.messages.push({ thread_id: randomUUID(), message_id: randomUUID(), labels: ["received"], headers: {}, timestamp: now, created_at: now,
+      authentication_results: { spf: "pass", dkim: "pass", dmarc: "pass" }, ...sent() });
+    return json({ ok: true });
+  }
   if (path.startsWith("/api.agentmail.to/v0/")) {
     if (wrong) return json({ message: "Forbidden" }, 403);
     const asked = path.slice("/api.agentmail.to/v0/".length), [, id, what] = asked.split("/").map(decodeURIComponent);
-    if (/send|reply/.test(asked)) { mail.sends.push(asked); return json({ message_id: "m1", thread_id: "t1" }); }
+    if (/send|reply/.test(asked)) {
+      mail.sends.push(asked);
+      const answered = mail.messages.find((m) => asked.includes(`/${encodeURIComponent(m.message_id)}/reply`));
+      const message = { inbox_id: id, thread_id: answered?.thread_id ?? randomUUID(), message_id: randomUUID(), from: id, subject: answered?.subject ?? sent().subject,
+        to: sent().to, cc: sent().cc, text: sent().text, headers: sent().headers, labels: ["sent"], timestamp: new Date().toISOString(), created_at: new Date().toISOString() };
+      mail.messages.push(message);
+      return json({ message_id: message.message_id, thread_id: message.thread_id });
+    }
     // The key an inbox was given says which inbox it is for.
     const own = (request.headers.authorization ?? "").match(/key-for-(.+)$/)?.[1];
     if (asked === "auth/me") return json({ scope_type: own ? "inbox" : "organization", organization_id: "o1", ...(own ? { inbox_id: own } : {}) });
@@ -106,7 +119,10 @@ function chatApps(path, request, body, json) {
     }
     if (asked === "inboxes") return json({ inboxes: mail.inboxes });
     if (what === undefined) return json({ inbox_id: id });
-    return json({ messages: [], threads: [], count: 0 });
+    const messages = mail.messages.filter((m) => m.inbox_id === id), which = decodeURIComponent(asked.split("/")[3] ?? "");
+    if (what === "messages" && which) return json(messages.find((m) => m.message_id === which) ?? { message: "Not found" }, messages.some((m) => m.message_id === which) ? 200 : 404);
+    if (what === "threads" && which) return json({ messages: messages.filter((m) => m.thread_id === which) });
+    return json({ messages, threads: [], count: messages.length });
   }
   if (path === "/github/key") return json({ key: generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } }).privateKey });
   if (path === "/github/install") { github.installed = true; return json({ ok: true }); }

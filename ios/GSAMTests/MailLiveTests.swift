@@ -163,6 +163,40 @@ struct MailLiveTests {
 
         let _: JSONValue = try await lab.client.send("POST", "/api/heartbeat-runs/\(working)/cancel")
 
+        // Someone writes to the agent. It may not answer by itself, so a person does, from the task.
+        var letter = URLRequest(url: lab.provider.appending(path: "agentmail/arrive"))
+        letter.httpMethod = "POST"
+        letter.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        letter.httpBody = try JSONEncoder().encode(["inbox_id": JSONValue.string("wren@mail.fernway.example"), "from": .string("Pat <pat@client.example>"), "subject": .string("A question"), "text": .string("When do you open?"),
+                                                    "to": .strings(["wren@mail.fernway.example", "sam@client.example"])])
+        _ = try await URLSession.shared.data(for: letter)
+        struct Row: Decodable { let id: String; let title: String }
+        var mail: TaskEmailModel?
+        // The server looks for new mail once a minute.
+        for _ in 0 ..< 90 where mail == nil {
+            try await _Concurrency.Task.sleep(for: .seconds(1))
+            let rows: [Row] = try await lab.client.send("GET", "/api/companies/\(lab.company)/issues")
+            for row in rows where row.title.contains("A question") {
+                let found = TaskEmailModel(client: lab.client, companyId: lab.company, issueId: row.id)
+                await found.load()
+                if found.canReply { mail = found }
+            }
+        }
+        let answer = try #require(mail, "the email never became a task")
+        #expect(answer.recipients == ["pat@client.example"] && answer.hasMoreRecipients)
+        answer.text = "We open on Monday."
+        #expect(await answer.send(), "\(answer.error ?? "")")
+        for _ in 0 ..< 20 where answer.thread?.messages.last?.isInbound != false { try await _Concurrency.Task.sleep(for: .seconds(1)); await answer.load() }
+        let last = try #require(answer.thread?.messages.last)
+        #expect(!last.isInbound && last.text == "We open on Monday." && last.to == ["pat@client.example"], "\(last)")
+        #expect(answer.thread?.unsettled.isEmpty == true)
+        #expect(try await sends(lab).filter { $0.hasSuffix("/reply") }.count == 1)
+        // The person's reply did not lift the rule, and the switch does.
+        await page.load()
+        #expect(page.sendsAlone == false)
+        await page.letSendAlone()
+        #expect(page.sendsAlone == true && page.error == nil, "\(page.error ?? "")")
+
         await page.setPaused(true)
         #expect(page.error == nil && page.inbox?.status == "paused", "\(page.error ?? "")")
         await page.setPaused(false)

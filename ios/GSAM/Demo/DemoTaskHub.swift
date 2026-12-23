@@ -14,6 +14,8 @@ enum DemoTaskHub {
         case ("GET", "/api/issues/t1/work-products"): Data(workProducts.utf8)
         case ("GET", "/api/issues/t1/documents"): Data(documents.utf8)
         case ("GET", "/api/issues/t1/attachments"): Data(attachments.utf8)
+        case ("GET", "/api/companies/c1/email/tasks/t1"): Data(email.utf8)
+        case ("POST", "/api/companies/c1/email/send"): Data(#"{"id":"p2","outcome":"queued"}"#.utf8)
         case ("GET", "/api/companies/c1/labels"): Data(labels.utf8)
         case ("GET", "/api/companies/c1/deliverables/wp1"): Data(deliverable.utf8)
         case ("GET", "/api/demo/files/release-notes.md"): Data(notes.utf8)
@@ -32,6 +34,16 @@ enum DemoTaskHub {
      "blockedBy":[{"id":"t2","identifier":"GRE-4101","title":"Pick the new board header and build it in the design system"}],
      "ancestors":[],"updatedAt":"2026-12-19T09:00:00.000Z","lastActivityAt":"2026-12-19T09:00:00.000Z","isUnreadForMe":false}
     """
+
+    private static var email: String {
+        """
+        {"conversationId":"cv1","issueId":"t1","subject":"When does the new version go live?",
+         "endpoint":{"id":"in1","companyId":"c1","connectionId":"cn-inbox-1","assignedAgentId":"ag1","address":"everest@agentmail.to","status":"active"},
+         "messages":[{"id":"m1","providerMessageId":"pm1","direction":"inbound","from":"Pat Morgan <pat@client.example>","to":["everest@agentmail.to","sam@client.example"],
+           "text":"Hello,\\n\\nWhen does the new version go live, and do we need to do anything first?\\n\\nThanks,\\nPat","commentId":null,"timestamp":"\(DemoExtra.ago(4_800))"}],
+         "publications":[{"id":"p1","outcome":"failed","error":"The mailbox is full.","request":{"text":"Hello Pat, it goes live on Monday at 9:00."}}]}
+        """
+    }
 
     private static func edited(_ body: Data?) -> Data {
         var row = (try? JSONSerialization.jsonObject(with: Data(task.utf8)) as? [String: Any]) ?? [:]
