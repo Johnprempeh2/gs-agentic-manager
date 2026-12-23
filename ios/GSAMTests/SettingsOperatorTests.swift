@@ -89,6 +89,15 @@ import Testing
         #expect(transport.sent.last?.url?.path() == "/api/environments/e1")
     }
 
+    @Test func deletingAnEnvironmentMovesItsAgentsFirst() async throws {
+        transport.on("PATCH /api/agents/", json: "{}")
+        transport.on("DELETE /api/environments/e1", json: "{}")
+        try await client.deleteEnvironment(id: "e1", moving: ["a1", "a2"], to: "e2", destroySandboxes: true)
+        #expect(transport.sent.map { $0.url?.path() } == ["/api/agents/a1", "/api/agents/a2", "/api/environments/e1"])
+        #expect(try body("PATCH", "/api/agents/a2") == ["defaultEnvironmentId": .string("e2")])
+        #expect(transport.sent.last?.url?.query() == "destroyReusableSandboxLeases=true")
+    }
+
     @Test func timingKeepsTheRestOfTheSetup() throws {
         let saved = try agent(#"{"id":"a","name":"Mica","adapterType":"claude_local","adapterConfig":{"model":"m","timeoutSec":60},"runtimeConfig":{"modelProfiles":{"cheap":{}},"heartbeat":{"enabled":true,"intervalSec":600,"other":1}}}"#)
         let before = AgentTiming(saved)

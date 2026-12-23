@@ -99,9 +99,9 @@ struct AgentTimingView: View {
         SettingsScroll {
             if let client = context.client, let company = context.companyId, context.canManage {
                 SettingsLoad {
-                    async let agent = client.agentSetup(id: agentId)
-                    let places = (try? await client.environments(companyId: company)) ?? []
-                    return try await (agent: agent, places: places)
+                    let agent = try await client.agentSetup(id: agentId)
+                    let places = (try? await client.otherPlaces(companyId: company, adapterType: agent.adapterType)) ?? []
+                    return (agent: agent, places: places)
                 } content: { loaded, _ in
                     AgentTimingForm(client: client, agent: loaded.agent, places: loaded.places)
                 }
@@ -155,10 +155,12 @@ private struct AgentTimingForm: View {
             Text("How long it works")
         }
         SettingsSection {
-            SettingsPicker("Runs on", selection: $editor.draft.environment) {
-                Text("The default").tag("")
-                if !editor.draft.environment.isEmpty, !places.contains(where: { $0.id == editor.draft.environment }) { Text("Its current place").tag(editor.draft.environment) }
-                ForEach(places) { Text($0.name).tag($0.id) }
+            if !places.isEmpty || !editor.saved.environment.isEmpty {
+                SettingsPicker("Runs on", selection: $editor.draft.environment) {
+                    Text("The default").tag("")
+                    if !editor.draft.environment.isEmpty, !places.contains(where: { $0.id == editor.draft.environment }) { Text("Its current place").tag(editor.draft.environment) }
+                    ForEach(places) { Text($0.name).tag($0.id) }
+                }
             }
             ForEach(AgentTiming.tools, id: \.0) { key, title in
                 Toggle(title, isOn: Binding(get: { editor.draft.needs.contains(key) }, set: { if $0 { editor.draft.needs.insert(key) } else { editor.draft.needs.remove(key) } }))

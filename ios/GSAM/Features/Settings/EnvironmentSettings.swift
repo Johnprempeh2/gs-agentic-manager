@@ -145,6 +145,14 @@ extension GSAMClient {
         return (page.sandboxProviders ?? [:]).filter { $0.key != "fake" && $0.value.supportsRunExecution == true }
     }
 
+    /// Where an agent on this adapter may run besides the server itself; the server refuses the rest.
+    func otherPlaces(companyId: String, adapterType: String) async throws -> [ServerEnvironment] {
+        async let places = environments(companyId: companyId)
+        let able: JSONValue = try await send("GET", "/api/companies/\(companyId)/environments/capabilities")
+        let drivers = able["adapters"]?.items.first { $0["adapterType"]?.string == adapterType }?["drivers"]
+        return try await places.filter { $0.driver != "local" && drivers?[$0.driver]?.string == "supported" }
+    }
+
     /// The company says whose secrets the settings may name.
     func saveEnvironment(id: String?, companyId: String, _ fields: JSONFields) async throws {
         if let id { try await change("PATCH", "/api/environments/\(id)", fields, query: ["companyId": companyId]) }

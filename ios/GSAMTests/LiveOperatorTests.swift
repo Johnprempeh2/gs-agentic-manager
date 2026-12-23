@@ -24,7 +24,6 @@ extension LiveServerTests {
             ("general", { try await client.setGeneral(["censorUsernameInLogs": .bool(true)]) }),
             ("two-step", { try await client.setGeneral(["requireTwoStepSignIn": .bool(true)]) }),
             ("run limits", { try await client.setRunLimits(RunLimits(runs: "1", memoryMb: "0", diskGb: "0"), runsChanged: true) }),
-            ("run status", { _ = try await client.runStatus() }),
             ("sign-ins", { _ = try await client.signInActivity() }),
             ("people", { _ = try await client.serverPeople("") }),
             ("person", { _ = try await client.serverPerson(id: owner.id) }),
@@ -32,7 +31,8 @@ extension LiveServerTests {
             ("demote", { try await client.setServerOperator(id: owner.id, false) }),
             ("company access", { try await client.change("PUT", "/api/admin/users/\(sam.id)/company-access", ["companyIds": .strings([])]) }),
             ("add environment", { try await client.saveEnvironment(id: nil, companyId: company, ["name": .string("Mine"), "driver": .string("local"), "config": .object([:])]) }),
-            ("plugins", { _ = try await client.plugins() }),
+            ("remove plugin", { try await client.removePlugin(id: "made-up") }),
+            ("turn plugin off", { try await client.setPlugin(id: "made-up", on: false) }),
             ("install plugin", { try await client.installPlugin("made-up-plugin", isLocalPath: false) }),
             ("turn adapter off", { try await client.setAdapter("process", offered: false) }),
             ("install adapter", { try await client.installAdapter(AdapterInstall(package: "made-up-adapter")) }),
@@ -147,7 +147,10 @@ extension LiveServerTests {
     @Test func environments() async throws {
         let (owner, company) = try await LiveServer.shared.newCompany("Places")
         let client = owner.client
-        let hired = try await hire(client, company, "Mover")
+        try await owner.connectPretendClaude(company: company, name: "Pretend Claude", token: "works")
+        let account = try #require(AIAccount.choices(try await client.aiAccounts(companyId: company)).first)
+        let model = try await client.models(companyId: company, harness: "claude_local", provider: "anthropic").first?.id ?? ""
+        let hired = try await client.hireAgent(companyId: company, HireDraft(name: "Mover", account: account.binding, model: model), team: []).agent.id
         _ = try await client.sandboxProviders(companyId: company)
 
         var draft = EnvironmentDraft()
@@ -175,17 +178,18 @@ extension LiveServerTests {
         // Nothing listens there, so the test says so.
         #expect(try await !client.testEnvironment(id: place.id, companyId: company).ok)
 
-        try await client.updateAgent(id: hired, ["defaultEnvironmentId": .string(place.id)])
-        let use = try await client.environmentUse(id: place.id)
-        #expect(use.staticReferences.agentDefaultCount == 1)
-        // The default cannot be deleted; the agent there moves with the deletion.
+        #expect(try await client.otherPlaces(companyId: company, adapterType: "claude_local").map(\.id) == [place.id])
+        #expect(try await client.otherPlaces(companyId: company, adapterType: "process").isEmpty)
+        // The server first looks at that computer, which is not there, and says why it will not.
+        await #expect(throws: GSAMError.self) { try await client.updateAgent(id: hired, ["defaultEnvironmentId": .string(place.id)]) }
+
+        // The default cannot be deleted.
         try await client.setDefaultEnvironment(place.id)
         #expect(try await client.environmentUse(id: place.id).blocked != nil)
         try await client.setDefaultEnvironment(nil)
         #expect(try await client.environmentUse(id: place.id).blocked == nil)
-        try await client.deleteEnvironment(id: place.id, moving: [hired], to: nil, destroySandboxes: false)
+        try await client.deleteEnvironment(id: place.id, moving: [], to: nil, destroySandboxes: false)
         #expect(try await saved() == nil)
-        #expect(try await client.agentSetup(id: hired).defaultEnvironmentId == nil)
     }
 
     // MARK: Plugins and adapters
