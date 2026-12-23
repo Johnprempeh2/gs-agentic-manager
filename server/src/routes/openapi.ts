@@ -15644,7 +15644,7 @@ registerCurrentRoute({
   method: "get",
   path: "/api/tools/oauth/callback",
   tags: ["tool-access"],
-  summary: "Handle a tool app OAuth callback",
+  summary: "Handle a tool app OAuth callback, or pass it to the phone app from a signed-out browser",
 });
 
 registerCurrentRoute({
@@ -17340,9 +17340,12 @@ registry.registerPath({
   path: "/api/mailbox-oauth/callback",
   tags: ["mailboxes"],
   summary: "Complete a mailbox OAuth sign-in",
-  description: "Requires the same signed-in board user who started it and single-use state. Always answers with a redirect back to the app, never a 4xx.",
+  description: "Requires the same signed-in board user who started it and single-use state. A signed-out browser gets a page that passes the answer to the phone app, which calls this again with its own sign-in. Otherwise always answers with a redirect, never a 4xx.",
   request: { query: z.object({ state: z.string().optional(), code: z.string().optional(), error: z.string().optional() }) },
-  responses: { 303: { description: "Redirect back to the app's mailboxes page with the outcome" } },
+  responses: {
+    200: { description: "Signed-out browser: a page that opens the phone app" },
+    303: { description: "Redirect back to the app's mailboxes page with the outcome" },
+  },
 });
 
 registerCurrentRoute({

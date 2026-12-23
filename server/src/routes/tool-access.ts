@@ -53,6 +53,7 @@ import {
   updateToolProfileWithEntriesSchema,
 } from "@greatstone/shared";
 import { validate } from "../middleware/validate.js";
+import { handOffToApp } from "./oauth-app-handoff.js";
 import { getActorInfo, assertBoard, assertCompanyAccess, assertInstanceAdmin, getAccessibleResource, hasCompanyAccess } from "./authz.js";
 import { badRequest, forbidden, HttpError, notFound, tooManyRequests, unprocessable } from "../errors.js";
 import { createInviteRateLimiter, type InviteRateLimiter } from "../services/invite-rate-limit.js";
@@ -1446,6 +1447,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
   });
 
   router.get("/tools/oauth/callback", limitOAuthCallback, async (req, res) => {
+    if (handOffToApp(req, res)) return;
     assertBoard(req);
     const state = typeof req.query.state === "string" ? req.query.state : "";
     const code = typeof req.query.code === "string" ? req.query.code : null;
