@@ -43,7 +43,7 @@ private struct FileForm: View {
     @State private var conflicted = false
     @State private var leaving = false
     @Environment(\.dismiss) private var dismiss
-    @FocusState private var typing: Bool
+    @State private var typing = false
 
     init(text: String, canEdit: Bool, note: String?, read: @escaping () async throws -> String, write: @escaping (String) async throws -> Void) {
         self.canEdit = canEdit
@@ -71,11 +71,7 @@ private struct FileForm: View {
                 }
             }
             SettingsSection {
-                TextField("File text", text: $editor.draft, axis: .vertical)
-                    .font(.callout.monospaced())
-                    .lineLimit(12...)
-                    .focused($typing)
-                    .autocorrectionDisabled()
+                FileText(text: $editor.draft, typing: $typing)
             } footer: {
                 if let note { Text(note) }
             }
@@ -84,12 +80,6 @@ private struct FileForm: View {
             .navigationBarBackButtonHidden(editor.dirty)
             .interactiveDismissDisabled(editor.dirty)
             .toolbar { bar }
-            .confirmationDialog("Leave without saving?", isPresented: $leaving, titleVisibility: .visible) {
-                Button("Leave without saving", role: .destructive) { dismiss() }
-                Button("Keep editing", role: .cancel) {}
-            } message: {
-                Text("What you typed in this file will be lost.")
-            }
         } else {
             SettingsSection {
                 Text(editor.saved.isEmpty ? "This file is empty." : editor.saved)
@@ -109,6 +99,12 @@ private struct FileForm: View {
                     typing = false
                     leaving = true
                 }
+                .confirmationDialog("Leave without saving?", isPresented: $leaving, titleVisibility: .visible) {
+                    Button("Leave without saving", role: .destructive) { dismiss() }
+                    Button("Keep editing", role: .cancel) {}
+                } message: {
+                    Text("What you typed in this file will be lost.")
+                }
             }
         }
         ToolbarItem(placement: .confirmationAction) {
@@ -118,10 +114,6 @@ private struct FileForm: View {
                 Button(editor.phase == .saved ? "Saved" : "Save") { Task { await editor.save { try await save($0, overwrite: false) } } }
                     .disabled(!editor.dirty)
             }
-        }
-        ToolbarItemGroup(placement: .keyboard) {
-            Spacer()
-            Button("Done") { typing = false }
         }
     }
 
@@ -133,5 +125,57 @@ private struct FileForm: View {
             conflicted = true
             throw error
         }
+    }
+}
+
+/// Plain text exactly as typed. A SwiftUI field turns "--" and straight quotes
+/// into typographic ones, which breaks a file's header and commands, and it has
+/// no switch for that.
+private struct FileText: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var typing: Bool
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.delegate = context.coordinator
+        view.font = UIFontMetrics(forTextStyle: .callout).scaledFont(for: .monospacedSystemFont(ofSize: 16, weight: .regular))
+        view.adjustsFontForContentSizeCategory = true
+        view.textColor = UIColor(GS.foreground)
+        view.backgroundColor = .clear
+        view.isScrollEnabled = false
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.smartQuotesType = .no
+        view.smartDashesType = .no
+        view.smartInsertDeleteType = .no
+        view.autocorrectionType = .no
+        view.accessibilityLabel = "File text"
+        let bar = UIToolbar()
+        bar.items = [.flexibleSpace(), UIBarButtonItem(title: "Done", primaryAction: UIAction { [weak view] _ in view?.resignFirstResponder() })]
+        bar.sizeToFit()
+        view.inputAccessoryView = bar
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        context.coordinator.parent = self
+        if view.text != text { view.text = text }
+        if !typing, view.isFirstResponder { view.resignFirstResponder() }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        let height = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        return CGSize(width: width, height: max(height, 12 * (uiView.font?.lineHeight ?? 20)))
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: FileText
+        init(parent: FileText) { self.parent = parent }
+        func textViewDidChange(_ view: UITextView) { parent.text = view.text }
+        func textViewDidBeginEditing(_ view: UITextView) { parent.typing = true }
+        func textViewDidEndEditing(_ view: UITextView) { parent.typing = false }
     }
 }
