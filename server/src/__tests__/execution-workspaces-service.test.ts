@@ -2374,6 +2374,45 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       await expect(fs.access(folder)).resolves.toBeUndefined();
     }, 20_000);
 
+    // Detaching the issues from the archived session changes nothing a person
+    // sees, so it must not make old idle tasks look freshly updated (GRE-9666).
+    it("keeps updatedAt on the issues it detaches from the archived session", async () => {
+      const folder = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-shared-folder-"));
+      tempDirs.add(folder);
+      const seeded = await seedFinishedSharedSession(folder);
+      const lastRealChange = new Date("2026-10-21T20:49:00.000Z");
+      const [source] = await db
+        .update(issues)
+        .set({ updatedAt: lastRealChange, completedAt: lastRealChange })
+        .where(eq(issues.id, seeded.sourceIssueId))
+        .returning({ companyId: issues.companyId, projectId: issues.projectId });
+      const openChildId = randomUUID();
+      await db.insert(issues).values({
+        id: openChildId,
+        companyId: source!.companyId,
+        projectId: source!.projectId,
+        parentId: seeded.sourceIssueId,
+        title: "Idle child on the finished session",
+        status: "backlog",
+        priority: "medium",
+        executionWorkspaceId: seeded.executionWorkspaceId,
+        updatedAt: lastRealChange,
+      });
+
+      const sweep = await svc.sweepTerminalWorkspaces();
+      const detached = await db
+        .select({ id: issues.id, executionWorkspaceId: issues.executionWorkspaceId, updatedAt: issues.updatedAt })
+        .from(issues)
+        .where(inArray(issues.id, [seeded.sourceIssueId, openChildId]));
+
+      expect(sweep).toMatchObject({ archived: 1, cleanupFailed: 0 });
+      expect(detached).toHaveLength(2);
+      for (const issue of detached) {
+        expect(issue.executionWorkspaceId).toBeNull();
+        expect(issue.updatedAt.toISOString()).toBe(lastRealChange.toISOString());
+      }
+    }, 20_000);
+
     it("archives a session on the project checkout without marking cleanup failed (GRE-316)", async () => {
       const checkout = await createTempRepo();
       const remote = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-shared-remote-"));
