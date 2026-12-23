@@ -196,16 +196,18 @@ struct MembersSettingsView: View {
     var body: some View {
         SettingsScroll {
             if let client = context.client, let company = context.companyId {
-                SettingsLoad(denied: "Only an owner can see and change members. You can still invite someone below.") {
+                SettingsLoad(denied: context.canManage ? "Only an owner can see and change members. You can still invite someone below." : "Only an owner can see and change members.") {
                     try await client.members(companyId: company, archived: true)
                 } content: { list, _ in
                     people(list.members.filter { $0.status != "archived" }, title: "People", me: list.access?.currentUserId)
                     people(list.members.filter { $0.status == "archived" }, title: "Removed people", me: nil)
                 }
                 JoinRequestsSection(client: client, companyId: company, runner: runner)
-                SettingsSection {
-                    SettingsLink(value: .invites) {
-                        SettingsLabel(title: "Invite someone", symbol: "person.badge.plus", subtitle: "Make a link and send it")
+                if context.canManage {
+                    SettingsSection {
+                        SettingsLink(value: .invites) {
+                            SettingsLabel(title: "Invite someone", symbol: "person.badge.plus", subtitle: "Make a link and send it")
+                        }
                     }
                 }
             }
