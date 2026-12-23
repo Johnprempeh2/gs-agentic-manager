@@ -124,5 +124,27 @@ describe("task-detail relation panels", () => {
     expect(sections[0]?.textContent).not.toContain("Mentions this task");
     expect(sections[1]?.textContent).toContain("Mentions this task");
     expect(container.querySelector('a[href="/issues/PAP-9"]')).not.toBeNull();
+    expect(container.textContent).not.toContain(" of ");
+  });
+
+  it("says how many of the total are loaded when a reference list is capped", () => {
+    const referenced = Array.from({ length: 20 }, (_, index) => ({
+      id: `out-${index + 1}`,
+      identifier: `PAP-${index + 1}`,
+      title: `Referenced ${index + 1}`,
+      status: "todo",
+    }));
+    flushSync(() => root.render(
+      <TaskDetailReferencesPanel
+        referenced={referenced}
+        referencedTotal={1452}
+        mentionedIn={[{ id: "in", identifier: "PAP-900", title: "Mentions this task", status: "todo" }]}
+        mentionedInTotal={1}
+      />,
+    ));
+
+    const sections = container.querySelectorAll("section");
+    expect(sections[0]?.querySelector("h3")?.textContent).toContain("20 of 1,452");
+    expect(sections[1]?.querySelector("h3")?.textContent?.trim()).toBe("Mentioned in");
   });
 });
