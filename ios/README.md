@@ -74,6 +74,10 @@ xcodebuild test -project GSAM.xcodeproj -scheme GSAM \
 The Xcode project uses folder-synced groups: add a Swift file under `GSAM/` or
 `GSAMTests/` and it is part of the build, with no project file edit.
 
+`LiveServerTests` checks the settings pages against a real server and is
+skipped unless `TEST_RUNNER_GSAM_TEST_SERVER` names one. Start a throwaway one
+with `ios/scripts/live-test-server.sh start`; the script says the rest.
+
 ## Share extension
 
 `GSAMShare` adds **GSAM** to the share sheet (Safari, Photos, Files, Notes): pick
