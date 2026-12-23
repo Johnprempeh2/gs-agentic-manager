@@ -7,8 +7,6 @@ import Testing
 @Suite struct SettingsWebTests {
     /// The only rows that may still open a website page, and why.
     static let allowed: [String: String] = [
-        "export": "The package is a zip of the whole company, chosen file by file on the website.",
-        "import": "Creates or overwrites a company from a zip, after a file-by-file check.",
         "mailboxes": "Part of Connectors, which has its own work.",
     ]
 
@@ -42,7 +40,7 @@ import Testing
     @Test func linksOpenAPageByItsRow() {
         #expect(SettingsView.path(forSection: "hire") == [.hire])
         #expect(SettingsView.path(forSection: "members") == [.members])
-        #expect(SettingsView.path(forSection: "export").isEmpty)
+        #expect(SettingsView.path(forSection: "export") == [.exportCompany])
         #expect(SettingsView.path(forSection: "nonsense").isEmpty)
     }
 
@@ -51,7 +49,8 @@ import Testing
         for (words, id) in ["logo": "company", "join link": "invites", "archive": "pause", "webhooks": "integrations", "ticket": "support",
                             "add agent": "hire", "by model": "costs", "invoice": "billing", "new password": "password", "permissions owner": "members",
                             "two-step everyone": "serverSecurity", "most agents": "serverRuns", "sandbox": "environments", "missing key": "keysNeeded", "cases administer": "pipelineAccess",
-                            "restore": "skills", "npm": "plugins", "claude codex": "adapters", "board secretary": "experimental", "promote": "instanceAccess", "retention": "serverBackups"] {
+                            "restore": "skills", "npm": "plugins", "claude codex": "adapters", "board secretary": "experimental", "promote": "instanceAccess", "retention": "serverBackups",
+                            "share zip": "export", "upload package": "import", "erase": "deleteCompany"] {
             #expect(SettingsCatalog.search(words, in: all).map(\.id).contains(id), "\(words)")
         }
     }
