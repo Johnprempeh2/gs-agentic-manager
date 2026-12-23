@@ -21280,52 +21280,61 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
       mentioned: true,
     });
     root.metadata.dateSent = new Date("2026-09-05T18:30:00.000Z");
-    await deliverMessage({
-      callbacks,
-      endpointId: endpoint.id,
-      provider: "microsoft-teams",
-      thread: thread.thread,
-      message: root,
-      trigger: "mention",
-    });
-    await db
-      .update(chatDeliveries)
-      .set({ nextAttemptAt: new Date(0) })
-      .where(eq(chatDeliveries.endpointId, endpoint.id));
-    await service.processPendingDeliveries();
-    wakeup.mockClear();
+    // The deferred drain never runs here, so the root's 750 ms reorder
+    // deadline stays registered and the follow-ups inherit it. Freeze the
+    // clock until the hold is checked so a slow runner cannot pass it.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date());
+      await deliverMessage({
+        callbacks,
+        endpointId: endpoint.id,
+        provider: "microsoft-teams",
+        thread: thread.thread,
+        message: root,
+        trigger: "mention",
+      });
+      await db
+        .update(chatDeliveries)
+        .set({ nextAttemptAt: new Date(0) })
+        .where(eq(chatDeliveries.endpointId, endpoint.id));
+      await service.processPendingDeliveries();
+      wakeup.mockClear();
 
-    const later = makeMessage({
-      id: "1740000000022",
-      raw: { timestamp: "2026-09-05T18:30:02.000Z" },
-      text: "Teams follow-up two",
-    });
-    later.metadata.dateSent = new Date("2026-09-05T18:30:02.000Z");
-    const earlier = makeMessage({
-      id: "1740000000021",
-      raw: { timestamp: "2026-09-05T18:30:01.000Z" },
-      text: "Teams follow-up one",
-    });
-    earlier.metadata.dateSent = new Date("2026-09-05T18:30:01.000Z");
-    await deliverMessage({
-      callbacks,
-      endpointId: endpoint.id,
-      provider: "microsoft-teams",
-      thread: thread.thread,
-      message: later,
-      trigger: "subscribed_message",
-    });
-    await deliverMessage({
-      callbacks,
-      endpointId: endpoint.id,
-      provider: "microsoft-teams",
-      thread: thread.thread,
-      message: earlier,
-      trigger: "subscribed_message",
-    });
+      const later = makeMessage({
+        id: "1740000000022",
+        raw: { timestamp: "2026-09-05T18:30:02.000Z" },
+        text: "Teams follow-up two",
+      });
+      later.metadata.dateSent = new Date("2026-09-05T18:30:02.000Z");
+      const earlier = makeMessage({
+        id: "1740000000021",
+        raw: { timestamp: "2026-09-05T18:30:01.000Z" },
+        text: "Teams follow-up one",
+      });
+      earlier.metadata.dateSent = new Date("2026-09-05T18:30:01.000Z");
+      await deliverMessage({
+        callbacks,
+        endpointId: endpoint.id,
+        provider: "microsoft-teams",
+        thread: thread.thread,
+        message: later,
+        trigger: "subscribed_message",
+      });
+      await deliverMessage({
+        callbacks,
+        endpointId: endpoint.id,
+        provider: "microsoft-teams",
+        thread: thread.thread,
+        message: earlier,
+        trigger: "subscribed_message",
+      });
 
-    await service.processPendingDeliveries();
-    expect(wakeup).not.toHaveBeenCalled();
+      await service.processPendingDeliveries();
+      expect(wakeup).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
     await db
       .update(chatDeliveries)
       .set({ nextAttemptAt: new Date(0) })
