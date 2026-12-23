@@ -16,8 +16,11 @@ struct SupportTicket: Decodable, Equatable, Identifiable, Sendable {
     var firstResponseDueAt: Date? = nil
     var firstResponseAt: Date? = nil
     let createdAt: Date
-    var replies: [Reply] = []
-    var attachments: [File] = []
+    /// Why Greatstone could not take it yet; a later sync tries again.
+    var refusedReason: String? = nil
+    /// Only the list sends these, not the answer to opening a ticket.
+    var replies: [Reply]? = nil
+    var attachments: [File]? = nil
 
     /// The server refuses edits after this.
     var closed: Bool { ["resolved", "closed"].contains(status) }
@@ -153,14 +156,15 @@ private struct TicketCard: View {
     var body: some View {
         SettingsSection {
             SettingsFact(title: ticket.title, detail: status, value: ticket.statusText)
+            if ticket.refusedReason != nil { Text("Greatstone could not take this ticket yet. It goes on a later sync.").foregroundStyle(GS.mutedForeground) }
             if !canEdit, !ticket.summary.isEmpty { Text(ticket.summary) }
-            ForEach(ticket.replies) { reply in
+            ForEach(ticket.replies ?? []) { reply in
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Greatstone, \(reply.sentAt.formatted(date: .abbreviated, time: .shortened))").font(GS.font(.caption)).foregroundStyle(GS.mutedForeground)
                     Text(reply.body).textSelection(.enabled)
                 }
             }
-            ForEach(ticket.attachments) { SettingsFact(title: $0.name, detail: $0.sentAt == nil ? "Not sent yet" : "Sent") }
+            ForEach(ticket.attachments ?? []) { SettingsFact(title: $0.name, detail: $0.sentAt == nil ? "Not sent yet" : "Sent") }
             if canEdit {
                 DisclosureGroup("Change the words") {
                     VStack(alignment: .leading, spacing: GS.Space.m) {
@@ -173,7 +177,7 @@ private struct TicketCard: View {
                     }
                     .padding(.top, GS.Space.s)
                 }
-                if ticket.attachments.count < 5 {
+                if (ticket.attachments ?? []).count < 5 {
                     PhotoPickButton(title: "Add a picture", runner: runner) { photo in
                         try await client.attachToSupportTicket(companyId: companyId, id: ticket.id, file: photo)
                         await reload()
@@ -185,7 +189,7 @@ private struct TicketCard: View {
     }
 
     private var status: String {
-        if let reply = ticket.replies.last { return "Replied \(reply.sentAt.formatted(.relative(presentation: .named)))" }
+        if let reply = ticket.replies?.last { return "Replied \(reply.sentAt.formatted(.relative(presentation: .named)))" }
         if let due = ticket.firstResponseDueAt, ticket.firstResponseAt == nil { return "First reply due \(due.formatted(date: .abbreviated, time: .shortened))" }
         return "Opened \(ticket.createdAt.formatted(.relative(presentation: .named)))"
     }
