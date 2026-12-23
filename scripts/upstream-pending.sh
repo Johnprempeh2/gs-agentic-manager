@@ -109,8 +109,13 @@
 # branch) with the file here (the sync PR branch). It prints each watch or
 # decided line on <branch> that is not here (spaces collapsed), then "Watch
 # lines missing: N". A decided line counts as here when a decided line for the
-# same PR has the same or a later date here. Exits 2 when N > 0, else 0. Run it
-# before each sync PR:
+# same PR has the same or a later date here. It also reads the file on each
+# origin/*upstream-check branch with a commit in the 14 days to --today, and
+# prints each watch or decided line there that is on none of here, <branch> and
+# --main (default origin/main) and was never removed there, as
+# "<line>  [only on <branch>, ...]", with the same decided-line rule; these
+# count in N. Exits 2 when N > 0, else 0. Run it
+# before each sync PR (after git fetch origin):
 # a sync that takes only some of the GRE-82 lines must not drop the others.
 # --sort-append <file> adds the lines in <file> (verdict or sorted-through lines,
 # as for --sorted) to the "upstream-sort" document on GRE-82, just before its
@@ -172,7 +177,7 @@ while [ "$#" -gt 0 ]; do
     --sort-issue) SORT_ISSUE="$2"; shift 2 ;;
     --sort-key) SORT_KEY="$2"; shift 2 ;;
     --check-range) CHECK_RANGE="$2"; shift 2 ;;
-    -h|--help) sed -n '2,129p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,135p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -295,6 +300,15 @@ if [ -n "$CHECK_RANGE" ]; then
   exit 1
 fi
 
+# Days since 1970-01-01 for a YYYY-MM-DD date (no `date -d`: BSD and GNU differ).
+day_number() {
+  local y=$((10#${1:0:4})) m=$((10#${1:5:2})) d=$((10#${1:8:2}))
+  [ "$m" -gt 2 ] || y=$((y - 1))
+  local era=$((y / 400)) yoe=$((y % 400)) mp=$(((m + 9) % 12))
+  local doy=$(((153 * mp + 2) / 5 + d - 1))
+  echo $((era * 146097 + (yoe * 365 + yoe / 4 - yoe / 100 + doy) - 719468))
+}
+
 # --watch-diff: watch and decided lines on <branch> that the file here lacks.
 if [ -n "$WATCH_DIFF" ]; then
   if ! theirs="$(git show "$WATCH_DIFF:doc/upstream-watch.txt" 2>/dev/null)"; then
@@ -315,6 +329,40 @@ if [ -n "$WATCH_DIFF" ]; then
     $0 in here { next }
     $1 == "decided" && ($2 in latest) && latest[$2] >= $3 { next }
     { print }' <({ [ ! -f "$WATCH_FILE" ] || cat "$WATCH_FILE"; } | watch_lines) -)"
+  # The same lines on each origin/*upstream-check branch with a commit in the
+  # 14 days to --today that are on none of here, <branch> and main: a daily
+  # check can add a line on its own branch that never reaches <branch> (GRE-9698,
+  # #26277 on GRE-9331 left out of sync PR #1630). A line once removed on main or
+  # <branch> was dropped on purpose (closed, taken or skipped) and is not missing.
+  if [ -z "$MAIN" ]; then
+    if git rev-parse -q --verify origin/main^{commit} >/dev/null; then MAIN="origin/main"; else MAIN="main"; fi
+  fi
+  since=$((($(day_number "$TODAY") - 14) * 86400))
+  checks=""
+  while read -r ref when; do
+    [ "$when" -ge "$since" ] || continue
+    body="$(git show "$ref:doc/upstream-watch.txt" 2>/dev/null)" || continue
+    checks+="$(printf '%s\n' "$body" | watch_lines | sed "s|^|$ref |")$NL"
+  done < <(git for-each-ref --format='%(refname:short) %(committerdate:unix)' 'refs/remotes/origin/*upstream-check')
+  only="$(printf '%s' "$checks" | awk '
+    NR == FNR {
+      here[$0] = 1
+      if ($1 == "decided" && (!($2 in latest) || $3 > latest[$2])) latest[$2] = $3
+      next
+    }
+    NF < 2 { next }
+    {
+      line = substr($0, length($1) + 2)
+      if (line in here) next
+      if ($2 == "decided" && ($3 in latest) && latest[$3] >= $4) next
+      if (!(line in refs)) { order[++n] = line; refs[line] = $1 }
+      else if (index(", " refs[line] ", ", ", " $1 ", ") == 0) refs[line] = refs[line] ", " $1
+    }
+    END { for (i = 1; i <= n; i++) print order[i] "  [only on " refs[order[i]] "]" }
+  ' <({ [ ! -f "$WATCH_FILE" ] || cat "$WATCH_FILE"; printf '%s\n' "$theirs"; git show "$MAIN:doc/upstream-watch.txt" 2>/dev/null || true
+    git log -p --format= "$MAIN" "$WATCH_DIFF" -- doc/upstream-watch.txt 2>/dev/null | sed -n 's/^-\([#d]\)/\1/p' || true
+  } | watch_lines) -)"
+  [ -z "$only" ] || missing="${missing:+$missing$NL}$only"
   n="$(printf '%s' "$missing" | grep -c . || true)"
   [ "$n" -eq 0 ] || printf '%s\n' "$missing"
   echo "Watch lines missing: $n"
@@ -358,14 +406,6 @@ fi
 # when a decided line names it, else "[to Beacon]": send it to Beacon once for
 # port now, wait or not ours, then add the decided line.
 if [ "$WATCH_ONLY" -eq 1 ]; then
-  # Days since 1970-01-01 for a YYYY-MM-DD date (no `date -d`: BSD and GNU differ).
-  day_number() {
-    local y=$((10#${1:0:4})) m=$((10#${1:5:2})) d=$((10#${1:8:2}))
-    [ "$m" -gt 2 ] || y=$((y - 1))
-    local era=$((y / 400)) yoe=$((y % 400)) mp=$(((m + 9) % 12))
-    local doy=$(((153 * mp + 2) / 5 + d - 1))
-    echo $((era * 146097 + (yoe * 365 + yoe / 4 - yoe / 100 + doy) - 719468))
-  }
   today_n="$(day_number "$TODAY")"
   lines=() merged=() closed=() over=0 oldest=0 to_beacon=()
   while read -r pr since reason; do
