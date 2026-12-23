@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 121...121, date: "2026-12-23", headline: "Run your group chats from the app",
+              changes: [
+                  "Tap the name at the top of a chat with people to see who is in it and to mute it.",
+                  "Groups: add or remove people and agents, choose which agents join in by themselves, or leave.",
+                  "Decisions: when an agent asks to use a tool, choose Always allow this so it does not ask again for that action.",
+              ], tags: [.chat, .decisions], tryIt: nil),
         Build(builds: 120...120, date: "2026-12-23", headline: "Answer emails from a task",
               changes: [
                   "Tasks: when someone emails an agent, read it on the task and reply by email. You can start from the agent's last message.",

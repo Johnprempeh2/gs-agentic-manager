@@ -156,6 +156,8 @@ struct TeamChatMember: Decodable, Equatable, Sendable {
     let type: String
     let id: String
     let name: String
+    /// Agents in a group: joins in without being named.
+    var listening: Bool? = nil
 }
 
 struct TeamChatSummary: Decodable, Equatable, Sendable {
