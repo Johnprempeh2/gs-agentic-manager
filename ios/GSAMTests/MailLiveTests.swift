@@ -182,7 +182,8 @@ struct MailLiveTests {
                 if found.canReply { mail = found }
             }
         }
-        let answer = try #require(mail, "the email never became a task")
+        let problem = try await lab.client.agentInboxes(companyId: lab.company).first { $0.id == made.id }
+        let answer = try #require(mail, "the email never became a task: \(String(describing: problem))")
         #expect(answer.recipients == ["pat@client.example"] && answer.hasMoreRecipients)
         answer.text = "We open on Monday."
         #expect(await answer.send(), "\(answer.error ?? "")")

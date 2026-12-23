@@ -198,7 +198,7 @@ async function answer(request, response) {
   if (url.pathname === "/certificate") return response.end(secure.cert);
   if (/^\/(accounts\.google\.com|login\.microsoftonline\.com)\/.*(auth|authorize)$/.test(url.pathname)) return authorize(url, request, response);
   if (url.pathname === "/oauth2.googleapis.com/token") return mailboxToken(Object.fromEntries(new URLSearchParams(body)), json);
-  if (/^\/(telegram\/seen|agentmail\/seen|github\/|api\.agentmail\.to\/|api\.github\.com\/|spectrum\.photon\.codes\/|api\.telegram\.org\/|discord\.com\/|slack\.com\/|login\.microsoftonline\.com\/)/.test(url.pathname)) return chatApps(url.pathname, request, body, json);
+  if (/^\/(telegram\/seen|agentmail\/|github\/|api\.agentmail\.to\/|api\.github\.com\/|spectrum\.photon\.codes\/|api\.telegram\.org\/|discord\.com\/|slack\.com\/|login\.microsoftonline\.com\/)/.test(url.pathname)) return chatApps(url.pathname, request, body, json);
   switch (url.pathname) {
     case "/.well-known/oauth-protected-resource/signed-in":
       return json({ resource: `${origin}/signed-in`, authorization_servers: [origin] });
