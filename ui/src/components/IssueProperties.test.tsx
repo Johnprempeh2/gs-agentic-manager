@@ -1841,12 +1841,12 @@ describe("IssueProperties", () => {
       onUpdate: vi.fn(),
       inline: true,
     });
-    await flush();
 
     await waitForAssertion(() => {
-      expect(container.textContent).toContain("RELATED-5");
+      expect(container.textContent).toContain("20 of 1,452");
     });
     const relatedRow = container.querySelector('[data-property-label="Related tasks"]')?.closest('[data-property-row="true"]');
+    expect(relatedRow?.textContent).toContain("RELATED-5");
     expect(relatedRow?.textContent).toContain("Show 15 more");
     expect(relatedRow?.textContent).toContain("20 of 1,452");
 
@@ -1885,7 +1885,6 @@ describe("IssueProperties", () => {
       onUpdate: vi.fn(),
       inline: true,
     });
-    await flush();
 
     await waitForAssertion(() => {
       expect(container.textContent).toContain("RELATED-1");
