@@ -103,23 +103,10 @@ extension GSAMClient {
         filename: String,
         contentType: String
     ) async throws -> ChatAttachment {
-        let boundary = "gsam-\(UUID().uuidString)"
-        var body = Data()
-        func field(_ header: String, _ value: Data) {
-            body.append(Data("--\(boundary)\r\n\(header)\r\n\r\n".utf8))
-            body.append(value)
-            body.append(Data("\r\n".utf8))
-        }
-        if let commentId {
-            field("Content-Disposition: form-data; name=\"issueCommentId\"", Data(commentId.utf8))
-        }
-        field("Content-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\nContent-Type: \(contentType)", data)
-        body.append(Data("--\(boundary)--\r\n".utf8))
-        return try await send(
-            "POST",
+        try await upload(
             "/api/companies/\(companyId)/issues/\(issueId)/attachments",
-            rawBody: body,
-            contentType: "multipart/form-data; boundary=\(boundary)"
+            file: ChatUpload(data: data, filename: filename, contentType: contentType),
+            fields: commentId.map { ["issueCommentId": $0] } ?? [:]
         )
     }
 

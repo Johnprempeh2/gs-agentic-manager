@@ -121,7 +121,7 @@ struct FirstRunCard: View {
         .accessibilityValue(done ? "Done" : "Not done")
         // A done step does nothing: not announced as a button.
         .accessibilityRemoveTraits(done ? .isButton : [])
-        .accessibilityHint(done ? "" : step.action(liveAgents: agents) == .hireAgent ? "Opens on the web" : "Opens it")
+        .accessibilityHint(done ? "" : "Opens it")
     }
 
     private var setUp: some View {

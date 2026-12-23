@@ -61,8 +61,7 @@ enum FirstRunAction: Equatable, Sendable {
     func link(prefix: String?) -> AppLink? {
         switch self {
         case .chooseLead: .lead
-        // Hiring needs the website's wizard (adapters, keys, approval).
-        case .hireAgent: .web(prefix.map { "/\($0)/agents/new" } ?? "/agents/new")
+        case .hireAgent: .settings("hire")
         case .addConnector: .settings(FirstRun.addConnectorSection)
         case .newProject, .turnOnAlerts: nil
         }
