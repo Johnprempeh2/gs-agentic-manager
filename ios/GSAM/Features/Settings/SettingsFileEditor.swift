@@ -131,9 +131,11 @@ private struct FileForm: View {
 /// Plain text exactly as typed. A SwiftUI field turns "--" and straight quotes
 /// into typographic ones, which breaks a file's header and commands, and it has
 /// no switch for that.
-private struct FileText: UIViewRepresentable {
+struct FileText: UIViewRepresentable {
     @Binding var text: String
     @Binding var typing: Bool
+    var label = "File text"
+    var minLines: CGFloat = 12
 
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
@@ -149,7 +151,7 @@ private struct FileText: UIViewRepresentable {
         view.smartDashesType = .no
         view.smartInsertDeleteType = .no
         view.autocorrectionType = .no
-        view.accessibilityLabel = "File text"
+        view.accessibilityLabel = label
         let bar = UIToolbar()
         bar.items = [.flexibleSpace(), UIBarButtonItem(title: "Done", primaryAction: UIAction { [weak view] _ in view?.resignFirstResponder() })]
         bar.sizeToFit()
@@ -166,7 +168,7 @@ private struct FileText: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
         guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
         let height = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        return CGSize(width: width, height: max(height, 12 * (uiView.font?.lineHeight ?? 20)))
+        return CGSize(width: width, height: max(height, minLines * (uiView.font?.lineHeight ?? 20)))
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
@@ -177,5 +179,20 @@ private struct FileText: UIViewRepresentable {
         func textViewDidChange(_ view: UITextView) { parent.text = view.text }
         func textViewDidBeginEditing(_ view: UITextView) { parent.typing = true }
         func textViewDidEndEditing(_ view: UITextView) { parent.typing = false }
+    }
+}
+
+/// A key, value or JSON typed exactly as it is, inside a form.
+struct SettingsExactField: View {
+    let title: String
+    @Binding var text: String
+    var minLines: CGFloat = 1
+    @State private var typing = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: GS.Space.xs) {
+            Text(title).font(GS.font(.caption, .medium)).foregroundStyle(GS.mutedForeground).accessibilityHidden(true)
+            FileText(text: $text, typing: $typing, label: title, minLines: minLines)
+        }
     }
 }

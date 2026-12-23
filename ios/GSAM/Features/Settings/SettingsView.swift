@@ -420,6 +420,12 @@ struct SettingsView: View {
         case let .server(section): ServerSettingsView(context: context, section: section)
         case .instanceAccess: InstanceAccessView(context: context)
         case let .instancePerson(id): InstancePersonView(context: context, userId: id)
+        case .environments: EnvironmentsView(context: context)
+        case let .environment(id): EnvironmentView(context: context, environmentId: id)
+        case .plugins: PluginsView(context: context)
+        case let .plugin(id): PluginView(context: context, pluginId: id)
+        case .adapters: AdaptersView(context: context)
+        case .experimental: ExperimentalSettingsView(context: context)
         case .connectors: connectorsPage
         case .connectorCatalog: catalogPage
         case .agentAccess:

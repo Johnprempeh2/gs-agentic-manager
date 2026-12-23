@@ -135,7 +135,8 @@ struct SettingsLoad<Value, Content: View>: View {
                 ProgressView().frame(maxWidth: .infinity)
             }
         }
-        .task { if value == nil { await read() } }
+        // Also when a page above it closes, which may have changed what is listed here.
+        .task { await read() }
     }
 
     private func read() async {

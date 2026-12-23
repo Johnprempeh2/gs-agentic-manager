@@ -10,6 +10,7 @@ enum SettingsRoute: Hashable {
     case security, password(PasswordFlow.Purpose), signInHistory
     case about, updateLog, support
     case server(ServerSection), instanceAccess, instancePerson(String)
+    case environments, environment(String?), plugins, plugin(String), adapters, experimental
     case connectors, connectorCatalog, agentAccess
     case connector(Connector)
 }
@@ -211,17 +212,17 @@ enum SettingsCatalog {
                      keywords: ["instance admin", "users", "promote", "operator", "company access"], needs: .instanceAdmin, hiddenKey: "instance.access",
                      destination: .page(.instanceAccess)),
         SettingsItem(id: "environments", group: .server, title: "Environments", symbol: "server.rack",
-                     keywords: ["sandbox", "runtime", "docker"], needs: .instanceAdmin, hiddenKey: "instance.environments",
-                     destination: .web("/{p}/company/settings/instance/environments")),
+                     keywords: ["sandbox", "runtime", "docker", "ssh", "where agents run", "default environment"], needs: .instanceAdmin, hiddenKey: "instance.environments",
+                     destination: .page(.environments)),
         SettingsItem(id: "plugins", group: .server, title: "Plugins", symbol: "puzzlepiece.extension",
                      keywords: ["extensions", "install"], needs: .instanceAdmin, hiddenKey: "instance.plugins",
-                     destination: .web("/{p}/company/settings/instance/plugins")),
+                     destination: .page(.plugins)),
         SettingsItem(id: "adapters", group: .server, title: "Adapters", symbol: "cpu",
                      keywords: ["claude", "codex", "cursor", "runtimes"], needs: .instanceAdmin, hiddenKey: "instance.adapters",
-                     destination: .web("/{p}/company/settings/instance/adapters")),
+                     destination: .page(.adapters)),
         SettingsItem(id: "experimental", group: .server, title: "Experimental", symbol: "flask",
-                     keywords: ["labs", "beta", "flags"], needs: .instanceAdmin, hiddenKey: "instance.experimental",
-                     destination: .web("/{p}/company/settings/instance/experimental")),
+                     keywords: ["labs", "beta", "flags", "prompt injection", "board secretary", "isolated workspaces", "plan", "entitlements"], needs: .instanceAdmin, hiddenKey: "instance.experimental",
+                     destination: .page(.experimental)),
 
         // About
         SettingsItem(id: "updateLog", group: .about, title: "Update log", symbol: "list.bullet.rectangle.portrait",

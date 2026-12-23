@@ -30,6 +30,7 @@ struct ServerEnvironment: Decodable, Equatable, Identifiable, Sendable {
     var status: String? = nil
     var config: [String: JSONValue]? = nil
     var metadata: [String: JSONValue]? = nil
+    var envVars: [String: JSONValue]? = nil
 
     /// Where a new agent must run when this server only allows one place;
     /// nil when the server's usual one is fine.
