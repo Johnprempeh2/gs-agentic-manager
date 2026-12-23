@@ -1,0 +1,67 @@
+#if DEBUG
+import Foundation
+
+/// The editing settings pages with no server. Every name is made up.
+enum DemoSettingsPages {
+    static func body(path: String, method: String) -> String? {
+        if method != "GET" {
+            // A save on these pages is accepted; the pages that read an answer get one.
+            switch path {
+            case "/api/companies/c1/invites": return #"{"inviteUrl":"https://gsam.example/invite/demo","expiresAt":"2099-01-01T00:00:00.000Z"}"#
+            case "/api/companies/c1/agent-hires": return #"{"agent":{"id":"ag2","name":"Sage","status":"idle"},"approval":null}"#
+            case "/api/companies/c1/client-support/tickets": return ticket
+            default: return nil
+            }
+        }
+        return pages[path]
+    }
+
+    private static func ago(_ seconds: TimeInterval) -> String { DemoExtra.ago(seconds) }
+
+    private static let ticket = #"{"id":"tk1","kind":"support","title":"Reports arrive a day late","summary":"The Monday report came on Tuesday twice.","priority":"P2","status":"in_progress","hubOwner":"Robin","firstResponseAt":"\#(ago(7_200))","createdAt":"\#(ago(90_000))","replies":[{"id":"r1","body":"Thanks. We found the cause and are testing a fix.","sentAt":"\#(ago(7_200))"}],"attachments":[]}"#
+
+    private static let pages: [String: String] = [
+        "/api/companies/c1/members": """
+        {"members":[
+         {"id":"m1","principalId":"u1","status":"active","membershipRole":"owner","user":{"id":"u1","name":"John","email":"john@example.com"},"grants":[],"twoStep":{"enabled":true}},
+         {"id":"m2","principalId":"u2","status":"active","membershipRole":"operator","user":{"id":"u2","name":"Priya Shah","email":"priya@example.com"},"grants":[],"handover":{"canHandOver":true},"twoStep":{"enabled":true,"canReset":true}},
+         {"id":"m3","principalId":"u3","status":"suspended","membershipRole":"viewer","user":{"id":"u3","name":"Tom Reed","email":"tom@example.com"},"grants":[],"handover":{"canHandOver":true},"twoStep":{"enabled":false}}],
+         "access":{"currentUserId":"u1","canManageMembers":true}}
+        """,
+        "/api/companies/c1/invites": #"{"invites":[{"id":"i1","humanRole":"viewer","state":"active","expiresAt":"2099-01-01T00:00:00.000Z","createdAt":"\#(ago(86_400))","invitedByUser":{"id":"u1","name":"John"}}]}"#,
+        "/api/companies/c1/join-requests": #"[{"id":"j1","requestType":"human","requestEmailSnapshot":"lena@example.com","requesterUser":{"id":"u9","name":"Lena Fox","email":"lena@example.com"},"createdAt":"\#(ago(3_600))"}]"#,
+        "/api/companies/c1/users/me/inbox-agent-policy": #"{"mode":"allowlist","allowedAgentIds":["ag1"]}"#,
+        "/api/auth/sign-in-history": #"{"events":[{"id":"e1","outcome":"signed_in","ipAddress":"81.2.69.160","userAgent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 15_2) Version/18.2 Safari/605.1.15","at":"\#(ago(3_600))"},{"id":"e2","outcome":"wrong_password","ipAddress":"81.2.69.160","userAgent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 15_2) Version/18.2 Safari/605.1.15","at":"\#(ago(3_700))"}]}"#,
+        "/api/agents/ag2": #"{"id":"ag2","name":"Mica","title":"Researcher","role":"general","status":"idle","reportsTo":"ag1","capabilities":"Market research, sources and short briefs.","adapterType":"claude_local","adapterConfig":{"model":"claude-opus-5-5","effort":"high"},"runtimeConfig":{"heartbeat":{"enabled":false},"aiConnection":{"provider":"anthropic","method":"subscription","mode":"responsible_user"}},"permissions":{"canCreateAgents":false},"access":{"canAssignTasks":true}}"#,
+        "/api/companies/c1/ai-connections": #"{"currentUserId":"u1","connections":[{"id":"ai1","grantId":"gr1","provider":"anthropic","method":"subscription","name":"My Claude","ownership":"personal","isDefault":true,"status":"connected"},{"id":"ai2","grantId":"gr2","provider":"openai","method":"api_key","name":"Company OpenAI","ownership":"shared","isDefault":false,"status":"connected"}]}"#,
+        "/api/companies/c1/adapters/claude_local/models": #"[{"id":"claude-opus-5-5","label":"Claude Opus 5.5"},{"id":"claude-sonnet-5","label":"Claude Sonnet 5"},{"id":"claude-haiku-4-5","label":"Claude Haiku 4.5"}]"#,
+        "/api/companies/c1/adapters/codex_local/models": #"[{"id":"gpt-6-astra","label":"GPT-6 Astra"}]"#,
+        "/api/companies/c1/environments": "[]",
+        "/api/instance/settings/general": "{}",
+        "/api/instance/settings/experimental": "{}",
+        "/api/agents/ag2/instructions-bundle": #"{"entryFile":"AGENTS.md","editable":true,"warnings":[],"files":[{"path":"AGENTS.md","isEntryFile":true,"editable":true},{"path":"TOOLS.md","isEntryFile":false,"editable":true}]}"#,
+        "/api/agents/ag2/instructions-bundle/file": ##"{"path":"AGENTS.md","content":"# Mica\n\nYou are the researcher.\n\n- Start with the question, then find three good sources.\n- Say what you could not check.\n- Keep briefs to one page."}"##,
+        "/api/companies/c1/budgets/overview": """
+        {"policies":[
+         {"policyId":"b1","scopeType":"company","scopeId":"c1","scopeName":"Company","windowKind":"calendar_month_utc","amount":250000,"observedAmount":168400,"warnPercent":80,"hardStopEnabled":true,"notifyEnabled":true},
+         {"policyId":"b2","scopeType":"agent","scopeId":"ag2","scopeName":"Mica","windowKind":"calendar_month_utc","amount":40000,"observedAmount":40120,"warnPercent":80,"hardStopEnabled":true,"notifyEnabled":true,"paused":true}],
+         "activeIncidents":[{"id":"bi1","scopeType":"agent","scopeName":"Mica","amountLimit":40000,"amountObserved":40120}]}
+        """,
+        "/api/companies/c1/costs/summary": #"{"spendCents":168400,"budgetCents":250000}"#,
+        "/api/companies/c1/costs/by-agent": #"[{"agentName":"Everest","costCents":98200,"tasksDone":41},{"agentName":"Mica","costCents":40120,"tasksDone":17},{"agentName":"Ridge","costCents":30080,"tasksDone":12}]"#,
+        "/api/companies/c1/costs/by-provider": #"[{"provider":"anthropic","model":"claude-opus-5-5","costCents":131000},{"provider":"openai","model":"gpt-6-astra","costCents":37400}]"#,
+        "/api/companies/c1/costs/by-project": #"[{"projectName":"Innovation Day","costCents":90300},{"projectName":"Website refresh","costCents":44100}]"#,
+        "/api/instance/billing-account": #"{"account":{"planName":"Team","termKind":"annual","termStartsOn":"2026-09-01","currency":"GBP","modules":[]},"status":{"state":"active","renewsOn":"2027-09-01"},"invoices":[{"reference":"DEMO-004","periodStart":"2026-11-01","periodEnd":"2026-11-30","amountCents":120000,"currency":"GBP","status":"paid"}],"usage":{"usedPercent":62,"forecastPercent":88,"daysElapsed":22,"daysInWindow":31}}"#,
+        "/api/companies/c1/client-support/tickets": "[\(ticket)]",
+        "/api/companies/c1/secrets": #"[{"id":"se1","key":"WEATHER_API_KEY","name":"Weather API key","status":"active","scope":"company","description":"Used by Mica","latestVersion":2,"referenceCount":1},{"id":"se2","key":"OLD_FEED","name":"Old feed","status":"disabled","scope":"company","referenceCount":0}]"#,
+        "/api/companies/c1/skills": "[\(skill),{\"id\":\"sk2\",\"name\":\"Weekly numbers\",\"description\":\"How to build the Friday report.\",\"editable\":false,\"attachedAgentCount\":3}]",
+        "/api/companies/c1/skills/sk1": skill,
+        "/api/companies/c1/skills/sk1/files": ##"{"content":"# Client brief\n\nOne page: goal, people, dates, risks."}"##,
+        "/api/companies/c1/calendar-feed": #"{"enabled":false,"lastFetchedAt":null}"#,
+        "/api/companies/c1/inbound-task-hooks": #"[{"id":"ih1","name":"Website enquiry form","path":"/api/inbound/tasks/demo","enabled":true,"useCount":14}]"#,
+        "/api/companies/c1/outbound-webhooks": #"[{"id":"oh1","name":"Slack client updates","maskedUrl":"https://hooks.slack.example/…a1b2","events":["task.done"],"enabled":true,"lastDeliveryOk":true}]"#,
+    ]
+
+    private static let skill = #"{"id":"sk1","name":"Client brief","description":"How to write a one-page brief.","editable":true,"attachedAgentCount":1}"#
+}
+#endif

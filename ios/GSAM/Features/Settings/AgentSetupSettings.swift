@@ -383,7 +383,8 @@ private struct AgentSetupForm: View {
         } header: {
             Text("Model")
         } footer: {
-            Text("Applies from the agent's next piece of work.")
+            Text(harness == agent.adapterType ? "Applies from the agent's next piece of work."
+                : "This account moves \(agent.name) from \(AgentHarness.name(agent.adapterType)) to \(AgentHarness.name(harness)). Its past conversation stays behind.")
         }
         .disabled(!canEdit)
         // Another provider's account has its own models.

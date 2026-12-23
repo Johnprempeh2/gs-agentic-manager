@@ -12,6 +12,7 @@ enum DemoSettings {
     private static func ago(_ seconds: TimeInterval) -> String { DemoExtra.ago(seconds) }
 
     private static func body(path: String, method: String) -> String? {
+        if let page = DemoSettingsPages.body(path: path, method: method) { return page }
         switch (method, path) {
         case ("GET", "/api/cli-auth/me"):
             return #"{"user":{"id":"u1","name":"John","email":"john@example.com","twoFactorEnabled":true},"userId":"u1","companyIds":["c1"],"isInstanceAdmin":true,"memberships":[{"companyId":"c1","membershipRole":"owner","status":"active"}],"source":"board_key","keyId":"k1"}"#
