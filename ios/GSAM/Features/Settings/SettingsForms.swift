@@ -62,12 +62,17 @@ struct SettingsSaveRow<Draft: Equatable>: View {
     var valid = true
     /// Forms that start ready to send (a new secret, an invite) need no edit first.
     var needsEdit = true
+    /// What to say first when this save could lock people out or stop agents; Face ID follows.
+    var warn: (Draft) -> SettingsWarning? = { _ in nil }
+    var gate = SensitiveGate()
     let save: (Draft) async throws -> Void
+    @State private var warning: SettingsWarning?
 
     var body: some View {
         VStack(alignment: .leading, spacing: GS.Space.xs) {
             Button {
-                Task { await editor.save(save) }
+                warning = warn(editor.draft)
+                if warning == nil { Task { await editor.save(save) } }
             } label: {
                 HStack {
                     Text(title).font(GS.font(.body, .semibold))
@@ -81,6 +86,9 @@ struct SettingsSaveRow<Draft: Equatable>: View {
                 .contentShape(Rectangle())
             }
             .disabled(editor.phase == .saving || !valid || (needsEdit && !editor.dirty))
+            .settingsWarning($warning) { _ in
+                Task { if await gate.allow(title) { await editor.save(save) } }
+            }
             if case let .failed(reason) = editor.phase {
                 Text(reason)
                     .font(GS.font(.footnote))
@@ -127,7 +135,8 @@ struct SettingsLoad<Value, Content: View>: View {
                 ProgressView().frame(maxWidth: .infinity)
             }
         }
-        .task { if value == nil { await read() } }
+        // Also when a page above it closes, which may have changed what is listed here.
+        .task { await read() }
     }
 
     private func read() async {
@@ -203,6 +212,23 @@ struct SettingsActionButton: View {
     }
 }
 
+/// Said before a change that locks people out, stops agents or cannot be undone.
+struct SettingsWarning: Equatable {
+    let title: String
+    let message: String
+    var confirm = "Continue"
+}
+
+extension View {
+    /// Asks, then calls `go`; closing it any other way changes nothing.
+    func settingsWarning(_ warning: Binding<SettingsWarning?>, go: @escaping (SettingsWarning) -> Void) -> some View {
+        confirmationDialog(warning.wrappedValue?.title ?? "", isPresented: Binding(get: { warning.wrappedValue != nil }, set: { if !$0 { warning.wrappedValue = nil } }),
+                           titleVisibility: .visible, presenting: warning.wrappedValue) { shown in
+            Button(shown.confirm, role: .destructive) { go(shown) }
+        } message: { Text($0.message) }
+    }
+}
+
 /// A switch that saves as it is flipped and goes back when the server refuses.
 struct SettingsSwitch: View {
     let title: String
@@ -210,16 +236,16 @@ struct SettingsSwitch: View {
     let isOn: Bool
     let runner: SettingsRunner
     var sensitive = false
+    /// What to say before this change; Face ID follows.
+    var warn: (Bool) -> SettingsWarning? = { _ in nil }
     let set: (Bool) async throws -> Void
     @State private var pending: Bool?
+    @State private var warning: SettingsWarning?
 
     var body: some View {
         Toggle(isOn: Binding(get: { pending ?? isOn }, set: { value in
-            pending = value
-            Task {
-                await runner.run("Change \(title)", sensitive: sensitive) { try await set(value) }
-                pending = nil
-            }
+            warning = warn(value)
+            if warning == nil { start(value, sensitive: sensitive) }
         })) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
@@ -227,6 +253,51 @@ struct SettingsSwitch: View {
             }
         }
         .disabled(runner.busy)
+        .settingsWarning($warning) { _ in start(!isOn, sensitive: true) }
+    }
+
+    private func start(_ value: Bool, sensitive: Bool) {
+        pending = value
+        Task {
+            await runner.run("Change \(title)", sensitive: sensitive) { try await set(value) }
+            pending = nil
+        }
+    }
+}
+
+/// A menu that saves as it is chosen and goes back when the server refuses.
+struct SettingsChoice<Value: Hashable>: View {
+    let title: String
+    let value: Value
+    let options: [(value: Value, label: String)]
+    let runner: SettingsRunner
+    var warn: (Value) -> SettingsWarning? = { _ in nil }
+    let set: (Value) async throws -> Void
+    @State private var pending: Value?
+    @State private var asked: Value?
+    @State private var warning: SettingsWarning?
+
+    var body: some View {
+        SettingsPicker(title, selection: Binding(get: { pending ?? value }, set: { new in
+            guard new != value else { return }
+            asked = new
+            warning = warn(new)
+            if warning == nil { start(new, sensitive: false) }
+        })) {
+            // A value this app does not know yet still shows.
+            if !options.contains(where: { $0.value == value }) { Text(String(describing: value)).tag(value) }
+            ForEach(options, id: \.value) { Text($0.label).tag($0.value) }
+        }
+        .disabled(runner.busy)
+        .settingsWarning($warning) { _ in if let asked { start(asked, sensitive: true) } }
+    }
+
+    private func start(_ value: Value, sensitive: Bool) {
+        pending = value
+        Task {
+            await runner.run("Change \(title)", sensitive: sensitive) { try await set(value) }
+            pending = nil
+        }
     }
 }
 
@@ -287,13 +358,13 @@ struct SettingsField: View {
 
 extension GSAMClient {
     /// A settings change with a JSON body.
-    func change<Response: Decodable>(_ method: String, _ path: String, _ fields: [String: JSONValue] = [:], timeout: TimeInterval = 20) async throws -> Response {
-        try await send(method, path, rawBody: try JSONEncoder().encode(fields), timeout: timeout)
+    func change<Response: Decodable>(_ method: String, _ path: String, _ fields: [String: JSONValue] = [:], query: [String: String] = [:], timeout: TimeInterval = 20) async throws -> Response {
+        try await send(method, path, query: query, rawBody: try JSONEncoder().encode(fields), timeout: timeout)
     }
 
     /// The same when the answer does not matter.
-    func change(_ method: String, _ path: String, _ fields: [String: JSONValue] = [:], timeout: TimeInterval = 20) async throws {
-        let _: Ignored = try await change(method, path, fields, timeout: timeout)
+    func change(_ method: String, _ path: String, _ fields: [String: JSONValue] = [:], query: [String: String] = [:], timeout: TimeInterval = 20) async throws {
+        let _: Ignored = try await change(method, path, fields, query: query, timeout: timeout)
     }
 
     /// One file and its text fields as a form upload.

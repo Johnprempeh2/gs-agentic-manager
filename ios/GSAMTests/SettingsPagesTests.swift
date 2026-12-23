@@ -10,11 +10,14 @@ import Testing
         "export": "The package is a zip of the whole company, chosen file by file on the website.",
         "import": "Creates or overwrites a company from a zip, after a file-by-file check.",
         "mailboxes": "Part of Connectors, which has its own work.",
+<<<<<<< HEAD
         "instanceAccess": "Server operators only; next to build.",
         "environments": "Server operators only; next to build.",
         "plugins": "Server operators only; next to build.",
         "adapters": "Server operators only; next to build.",
         "experimental": "Server operators only; next to build.",
+=======
+>>>>>>> ios-settings
     ]
 
     @Test func onlyTheListedRowsOpenTheWebsite() {
@@ -54,7 +57,9 @@ import Testing
     @Test func searchFindsTheNewPages() throws {
         let all = SettingsCatalog.visible(access: try SettingsTests.access(role: "owner", instanceAdmin: true), companyId: "c1")
         for (words, id) in ["logo": "company", "join link": "invites", "archive": "pause", "webhooks": "integrations", "ticket": "support",
-                            "add agent": "hire", "by model": "costs", "invoice": "billing", "new password": "password", "permissions owner": "members"] {
+                            "add agent": "hire", "by model": "costs", "invoice": "billing", "new password": "password", "permissions owner": "members",
+                            "two-step everyone": "serverSecurity", "most agents": "serverRuns", "sandbox": "environments", "missing key": "keysNeeded", "cases administer": "pipelineAccess",
+                            "restore": "skills", "npm": "plugins", "claude codex": "adapters", "board secretary": "experimental", "promote": "instanceAccess", "retention": "serverBackups"] {
             #expect(SettingsCatalog.search(words, in: all).map(\.id).contains(id), "\(words)")
         }
     }

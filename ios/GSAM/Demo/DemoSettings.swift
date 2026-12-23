@@ -16,8 +16,6 @@ enum DemoSettings {
         switch (method, path) {
         case ("GET", "/api/cli-auth/me"):
             return #"{"user":{"id":"u1","name":"John","email":"john@example.com","twoFactorEnabled":true},"userId":"u1","companyIds":["c1"],"isInstanceAdmin":\#(DemoSettingsPages.role == "owner"),"memberships":[{"companyId":"c1","membershipRole":"\#(DemoSettingsPages.role)","status":"active"}],"source":"board_key","keyId":"k1"}"#
-        case ("GET", "/api/health"):
-            return #"{"status":"ok","hiddenSettings":[]}"#
         case ("GET", "/api/companies/c1"):
             return #"{"id":"c1","name":"Greatstone International","description":"AI-run consultancy for digital transformation.","issuePrefix":"GRE","status":"active","requireBoardApprovalForNewAgents":true,"budgetMonthlyCents":250000,"spentMonthlyCents":168400}"#
         case ("GET", "/api/companies/c1/tools/connections"):

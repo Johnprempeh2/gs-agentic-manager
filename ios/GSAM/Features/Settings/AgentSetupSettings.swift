@@ -5,8 +5,18 @@ import SwiftUI
 // MARK: - API
 
 struct AgentSetup: Decodable, Equatable, Identifiable, Sendable {
-    struct Permissions: Decodable, Equatable, Sendable { var canCreateAgents: Bool? = nil; var canAssignTasks: Bool? = nil }
-    struct Access: Decodable, Equatable, Sendable { var canAssignTasks: Bool? = nil }
+    struct Permissions: Decodable, Equatable, Sendable {
+        var canCreateAgents: Bool? = nil
+        var canCreateSkills: Bool? = nil
+        var canAssignTasks: Bool? = nil
+        var trustPreset: String? = nil
+        var authorizationPolicy: [String: JSONValue]? = nil
+    }
+    struct Access: Decodable, Equatable, Sendable {
+        struct Grant: Decodable, Equatable, Sendable { let permissionKey: String; var scope: [String: JSONValue]? = nil }
+        var canAssignTasks: Bool? = nil
+        var grants: [Grant]? = nil
+    }
 
     let id: String
     var name: String
@@ -17,6 +27,7 @@ struct AgentSetup: Decodable, Equatable, Identifiable, Sendable {
     var capabilities: String? = nil
     var avatarUrl: String? = nil
     var adapterType: String
+    var defaultEnvironmentId: String? = nil
     var adapterConfig: [String: JSONValue]? = nil
     var runtimeConfig: [String: JSONValue]? = nil
     var permissions: Permissions? = nil
@@ -169,10 +180,6 @@ extension GSAMClient {
         try await updateAgent(id: agent.id, fields)
     }
 
-    func setAgentPermissions(id: String, createAgents: Bool, assignTasks: Bool) async throws {
-        try await change("PATCH", "/api/agents/\(id)/permissions", ["canCreateAgents": .bool(createAgents), "canAssignTasks": .bool(assignTasks)])
-    }
-
     func terminateAgent(id: String) async throws { try await change("POST", "/api/agents/\(id)/terminate") }
 
     func aiAccounts(companyId: String, agentId: String? = nil) async throws -> [AIAccount] {
@@ -313,6 +320,17 @@ private struct AgentSetupForm: View {
             SettingsLink(value: .agentInstructions(agent.id)) {
                 SettingsLabel(title: "Instructions", symbol: "doc.text", subtitle: "What it does and how")
             }
+            SettingsLink(value: .agentPermissions(agent.id)) {
+                SettingsLabel(title: "Permissions", symbol: "checkmark.shield", subtitle: "What it may do")
+            }
+            if canEdit {
+                SettingsLink(value: .agentTiming(agent.id)) {
+                    SettingsLabel(title: "Timers and limits", symbol: "timer", subtitle: "When it checks in, how long it works, where it runs")
+                }
+                SettingsLink(value: .agentVariables(agent.id)) {
+                    SettingsLabel(title: "Environment variables", symbol: "curlybraces", subtitle: "Values and secrets its tools need")
+                }
+            }
         } footer: {
             if !canEdit { Text("Only owners and admins can change an agent's setup.") }
         }
@@ -343,7 +361,6 @@ private struct AgentSetupForm: View {
         .disabled(!canEdit)
 
         modelSection
-        permissionsSection
 
         if canEdit, agent.status != "terminated" {
             SettingsSection {
@@ -404,25 +421,6 @@ private struct AgentSetupForm: View {
             let provider = model.draft.account?.provider
             Task { models = (try? await client.models(companyId: company, harness: harness, provider: provider)) ?? [] }
         }
-    }
-
-    private var permissionsSection: some View {
-        let creates = agent.permissions?.canCreateAgents ?? false
-        let assigns = agent.access?.canAssignTasks ?? agent.permissions?.canAssignTasks ?? false
-        // The server keeps this on for the lead and for any agent that hires.
-        let always = agent.role == "ceo" ? "Always on for the lead agent." : creates ? "Always on while it can hire." : nil
-        return SettingsSection("What it may do") {
-            SettingsSwitch(title: "Hire other agents", detail: "Also lets it give tasks.", isOn: creates, runner: runner) { on in
-                try await client.setAgentPermissions(id: agent.id, createAgents: on, assignTasks: on || assigns)
-                await reload()
-            }
-            SettingsSwitch(title: "Give tasks to others", detail: always, isOn: assigns, runner: runner) { on in
-                try await client.setAgentPermissions(id: agent.id, createAgents: creates, assignTasks: on)
-                await reload()
-            }
-            .disabled(always != nil)
-        }
-        .disabled(!canEdit)
     }
 }
 
