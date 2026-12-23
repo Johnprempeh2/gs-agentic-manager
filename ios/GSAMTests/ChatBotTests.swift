@@ -171,6 +171,25 @@ struct ChatBotTests {
         #expect(left.values.isEmpty)
     }
 
+    @Test func aDroppedPhotonLineStaysOnTheTest() async throws {
+        let transport = FakeTransport()
+        let extra = #","photonAllocation":"shared""#
+        transport.on("POST /api/chat-endpoints/b1/setup", json: json("verifying", step: "test", provider: "imessage-photon", extra: extra))
+        transport.on("GET /api/chat-endpoints/b1", json: json("verifying", step: "test", provider: "imessage-photon", extra: extra))
+        let model = try model("imessage-photon", json("attention", step: "test", provider: "imessage-photon", extra: extra), transport)
+        #expect(model.stage == .test)
+        await model.look()
+        #expect(model.stage == .test && model.bot?.status == "verifying")
+        model.changeKeys()
+        #expect(model.stage == .connect)
+        model.values = ["projectSecret": "made-up"]
+        await model.connect()
+        #expect(model.stage == .test && model.values.isEmpty)
+        // Other apps, and a bot that was already live, still ask for the keys.
+        #expect(try self.model("telegram", json("attention", step: "test")).stage == .connect)
+        #expect(try self.model("imessage-photon", json("attention", step: "complete", provider: "imessage-photon", extra: extra)).stage == .connect)
+    }
+
     @Test func aLostAnswerIsReadBackFromTheServer() async throws {
         let transport = FakeTransport()
         transport.on("POST /api/chat-endpoints/b1/setup", json: "{}", status: 502)

@@ -229,7 +229,9 @@ final class ChatBotModel {
         if provider == "github", !repairing, bot.setup?.step == "provider_setup", bot.setup?.github?.appSlug != nil {
             return bot.setup?.github?.stage == "repositories" ? .repositories : .install
         }
-        if repairing || ["draft", "attention", "revoked"].contains(bot.status) { return .connect }
+        // Photon drops out and comes back by itself, so that alone does not ask for the keys again.
+        let dropped = provider == "imessage-photon" && bot.status == "attention" && bot.setup?.step == "test"
+        if repairing || (["draft", "attention", "revoked"].contains(bot.status) && !dropped) { return .connect }
         if provider == "github", bot.setup?.step == "test", checks?.ready != true { return .check }
         switch bot.setup?.step {
         case "complete": return .done
@@ -467,8 +469,15 @@ final class ChatBotModel {
             self.bot = now
             if now.setup?.webhookVerifiedAt != nil { await run { [self] in self.bot = try await client.chatBotAction(id: bot.id, "verify") } }
         } else {
+            if provider == "imessage-photon", let now = try? await client.chatBot(id: bot.id), !working { self.bot = now }
             await loadAround()
         }
+    }
+
+    /// Back to the keys, when the ones it has turn out wrong.
+    func changeKeys() {
+        error = nil
+        repairing = true
     }
 
     /// Who wrote, where it may work, and who is asking. What fails keeps what it had.

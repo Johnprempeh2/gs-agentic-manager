@@ -256,6 +256,9 @@ struct ChatBotLiveTests {
             #expect((200 ..< 300).contains(status), "\(event): \(status)")
         }
         try await say("ping", ["zen": "Made up.", "hook_id": 1, "hook": ["type": "App", "id": 1, "app_id": 101, "active": true] as [String: Any]])
+        // The server answers GitHub first and reads the ping after.
+        let botId = try #require(model.bot?.id)
+        try await eventually("the ping was not read") { try await lab.client.chatBot(id: botId).setup?.webhookVerifiedAt != nil }
         await model.useRepositories()
         #expect(model.error == nil, "\(model.error ?? "")")
         if model.checks?.ready == false {

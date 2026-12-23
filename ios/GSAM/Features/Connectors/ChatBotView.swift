@@ -231,6 +231,12 @@ struct ChatBotSetup: View {
 
     @ViewBuilder
     private var test: some View {
+        if model.bot?.status == "attention" {
+            SettingsSection {
+                Text(model.bot?.lastError ?? model.bot?.healthMessage ?? "\(model.appName) is not reachable right now.").foregroundStyle(GS.destructive)
+                Button("Change the keys") { model.changeKeys() }
+            } footer: { Text("If it says it is retrying, wait a moment. Otherwise check the keys.") }
+        }
         SettingsSection {
             StepList(steps: guide.test.map { $0.replacingOccurrences(of: "{bot}", with: model.bot?.mention ?? "the bot") })
             if model.provider == "slack", let command = model.bot?.setup?.command { CopyRow(title: "Command", value: "\(command) connect") }
