@@ -3,10 +3,12 @@
 # and database, no scheduler, no telemetry, no way out to the internet and a
 # pretend Claude that says hello and spends nothing.
 #
+#   pnpm --filter @greatstone/plugin-kitchen-sink-example build   (once: the plugins test installs it)
 #   ios/scripts/live-test-server.sh start     (needs `pnpm install` and Node 24.11 or later)
 #   TEST_RUNNER_GSAM_TEST_SERVER=http://127.0.0.1:34117 xcodebuild test … -only-testing:GSAMTests/LiveServerTests
 #   ios/scripts/live-test-server.sh stop      (also deletes the folder)
 #
+# Companies can be deleted on it; start it with GSAM_TEST_DELETION=false for one that refuses.
 # Each run of the tests needs a new server, so `start` replaces the old one.
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
@@ -61,7 +63,7 @@ CLAUDE
     GSAM_HOME="$ROOT/gsam" GSAM_CONFIG="$instance/config.json" HOST=127.0.0.1 PORT="$PORT" GSAM_PUBLIC_URL="http://127.0.0.1:$PORT" \
     GSAM_DEPLOYMENT_MODE=authenticated GSAM_DEPLOYMENT_EXPOSURE=private BETTER_AUTH_SECRET="$secret" GSAM_AGENT_JWT_SECRET="$secret" \
     HEARTBEAT_SCHEDULER_ENABLED=false GSAM_DB_BACKUP_ENABLED=false GSAM_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 SERVE_UI=false \
-    GSAM_DISABLE_CWD_ENV_FILE=true GSAM_MIGRATION_PROMPT=never GSAM_MIGRATION_AUTO_APPLY=true \
+    GSAM_DISABLE_CWD_ENV_FILE=true GSAM_MIGRATION_PROMPT=never GSAM_MIGRATION_AUTO_APPLY=true GSAM_ENABLE_COMPANY_DELETION="${GSAM_TEST_DELETION:-true}" \
     /usr/bin/nohup /usr/bin/sandbox-exec -f "$ROOT/loopback.sb" "$ROOT/bin/node" "$REPO/server/node_modules/tsx/dist/cli.mjs" src/index.ts > "$ROOT/server.log" 2>&1) &
   echo $! > "$ROOT/pid"
   for _ in $(seq 60); do

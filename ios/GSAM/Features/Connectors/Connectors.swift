@@ -34,6 +34,9 @@ struct Connector: Decodable, Identifiable, Hashable, Sendable {
     var config: Source? = nil
     var createdByUserId: String? = nil
     var transportConfig: Source? = nil
+    /// A chat bot's own state, which the connection does not tell: it reads
+    /// as active while the bot still waits for its first test.
+    var chatStatus: String? = nil
 
     /// Never fails the list: anything odd in the config reads as missing.
     struct Source: Decodable, Hashable, Sendable {
@@ -77,7 +80,7 @@ struct Connector: Decodable, Identifiable, Hashable, Sendable {
 
     /// The website's `appConnectionSourceSlug`.
     var brandKey: String? {
-        [config?.sourceTemplateKey, transportConfig?.sourceTemplateKey]
+        [config?.sourceTemplateKey, transportConfig?.sourceTemplateKey, isChannel ? config?.provider : nil]
             .compactMap { $0?.trimmingCharacters(in: .whitespaces) }
             .first { !$0.isEmpty }
     }
@@ -118,7 +121,8 @@ struct Connector: Decodable, Identifiable, Hashable, Sendable {
         // A draft is off on the server too, but it is waiting for you, not paused.
         if isDraft { return .needsAttention }
         if !enabled || status == "disabled" || pauseSuspendedAt != nil { return .off }
-        if requiresReauthorization == true || Self.attentionHealth.contains(healthStatus ?? "") {
+        if chatStatus == "paused" { return .off }
+        if requiresReauthorization == true || ["attention", "revoked"].contains(chatStatus) || Self.attentionHealth.contains(healthStatus ?? "") {
             return .needsAttention
         }
         return .connected
@@ -142,11 +146,12 @@ struct Connector: Decodable, Identifiable, Hashable, Sendable {
     }
 
     var isOAuth: Bool { authKind == "oauth" }
-    var isDraft: Bool { status == "draft" }
+    var isDraft: Bool { status == "draft" || chatStatus == "draft" || chatStatus == "verifying" }
     var isPersonal: Bool { credentialPolicy == "per_user" }
     var isAI: Bool { connectionPurpose == "ai" }
     /// A chat bot or an agent's inbox: it has its own setup and settings.
     var isChannel: Bool { connectionPurpose == "channel" || transport == "chat_sdk" }
+    var isChatBot: Bool { transport == "chat_sdk" }
 }
 
 struct ConnectorList: Decodable, Sendable {
@@ -496,7 +501,14 @@ struct OAuthStart: Decodable, Sendable {
 extension GSAMClient {
     func connectors(companyId: String) async throws -> [Connector] {
         let list: ConnectorList = try await send("GET", "/api/companies/\(companyId)/tools/connections")
-        return list.connections.filter { $0.status != "archived" }
+        let connectors = list.connections.filter { $0.status != "archived" }
+        guard connectors.contains(where: \.isChatBot), let bots = try? await chatBots(companyId: companyId) else { return connectors }
+        let states = Dictionary(bots.compactMap { bot in bot.connectionId.map { ($0, bot.status) } }, uniquingKeysWith: { first, _ in first })
+        return connectors.map { connector in
+            var connector = connector
+            connector.chatStatus = states[connector.id]
+            return connector
+        }
     }
 
     func connector(id: String) async throws -> Connector {
@@ -702,6 +714,8 @@ final class ConnectorDetailModel {
     var connector: Connector
     var grants: ConnectorGrants?
     var installs: ConnectorInstalls?
+    /// Until then, what the app can do itself is not known.
+    private(set) var loaded = false
     var working = false
     var note: String?
     var error: String?
@@ -711,6 +725,8 @@ final class ConnectorDetailModel {
     var galleryLogo: ConnectorLogo?
     /// Its gallery entry: how it was connected and what that takes.
     var app: ConnectorCatalog.App?
+    /// The chat bot behind it, when it is one.
+    var bot: ChatBot?
     let client: GSAMClient
     let gate: SensitiveGate
     let companyId: String?
@@ -742,7 +758,15 @@ final class ConnectorDetailModel {
         async let fresh = try? client.connector(id: connector.id)
         async let grants = try? client.connectorGrants(id: connector.id)
         async let installs = try? client.connectorInstalls(id: connector.id)
-        if let fresh = await fresh { connector = fresh }
+        if let fresh = await fresh {
+            let chatStatus = connector.chatStatus
+            connector = fresh
+            connector.chatStatus = chatStatus
+        }
+        if connector.isChatBot, let companyId, let bots = try? await client.chatBots(companyId: companyId) {
+            bot = bots.first { $0.connectionId == connector.id }
+            connector.chatStatus = bot?.status
+        }
         self.grants = await grants
         self.installs = await installs
         if let companyId {
@@ -750,6 +774,7 @@ final class ConnectorDetailModel {
             app = catalog?.app(for: connector)
             if connector.logo == .initials { galleryLogo = connector.logo(in: catalog) }
         }
+        loaded = true
     }
 
     func test() async {
@@ -767,7 +792,12 @@ final class ConnectorDetailModel {
     func disconnect() async {
         guard await gate.allow("Disconnect \(connector.name)") else { return }
         await run { [self] in
-            try await client.disconnect(connectorId: connector.id)
+            // A bot is told goodbye at its provider and its keys are cleared.
+            if connector.isChatBot, let companyId, let bot = try await client.chatBots(companyId: companyId).first(where: { $0.connectionId == connector.id }) {
+                _ = try await client.chatBotAction(id: bot.id, "remove")
+            } else {
+                try await client.disconnect(connectorId: connector.id)
+            }
             disconnected = true
         }
     }

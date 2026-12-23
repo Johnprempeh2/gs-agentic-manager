@@ -34,25 +34,28 @@ All paths are under `/api`. The "Who" column names the check the server runs. Th
 | Company · Agent hours | Hourly wage | PATCH `{minimumWageHourlyCents}` | owner/admin | **Native** (Company) | |
 | Company · Default lead | Default chat agent | PATCH `/companies/:id {defaultChatAgentId}` | owner/admin | **Native** (the app's existing lead picker, via `gsam://settings/lead`) | |
 | Company · Pause / resume | Reason, operator | POST `/companies/:id/pause`, `/resume` | `assertCompanyOwnerOrAdmin` | **Native** (Pause or archive) | |
-| Company · Archive / delete | — | POST `/companies/:id/archive`, DELETE `/companies/:id` | owner/admin | **Native** (archive only) | Delete is on the website's Companies page only; the app does not offer it. |
-| Company · Agents & work tab | runAdmission, team catalog filter/add mode, interaction governance | PATCH `/instance/settings/general`; PATCH `/companies/:id {interactionResolverGovernance}` | instance admin; owner/admin | Web (via the Company page) | Complex. |
-| Company · Security tab | requireTwoStepSignIn, censorUsernameInLogs, sign-in activity | PATCH `/instance/settings/general` | instance admin | Web | Risky. |
-| Company · Backups & data tab | backupRetention, feedback sharing | PATCH `/instance/settings/general` | instance admin | Web | Later native candidate: pickers. |
-| Company · AI access route / voice calls | Route, voice settings | POST `/companies/:id/ai-route-change-requests`; PATCH `/instance/settings/general {voiceCalls}` | operator applies; owner/admin request | Web | Complex. |
+| Company · Archive | — | POST `/companies/:id/archive` | owner/admin | **Native** (Pause or archive) | |
+| Company · Delete | The company's name, typed | DELETE `/companies/:id` | owner or instance admin, and only when `GET /health` → `features.companyDeletionEnabled` | **Native** (Delete the company) + typed name + Face ID | On the website it is on the Companies page. |
+| Company · Agents & work tab | runAdmission, team catalog filter/add mode, interaction governance | PATCH `/instance/settings/general`; PATCH `/companies/:id {interactionResolverGovernance}` | instance admin; owner/admin | **Native** (How much agents run at once; Board email and teams; Company) | A group is read again before it is saved, since the server replaces it whole. Lower limits warn first. |
+| Company · Security tab | requireTwoStepSignIn, censorUsernameInLogs, sign-in activity | PATCH `/instance/settings/general`; GET `/instance/sign-in-activity` | instance admin | **Native** (Server security) | Two-step for everyone warns about lock-outs. The server refuses it until the operator has their own on. |
+| Company · Backups & data tab | backupRetention, feedback sharing | PATCH `/instance/settings/general` | instance admin | **Native** (Backups and data) | Keeping backups for less time warns first. |
+| Company · AI access route / voice calls | Route, voice settings | PATCH `/instance/settings/general {aiAccessRoute, voiceCalls}` | instance admin | **Native** (AI access route; Voice calls) | |
 | Members (`/company/settings/members`) | Role, status, grants, archive/handover/restore, reset 2FA, join requests | GET `/companies/:id/members`, `/join-requests`; PATCH `/members/:memberId[/role-and-grants]`, POST `…/archive` etc. | `users:manage_permissions`; `joins:approve` | **Native** (Members and roles) | |
 | Invites (`?tab=invites`) | Join type, role, message | POST `/companies/:id/invites`; POST `/invites/:id/revoke` | `users:invite` | **Native** (Invite someone) | |
 | Secrets (`/company/settings/secrets`) | Company secrets, vaults, user secrets, proposals | GET/POST `/companies/:id/secrets`, PATCH/DELETE `/secrets/:id` | owner/admin/operator (`assertSecretDefinitionAdmin`) | **Native** (Secrets; values are typed, sent and cleared, never read back) | |
 | Integrations (`/company/settings/integrations`) | Read-only hub | list GETs | — | **Native** (Integrations) | |
-| Pipelines access | Agent × pipeline matrix | PUT `/companies/:id/pipeline-access/agents/:agentId` | `users:manage_permissions` | — | Experimental (`enablePipelines`). Reached from the web Company page. |
-| Environments (`/company/settings/instance/environments`) | CRUD, probe, default | `/companies/:id/environments`, `/environments/:id` | instance admin | Web (Server group) | Complex. |
-| Instance access | Promote/demote, per-user company access | `/admin/users/*` | instance admin | Web (Server group) | Risky. |
+| Integrations · What needs a key | Which keys are missing | GET `/companies/:id/integration-keys` | read only | **Native** (What needs a key) | Values are never sent. Keys are added on the computer that runs GSAM, as on the website. |
+| Pipelines access | Agent × pipeline matrix | GET `/companies/:id/pipeline-access`; PUT `/companies/:id/pipeline-access/agents/:agentId` | `users:manage_permissions`; others read | **Native** (Pipelines access, and each agent's Permissions) | Shown only while `enablePipelines` is on. |
+| Environments (`/company/settings/instance/environments`) | CRUD, probe, default | `/companies/:id/environments`, `/environments/:id`, PATCH `/instance/settings {defaultEnvironmentId}` | instance admin | **Native** (Environments) | A typed SSH key is sent once and never read back. Saving an image from a sandbox stays on the website: it needs a terminal. |
+| Instance access | Promote/demote, per-user company access | `/admin/users/*` | instance admin | **Native** + Face ID (Instance access) | |
 | Fleet (hub only) | Instances, licences, orders | `/fleet/*` | instance admin | — | Greatstone hub only. Returns 404 elsewhere. |
 | Get help (`/company/settings/get-help`) | Support tickets | GET/POST `/companies/:id/client-support/tickets` | board + company access | **Native** (Get help) | |
-| Export / Import | Package export/import | POST `/companies/:id/exports`, `/companies/import` | owner/admin; import needs instance admin for a new company | Web | Complex. Import is hidden on cloud. |
-| Experimental | Instance feature flags | PATCH `/instance/settings/experimental` | instance admin | Web (Server group) | Instance-wide toggles. |
-| Plugins | Install/enable/config | `/plugins/*` | instance admin | Web (Server group) | Complex. |
-| Adapters | Install/override/reload | `/adapters/*` | instance admin | Web (Server group) | Complex. |
-| Plugin settings pages | Plugin UI | — | — | — | Plugin-rendered. |
+| Export | What goes | POST `/companies/:id/exports/preview`, `/exports`; GET `/export/fidelity` | owner/admin | **Native** + Face ID | Shows what is in the file first. The phone also blanks secret-looking values and, unless asked, every setting's value. The file is deleted when the share sheet closes. |
+| Import | File, target, clashes, what to bring, paused start | POST `/companies/import/preview`, `/companies/import?async=1`, `/companies/import/transfers…` (over 48 MB); GET `/companies/import/jobs/:id` | owner/admin in the app; a new company needs instance admin | **Native** + Face ID | Shows every change first. Hidden on cloud. From a file only: the website also takes a GitHub link, single files and new names. |
+| Experimental | Instance feature flags, plan, board secretary | PATCH `/instance/settings/experimental`; `/instance/entitlements` | instance admin | **Native** (Experimental) | |
+| Plugins | Install/enable/config/folders/remove | `/plugins/*` | instance admin | **Native** (Plugins) | Installing names the package or folder, asks, then Face ID. Logs and job history are not shown. |
+| Adapters | Install/offer/override/reload/update/remove | `/adapters/*` | instance admin | **Native** (Adapters) | Turning one off says how many agents use it. |
+| Plugin settings pages | Plugin UI | — | — | — | Web code drawn by the plugin; the app says so and still edits its declared settings. |
 | **Connectors / Apps** (`/apps`) | List, health, last used, errors | GET `/companies/:id/tools/connections` | any member (server filters personal ones) | **Native** (Connectors) | States: connected, needs attention (`requiresReauthorization`, draft, health `degraded/failed/error/missing_secret`), off (`enabled=false`, disabled, company pause). |
 | Connectors · catalog | Search, categories | GET `/companies/:id/tools/gallery` | board + company access | **Native** (Add a connector) | |
 | Connectors · connect (OAuth) | Own sign-in app where the provider needs one | POST `/companies/:id/tools/apps/connect {galleryKey, connectionMethodKey, grantKind, oauthClient?, resumeConnectionId?}` → `auth.startUrl`; PUT `/tool-connections/:id/installs` | members connect personally; shared needs `tools:manage_connections` | **Native** | Opens in the in-app Safari sheet (it has the GSAM login the callback needs) only if all of these hold: HTTPS; no cloud hand-off; `redirect_uri` is this server's `/api/tools/oauth/callback`. Otherwise the app says why it did not. The result is read from the connection and `tool_app.oauth_failed`. |
@@ -80,8 +83,8 @@ All paths are under `/api`. The "Who" column names the check the server runs. Th
 | API keys (no web page) | Personal board keys | GET `/board-api-keys`; DELETE `/board-api-keys/:id` | self | **Native** + Face ID | This device's key (`keyId` from `/cli-auth/me`) is marked and can't be revoked here. Use Sign out. |
 | Keyboard shortcuts | Toggle | PATCH `/auth/preferences` | self | — | Web-only feature. |
 | Appearance | Theme | localStorage (web) / `@AppStorage` (app) | self | **Native** | Per device. |
-| Skills (`/skills`) | Company skills | `/companies/:id/skills` | skill policy | **Native** (SKILL.md, add, delete) | Versions, tests, sharing and extra files stay on the website; nothing in the app links there. |
-| Agents (`/agents/:id/:tab`) | name, title, icon, reportsTo, adapter, runtime, instructions, budget, status | GET `/agents/:id`; PATCH `/agents/:id` | company access; pause/budget need board; adapter changes need `agents:configure` | **Native** (Agents) | Details, AI account, model, effort, permissions, instructions, let go. Environment, environment variables, timeouts and timers are not in the app. |
+| Skills (`/skills`) | Company skills, versions, sharing | `/companies/:id/skills`, `…/:skillId/versions` | skill policy | **Native** (SKILL.md, versions, sharing, add, delete) | Going back to a version saves it as a new one. Tests and extra files stay on the website; nothing in the app links there. |
+| Agents (`/agents/:id/:tab`) | name, title, icon, reportsTo, adapter, runtime, instructions, budget, status | GET `/agents/:id`; PATCH `/agents/:id`, `/agents/:id/permissions`; PATCH `/companies/:id/memory/grants` | company access; pause/budget need board; adapter changes need `agents:configure`; website, commerce and pipelines need `users:manage_permissions` | **Native** (Agents) | Details, AI account, model, effort, timers and limits, environment, environment variables, every permission, trust, instructions, let go. |
 | Hire an agent (`/agents/new`) | Wizard | POST `/companies/:id/agent-hires` | `agents:create` | **Native** (Hire an agent) | Uses an AI account that is already connected; tested first with POST `/companies/:id/adapters/:type/test-environment`, then POST `/companies/:id/agent-hires`. |
 | Commerce, Releases | Read-only views | — | — | — | Not settings. |
 
@@ -98,4 +101,4 @@ All paths are under `/api`. The "Who" column names the check the server runs. Th
 
 ## Still on the website
 
-`SettingsWebTests` holds the list and fails if a row is added. Server pages (instance access, environments, plugins, adapters, experimental), export and import, mailboxes, and agent access to apps.
+`SettingsWebTests` holds the list and fails if a row is added: mailboxes only.

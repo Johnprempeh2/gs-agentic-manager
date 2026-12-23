@@ -61,6 +61,27 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 116...116, date: "2026-12-23", headline: "Move, copy or delete a company from Settings",
+              changes: [
+                  "Export a company: choose the parts, see what the file holds, then share it. Passwords and secret values are taken out of the exported settings.",
+                  "Import a company: see every change first. Keep both is the default, and nothing is overwritten unless you choose it.",
+                  "Delete a company, if your server allows it: type its name and confirm it is you. This cannot be undone.",
+              ], tags: [.settings, .security], tryIt: nil),
+        Build(builds: 115...115, date: "2026-12-23", headline: "Talk to your agents from Telegram, Slack, Discord and Teams",
+              changes: [
+                  "Set up a chat bot in Connectors: choose the agent, follow the steps and paste the keys. An unfinished bot can be picked up later.",
+                  "Manage each bot: pause it, replace its keys, choose who may write to it, and turn channels on or off.",
+                  "Slack and Teams need a public address on your server. The setup says so, and shows the setting to add.",
+                  "Your list of agents is no longer downloaded twice when the app opens.",
+              ], tags: [.settings, .chat], tryIt: nil),
+        Build(builds: 114...114, date: "2026-12-23", headline: "Run your server from Settings",
+              changes: [
+                  "Server: require two-step sign-in for everyone, choose who can open GSAM, and set how many agents run at once.",
+                  "Environments, plugins and adapters: add, test, change, turn off or remove them. Only people who run the server see these.",
+                  "Agents: set what each one may do, its timers and limits, and its environment variables.",
+                  "Skills: see past versions, go back to one, and choose who can use a skill.",
+                  "What needs a key: see which keys are missing. Key values are never shown.",
+              ], tags: [.settings, .security, .team], tryIt: nil),
         Build(builds: 113...113, date: "2026-12-23", headline: "Run your company from Settings",
               changes: [
                   "People: invite someone, change what they can do, suspend them, or remove them and hand their work to someone else.",

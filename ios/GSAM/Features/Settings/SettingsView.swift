@@ -21,6 +21,8 @@ struct SettingsContext {
     var client: GSAMClient?
     var company: Company?
     var access: SettingsAccess = .none
+    /// The list of companies changed: read it again and show this one, or any.
+    var companiesChanged: @MainActor (_ show: String?) async -> Void = { _ in }
 
     var companyId: String? { company?.id }
     var canManage: Bool { companyId.map(access.canManageCompany) ?? false }
@@ -76,7 +78,15 @@ struct SettingsView: View {
     }
 
     private var context: SettingsContext {
-        SettingsContext(client: client, company: companies.first { $0.id == companyId }, access: access)
+        SettingsContext(client: client, company: companies.first { $0.id == companyId }, access: access) { show in
+            // Also who may do what there: an importer owns the new company.
+            async let access = try? client?.settingsAccess()
+            let companies = (try? await client?.companies()) ?? self.companies.filter { $0.id != companyId || show != nil }
+            if let access = await access { self.access = access }
+            self.companies = companies
+            companyId = companies.first { $0.id == show }?.id ?? companies.first?.id
+            path = []
+        }
     }
 
     private var items: [SettingsItem] {
@@ -383,6 +393,9 @@ struct SettingsView: View {
         case .whatsNew: WhatsNewList { dismiss() }
         case .company: CompanySettingsView(context: context)
         case .stopCompany: CompanyStopSettingsView(context: context)
+        case .exportCompany: ExportCompanyView(context: context)
+        case .importCompany: ImportCompanyView(context: context)
+        case .deleteCompany: DeleteCompanyView(context: context)
         case .members: MembersSettingsView(context: context)
         case let .member(id): MemberSettingsView(context: context, memberId: id)
         case .invites: InvitesSettingsView(context: context)
@@ -417,6 +430,22 @@ struct SettingsView: View {
         case .support: SupportSettingsView(context: context)
         case .about: AboutSettingsView(context: context, webPage: $webPage)
         case .updateLog: UpdateLogView { dismiss() }
+        case let .server(section): ServerSettingsView(context: context, section: section)
+        case .instanceAccess: InstanceAccessView(context: context)
+        case let .instancePerson(id): InstancePersonView(context: context, userId: id)
+        case let .agentVariables(id): AgentVariablesView(context: context, agentId: id)
+        case let .agentTiming(id): AgentTimingView(context: context, agentId: id)
+        case let .agentPermissions(id): AgentPermissionsView(context: context, agentId: id)
+        case .pipelineAccess: PipelineAccessView(context: context)
+        case let .agentPipelines(id): AgentPipelinesView(context: context, agentId: id)
+        case .keysNeeded: KeysNeededView(context: context)
+        case let .skillVersions(id, name, editable): SkillVersionsView(context: context, skillId: id, name: name, editable: editable)
+        case .environments: EnvironmentsView(context: context)
+        case let .environment(id): EnvironmentView(context: context, environmentId: id)
+        case .plugins: PluginsView(context: context)
+        case let .plugin(id): PluginView(context: context, pluginId: id)
+        case .adapters: AdaptersView(context: context)
+        case .experimental: ExperimentalSettingsView(context: context)
         case .connectors: connectorsPage
         case .connectorCatalog: catalogPage
         case .agentAccess:
@@ -458,7 +487,7 @@ struct SettingsView: View {
         if companyId == nil { companyId = self.companies.first?.id }
         if !startPath.isEmpty, path.isEmpty { path = startPath }
         #if DEBUG
-        if let page = DemoMode.settingsPage {
+        if !Task.isCancelled, let page = DemoMode.settingsPage {
             DemoMode.settingsPage = nil
             path = page
         }
