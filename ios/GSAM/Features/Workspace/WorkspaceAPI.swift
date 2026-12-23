@@ -319,10 +319,6 @@ struct WSDeliverablePage: Decodable, Equatable, Sendable {
 // MARK: Requests
 
 extension GSAMClient {
-    func wsOrganisations(companyId: String) async throws -> [WSOrganisation] {
-        try await send("GET", "/api/companies/\(companyId)/organisations")
-    }
-
     func wsOrganisation(companyId: String, id: String) async throws -> WSOrganisationDetail {
         try await send("GET", "/api/companies/\(companyId)/organisations/\(id)")
     }
