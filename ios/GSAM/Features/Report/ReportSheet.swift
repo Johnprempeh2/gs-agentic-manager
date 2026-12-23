@@ -308,8 +308,7 @@ struct ProblemSheet: View {
                     Label("Open task", systemImage: "arrow.up.forward.square")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+                .buttonStyle(GSPrimaryButtonStyle())
                 .padding(.top, 8)
             }
         }

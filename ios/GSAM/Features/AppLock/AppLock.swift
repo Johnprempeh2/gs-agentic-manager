@@ -323,7 +323,7 @@ struct LockScreen: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Opaque under the aurora: nothing of the app shows through.
-        .background { GS.background.overlay { AuroraBackground() }.ignoresSafeArea() }
+        .background { GS.background.overlay { AuroraBackground() }.overlay { TideWaves() }.ignoresSafeArea() }
         .accessibilityElement(children: lock.isLocked ? .contain : .ignore)
         .accessibilityAddTraits(.isModal)
         .animation(.easeOut(duration: 0.25), value: lock.isLocked)

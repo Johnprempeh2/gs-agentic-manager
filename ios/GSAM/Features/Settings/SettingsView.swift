@@ -557,6 +557,7 @@ extension View {
 
 /// A settings page: a scroll of glass cards over the emerald and lime aurora.
 struct SettingsScroll<Content: View>: View {
+    var waves = false
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -570,7 +571,7 @@ struct SettingsScroll<Content: View>: View {
                 .padding(.bottom, GS.Space.xxl)
         }
         .scrollDismissesKeyboard(.interactively)
-        .background { AuroraBackground().ignoresSafeArea() }
+        .background { AuroraBackground().overlay { if waves { TideWaves(strength: 0.45) } }.ignoresSafeArea() }
     }
 }
 

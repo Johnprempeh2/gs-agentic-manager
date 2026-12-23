@@ -13,6 +13,7 @@ struct TourView: View {
         ZStack {
             GS.background.ignoresSafeArea()
             AuroraBackground()
+            TideWaves()
             VStack(spacing: 0) {
                 HStack {
                     GreatstoneMark(height: 22)
