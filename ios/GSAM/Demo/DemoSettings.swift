@@ -42,8 +42,22 @@ enum DemoSettings {
             [{"id":"k1","name":"GSAM iPhone","createdAt":"\(ago(259_200))","lastUsedAt":"\(ago(30))","expiresAt":null,"revokedAt":null},
              {"id":"k2","name":"gsam CLI on MacBook","createdAt":"\(ago(2_592_000))","lastUsedAt":"\(ago(7_200))","expiresAt":null,"revokedAt":null}]
             """
+        case ("POST", "/api/companies/c1/chat-endpoints"):
+            return bot(2)
+        case ("GET", "/api/companies/c1/chat-endpoints"):
+            return "[\(bot(1)),\(bot(2))]"
         default:
             break
+        }
+        if path.hasPrefix("/api/chat-endpoints/") {
+            if path.hasSuffix("/principals") {
+                return #"[{"principalId":"p1","externalLabel":"Pat Owner","externalDetail":"@pat_test","paperclipUserId":"u1","status":"linked","lastConnectAt":"\#(ago(30))"},{"principalId":"p2","externalLabel":"Robin Guest","externalDetail":"@robin_test","status":"pending","lastConnectAt":"\#(ago(60))"}]"#
+            }
+            if path.hasSuffix("/resources") {
+                return DemoMode.botApp == "telegram" ? "[]" : #"[{"id":"r1","type":"channel","label":"\u0023help","availability":"available","enabled":true},{"id":"r2","type":"channel","label":"\u0023general","availability":"available","enabled":false},{"id":"r3","type":"channel","label":"\u0023old-projects","availability":"unavailable","enabled":true}]"#
+            }
+            // Finishing works, so the last page can be seen too.
+            return path.hasSuffix("/test") || path.hasSuffix("/finish") ? bot(2, step: "done") : bot(path.contains("bot-2") ? 2 : 1)
         }
         let parts = path.split(separator: "/").map(String.init)
         // /api/tool-connections/<id>[/…]
@@ -85,9 +99,26 @@ enum DemoSettings {
         ("cn-netlify", #""name":"Netlify","authKind":"api_key","status":"disabled","healthStatus":"ok","enabled":false,"healthCheckedAt":"\#(ago(604_800))""#),
     ]
 
+    /// Two bots of `DemoMode.botApp`: one that answers and one at `DemoMode.botStep`.
+    private static func bot(_ number: Int, step asked: String? = nil) -> String {
+        let step = asked ?? (number == 1 ? "done" : DemoMode.botStep), app = DemoMode.botApp
+        let (status, saved) = switch step {
+        case "connect", "blocked": ("draft", "provider_setup")
+        case "attention": ("attention", "test")
+        case "verify": ("verifying", "provider_setup")
+        case "done": ("active", "complete")
+        default: ("verifying", "test")
+        }
+        let name = number == 1 ? "Everest" : "Quartz"
+        let address = #""\#(app == "microsoft-teams" ? "messagingEndpoint" : "webhookUrl")":"\#(step == "blocked" ? "http" : "https")://gsam.example.com/api/chat-webhooks/demo/\#(app)""#
+        return #"{"id":"bot-\#(number)","companyId":"c1","connectionId":"cn-bot-\#(number)","provider":"\#(app)","status":"\#(status)","assignedAgentId":"ag\#(number)","assignedAgentName":"\#(name)","providerAccountId":\#(status == "draft" ? "null" : #""70\#(number)""#),"botUsername":\#(status == "draft" ? "null" : #""\#(name.lowercased())_demo_bot""#),"allowDirectMessages":true,"allowGroupChats":false,"allowUnlinkedPeople":false,"lastError":\#(step == "attention" ? #""The provider no longer accepts the saved keys.""# : "null"),"setup":{"step":"\#(saved)","testStartedAt":"\#(ago(600))","command":"/\#(name.lowercased())",\#(address)}}"#
+    }
+
     private static var connectors: [String] {
         // The gallery slug is how each finds its logo; Microsoft 365 has none bundled, so it shows initials.
-        rows.map { #"{"id":"\#($0.id)","companyId":"c1","applicationId":"app-\#($0.id)","transport":"remote_mcp","credentialPolicy":"shared","config":{"sourceTemplateKey":"\#($0.id.dropFirst(3))"\#($0.id == "cn-google-drive" ? #","connectionMethodKey":"customer-write-oauth","oauth":{"clientId":"4821-demo.apps.googleusercontent.com","clientRegistrationSource":"manual"}"# : "")},\#($0.json)}"# }
+        rows.map { #"{"id":"\#($0.id)","companyId":"c1","applicationId":"app-\#($0.id)","transport":"remote_mcp","credentialPolicy":"shared","config":{"sourceTemplateKey":"\#($0.id.dropFirst(3))"\#($0.id == "cn-google-drive" ? #","connectionMethodKey":"customer-write-oauth","oauth":{"clientId":"4821-demo.apps.googleusercontent.com","clientRegistrationSource":"manual"}"# : "")},\#($0.json)}"# } + [1, 2].map {
+            #"{"id":"cn-bot-\#($0)","companyId":"c1","name":"\#(DemoMode.botAppName): \#($0 == 1 ? "Everest" : "Quartz")","transport":"chat_sdk","connectionPurpose":"channel","status":"active","healthStatus":"healthy","enabled":true,"config":{"provider":"\#(DemoMode.botApp)"}}"#
+        }
     }
 
     private static func connector(_ id: String) -> String? {
@@ -130,6 +161,8 @@ enum DemoSettings {
       {"slug":"linear","name":"Linear","description":"Create, update, and read Linear issues.","categories":["productivity"],"featured":true,"methods":[{"key":"mcp-oauth","transport":"mcp_remote","auth":"oauth","ownershipModes":["customer"],"whenToUse":"Use the provider-hosted connection for the quickest setup.","guidanceMd":"Register a Linear OAuth app and add Greatstone's redirect URI before connecting."}]},
       {"slug":"anthropic","name":"Anthropic","description":"Use Anthropic APIs with a restricted key.","categories":["ai"],"featured":false,"methods":[{"key":"ai-subscription","label":"Claude subscription","purpose":"ai","transport":"runtime_auth","auth":"oauth","ai":{"provider":"anthropic","method":"subscription"},"grantKinds":["user","organization"],"ownershipModes":["customer"],"whenToUse":"Authenticate an agent with this account.","guidanceMd":"Use your personal account or an explicitly shared company account."},{"key":"ai-api_key","label":"Claude API key","purpose":"ai","transport":"runtime_auth","auth":"api_key","ai":{"provider":"anthropic","method":"api_key"},"grantKinds":["user","organization"],"ownershipModes":["customer"],"whenToUse":"Authenticate an agent with this account.","guidanceMd":"Use your personal account or an explicitly shared company account.","credentialFields":[{"key":"apiKey","label":"API key","type":"password","required":true,"placeholder":"Enter API key","secret":true}],"keyPlacement":{"location":"env","name":"ANTHROPIC_API_KEY"}}]},
       {"slug":"openai","name":"OpenAI","description":"Connect OpenAI accounts for your agents.","categories":["ai"],"methods":[{"key":"ai-subscription","label":"OpenAI subscription","purpose":"ai","transport":"runtime_auth","auth":"oauth","ai":{"provider":"openai","method":"subscription"},"grantKinds":["user","organization"],"ownershipModes":["customer"],"whenToUse":"Authenticate an agent with this account.","guidanceMd":"Use your personal account or an explicitly shared company account."},{"key":"ai-api_key","label":"OpenAI API key","purpose":"ai","transport":"runtime_auth","auth":"api_key","ai":{"provider":"openai","method":"api_key"},"grantKinds":["user","organization"],"ownershipModes":["customer"],"whenToUse":"Authenticate an agent with this account.","guidanceMd":"Use your personal account or an explicitly shared company account.","credentialFields":[{"key":"apiKey","label":"API key","type":"password","required":true,"placeholder":"Enter API key","secret":true}],"keyPlacement":{"location":"env","name":"OPENAI_API_KEY"}}]},
+      {"slug":"microsoft-teams","name":"Microsoft Teams","description":"Let people start and continue Greatstone work with an agent from Microsoft Teams.","categories":["communication"],"featured":false,"methods":[{"key":"chat-agent","label":"Chat with an agent","purpose":"channel","provider":"microsoft-teams","transport":"chat_sdk","auth":"api_key","ownershipModes":["customer"],"whenToUse":"Let people in Microsoft Teams start and continue work with one Greatstone agent.","credentialFields":[{"key":"clientId","label":"Application / Client ID","type":"text","required":true,"placeholder":"00000000-0000-0000-0000-000000000000","secret":false},{"key":"tenantId","label":"Directory / Tenant ID","type":"text","required":true,"placeholder":"00000000-0000-0000-0000-000000000000","secret":false},{"key":"clientSecret","label":"Client secret","type":"password","required":true,"placeholder":"Paste the client-secret value","secret":true}],"guidanceMd":"Use a Microsoft 365 work or school organization where you can register an Entra app, create a single-tenant Azure Bot, and upload or install a Teams app. Personal or free Teams accounts at teams.live.com cannot complete this setup. Enable personal, team, and groupChat bot scopes and the ChannelMessage.Read.Group and ChatMessage.Read.Chat resource-specific application permissions. Those RSC grants let an installed app receive every message in a team or group chat without an @mention, so explain that access to installers. One team install covers its standard channels; private and shared channels require a separate installation and are not supported by this release.","consoleLinks":{"register":"https://dev.teams.microsoft.com/apps","docs":"https://learn.microsoft.com/en-us/microsoftteams/platform/bots/how-to/create-a-bot-for-teams"}}]},
+      {"slug":"discord","name":"Discord","description":"Let people start and continue Greatstone work with an agent from Discord.","categories":["communication"],"featured":false,"methods":[{"key":"chat-agent","label":"Chat with an agent","purpose":"channel","provider":"discord","transport":"chat_sdk","auth":"api_key","ownershipModes":["customer"],"whenToUse":"Let people in Discord start and continue work with one Greatstone agent.","credentialFields":[{"key":"botToken","label":"Bot token","type":"password","required":true,"placeholder":"Paste the Discord bot token","secret":true},{"key":"applicationId","label":"Application ID","type":"text","required":true,"placeholder":"123456789012345678","secret":false},{"key":"guildId","label":"Server ID","type":"text","required":true,"placeholder":"123456789012345678","secret":false}],"guidanceMd":"Create one dedicated Discord application and bot, enable the Message Content intent, install it in one server with the documented bot permissions, then connect its bot token, Application ID, and server ID. Greatstone starts one Discord thread per root bot mention and keeps the linked Greatstone task authoritative.","consoleLinks":{"register":"https://discord.com/developers/applications","docs":"https://discord.com/developers/docs/quick-start/getting-started"}}]},
       {"slug":"telegram","name":"Telegram","description":"Let people start and continue Greatstone work with an agent from Telegram.","categories":["communication"],"featured":false,"methods":[{"key":"chat-agent","label":"Chat with an agent","purpose":"channel","provider":"telegram","transport":"chat_sdk","auth":"api_key","ownershipModes":["customer"],"whenToUse":"Let people in Telegram start and continue work with one Greatstone agent.","credentialFields":[{"key":"botToken","label":"Bot token","type":"password","required":true,"placeholder":"123456789:AA...","secret":true}],"guidanceMd":"Create one dedicated bot with BotFather, then connect its token to the public Greatstone webhook endpoint.","consoleLinks":{"register":"https://t.me/BotFather","docs":"https://core.telegram.org/bots/tutorial"}}]}
     ]}
     """#

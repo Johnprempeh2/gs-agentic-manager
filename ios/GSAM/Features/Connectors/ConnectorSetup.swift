@@ -5,7 +5,7 @@ import Observation
 // what is sent, and whether the provider's sign-in really landed. The
 // endpoints and bodies are the website's own (`ConnectionSetupFlow`).
 
-/// The native steps for one method of one app. Only chat bots and inboxes still go to the website.
+/// The native steps for one method of one app. Only the GitHub and iMessage bots and AgentMail still go to the website.
 enum ConnectorFlow: Equatable, Sendable {
     /// The provider's sign-in, with nothing to register first.
     case signIn
@@ -18,7 +18,9 @@ enum ConnectorFlow: Equatable, Sendable {
     case serverURL
     /// Google Sheets shared one by one with the server's own account.
     case sharedSheets(robotEmail: String)
-    /// A chat bot or an agent's inbox, whose setup the app does not have yet.
+    /// An agent people talk to in a chat app.
+    case chatBot(provider: String)
+    /// A bot or inbox whose setup the app does not have yet.
     case website
     case aiKey
     /// A Claude subscription, by the token `claude setup-token` prints.
@@ -41,7 +43,9 @@ extension ConnectorCatalog.App {
             return ai.provider == "anthropic" ? .aiToken
                 : .unavailable("A \(name) subscription is signed in on the computer that runs GSAM, with a command in its Terminal. From here, connect \(name) with an API key instead.")
         }
-        if method.purpose == "channel" || method.transport == "chat_sdk" { return .website }
+        if method.purpose == "channel" || method.transport == "chat_sdk" {
+            return method.provider.flatMap { ChatBot.providers.contains($0) ? .chatBot(provider: $0) : nil } ?? .website
+        }
         if RemoteMCP.guide(app: slug, method: method.key) != nil { return .serverURL }
         switch method.auth {
         case "oauth":

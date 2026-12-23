@@ -1,0 +1,149 @@
+import Foundation
+import Testing
+@testable import GSAM
+
+/// Setting up and changing chat bots in the app.
+@MainActor
+struct ChatBotTests {
+    private func json(_ status: String, step: String = "provider_setup", provider: String = "telegram", extra: String = "", setup: String = "") -> String {
+        #"{"id":"b1","companyId":"c1","connectionId":"n1","provider":"\#(provider)","status":"\#(status)","assignedAgentId":"a1","assignedAgentName":"Sage Café"\#(extra),"setup":{"step":"\#(step)"\#(setup)}}"#
+    }
+
+    private func bot(_ json: String) throws -> ChatBot { try GSAMClient.decoder.decode(ChatBot.self, from: Data(json.utf8)) }
+
+    private func model(_ provider: String, _ json: String, _ transport: FakeTransport = FakeTransport(), repairing: Bool = false) throws -> ChatBotModel {
+        let app = try #require(ConnectorSetupTests.catalog.apps.first { app in app.methods.contains { app.flow($0) == .chatBot(provider: provider) } })
+        let method = try #require(app.methods.first { app.flow($0) == .chatBot(provider: provider) })
+        return ChatBotModel(provider: provider, appName: app.name, fields: method.keyFields, bot: try bot(json), client: ConnectorSetupTests.client(transport), companyId: "c1", repairing: repairing)
+    }
+
+    @Test func theFourChatAppsAreSetUpHereAndTheRestSaySo() {
+        var here: Set<String> = [], elsewhere: Set<String> = []
+        for app in ConnectorSetupTests.catalog.apps {
+            for method in app.methods {
+                switch app.flow(method) {
+                case let .chatBot(provider): here.insert(provider)
+                case .website: elsewhere.insert(method.provider ?? "?")
+                default: break
+                }
+            }
+        }
+        #expect(here == ChatBot.providers)
+        #expect(elsewhere.isDisjoint(with: here))
+    }
+
+    @Test func stagesFollowTheServer() throws {
+        #expect(try model("telegram", json("draft")).stage == .connect)
+        #expect(try model("telegram", json("verifying", step: "test")).stage == .test)
+        #expect(try model("telegram", json("active", step: "complete")).stage == .done)
+        #expect(try model("telegram", json("paused", step: "complete")).stage == .done)
+        #expect(try model("telegram", json("attention", step: "test")).stage == .connect)
+        #expect(try model("slack", json("verifying", provider: "slack", extra: #","providerAccountId":"T1""#)).stage == .verify)
+        #expect(try model("telegram", json("active", step: "complete"), repairing: true).stage == .connect)
+    }
+
+    @Test func wrongShapesAreCaughtBeforeSending() throws {
+        let telegram = try model("telegram", json("draft"))
+        #expect(telegram.problem != nil)
+        telegram.values["botToken"] = "hello"
+        #expect(telegram.problem?.contains("BotFather") == true)
+        telegram.values["botToken"] = " 123:AAbb \n"
+        #expect(telegram.problem == nil)
+
+        let discord = try model("discord", json("draft", provider: "discord"))
+        discord.values = ["applicationId": "Sage", "guildId": "123456789012345678", "botToken": "t"]
+        #expect(discord.problem?.contains("long number") == true)
+        discord.values["applicationId"] = "123456789012345678"
+        #expect(discord.problem == nil)
+
+        let address = #","webhookUrl":"https://gsam.example.com/api/chat-webhooks/p/slack""#
+        let slack = try model("slack", json("draft", provider: "slack", setup: address))
+        slack.values = ["botToken": "xapp-1", "signingSecret": "abc"]
+        #expect(slack.problem?.contains("xoxb-") == true)
+        slack.values = ["botToken": "xoxb-1", "signingSecret": "xoxb-1"]
+        #expect(slack.problem?.contains("Signing Secret") == true)
+        slack.values["signingSecret"] = "abc"
+        #expect(slack.problem == nil)
+        #expect(try model("slack", json("draft", provider: "slack")).blocked != nil)
+        #expect(try model("microsoft-teams", json("draft", provider: "microsoft-teams", setup: #","messagingEndpoint":"http://127.0.0.1/x""#)).blocked != nil)
+    }
+
+    @Test func keysAreSentOnceAndClearedEvenWhenRefused() async throws {
+        let transport = FakeTransport()
+        transport.on("POST /api/chat-endpoints/b1/setup", json: #"{"error":"Telegram rejected 123:AAbb"}"#, status: 422)
+        transport.on("GET /api/chat-endpoints/b1", json: json("attention"))
+        let model = try model("telegram", json("draft"), transport)
+        model.values["botToken"] = " 123:AAbb "
+        await model.connect()
+        #expect(model.values.isEmpty)
+        #expect(model.error != nil && model.error?.contains("AAbb") == false)
+        #expect(model.bot?.status == "attention" && model.keepsKeys)
+        let body = try ConnectorSetupTests.body(transport, "/setup")
+        #expect(body["action"] as? String == "configure")
+        #expect((body["credentials"] as? [String: String]) == ["botToken": "123:AAbb"])
+
+        // Tried again with nothing typed: the server's own copy is checked.
+        await model.connect()
+        let again = try ConnectorSetupTests.body(transport, "/setup")
+        #expect(again["action"] as? String == "reconnect" && again["credentials"] == nil)
+    }
+
+    @Test func aLostAnswerIsReadBackFromTheServer() async throws {
+        let transport = FakeTransport()
+        transport.on("POST /api/chat-endpoints/b1/setup", json: "{}", status: 502)
+        transport.on("GET /api/chat-endpoints/b1", json: json("verifying", step: "test"))
+        let model = try model("telegram", json("draft"), transport)
+        model.values["botToken"] = "123:AAbb"
+        await model.connect()
+        #expect(model.error == nil && model.stage == .test)
+    }
+
+    @Test func linkingYourselfStaysInTheApp() async throws {
+        let transport = FakeTransport()
+        transport.on("POST /api/chat-endpoints/b1/principals/p1/link-intent", json: #"{"confirmationUrl":"https://gsam.example.com/chat/link?token=made-up","expiresAt":"2026-12-23T10:00:00Z"}"#)
+        transport.on("POST /api/chat-identity-links/confirm", json: "{}")
+        try await ConnectorSetupTests.client(transport).linkMyChatAccount(botId: "b1", personId: "p1")
+        #expect(try ConnectorSetupTests.body(transport, "chat-identity-links/confirm")["token"] as? String == "made-up")
+    }
+
+    /// The connection reads as active while the bot waits for its test.
+    @Test func theListTellsTheBotsOwnState() async throws {
+        let connection = #"{"id":"n1","name":"Telegram: Sage","status":"active","enabled":true,"healthStatus":"healthy","transport":"chat_sdk","connectionPurpose":"channel","config":{"provider":"telegram"}}"#
+        for (status, state, draft) in [("verifying", nil, true), ("active", .connected, false), ("paused", .off, false), ("attention", .needsAttention, false)] as [(String, Connector.State?, Bool)] {
+            let transport = FakeTransport()
+            transport.on("GET /api/companies/c1/tools/connections", json: #"{"connections":[\#(connection)]}"#)
+            transport.on("GET /api/companies/c1/chat-endpoints", json: "[\(json(status))]")
+            let connector = try #require(try await ConnectorSetupTests.client(transport).connectors(companyId: "c1").first)
+            #expect(connector.isDraft == draft, "\(status)")
+            if let state { #expect(connector.state == state, "\(status)") }
+            #expect(connector.brandKey == "telegram")
+        }
+    }
+
+    @Test func slackIsAskedForWhatTheServerNeeds() throws {
+        let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        func list(_ file: String, _ name: String) throws -> [String] {
+            let text = try String(contentsOf: root.appending(path: file), encoding: .utf8)
+            let start = try #require(text.range(of: name)), end = try #require(text.range(of: "]", range: text.range(of: "= [", range: start.upperBound ..< text.endIndex)!.upperBound ..< text.endIndex))
+            return text[start.upperBound ..< end.lowerBound].matches(of: /"([^"]+)"/).map { String($0.1) }
+        }
+        let scopes = try list("server/src/services/chat-channels.ts", "const REQUIRED_SLACK_BOT_SCOPES") + list("packages/shared/src/slack-tools.ts", "SLACK_BOT_TOOL_SCOPES")
+        #expect(Set(SlackManifest.scopes) == Set(scopes))
+        let page = try String(contentsOf: root.appending(path: "ui/src/pages/apps/chat/ChatEndpointSetup.tsx"), encoding: .utf8)
+        for event in SlackManifest.events { #expect(page.contains(event), "\(event)") }
+
+        let app = ChatBotModel.slackApp(for: "Sage Café", command: nil)
+        #expect(app == SlackApp(appName: "sage-cafe", botName: "sage-cafe", command: "/sage-cafe"))
+        let address = try #require(SlackManifest.creationPage(app: app, agentName: "Sage \"Café\" & co", webhook: "https://gsam.example.com/hook"))
+        let sent = try #require(URLComponents(url: address, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "manifest_yaml" }?.value)
+        #expect(try JSONSerialization.jsonObject(with: Data(sent.utf8)) is [String: Any])
+        #expect(SlackManifest.creationPage(app: app, agentName: "Sage", webhook: "http://127.0.0.1/hook") == nil)
+    }
+
+    @Test func discordAndTeamsHelpOnlyComesWithRealIds() {
+        #expect(ChatGuide.discordInstall(applicationId: "1&x=2", guildId: "") == nil)
+        #expect(ChatGuide.discordInstall(applicationId: "123456789012345678", guildId: "876543210987654321")?.contains("guild_id=876543210987654321") == true)
+        #expect(ChatGuide.teamsSettings(clientId: "nope") == nil)
+        #expect(ChatGuide.teamsSettings(clientId: "1a2b3c4d-1111-2222-3333-444455556666")?.contains("ChannelMessage.Read.Group") == true)
+    }
+}
