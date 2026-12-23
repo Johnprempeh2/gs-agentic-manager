@@ -122,12 +122,12 @@ struct ExperimentalSettingsView: View {
             let current = loaded.flags["strategyBoardSecretaryAgentId"]?.string ?? ""
             SettingsSection {
                 SettingsChoice(title: "Board secretary", value: current,
-                               options: [("", "Nobody")] + loaded.agents.filter { $0.status != "terminated" || $0.id == current }.map { ($0.id, $0.name) }, runner: runner) { id in
+                               options: [("", "Nobody")] + (current.isEmpty || loaded.agents.contains { $0.id == current } ? [] : [(current, "An agent in another company")]) + loaded.agents.filter { $0.status != "terminated" || $0.id == current }.map { ($0.id, $0.name) }, runner: runner) { id in
                     try await client.setExperimental("strategyBoardSecretaryAgentId", id.isEmpty ? .null : .string(id))
                     await reload()
                 }
             } footer: {
-                Text("The agent that looks after the Board page.")
+                Text("It may draft a board pack, which a board member must accept. No other agent can.")
             }
         }
     }

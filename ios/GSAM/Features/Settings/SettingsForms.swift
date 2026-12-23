@@ -358,13 +358,13 @@ struct SettingsField: View {
 
 extension GSAMClient {
     /// A settings change with a JSON body.
-    func change<Response: Decodable>(_ method: String, _ path: String, _ fields: [String: JSONValue] = [:], timeout: TimeInterval = 20) async throws -> Response {
-        try await send(method, path, rawBody: try JSONEncoder().encode(fields), timeout: timeout)
+    func change<Response: Decodable>(_ method: String, _ path: String, _ fields: [String: JSONValue] = [:], query: [String: String] = [:], timeout: TimeInterval = 20) async throws -> Response {
+        try await send(method, path, query: query, rawBody: try JSONEncoder().encode(fields), timeout: timeout)
     }
 
     /// The same when the answer does not matter.
-    func change(_ method: String, _ path: String, _ fields: [String: JSONValue] = [:], timeout: TimeInterval = 20) async throws {
-        let _: Ignored = try await change(method, path, fields, timeout: timeout)
+    func change(_ method: String, _ path: String, _ fields: [String: JSONValue] = [:], query: [String: String] = [:], timeout: TimeInterval = 20) async throws {
+        let _: Ignored = try await change(method, path, fields, query: query, timeout: timeout)
     }
 
     /// One file and its text fields as a form upload.

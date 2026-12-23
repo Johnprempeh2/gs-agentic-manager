@@ -10,6 +10,8 @@ enum SettingsRoute: Hashable {
     case security, password(PasswordFlow.Purpose), signInHistory
     case about, updateLog, support
     case server(ServerSection), instanceAccess, instancePerson(String)
+    case agentVariables(String), agentTiming(String), agentPermissions(String)
+    case pipelineAccess, agentPipelines(String), keysNeeded, skillVersions(String, String, editable: Bool)
     case environments, environment(String?), plugins, plugin(String), adapters, experimental
     case connectors, connectorCatalog, agentAccess
     case connector(Connector)
@@ -138,8 +140,12 @@ enum SettingsCatalog {
                      destination: .page(.secrets)),
         SettingsItem(id: "integrations", group: .company, title: "Integrations", symbol: "point.3.connected.trianglepath.dotted",
                      keywords: ["webhooks", "calendar feed", "inbound", "hooks", "deadlines", "teams"], needs: .write, destination: .page(.integrations)),
+        SettingsItem(id: "keysNeeded", group: .company, title: "What needs a key", symbol: "key.horizontal",
+                     keywords: ["integrations", "env file", "variables", "missing key", "waiting"], needs: .write, destination: .page(.keysNeeded)),
+        SettingsItem(id: "pipelineAccess", group: .agents, title: "Pipelines access", symbol: "checkmark.shield",
+                     keywords: ["cases", "crm", "view", "administer", "permissions"], destination: .page(.pipelineAccess)),
         SettingsItem(id: "skills", group: .company, title: "Skills", symbol: "graduationcap",
-                     keywords: ["skill studio", "instructions"], destination: .page(.skills)),
+                     keywords: ["skill studio", "instructions", "versions", "restore", "sharing"], destination: .page(.skills)),
         SettingsItem(id: "pause", group: .company, title: "Pause or archive the company", symbol: "pause.octagon",
                      keywords: ["danger", "stop everything", "archive", "delete", "resume"], needs: .manager,
                      destination: .page(.stopCompany)),

@@ -9,6 +9,16 @@ struct CompanySkill: Decodable, Equatable, Identifiable, Sendable {
     var editable: Bool? = nil
     var editableReason: String? = nil
     var attachedAgentCount: Int? = nil
+    var sharingScope: String? = nil
+}
+
+struct SkillVersion: Decodable, Equatable, Identifiable, Sendable {
+    struct File: Decodable, Equatable, Sendable { let path: String; let content: String }
+    let id: String
+    let revisionNumber: Int
+    var label: String? = nil
+    var createdAt: Date? = nil
+    let fileInventory: [File]
 }
 
 struct SkillDraft: Equatable { var name = ""; var about = "" }
@@ -32,6 +42,19 @@ extension GSAMClient {
         return try await change("POST", "/api/companies/\(companyId)/skills", [
             "name": .string(draft.name.trimmingCharacters(in: .whitespacesAndNewlines)), "description": about.isEmpty ? .null : .string(about),
         ])
+    }
+
+    /// `private` (only you) or `company`.
+    func shareSkill(companyId: String, id: String, scope: String) async throws { try await change("PATCH", "/api/companies/\(companyId)/skills/\(id)", ["sharingScope": .string(scope)]) }
+
+    func skillVersions(companyId: String, id: String) async throws -> [SkillVersion] { try await send("GET", "/api/companies/\(companyId)/skills/\(id)/versions") }
+
+    /// Puts that version's files back and saves them as a new one: nothing in the history is rewritten.
+    func restoreSkill(companyId: String, id: String, to version: SkillVersion) async throws {
+        for file in version.fileInventory {
+            try await change("PATCH", "/api/companies/\(companyId)/skills/\(id)/files", ["path": .string(file.path), "content": .string(file.content)])
+        }
+        try await change("POST", "/api/companies/\(companyId)/skills/\(id)/versions", ["label": .string("Restore of v\(version.revisionNumber)")])
     }
 
     func deleteSkill(companyId: String, id: String) async throws { try await change("DELETE", "/api/companies/\(companyId)/skills/\(id)") }
@@ -82,14 +105,20 @@ struct SkillSettingsView: View {
     var body: some View {
         SettingsScroll {
             if let client = context.client, let company = context.companyId {
-                SettingsLoad { try await client.skill(companyId: company, id: skillId) } content: { skill, _ in
+                SettingsLoad { try await client.skill(companyId: company, id: skillId) } content: { skill, reload in
                     let canEdit = context.canWrite && skill.editable != false
                     SettingsSection {
                         SettingsFact(title: skill.name, detail: skill.description)
                         SettingsLink(value: .skillText(skill.id, skill.name, editable: canEdit)) {
                             SettingsLabel(title: canEdit ? "Edit what it says" : "Read what it says", symbol: "doc.text")
                         }
+                        SettingsLink(value: .skillVersions(skill.id, skill.name, editable: canEdit)) { SettingsLabel(title: "Past versions", symbol: "clock.arrow.circlepath") }
                         if canEdit {
+                            SettingsChoice(title: "Who can see it", value: skill.sharingScope == "private" ? "private" : "company",
+                                           options: [("company", "Everyone in the company"), ("private", "Only you")], runner: runner) { scope in
+                                try await client.shareSkill(companyId: company, id: skill.id, scope: scope)
+                                await reload()
+                            }
                             SettingsActionButton(title: "Delete this skill", runner: runner, role: .destructive, question: "Delete \(skill.name)?",
                                                  message: "Agents that use it lose it. This cannot be undone.", sensitive: true) {
                                 try await client.deleteSkill(companyId: company, id: skill.id)
@@ -104,5 +133,47 @@ struct SkillSettingsView: View {
             }
         }
         .settingsPage("Skill")
+    }
+}
+
+struct SkillVersionsView: View {
+    let context: SettingsContext
+    let skillId: String
+    let name: String
+    let editable: Bool
+    @State private var runner = SettingsRunner()
+    @State private var reading: String?
+
+    var body: some View {
+        SettingsScroll {
+            if let client = context.client, let company = context.companyId {
+                SettingsLoad { try await client.skillVersions(companyId: company, id: skillId).sorted { $0.revisionNumber > $1.revisionNumber } } content: { versions, reload in
+                    if versions.isEmpty { SettingsSection { Text("No past versions yet.").foregroundStyle(GS.mutedForeground) } }
+                    ForEach(versions) { version in
+                        SettingsSection {
+                            SettingsFact(title: "Version \(version.revisionNumber)", detail: version.label, value: version.createdAt?.formatted(date: .abbreviated, time: .shortened))
+                            Button(reading == version.id ? "Hide what it said" : "Read what it said") { reading = reading == version.id ? nil : version.id }
+                            if reading == version.id {
+                                ForEach(version.fileInventory, id: \.path) { file in
+                                    VStack(alignment: .leading, spacing: GS.Space.xs) {
+                                        Text(file.path).font(GS.font(.caption, .medium)).foregroundStyle(GS.mutedForeground)
+                                        Text(file.content).font(.callout.monospaced()).textSelection(.enabled)
+                                    }
+                                }
+                            }
+                            if editable, version.id != versions.first?.id {
+                                SettingsActionButton(title: "Go back to version \(version.revisionNumber)", runner: runner, question: "Go back to version \(version.revisionNumber)?",
+                                                     message: "\(name) says this again, saved as a new version. The versions since are kept, but any changes made after the newest one are replaced.") {
+                                    try await client.restoreSkill(companyId: company, id: skillId, to: version)
+                                    await reload()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .settingsErrors(runner)
+        .settingsPage("Past versions")
     }
 }

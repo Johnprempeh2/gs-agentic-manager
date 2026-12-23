@@ -443,6 +443,8 @@ struct GSAMClient: Sendable {
     private static let explainedRefusals: Set<String> = [
         "reauth_required", "budget_above_operator_ceiling", "budget_cap_operator_managed", "budget_approver_required",
         "settings_operator_managed", "operator_approval_required", "not_entitled",
+        // Two-step for everyone: set up your own first.
+        "TWO_STEP_SELF_REQUIRED",
     ]
 
     /// Throws the app's error for a status other than 2xx.

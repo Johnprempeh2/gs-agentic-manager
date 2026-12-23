@@ -147,11 +147,11 @@ extension GSAMClient {
 
     /// The company says whose secrets the settings may name.
     func saveEnvironment(id: String?, companyId: String, _ fields: JSONFields) async throws {
-        if let id { try await change("PATCH", "/api/environments/\(id)?companyId=\(companyId)", fields) }
+        if let id { try await change("PATCH", "/api/environments/\(id)", fields, query: ["companyId": companyId]) }
         else { try await change("POST", "/api/companies/\(companyId)/environments", fields) }
     }
 
-    func testEnvironment(id: String, companyId: String) async throws -> EnvironmentTest { try await change("POST", "/api/environments/\(id)/probe?companyId=\(companyId)", timeout: 120) }
+    func testEnvironment(id: String, companyId: String) async throws -> EnvironmentTest { try await change("POST", "/api/environments/\(id)/probe", query: ["companyId": companyId], timeout: 120) }
 
     func testEnvironment(draft: JSONFields, companyId: String) async throws -> EnvironmentTest {
         try await change("POST", "/api/companies/\(companyId)/environments/probe-config", draft, timeout: 120)
@@ -162,7 +162,7 @@ extension GSAMClient {
     /// Moves this company's agents first, so each one's history says where it went.
     func deleteEnvironment(id: String, moving agents: [String], to place: String?, destroySandboxes: Bool) async throws {
         for agent in agents { try await updateAgent(id: agent, ["defaultEnvironmentId": place.map(JSONValue.string) ?? .null]) }
-        try await change("DELETE", "/api/environments/\(id)" + (destroySandboxes ? "?destroyReusableSandboxLeases=true" : ""), timeout: 120)
+        try await change("DELETE", "/api/environments/\(id)", query: destroySandboxes ? ["destroyReusableSandboxLeases": "true"] : [:], timeout: 120)
     }
 
     func setDefaultEnvironment(_ id: String?) async throws { try await change("PATCH", "/api/instance/settings", ["defaultEnvironmentId": id.map(JSONValue.string) ?? .null]) }
