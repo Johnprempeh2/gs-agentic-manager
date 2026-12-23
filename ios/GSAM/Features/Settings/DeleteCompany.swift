@@ -44,13 +44,13 @@ struct DeleteCompanyView: View {
         } header: {
             Text("What is deleted, for everyone")
         } footer: {
-            Text("This cannot be undone. Backups the server already made keep their copy until they are cleared.")
+            Text("This cannot be undone. Backups the server already made keep their copy, and files in agents' folders on the server stay, until someone clears them.")
         }
 
         if company.status != "paused", company.status != "archived" {
             SettingsSection {
                 Text("Agents may be working right now. Pause the company first, so nothing is cut off halfway.")
-                SettingsLink(value: SettingsRoute.stopCompany) { SettingsLabel(title: "Pause or archive instead", symbol: "pause.octagon") }
+                SettingsLink(value: SettingsRoute.stopCompany) { SettingsLabel(title: "Pause or archive instead", symbol: "pause.circle") }
             }
         }
 

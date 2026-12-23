@@ -79,7 +79,7 @@ import Testing
             workspaces:
               main:
                 key: "main"
-                repoUrl: "https://me:ghp_madeup@github.com/x/y"
+                repoUrl: "https://me:ghp_fak@github.com/x/y"
                 default: "stays"
         tasks:
           t:
@@ -89,7 +89,7 @@ import Testing
                 authorType: "user"
         """#
         let clean = PackageScrub.settings(yaml, includingValues: false)
-        for secret in ["sk-made-up", "Bearer", "hunter2", "ghp_madeup", "postgres"] { #expect(!clean.contains(secret), "\(secret)") }
+        for secret in ["sk-made-up", "Bearer", "hunter2", "ghp_fak", "postgres"] { #expect(!clean.contains(secret), "\(secret)") }
         for kept in [#"model: "opus""#, "maxTokens: 400", #"secretId: "s1""#, #"key: "main""#, #"default: "stays""#, "https://github.com/x/y", #"authorType: "user""#, "https://example.com/a: b@c", "DATABASE_URL:", #"kind: "plain""#] {
             #expect(clean.contains(kept), "\(kept)")
         }

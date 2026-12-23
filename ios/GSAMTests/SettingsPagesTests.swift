@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import Testing
+import UIKit
 @testable import GSAM
 
 /// Settings must not send people to the website.
@@ -9,6 +10,19 @@ import Testing
     static let allowed: [String: String] = [
         "mailboxes": "Part of Connectors, which has its own work.",
     ]
+
+    /// A misspelt symbol draws an empty tile and nothing else complains.
+    @Test func everyNamedSymbolExists() throws {
+        let app = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "GSAM")
+        let named = /(?:symbol|systemImage|systemName): "([a-z0-9.]+)"/
+        var seen: Set<String> = []
+        for case let file as URL in try #require(FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil)) where file.pathExtension == "swift" {
+            for match in try String(contentsOf: file, encoding: .utf8).matches(of: named) where seen.insert(String(match.1)).inserted {
+                #expect(UIImage(systemName: String(match.1)) != nil, "\(match.1) in \(file.lastPathComponent)")
+            }
+        }
+        #expect(seen.count > 50)
+    }
 
     @Test func onlyTheListedRowsOpenTheWebsite() {
         #expect(Set(SettingsCatalog.all.filter(\.opensOnWeb).map(\.id)) == Set(Self.allowed.keys))
