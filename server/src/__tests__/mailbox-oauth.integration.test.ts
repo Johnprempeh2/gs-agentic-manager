@@ -470,6 +470,28 @@ const searchAs = (f: Awaited<ReturnType<typeof fixture>>, mailboxId: string) =>
     expect(await db.select().from(toolConnections).where(eq(toolConnections.companyId, f.companyId))).toHaveLength(0);
   });
 
+  it("lets the phone app finish a sign-in that came back to a signed-out browser", async () => {
+    const f = await fixture();
+    await f.saveApp();
+    const phone = { type: "board", userId: "user-a", source: "board_key", isInstanceAdmin: true, companyIds: [f.companyId] };
+    f.as(phone);
+    const started = await f.start();
+    const state = new URL(started.body.authorizationUrl).searchParams.get("state")!;
+
+    f.as({ type: "none", source: "none" });
+    const page = await f.callback({ state, code: AUTH_CODE });
+    expect(page.status).toBe(200);
+    expect(f.provider.calls).toHaveLength(0);
+    const link = new URL(page.text.match(/href="([^"]+)"/)![1]!.replaceAll("&amp;", "&"));
+    expect(link.protocol).toBe("gsam:");
+
+    // The page did not spend the state, so the app's own call completes it.
+    f.as(phone);
+    const done = await f.callback(Object.fromEntries(link.searchParams));
+    expect(done.status).toBe(303);
+    expect(done.headers.location).toContain("mailboxConnected=");
+  });
+
   it("builds a Google sign-in that asks for offline access to Gmail IMAP", async () => {
     const f = await fixture();
     await f.saveApp("google", { tenant: undefined });
