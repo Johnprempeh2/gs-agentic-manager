@@ -160,17 +160,30 @@ struct ConnectorLiveTests {
         try await lab.remove(signIn.connector)
     }
 
-    /// The way back needs the website's own sign-in in that browser.
-    @Test func withoutTheWebsitesSignInNothingIsConnected() async throws {
+    /// A signed-out browser: the app finishes it where the server hands it back, and nothing is connected elsewhere.
+    @Test func aSignedOutBrowserFinishesInTheAppOrNotAtAll() async throws {
         let lab = try await ConnectorLab.shared()
         let (app, method) = try await lab.madeUpApp()
         let model = lab.setup(app, method)
         model.address = lab.provider.appending(path: "signed-in").absoluteString
         await model.submit()
         let signIn = try #require(model.signIn)
-        try await lab.browse(signIn, sayingYes: true, signedInToWebsite: false)
-        #expect(signIn.outcome == .notFinished)
+        guard await lab.client.handsSignInsBack() == true else {
+            try await lab.browse(signIn, sayingYes: true, signedInToWebsite: false)
+            #expect(signIn.outcome == .notFinished && !signIn.comesBack)
+            #expect(try await lab.client.connector(id: signIn.connector.id).isDraft)
+            return try await lab.remove(signIn.connector)
+        }
+        // Someone else's state is not passed on, and spends nothing.
+        try await lab.browse(signIn, sayingYes: true, signedInToWebsite: false) { $0.replacing(/state=[^&]+/, with: "state=someone-elses") }
+        #expect(signIn.outcome == .notFinished && signIn.comesBack)
         #expect(try await lab.client.connector(id: signIn.connector.id).isDraft)
+        await signIn.start()
+        try await lab.browse(signIn, sayingYes: false, signedInToWebsite: false)
+        #expect(signIn.outcome == .denied)
+        await signIn.start()
+        try await lab.browse(signIn, sayingYes: true, signedInToWebsite: false)
+        #expect(signIn.outcome == .connected && signIn.connector.state == .connected)
         try await lab.remove(signIn.connector)
     }
 
@@ -405,19 +418,22 @@ final class ConnectorLab {
 
     /// The person in the browser sheet: the provider's page, their answer, and
     /// the way back to the server, while the app watches. Then it closes.
-    func browse(_ signIn: ProviderSignIn, sayingYes: Bool, signedInToWebsite: Bool = true) async throws {
+    /// A server that hands the answer back to the app gets it from the app.
+    func browse(_ signIn: BrowserSignIn, sayingYes: Bool, signedInToWebsite: Bool = true, changing: @escaping (String) -> String = { $0 }) async throws {
         let page = try #require(signIn.page, "\(String(describing: signIn.outcome))")
-        let watching = Task { await signIn.watch() }
         var parts = try #require(URLComponents(url: page, resolvingAgainstBaseURL: false))
         parts.scheme = "http"
         if !sayingYes { parts.queryItems?.append(URLQueryItem(name: "answer", value: "no")) }
         var request = URLRequest(url: try #require(parts.url))
         request.setValue("text/html", forHTTPHeaderField: "Accept")
-        _ = try await (signedInToWebsite ? web : URLSession(configuration: .ephemeral)).data(for: request)
-        for _ in 0 ..< 50 where signIn.page != nil { try await Task.sleep(for: .milliseconds(100)) }
-        signIn.page = nil
-        await watching.value
-        await signIn.closed()
+        let session = signedInToWebsite ? web : URLSession(configuration: .ephemeral), asked = request
+        await signIn.present { _ in
+            let page = String(decoding: try await session.data(for: asked).0, as: UTF8.self)
+            if let link = page.firstMatch(of: /href="(gsam:[^"]+)"/)?.1.replacingOccurrences(of: "&amp;", with: "&"), let url = URL(string: changing(link)) { return url }
+            // The website's own page stays until someone closes it.
+            try await Task.sleep(for: .seconds(6))
+            throw CancellationError()
+        }
     }
 
     func addTool() async throws {

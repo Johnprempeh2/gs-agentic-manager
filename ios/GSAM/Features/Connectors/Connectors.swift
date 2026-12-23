@@ -657,17 +657,19 @@ extension JSONValue {
 /// attached: the browser sheet carries only the provider's page.
 enum ConnectorOAuth {
     static let callbackPath = "/api/tools/oauth/callback"
+    static let mailboxCallbackPath = "/api/mailbox-oauth/callback"
 
-    static func safeSignInURL(_ text: String?, handoff: JSONValue? = nil, server: URL) -> URL? {
+    /// `callback` is the one path this flow comes back to.
+    static func safeSignInURL(_ text: String?, handoff: JSONValue? = nil, server: URL, callback: String = callbackPath) -> URL? {
         guard handoff == nil || handoff == .null,
               let text, let url = URL(string: text), url.scheme?.lowercased() == "https", url.host() != nil,
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         else { return nil }
         guard let redirect = components.queryItems?.first(where: { $0.name == "redirect_uri" })?.value else {
             // No redirect named: only the server's own start page may hand on.
-            return SameServer.url(url.absoluteString, server: server)
+            return callback == callbackPath ? SameServer.url(url.absoluteString, server: server) : nil
         }
-        guard let back = SameServer.url(redirect, server: server), back.path() == callbackPath else { return nil }
+        guard let back = SameServer.url(redirect, server: server), back.path() == callback else { return nil }
         return url
     }
 }

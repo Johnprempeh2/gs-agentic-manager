@@ -67,7 +67,7 @@ All paths are under `/api`. The "Who" column names the check the server runs. Th
 | Connectors · who may use it | Grants, installs, actions | GET `/grants`, `/installs`, `/catalog`, `/tools/profiles`, `/tools/policies`; POST `/companies/:id/tools/apps/:id/finish` | read: board; edit: `canConfigure` | **Native** ("Agents and actions") | Every save sends the whole set. |
 | Connectors · remove a sign-in | — | DELETE `/tool-connections/:id/grants/:grantId` | own grant, creator or manager (`capabilities.canRevoke`) | **Native** + Face ID | |
 | Connectors · disconnect | — | DELETE `/tool-connections/:id` | `canConfigure` | **Native** + confirmation + Face ID | |
-| Mailboxes (`/apps/mailboxes`) | Connect, agents, drafts | `/companies/:id/mailboxes/*` | `tools:manage_connections` | **Native** ("Mailboxes") | Adding one by Google or Microsoft sign-in links to the website: its callback needs a browser signed in to GSAM. |
+| Mailboxes (`/apps/mailboxes`) | Connect, agents, drafts | `/companies/:id/mailboxes/*` | `tools:manage_connections` | **Native** ("Mailboxes") | Google and Microsoft sign in from the app. A server that cannot hand the sign-in back to it (before PR 1661) keeps the website link. |
 | Agent access (`/apps/access`) | What each agent can reach, and whether it works | GET `/companies/:id/tools/agent-access` | tools permissions | **Native** | A row opens that connector's agents and actions. |
 | Gateways, BYO, advanced (`/apps/gateways`, `/apps/advanced/*`) | — | — | tools:admin | — | Reached from the web Apps page. |
 | Costs / budgets (`/activity/costs`, `/activity/budgets`) | Spend, policies, incidents | GET `/companies/:id/budgets/overview`; POST `/budgets/policies` | owner/admin within the authority ceiling | **Native** (Budgets, Costs) | |
@@ -101,4 +101,4 @@ All paths are under `/api`. The "Who" column names the check the server runs. Th
 
 ## Still on the website
 
-No row. `SettingsWebTests` fails if one is added. Inside Mailboxes, signing in with Google or Microsoft still opens the website.
+No row. `SettingsWebTests` fails if one is added. Inside Mailboxes, signing in with Google or Microsoft opens the website only on a server that cannot hand the sign-in back to the app.

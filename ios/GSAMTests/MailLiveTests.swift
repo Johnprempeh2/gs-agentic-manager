@@ -40,6 +40,56 @@ struct MailLiveTests {
         #expect(other.all.isEmpty)
     }
 
+    @Test(arguments: MailProvider.allCases)
+    func aMailboxSignsInThroughTheCompanysApp(provider: MailProvider) async throws {
+        let lab = try await ConnectorLab.shared()
+        let handsBack = await lab.client.handsSignInsBack() == true
+        let model = MailboxSignInModel(provider: provider, client: lab.client, companyId: lab.company)
+        await model.load()
+        #expect(model.needsApp && model.app?.redirectUri.hasSuffix(ConnectorOAuth.mailboxCallbackPath) == true, "\(model.error ?? "")")
+        model.clientId = "made-up-\(provider.rawValue)"
+        model.clientSecret = "made-up-secret"
+        model.label = "Pat"
+        model.access = ConnectorAccess(agentIds: [lab.agents[0]])
+        await model.submit()
+        #expect(model.error == nil && model.clientSecret.isEmpty && !model.needsApp, "\(model.error ?? "")")
+        let signIn = try #require(model.signIn)
+        if handsBack {
+            try await lab.browse(signIn, sayingYes: true, signedInToWebsite: false) { $0.replacing(/state=[^&]+/, with: "state=someone-elses") }
+            #expect(signIn.outcome == .notFinished)
+            await signIn.start()
+            try await lab.browse(signIn, sayingYes: false, signedInToWebsite: false)
+            #expect(signIn.outcome == .denied)
+            await signIn.start()
+        }
+        // An older server finishes only in a browser signed in to it; the app then sees it in the list.
+        try await lab.browse(signIn, sayingYes: true, signedInToWebsite: !handsBack)
+        #expect(signIn.outcome == .connected && signIn.address == (provider == .google ? "pat@fernway.example" : "sam@fernway.example"), "\(String(describing: signIn.outcome))")
+        let made = try #require(try await lab.client.mailboxes(companyId: lab.company).first { $0.provider == provider.rawValue })
+        #expect(made.label == "Pat" && made.agentIds == [lab.agents[0]] && !made.isBroken)
+
+        // Again for the same mailbox: refused with the app's wrong secret, then accepted, and still one mailbox.
+        if handsBack {
+            let again = MailboxSignInModel(provider: provider, mailbox: made, client: lab.client, companyId: lab.company)
+            await again.load()
+            #expect(!again.needsApp && again.app?.clientId == "made-up-\(provider.rawValue)")
+            again.changesApp = true
+            again.clientSecret = "wrong"
+            await again.submit()
+            try await lab.browse(try #require(again.signIn), sayingYes: true, signedInToWebsite: false)
+            guard case let .failed(why) = again.signIn?.outcome else { Issue.record("\(String(describing: again.signIn?.outcome))"); return }
+            #expect(why.contains("client id or secret"), "\(why)")
+            again.change()
+            again.changesApp = true
+            again.clientSecret = "made-up-secret"
+            await again.submit()
+            try await lab.browse(try #require(again.signIn), sayingYes: true, signedInToWebsite: false)
+            #expect(again.signIn?.outcome == .connected)
+            #expect(try await lab.client.mailboxes(companyId: lab.company).filter { $0.provider == provider.rawValue }.map(\.id) == [made.id])
+        }
+        try await lab.client.removeMailbox(companyId: lab.company, id: made.id)
+    }
+
     @Test func anAgentGetsAnAddressAndCannotSendByItself() async throws {
         struct Key: Decodable { let token: String }
         struct Made: Decodable { let id: String }

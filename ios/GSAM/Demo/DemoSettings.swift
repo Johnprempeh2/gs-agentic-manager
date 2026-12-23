@@ -26,6 +26,10 @@ enum DemoSettings {
             return #"{"profiles":[{"profileKey":"app:cn-gmail","entries":[{"effect":"include","catalogEntryId":"t1"},{"effect":"include","catalogEntryId":"t2"},{"effect":"include","catalogEntryId":"t3"}],"bindings":[{"targetType":"agent","targetId":"ag1"},{"targetType":"agent","targetId":"ag2"}]}]}"#
         case ("GET", "/api/companies/c1/mailboxes"):
             return #"[{"id":"mb1","label":"Support","address":"support@fernway.example","host":"imap.fernway.example","provider":"imap","healthStatus":"ok","healthCheckedAt":"\#(ago(3_600))","allAgents":false,"agentIds":["ag1","ag2"],"allowDrafts":true},{"id":"mb2","label":"pat@fernway.example","address":"pat@fernway.example","host":"outlook.office365.com","provider":"microsoft","healthStatus":"failed","healthMessage":"The sign-in ran out.","healthCheckedAt":"\#(ago(7_200))","allAgents":true,"agentIds":[],"allowDrafts":false}]"#
+        case ("GET", ConnectorOAuth.mailboxCallbackPath):
+            return "gsam://oauth?"
+        case ("GET", "/api/companies/c1/mailbox-oauth/apps"):
+            return #"[{"provider":"google","configured":false,"clientId":null,"tenant":null,"redirectUri":"https://gsam.fernway.example/api/mailbox-oauth/callback"},{"provider":"microsoft","configured":true,"clientId":"0000-made-up","tenant":null,"redirectUri":"https://gsam.fernway.example/api/mailbox-oauth/callback"}]"#
         case ("POST", "/api/companies/c1/email/connections"):
             return #"{"id":"cn-agentmail-2","companyId":"c1","name":"AgentMail","status":"active","healthStatus":"ok","enabled":true,"transport":"rest_api","config":{"provider":"agentmail"}}"#
         case ("GET", "/api/companies/c1/email/inboxes"):

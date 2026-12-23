@@ -5,9 +5,13 @@ protocol HTTPTransport: Sendable {
     func send(_ request: URLRequest) async throws -> (Data, URLResponse)
     /// The answer's lines as they arrive (a voice call's answer stream).
     func lines(_ request: URLRequest) async throws -> (AsyncThrowingStream<String, Error>, URLResponse)
+    /// The first answer, also when it sends the caller on to another address. Never cached.
+    func sendOnce(_ request: URLRequest) async throws -> (Data, URLResponse)
 }
 
 extension HTTPTransport {
+    func sendOnce(_ request: URLRequest) async throws -> (Data, URLResponse) { try await send(request) }
+
     /// Fakes and the demo answer all at once: their lines arrive together.
     func lines(_ request: URLRequest) async throws -> (AsyncThrowingStream<String, Error>, URLResponse) {
         let (data, response) = try await send(request)
@@ -22,6 +26,16 @@ extension HTTPTransport {
 extension URLSession: HTTPTransport {
     func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
         try await data(for: request)
+    }
+
+    func sendOnce(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        try await data(for: request, delegate: StaysPut())
+    }
+
+    private final class StaysPut: NSObject, URLSessionDataDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? { nil }
+        /// The address can hold a one-time code, so none of it goes to the disk cache.
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, willCacheResponse proposedResponse: CachedURLResponse) async -> CachedURLResponse? { nil }
     }
 
     func lines(_ request: URLRequest) async throws -> (AsyncThrowingStream<String, Error>, URLResponse) {

@@ -105,6 +105,8 @@ extension GSAMClient {
 final class MailboxesModel {
     private(set) var mailboxes: LoadState<[Mailbox]> = .loading
     private(set) var agents: [Agent] = []
+    /// Google's and Microsoft's sign-in can end in the app; nil until the server was asked.
+    private(set) var signsInHere: Bool?
     private(set) var working = false
     var form = MailboxForm()
     var error: String?
@@ -127,11 +129,13 @@ final class MailboxesModel {
 
     func load() async {
         async let agents = try? client.agents(companyId: companyId)
+        async let signsInHere = client.handsSignInsBack()
         do { mailboxes = .loaded(try await client.mailboxes(companyId: companyId)) } catch {
             // What was on screen stays.
             if all.isEmpty { mailboxes = .failed(message: ConnectorProblem.text(error)) }
         }
         if let agents = await agents { self.agents = agents.filter { $0.status != "terminated" } }
+        self.signsInHere = await signsInHere ?? self.signsInHere
     }
 
     func add() async -> Bool {
@@ -187,6 +191,7 @@ struct MailboxesView: View {
     @State var model: MailboxesModel
     let context: SettingsContext
     @State private var adding = false
+    @State private var signingIn: MailProvider?
 
     var body: some View {
         SettingsScroll {
@@ -215,8 +220,17 @@ struct MailboxesView: View {
                         SettingsLabel(title: "Add a mailbox", symbol: "plus.circle", subtitle: "With an app password")
                     }
                     .buttonStyle(.plain)
-                    WebSettingsRow(title: "Sign in with Google or Microsoft", symbol: "person.badge.key", url: context.webURL(path: "/{p}/apps/mailboxes"),
-                                   subtitle: "Their answer comes back to your browser, so this one is on the website")
+                    switch model.signsInHere {
+                    case true?:
+                        ForEach(MailProvider.allCases) { provider in
+                            Button { signingIn = provider } label: { SettingsLabel(title: "Sign in with \(provider.name)", symbol: "person.badge.key", subtitle: provider.mail) }
+                                .buttonStyle(.plain)
+                        }
+                    case false?:
+                        WebSettingsRow(title: "Sign in with Google or Microsoft", symbol: "person.badge.key", url: context.webURL(path: "/{p}/apps/mailboxes"),
+                                       subtitle: MailProvider.olderServer)
+                    case nil: EmptyView()
+                    }
                 } footer: {
                     Text("Agents read these mailboxes, and save drafts when you allow it. They never send, move or delete mail.")
                 }
@@ -225,6 +239,9 @@ struct MailboxesView: View {
         .settingsPage("Mailboxes")
         .refreshable { await model.load() }
         .task { await model.load() }
+        .sheet(item: $signingIn, onDismiss: { Task { await model.load() } }) { provider in
+            MailboxSignInPage(model: MailboxSignInModel(provider: provider, client: model.client, companyId: model.companyId), agents: model.agents)
+        }
         .sheet(isPresented: $adding, onDismiss: { model.form.password = ""; model.error = nil }) { AddMailbox(model: model) }
         #if DEBUG
         .task { if DemoMode.opensConnect == "mailbox" { DemoMode.opensConnect = nil; adding = true } }
@@ -254,6 +271,7 @@ private struct MailboxView: View {
     let id: String
     let context: SettingsContext
     @State private var removing = false
+    @State private var signingIn = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -270,7 +288,11 @@ private struct MailboxView: View {
                     }
                     .buttonStyle(.plain)
                     if mailbox.usesSignIn, mailbox.isBroken {
-                        WebSettingsRow(title: "Sign in again", symbol: "person.badge.key", url: context.webURL(path: "/{p}/apps/mailboxes"), subtitle: "On the website")
+                        if model.signsInHere == true, MailProvider(rawValue: mailbox.provider) != nil {
+                            Button { signingIn = true } label: { SettingsLabel(title: "Sign in again", symbol: "person.badge.key") }.buttonStyle(.plain)
+                        } else if model.signsInHere == false {
+                            WebSettingsRow(title: "Sign in again", symbol: "person.badge.key", url: context.webURL(path: "/{p}/apps/mailboxes"), subtitle: MailProvider.olderServer)
+                        }
                     }
                 } footer: {
                     if let error = model.error { Text(error).foregroundStyle(GS.destructive) }
@@ -294,6 +316,11 @@ private struct MailboxView: View {
         .disabled(model.working)
         .settingsPage(model.mailbox(id)?.label ?? "Mailbox")
         .onAppear { model.error = nil; model.note = nil }
+        .sheet(isPresented: $signingIn, onDismiss: { Task { await model.load() } }) {
+            if let mailbox = model.mailbox(id), let provider = MailProvider(rawValue: mailbox.provider) {
+                MailboxSignInPage(model: MailboxSignInModel(provider: provider, mailbox: mailbox, client: model.client, companyId: model.companyId), agents: model.agents)
+            }
+        }
         .confirmationDialog("Remove \(model.mailbox(id)?.label ?? "this mailbox")?", isPresented: $removing, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { Task { if let mailbox = model.mailbox(id), await model.remove(mailbox) { dismiss() } } }
         } message: { Text("You can add it again later.") }
