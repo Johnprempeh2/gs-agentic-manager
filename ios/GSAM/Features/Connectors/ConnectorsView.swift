@@ -284,7 +284,7 @@ struct ConnectorDetailView: View {
             }
         }
         .sheet(item: $limiting) { grant in
-            AudienceSheet(people: model.grants?.members ?? [], chosen: Set((grant.members ?? []).filter { $0.source != "team" }.map(\.subjectId))) { ids in
+            AudienceSheet(people: model.grants?.members ?? [], chosen: Set((grant.members ?? []).filter { $0.source != "team" }.map(\.subjectId)), hasTeams: grant.teamIds?.isEmpty == false) { ids in
                 Task { await model.setAudience(grant, userIds: ids) }
             }
         }
@@ -429,6 +429,8 @@ struct ConnectorDetailView: View {
 private struct AudienceSheet: View {
     let people: [ConnectorGrants.Person]
     @State var chosen: Set<String>
+    /// Shared with teams too, which stay as they are.
+    let hasTeams: Bool
     let save: (Set<String>) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -440,7 +442,8 @@ private struct AudienceSheet: View {
                         Toggle(person.label, isOn: Binding(get: { chosen.contains(person.userId) }, set: { if $0 { chosen.insert(person.userId) } else { chosen.remove(person.userId) } }))
                     }
                 } footer: {
-                    Text(chosen.isEmpty ? "Nobody is ticked, so everyone in the company may use it." : "Only agents working for these people use this sign-in.")
+                    Text(hasTeams ? "Agents working for these people, and for the teams it is shared with, use this sign-in."
+                        : chosen.isEmpty ? "Nobody is ticked, so everyone in the company may use it." : "Only agents working for these people use this sign-in.")
                 }
             }
             .settingsPage("Who may use it")
