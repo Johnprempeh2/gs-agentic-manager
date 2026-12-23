@@ -5377,7 +5377,8 @@ export function companyPortabilityService(db: Db, storage?: StorageService) {
         createdImportSecretIds,
       );
 
-      if (include.company) {
+      // The safe import never changes a company that already exists.
+      if (include.company && (mode === "board_full" || companyAction === "created")) {
         const logoPath = sourceManifest.company?.logoPath ?? null;
         if (!logoPath) {
           const cleared = await companies.update(targetCompany.id, { logoAssetId: null });
