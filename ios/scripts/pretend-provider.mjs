@@ -3,12 +3,26 @@
 // self-registration) and tools behind it. Loopback only, keeps nothing.
 //   node ios/scripts/pretend-provider.mjs [port]
 import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
-import { createServer as createMailServer } from "node:net";
+import { createServer as createSecureServer } from "node:https";
+import { createServer as createSocketServer } from "node:net";
+import { tmpdir } from "node:os";
+import { createServer as createSecureMailServer } from "node:tls";
 
 const port = Number(process.argv[2] ?? 34227);
 const origin = `http://127.0.0.1:${port}`;
 const clients = new Map(), codes = new Map(), tokens = new Set();
+// A certificate of its own, so a real browser can open the sign-in page:
+// `/certificate` gives it, and `xcrun simctl keychain <device> add-root-cert` trusts it.
+const secure = (() => {
+  const folder = mkdtempSync(`${tmpdir()}/pretend-provider-`), [key, cert] = ["key", "cert"].map((name) => `${folder}/${name}.pem`);
+  try {
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=Pretend provider", "-addext", "subjectAltName=IP:127.0.0.1", "-addext", "extendedKeyUsage=serverAuth", "-keyout", key, "-out", cert], { stdio: "ignore" });
+    return { key: readFileSync(key), cert: readFileSync(cert) };
+  } finally { rmSync(folder, { recursive: true }); }
+})();
 const tools = [
   { name: "look_up_note", description: "Finds a note.", annotations: { readOnlyHint: true } },
   { name: "write_note", description: "Writes a note.", annotations: { readOnlyHint: false } },
@@ -119,13 +133,45 @@ function chatApps(path, request, body, json) {
       : { type: "dedicated", auth: { l1: "made-up-1", l2: "made-up-2" }, numbers: { l1: "+15550100142", l2: "+15550100177" }, expiresIn: 3600 } });
   }
   if (path.startsWith("/login.microsoftonline.com/")) {
+    if (body.includes("grant_type=authorization_code")) return mailboxToken(sent(), json);
     return wrong ? json({ error: "invalid_client", error_description: "AADSTS7000215: Invalid client secret provided." }, 401)
       : json({ token_type: "Bearer", expires_in: 3600, access_token: `made-up-${randomUUID()}` });
   }
 }
 
-createServer(async (request, response) => {
-  const url = new URL(request.url, origin);
+/** Google's and Microsoft's answer to a mailbox sign-in: who it is, and a token. */
+function mailboxToken(sent, json) {
+  const asked = codes.get(sent.code);
+  codes.delete(sent.code);
+  const proof = createHash("sha256").update(sent.code_verifier ?? "").digest("base64url");
+  if (!asked || proof !== asked.code_challenge || sent.redirect_uri !== asked.redirect_uri) return json({ error: "invalid_grant" }, 400);
+  if (sent.client_secret.includes("wrong")) return json({ error: "invalid_client" }, 401);
+  const claims = Buffer.from(JSON.stringify({ email: sent.client_id.includes("microsoft") ? "sam@fernway.example" : "pat@fernway.example" })).toString("base64url");
+  return json({ token_type: "Bearer", expires_in: 3600, access_token: `made-up-${randomUUID()}`, refresh_token: `refresh-${randomUUID()}`, id_token: `e30.${claims}.` });
+}
+
+/** The provider's page: a real browser gets the question, the tests answer in the address. */
+function authorize(url, request, response) {
+  const asked = Object.fromEntries(url.searchParams);
+  if (!asked.answer && request.headers["user-agent"]?.startsWith("Mozilla")) {
+    const link = (answer, words) => `<p><a href="${url.href.replaceAll("&", "&amp;")}&amp;answer=${answer}">${words}</a></p>`;
+    response.writeHead(200, { "content-type": "text/html" });
+    return response.end(`<!doctype html><meta name="viewport" content="width=device-width"><style>body{font:24px system-ui;padding:24px}</style><h1>Pretend provider</h1>${link("yes", "Allow")}${link("no", "Do not allow")}${link("mixed", "Answer someone else's sign-in")}`);
+  }
+  const back = new URL(asked.redirect_uri);
+  back.searchParams.set("state", asked.answer === "mixed" ? "someone-elses" : asked.state);
+  if (asked.answer === "no") back.searchParams.set("error", "access_denied");
+  else {
+    const code = randomUUID();
+    codes.set(code, asked);
+    back.searchParams.set("code", code);
+  }
+  response.writeHead(302, { location: back.href });
+  return response.end();
+}
+
+async function answer(request, response) {
+  const url = new URL(request.url, request.socket.encrypted ? origin.replace("http:", "https:") : origin);
   let body = "";
   for await (const part of request) body += part;
   const json = (value, status = 200, headers = {}) => {
@@ -133,6 +179,9 @@ createServer(async (request, response) => {
     response.end(value === undefined ? "" : JSON.stringify(value));
   };
 
+  if (url.pathname === "/certificate") return response.end(secure.cert);
+  if (/^\/(accounts\.google\.com|login\.microsoftonline\.com)\/.*(auth|authorize)$/.test(url.pathname)) return authorize(url, request, response);
+  if (url.pathname === "/oauth2.googleapis.com/token") return mailboxToken(Object.fromEntries(new URLSearchParams(body)), json);
   if (/^\/(telegram\/seen|agentmail\/seen|github\/|api\.agentmail\.to\/|api\.github\.com\/|spectrum\.photon\.codes\/|api\.telegram\.org\/|discord\.com\/|slack\.com\/|login\.microsoftonline\.com\/)/.test(url.pathname)) return chatApps(url.pathname, request, body, json);
   switch (url.pathname) {
     case "/.well-known/oauth-protected-resource/signed-in":
@@ -157,16 +206,7 @@ createServer(async (request, response) => {
     case "/authorize": {
       const asked = Object.fromEntries(url.searchParams);
       if (!clients.get(asked.client_id)?.redirect_uris.includes(asked.redirect_uri)) return json({ error: "redirect_uri_mismatch" }, 400);
-      const back = new URL(asked.redirect_uri);
-      back.searchParams.set("state", asked.state);
-      if (asked.answer === "no") back.searchParams.set("error", "access_denied");
-      else {
-        const code = randomUUID();
-        codes.set(code, asked);
-        back.searchParams.set("code", code);
-      }
-      response.writeHead(302, { location: back.href });
-      return response.end();
+      return authorize(url, request, response);
     }
     case "/token": {
       const sent = Object.fromEntries(new URLSearchParams(body));
@@ -203,10 +243,22 @@ createServer(async (request, response) => {
     default:
       return json({ error: "not_found" }, 404);
   }
+}
+
+// One port for http (the tests, the server) and https (a real browser): TLS starts with 22.
+const plain = createServer(answer), overTLS = createSecureServer(secure, answer);
+createSocketServer((socket) => {
+  socket.on("error", () => {});
+  socket.once("data", (first) => {
+    socket.pause();
+    socket.unshift(first);
+    (first[0] === 22 ? overTLS : plain).emit("connection", socket);
+    process.nextTick(() => socket.resume());
+  });
 }).listen(port, "127.0.0.1", () => console.log(origin));
 
 // A mail server (IMAP) on the next port, for `MailLiveTests`: signs in, lists folders.
-createMailServer((socket) => {
+function postOffice(socket) {
   socket.on("error", () => {});
   socket.write("* OK pretend mail\r\n");
   let rest = "";
@@ -215,10 +267,13 @@ createMailServer((socket) => {
     for (let end; (end = rest.indexOf("\r\n")) >= 0; rest = rest.slice(end + 2)) {
       const line = rest.slice(0, end), [tag, command = ""] = line.split(" "), verb = command.toUpperCase();
       if (verb === "LOGIN" && line.includes("wrong")) { socket.write(`${tag} NO [AUTHENTICATIONFAILED] refused\r\n`); continue; }
-      if (verb === "CAPABILITY") socket.write("* CAPABILITY IMAP4rev1\r\n");
+      if (verb === "CAPABILITY") socket.write("* CAPABILITY IMAP4rev1 SASL-IR AUTH=XOAUTH2\r\n");
       if (verb === "LIST" || verb === "LSUB") socket.write(`* ${verb} (\\HasNoChildren) "/" "INBOX"\r\n* ${verb} (\\HasNoChildren) "/" "Drafts"\r\n`);
       if (verb === "LOGOUT") { socket.end(`* BYE\r\n${tag} OK\r\n`); return; }
       socket.write(`${tag} OK done\r\n`);
     }
   });
-}).listen(port + 1, "127.0.0.1");
+}
+createSocketServer(postOffice).listen(port + 1, "127.0.0.1");
+// The same over TLS, as Google and Microsoft have it.
+createSecureMailServer(secure, postOffice).listen(port + 2, "127.0.0.1");

@@ -91,6 +91,12 @@ import UIKit
         #expect(ConnectorOAuth.safeSignInURL("http://accounts.google.com/auth?redirect_uri=\(back)", server: server) == nil)
         #expect(ConnectorOAuth.safeSignInURL(good, handoff: .object(["session": .string("x")]), server: server) == nil)
         #expect(ConnectorOAuth.safeSignInURL(nil, server: server) == nil)
+        // Each flow has its own way back, and takes no other.
+        let mail = good.replacingOccurrences(of: "tools%2Foauth", with: "mailbox%2Doauth"), callback = ConnectorOAuth.mailboxCallbackPath
+        #expect(ConnectorOAuth.safeSignInURL(mail, server: server) == nil)
+        #expect(ConnectorOAuth.safeSignInURL(mail, server: server, callback: callback) != nil)
+        #expect(ConnectorOAuth.safeSignInURL(good, server: server, callback: callback) == nil)
+        #expect(ConnectorOAuth.safeSignInURL("https://gsam.example.ts.net:3100/api/tools/oauth/start/1", server: server, callback: callback) == nil)
         // No redirect named: only a page on this same server.
         #expect(ConnectorOAuth.safeSignInURL("https://gsam.example.ts.net:3100/api/tools/oauth/start/1", server: server) != nil)
         #expect(ConnectorOAuth.safeSignInURL("https://provider.example/consent", server: server) == nil)

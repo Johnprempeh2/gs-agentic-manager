@@ -249,7 +249,6 @@ struct ConnectorSetupTests {
         let model = try await signIn([Self.draft, Self.active], failures: "[]")
         await model.watch()
         #expect(model.outcome == .connected)
-        #expect(model.page == nil)
         #expect(model.connector.status == "active")
     }
 
@@ -283,6 +282,88 @@ struct ConnectorSetupTests {
         let fresh = try await signIn([later], failures: "[]", from: Self.active)
         await fresh.watch()
         #expect(fresh.outcome == .connected)
+    }
+
+    // MARK: The answer comes back to the app
+
+    private static let statePage = URL(string: page + "&state=s1")!
+
+    @Test func onlyTheAnswerToTheOpenedPageIsTaken() throws {
+        func answer(_ link: String, to page: URL = Self.statePage) -> [String: String]? {
+            ConnectorOAuth.answer(URL(string: link)!, to: page).map { Dictionary(uniqueKeysWithValues: $0.map { ($0.name, $0.value ?? "") }) }
+        }
+        #expect(answer("gsam://oauth?state=s1&code=4%2F0A%2Bb&iss=https%3A%2F%2Fa.example&next=/x&companyId=c9") == ["state": "s1", "code": "4/0A+b", "iss": "https://a.example"])
+        #expect(answer("gsam://oauth?state=s1&error=access_denied") == ["state": "s1", "error": "access_denied"])
+        for wrong in ["gsam://oauth?state=s2&code=c", "gsam://oauth?code=c", "gsam://oauth?state=s1", "gsam://oauth?state=s1&state=s2&code=c", "gsam://oauth?state=s2&state=s1&code=c",
+                      "gsam://open?state=s1&code=c", "https://oauth/?state=s1&code=c", "gsam://oauth"] {
+            #expect(answer(wrong) == nil, "\(wrong)")
+        }
+        // A page without a state has nothing to compare.
+        #expect(answer("gsam://oauth?state=&code=c", to: URL(string: Self.page)!) == nil)
+    }
+
+    private func opened(_ transport: FakeTransport) async throws -> ProviderSignIn {
+        transport.on("GET /api/tool-connections/n1", .init(body: Self.draft), .init(body: Self.active))
+        transport.on("GET /api/companies/c1/activity", json: "[]")
+        let model = ProviderSignIn(connector: try Self.connector(Self.draft), client: Self.client(transport), companyId: "c1", pause: .milliseconds(200))
+        await model.open(Self.statePage.absoluteString, handoff: nil)
+        return model
+    }
+
+    @Test func theAppPassesTheAnswerOnWithItsOwnLogin() async throws {
+        let transport = FakeTransport()
+        transport.on("GET /api/tools/oauth/callback", .init(status: 303, headers: ["Location": "/GRE/apps/n1?success=1"]))
+        let model = try await opened(transport)
+        await model.present { _ in URL(string: "gsam://oauth?state=s1&code=a%2Bb&path=/api/other")! }
+        #expect(model.outcome == .connected && model.page == nil && !model.checking)
+        let sent = try #require(transport.sent.first { $0.url?.path().contains("callback") == true })
+        #expect(sent.url?.absoluteString == "https://gsam.example.ts.net:3100/api/tools/oauth/callback?code=a%2Bb&state=s1")
+        #expect(sent.value(forHTTPHeaderField: "Authorization") == "Bearer secret-board-token")
+        #expect(sent.value(forHTTPHeaderField: "Accept") == "text/html")
+    }
+
+    @Test func aWrongStateIsNeverPassedOn() async throws {
+        let transport = FakeTransport()
+        transport.on("GET /api/tool-connections/n1", json: Self.draft)
+        transport.on("GET /api/mailbox-oauth/callback", json: #"<a href="gsam://oauth?state=gsam-app-check">"#)
+        let model = try await opened(transport)
+        await model.present { _ in URL(string: "gsam://oauth?state=other&code=c")! }
+        #expect(model.outcome == .notFinished && model.comesBack && model.page == nil)
+        #expect(!transport.sent.contains { $0.url?.path().contains("tools/oauth/callback") == true })
+        // The question whether it comes back carries no login.
+        let asked = try #require(transport.sent.first { $0.url?.path().contains("mailbox-oauth/callback") == true })
+        #expect(asked.value(forHTTPHeaderField: "Authorization") == nil)
+        #expect(SignInProgress.words(.notFinished, appName: "Gmail", comesBack: true)?.next.contains("GSAM") == false)
+    }
+
+    @Test func aRefusedAnswerSaysWhyWithoutTheCode() async throws {
+        let transport = FakeTransport()
+        transport.on("GET /api/tools/oauth/callback", json: #"{"error":"Invalid or expired OAuth state for made-up-code"}"#, status: 400)
+        let model = try await opened(transport)
+        await model.present { _ in URL(string: "gsam://oauth?state=s1&code=made-up-code")! }
+        #expect(model.outcome == .failed("Invalid or expired OAuth state for (hidden)"))
+    }
+
+    /// Older servers: the session closes by itself once the server has it.
+    @Test func theServersAnswerClosesTheBrowser() async throws {
+        let model = try await opened(FakeTransport())
+        var closed = false
+        await model.present { _ in
+            defer { closed = true }
+            try await Task.sleep(for: .seconds(60))
+            return URL(string: "gsam://oauth")!
+        }
+        #expect(closed && model.outcome == .connected && model.page == nil)
+    }
+
+    @Test func aSignInLinkFromOutsideDoesNothing() {
+        let router = NotificationRouter.shared, before = router.pendingLink
+        defer { router.pendingLink = before }
+        router.pendingLink = nil
+        for link in ["gsam://oauth?state=s1&code=c", "gsam://OAuth?state=s1&code=c", "gsam://oauth"] {
+            QuickActionSceneDelegate.open(URL(string: link)!)
+            #expect(router.pendingLink == nil, "\(link)")
+        }
     }
 
     @Test func aSignInThatWouldLeaveThisServerIsNotOpened() async throws {

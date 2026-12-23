@@ -42,6 +42,43 @@ struct MailTests {
         #expect(try ConnectorSetupTests.body(transport, "POST /api/companies/c1/mailboxes")["idempotencyKey"] as? String == first["idempotencyKey"] as? String)
     }
 
+    @Test func aMailboxSignInReadsTheServersReply() async throws {
+        let page = "https://accounts.google.com/auth?state=s1&redirect_uri=https%3A%2F%2Fgsam.example.ts.net%3A3100%2Fapi%2Fmailbox-oauth%2Fcallback"
+        func finish(_ location: String, error: Bool = false) async throws -> (MailboxSignIn, FakeTransport) {
+            let transport = FakeTransport()
+            transport.on("POST /api/companies/c1/mailbox-oauth/start", json: #"{"authorizationUrl":"\#(page)"}"#)
+            transport.on("GET /api/companies/c1/mailboxes", json: "[]")
+            transport.on("GET /api/mailbox-oauth/callback", .init(status: 303, headers: ["Location": location]))
+            let signIn = MailboxSignIn(provider: .google, label: "Support", access: ConnectorAccess(agentIds: ["a1"]), client: ConnectorSetupTests.client(transport), companyId: "c1", pause: .milliseconds(200))
+            await signIn.start()
+            await signIn.present { _ in URL(string: "gsam://oauth?state=s1&\(error ? "error=access_denied" : "code=c")")! }
+            return (signIn, transport)
+        }
+        let (done, transport) = try await finish("/GRE/apps/mailboxes?mailboxConnected=pat%2Bmail%40fernway.example")
+        #expect(done.outcome == .connected && done.address == "pat+mail@fernway.example")
+        let body = try ConnectorSetupTests.body(transport, "/start")
+        #expect(body["provider"] as? String == "google" && body["label"] as? String == "Support" && body["agentIds"] as? [String] == ["a1"] && body["allAgents"] as? Bool == false)
+        #expect(try await finish("/GRE/apps/mailboxes?mailboxError=Sign+in+again+%26+wait.").0.outcome == .failed("Sign in again & wait."))
+        #expect(try await finish("/GRE/apps/mailboxes?mailboxError=Mailbox+sign-in+was+cancelled.", error: true).0.outcome == .denied)
+    }
+
+    @Test func theCompanysAppSecretLeavesTheForm() async throws {
+        let transport = FakeTransport()
+        transport.on("GET /api/companies/c1/mailbox-oauth/apps", json: #"[{"provider":"microsoft","configured":false,"clientId":null,"tenant":null,"redirectUri":"https://gsam.example.ts.net:3100/api/mailbox-oauth/callback"}]"#)
+        transport.on("PUT /api/companies/c1/mailbox-oauth/apps/microsoft", json: #"{"error":"No: made-up-secret"}"#, status: 422)
+        let model = MailboxSignInModel(provider: .microsoft, client: ConnectorSetupTests.client(transport), companyId: "c1")
+        await model.load()
+        #expect(model.needsApp && model.problem?.contains("client ID") == true)
+        model.clientId = " id "
+        model.clientSecret = "made-up-secret"
+        model.tenant = "bad tenant"
+        #expect(model.problem?.contains("tenant") == true)
+        model.tenant = "fernway.example"
+        await model.submit()
+        #expect(model.clientSecret.isEmpty && model.signIn == nil && model.error?.contains("made-up-secret") == false)
+        #expect(try ConnectorSetupTests.body(transport, "/microsoft") as? [String: String] == ["clientId": "id", "clientSecret": "made-up-secret", "tenant": "fernway.example"])
+    }
+
     @Test func onlyAnExactRuleCountsAsStoppingAnAgent() throws {
         let exact = #""selectors":{"agentId":"a1","providerType":"agentmail","toolNames":["email.send","email.reply"]}"#
         #expect(MailRule.stops("a1", in: try rules(#"[{"policyType":"block","enabled":true,\#(exact)}]"#)))

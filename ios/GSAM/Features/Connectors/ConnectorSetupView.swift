@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 
 /// Connect one app, continue an unfinished one, or set a broken one up again.
@@ -584,44 +585,46 @@ struct ConnectedCard: View {
 
 /// While the provider's page is open and after it closes: never a dead end.
 struct SignInProgress: View {
-    @Bindable var signIn: ProviderSignIn
+    let signIn: BrowserSignIn
     let appName: String
     @State private var gsamPage: WebPage?
+    @Environment(\.webAuthenticationSession) private var browser
 
     var body: some View {
         SettingsSection {
-            if signIn.checking || (signIn.outcome == nil && signIn.page != nil) {
+            if signIn.checking || signIn.page != nil {
                 HStack(spacing: GS.Space.m) {
                     ProgressView()
-                    Text(signIn.page == nil ? "Checking the sign-in…" : "Waiting for \(appName)…")
+                    Text(signIn.checking ? "Checking the sign-in…" : "Waiting for \(appName)…")
                 }
                 .accessibilityElement(children: .combine)
-            } else if let words = Self.words(signIn.outcome, appName: appName) {
+            } else if let words = Self.words(signIn.outcome, appName: appName, comesBack: signIn.comesBack) {
                 Label { Text(words.title).font(GS.font(.body, .semibold)) } icon: {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(GS.status("todo"))
                 }
                 Text(words.next).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
                 if signIn.outcome == .unknown { Button("Check again") { Task { await signIn.checkAgain() } } }
                 Button("Try the sign-in again") { Task { await signIn.start() } }
-                if signIn.outcome == .notFinished, let url = signIn.client.settingsWebURL("/auth") {
+                if signIn.outcome == .notFinished, !signIn.comesBack, let url = signIn.client.settingsWebURL("/auth") {
                     Button("Sign in to GSAM first") { gsamPage = WebPage(url: url) }
                 }
             }
         } header: { Text("Sign in with \(appName)") }
-        .sheet(isPresented: Binding(get: { signIn.page != nil }, set: { if !$0 { signIn.page = nil } }), onDismiss: { Task { await signIn.closed() } }) {
-            if let page = signIn.page {
-                SafariView(url: page).ignoresSafeArea().task { await signIn.watch() }
-            }
+        // Only this session can receive the answer. Its own task: closing the page must not cancel it.
+        .onChange(of: signIn.page, initial: true) {
+            guard signIn.page != nil else { return }
+            Task { await signIn.present { try await browser.authenticate(using: $0, callbackURLScheme: "gsam", preferredBrowserSession: .shared) } }
         }
         .sheet(item: $gsamPage) { SafariView(url: $0.url).ignoresSafeArea() }
     }
 
     /// What happened, and what to do next.
-    static func words(_ outcome: ProviderSignIn.Outcome?, appName: String) -> (title: String, next: String)? {
+    static func words(_ outcome: BrowserSignIn.Outcome?, appName: String, comesBack: Bool = false) -> (title: String, next: String)? {
         switch outcome {
         case nil, .connected: nil
         case .denied: ("\(appName) was not allowed", "The sign-in page said no. Try again and allow the access it asks for, or use another account.")
         case let .failed(why): ("The sign-in did not work", "\(why) Check the client ID, the secret and the redirect address if you registered your own app, then try again.")
+        case .notFinished where comesBack: ("The sign-in was not finished", "The page closed before \(appName) sent an answer. Try again, and wait until it closes by itself.")
         case .notFinished: ("The sign-in was not finished", "The page closed before \(appName) sent an answer. Try again. If the last page asked for your GSAM login, sign in to GSAM first; the server needs it to accept the answer.")
         case .unknown: ("GSAM could not be asked", "It may have worked. Check your connection, then check again before you sign in a second time.")
         case let .blocked(server?): ("The app did not open this sign-in", "Your server sends sign-ins back to \(server), but this app is signed in at another address. Sign out of the app and sign in at \(server), then try again.")
