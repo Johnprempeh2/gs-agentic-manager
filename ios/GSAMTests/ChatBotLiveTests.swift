@@ -52,10 +52,10 @@ struct ChatBotLiveTests {
 
     @Test func telegramFromNothingToAnsweringAndGone() async throws {
         let lab = try await ConnectorLab.shared()
-        let script = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "scripts/pretend-agent.mjs").path()
+        // The agent runs the made-up `claude` on the throwaway server's path; a full disk on this machine must not hold it.
+        let _: JSONValue = try await lab.client.send("PATCH", "/api/instance/settings/general", rawBody: Data(#"{"runAdmission":{"minFreeDiskGb":2,"minAvailableMemoryMb":100}}"#.utf8))
         let agent: Named = try await lab.client.send("POST", "/api/companies/\(lab.company)/agents", rawBody: try JSONEncoder().encode([
-            "name": JSONValue.string("Echo"), "adapterType": .string("process"),
-            "adapterConfig": .object(["command": .string("node"), "args": .strings([script])]),
+            "name": JSONValue.string("Echo"), "adapterType": .string("claude_local"), "adapterConfig": .object(["engine": .string("cli")]),
         ]))
         let model = try await model(lab, "telegram")
         model.agentId = agent.id
@@ -104,7 +104,7 @@ struct ChatBotLiveTests {
         try await say(2, "Help me test this")
         try await eventually("the bot never went live") { await model.finish(); return model.stage == .done }
         let messages = try JSONDecoder().decode(Seen.self, from: try await URLSession.shared.data(from: lab.provider.appending(path: "telegram/seen")).0).messages
-        #expect(messages.contains { $0.text.contains("Hello from the pretend agent") })
+        #expect(messages.contains { $0.text.contains("hello") })
         let connector = try #require(try await listed(lab, model))
         #expect(connector.state == .connected && !connector.isDraft)
 

@@ -31,7 +31,8 @@ function chatApps(path, request, body, json) {
     const method = path.split("/").at(-1);
     if (method === "setWebhook") telegram.webhook = sent();
     if (method === "deleteWebhook") delete telegram.webhook;
-    if (method === "sendMessage") telegram.messages.push(sent());
+    // New messages and edits of them alike.
+    if (/message/i.test(method)) telegram.messages.push({ text: JSON.stringify(sent()) });
     const result = {
       getMe: { id: 7001, is_bot: true, first_name: "Sage", username: "sage_test_bot" },
       getWebhookInfo: { url: telegram.webhook?.url ?? "", pending_update_count: 0 },
