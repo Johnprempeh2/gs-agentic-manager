@@ -32,6 +32,13 @@ type EnvRecord = Record<string, string | undefined>;
 export const AGENT_RUN_ID_ENV_KEYS: readonly string[] = ["GSAM_RUN_ID", toLegacyEnvKey("GSAM_RUN_ID")];
 
 /**
+ * Set by the dev runner to the `--data-dir` it was given. A server whose
+ * GSAM_HOME is this folder is a throwaway sandbox; one started inside a run
+ * trusts that run as its board (server/src/middleware/sandbox-run-credential.ts).
+ */
+export const DEV_DATA_DIR_ENV_KEY = "GSAM_DEV_DATA_DIR";
+
+/**
  * The API URL of the server whose run GSAM_RUN_ID names, recorded when a
  * server starts inside that run. Nothing reads it except the leftover cleanup.
  */

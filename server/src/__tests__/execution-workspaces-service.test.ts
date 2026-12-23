@@ -45,6 +45,7 @@ import {
   stopRuntimeServicesForExecutionWorkspace,
 } from "../services/workspace-runtime.ts";
 import { workspaceGitOperationScheduler } from "../services/workspace-git-operation-scheduler.ts";
+import { logger } from "../middleware/logger.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -559,13 +560,14 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     expect(workspace).toMatchObject({ status: "archived", cleanupReason: "issue_terminal" });
   }, 20_000);
 
-  it("keeps a done issue's workspace while an open issue outside its tree reuses it (GRE-229)", async () => {
+  it("keeps a done issue's workspace while an open issue with no project reuses it (GRE-229)", async () => {
+    // A follow-up with no project cannot get a fresh worktree at run start, so
+    // its next run still reuses the done issue's workspace.
     const seeded = await seedAncestryTerminalWorkspace();
     const reusingIssueId = randomUUID();
     await db.insert(issues).values({
       id: reusingIssueId,
       companyId: seeded.companyId,
-      projectId: seeded.projectId,
       title: "Reuses the done issue's workspace",
       status: "todo",
       priority: "medium",
@@ -720,28 +722,101 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       expect(activity?.details).toMatchObject({ branchKept: false, patchPath: null, patchFileCount: 0 });
     }, 60_000);
 
-    it("keeps a dirty merged worktree that an open issue still uses (GRE-229)", async () => {
-      const seeded = await seedTerminalWorkspace({ mergedPr: true });
-      await fs.writeFile(path.join(seeded.worktreePath, "scratch-notes.txt"), "untracked\n", "utf8");
+    // GRE-9194's clean, merged worktree stayed on disk because its follow-up
+    // GRE-9232 inherited the workspace and stayed in review. A follow-up's next
+    // run starts in a fresh workspace (GRE-9174), so it no longer holds this
+    // one. Removal still has to lose nothing (John, GRE-9590).
+    async function bindFollowUp(seeded: { companyId: string; projectId: string; executionWorkspaceId: string; sourceIssueId: string }) {
       await db.insert(issues).values({
         id: randomUUID(),
         companyId: seeded.companyId,
         projectId: seeded.projectId,
-        title: "Reuses the done issue's workspace",
-        status: "in_progress",
+        parentId: seeded.sourceIssueId,
+        identifier: `${seeded.sourceIssueId.slice(0, 4).toUpperCase()}-2`,
+        title: "Follow-up that inherited the workspace",
+        status: "in_review",
         priority: "medium",
         executionWorkspaceId: seeded.executionWorkspaceId,
         executionWorkspacePreference: "reuse_existing",
       });
+    }
+
+    it("removes a done task's clean, pushed worktree while a follow-up is still bound to it (GRE-9590)", async () => {
+      const seeded = await seedTerminalWorkspace();
+      await markRuntimeOwnedBranch(seeded.executionWorkspaceId);
+      await pushBranchToRemote(seeded);
+      await bindFollowUp(seeded);
+
+      const readiness = await svc.getCloseReadiness(seeded.executionWorkspaceId);
+      expect(readiness?.blockingReasons).toEqual([]);
+      expect(readiness?.warnings.join("\n")).toContain("their next run starts in a fresh workspace");
 
       const sweep = await svc.sweepTerminalWorkspaces();
       const state = await readState(seeded);
 
-      expect(sweep).toMatchObject({ archived: 0, patchedAndRemoved: 0, skippedOpenLinkedIssue: 1 });
-      expect(state.status).toBe("active");
-      await expect(fs.access(path.join(seeded.worktreePath, "scratch-notes.txt"))).resolves.toBeUndefined();
-      expect(await readPatchActivity(seeded.executionWorkspaceId)).toHaveLength(0);
-      await expect(fs.readdir(path.join(worktreePatchDir, seeded.companyId))).rejects.toThrow();
+      expect(sweep).toMatchObject({ archived: 1, skippedOpenLinkedIssue: 0, cleanupFailed: 0 });
+      expect(state.status).toBe("archived");
+      await expect(fs.access(seeded.worktreePath)).rejects.toThrow();
+      // Pushed but not merged: the branch ref is kept.
+      expect(await branchExists(seeded.repoRoot)).toBe(true);
+    }, 60_000);
+
+    it("keeps a done task's worktree with uncommitted changes while a follow-up is bound, and logs why (GRE-9590)", async () => {
+      const seeded = await seedTerminalWorkspace({ mergedPr: true });
+      await fs.writeFile(path.join(seeded.worktreePath, "scratch-notes.txt"), "untracked\n", "utf8");
+      await bindFollowUp(seeded);
+      const info = vi.spyOn(logger, "info");
+
+      try {
+        const sweep = await svc.sweepTerminalWorkspaces();
+        const state = await readState(seeded);
+
+        // Merged, but a bound follow-up rules out patch-and-remove (GRE-452).
+        expect(sweep).toMatchObject({ archived: 0, patchedAndRemoved: 0, skippedUndelivered: 1, keptNoticePosted: 1 });
+        expect(state.status).toBe("active");
+        await expect(fs.access(path.join(seeded.worktreePath, "scratch-notes.txt"))).resolves.toBeUndefined();
+        expect(await readPatchActivity(seeded.executionWorkspaceId)).toHaveLength(0);
+        await expect(fs.readdir(path.join(worktreePatchDir, seeded.companyId))).rejects.toThrow();
+        expect(state.comments).toHaveLength(1);
+        expect(state.comments[0]!.body).toContain("scratch-notes.txt");
+        expect(info).toHaveBeenCalledWith(
+          expect.objectContaining({
+            event: "execution_workspace.terminal_kept",
+            executionWorkspaceId: seeded.executionWorkspaceId,
+            uncommitted: true,
+          }),
+          "kept a finished task's worktree: it has uncommitted or untracked changes",
+        );
+      } finally {
+        info.mockRestore();
+      }
+    }, 60_000);
+
+    it("keeps a done task's worktree with a commit on no remote while a follow-up is bound, and logs why (GRE-9590)", async () => {
+      const seeded = await seedTerminalWorkspace();
+      await bindFollowUp(seeded);
+      const info = vi.spyOn(logger, "info");
+
+      try {
+        const sweep = await svc.sweepTerminalWorkspaces();
+        const state = await readState(seeded);
+
+        expect(sweep).toMatchObject({ archived: 0, skippedUndelivered: 1, keptNoticePosted: 1 });
+        expect(state.status).toBe("active");
+        await expect(fs.access(seeded.worktreePath)).resolves.toBeUndefined();
+        expect(state.comments[0]!.body).toContain("Commits not merged or pushed to any remote branch (1)");
+        expect(info).toHaveBeenCalledWith(
+          expect.objectContaining({
+            event: "execution_workspace.terminal_kept",
+            executionWorkspaceId: seeded.executionWorkspaceId,
+            uncommitted: false,
+            unpushedCount: 1,
+          }),
+          "kept a finished task's worktree: it has commits that are not merged or on any remote",
+        );
+      } finally {
+        info.mockRestore();
+      }
     }, 60_000);
 
     it("never archives an unmerged worktree with uncommitted changes and posts one notice", async () => {
@@ -2191,7 +2266,28 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
     expect(reopenActivities).toContainEqual({ action: "execution_workspace.source_issue_reopened" });
   }, 20_000);
 
-  it("keeps a finished workspace that an open descendant is bound to", async () => {
+  it("keeps a finished workspace that an open descendant with no project is bound to", async () => {
+    const seeded = await seedTerminalWorkspace({ mergedPr: true, childStatus: "todo" });
+    await db
+      .update(issues)
+      .set({ executionWorkspaceId: seeded.executionWorkspaceId, projectId: null })
+      .where(eq(issues.parentId, seeded.sourceIssueId));
+
+    const sweep = await svc.sweepTerminalWorkspaces();
+    const [workspace] = await db
+      .select({ status: executionWorkspaces.status })
+      .from(executionWorkspaces)
+      .where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
+
+    expect(sweep).toMatchObject({ archived: 0, skippedOpenLinkedIssue: 1 });
+    expect(workspace?.status).toBe("active");
+    await expect(fs.access(seeded.worktreePath)).resolves.toBeUndefined();
+  }, 20_000);
+
+  // An open descendant in a project starts its next run in a fresh workspace
+  // (GRE-9174), so it does not keep the finished task's clean, merged worktree
+  // (GRE-9590).
+  it("removes a finished, clean, merged worktree that only an open descendant in a project is bound to", async () => {
     const seeded = await seedTerminalWorkspace({ mergedPr: true, childStatus: "todo" });
     await db
       .update(issues)
@@ -2204,9 +2300,9 @@ describeEmbeddedPostgres("executionWorkspaceService.getCloseReadiness", () => {
       .from(executionWorkspaces)
       .where(eq(executionWorkspaces.id, seeded.executionWorkspaceId));
 
-    expect(sweep).toMatchObject({ archived: 0, skippedOpenLinkedIssue: 1 });
-    expect(workspace?.status).toBe("active");
-    await expect(fs.access(seeded.worktreePath)).resolves.toBeUndefined();
+    expect(sweep).toMatchObject({ archived: 1, skippedOpenLinkedIssue: 0, cleanupFailed: 0 });
+    expect(workspace?.status).toBe("archived");
+    await expect(fs.access(seeded.worktreePath)).rejects.toThrow();
   }, 20_000);
 
   describe("finished shared sessions (no files of their own)", () => {

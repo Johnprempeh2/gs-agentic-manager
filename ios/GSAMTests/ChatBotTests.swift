@@ -17,7 +17,7 @@ struct ChatBotTests {
         return ChatBotModel(provider: provider, appName: app.name, fields: method.keyFields, bot: try bot(json), client: ConnectorSetupTests.client(transport), companyId: "c1", repairing: repairing)
     }
 
-    @Test func theFourChatAppsAreSetUpHereAndTheRestSaySo() {
+    @Test func everyChatAppIsSetUpHere() {
         var here: Set<String> = [], elsewhere: Set<String> = []
         for app in ConnectorSetupTests.catalog.apps {
             for method in app.methods {
@@ -29,7 +29,7 @@ struct ChatBotTests {
             }
         }
         #expect(here == ChatBot.providers)
-        #expect(elsewhere.isDisjoint(with: here))
+        #expect(elsewhere.isEmpty)
     }
 
     @Test func stagesFollowTheServer() throws {
@@ -86,6 +86,108 @@ struct ChatBotTests {
         await model.connect()
         let again = try ConnectorSetupTests.body(transport, "/setup")
         #expect(again["action"] as? String == "reconnect" && again["credentials"] == nil)
+    }
+
+    private static let hook = #","webhookUrl":"https://gsam.example.com/api/chat-webhooks/p/github""#
+    private static let app = #","github":{"stage":"install","appSlug":"sage"}"#
+
+    @Test func gitHubGoesThroughItsOwnSteps() async throws {
+        let transport = FakeTransport()
+        transport.on("POST /api/chat-endpoints/b1/github/verify", json: #"{"ready":true,"checks":[]}"#)
+        #expect(try model("github", json("draft", provider: "github")).blocked != nil)
+        #expect(try model("github", json("draft", provider: "github", setup: Self.hook)).stage == .connect)
+        #expect(try model("github", json("attention", provider: "github", setup: Self.hook + Self.app)).stage == .install)
+        #expect(try model("github", json("attention", provider: "github", setup: Self.hook + Self.app.replacing("install", with: "repositories"))).stage == .repositories)
+        let testing = try model("github", json("verifying", step: "test", provider: "github", setup: Self.hook + Self.app), transport)
+        #expect(testing.stage == .check)
+        await testing.check()
+        #expect(testing.stage == .test)
+        #expect(try model("github", json("active", step: "complete", provider: "github", setup: Self.hook + Self.app)).stage == .done)
+    }
+
+    @Test func aGitHubKeyIsCheckedSentOnceAndCleared() async throws {
+        let transport = FakeTransport()
+        transport.on("POST /api/chat-endpoints/b1/setup-secret", json: #"{"webhookSecret":"made-up-hook"}"#)
+        transport.on("POST /api/chat-endpoints/b1/github/app", json: #"{"error":"GitHub refused made-up-hook"}"#, status: 422)
+        transport.on("GET /api/chat-endpoints/b1", json: json("draft", provider: "github", setup: Self.hook))
+        let model = try model("github", json("draft", provider: "github", setup: Self.hook), transport)
+        model.values = ["appId": "12", "privateKey": "neutral text"]
+        #expect(model.problem?.contains(".pem") == true)
+        model.values["privateKey"] = "stands in for a PRIVATE KEY file"
+        #expect(model.problem?.contains("webhook secret") == true)
+        await model.makeWebhookSecret()
+        #expect(model.problem == nil)
+        await model.connect()
+        #expect(model.values == ["appId": "12"])
+        #expect(model.error != nil && model.error?.contains("made-up-hook") == false)
+        #expect(try ConnectorSetupTests.body(transport, "/github/app").keys.sorted() == ["appId", "privateKey", "webhookSecret"])
+        // Nothing was accepted, so there is nothing to keep.
+        #expect(!model.keepsKeys)
+    }
+
+    @Test func gitHubsPageIsFilledInWithoutTheSecret() throws {
+        let page = try #require(ChatGuide.gitHubRegistration(name: String(repeating: "n", count: 40), organization: "fernway", webhook: "https://gsam.example.com/hook"))
+        let parts = try #require(URLComponents(string: page)), items = parts.queryItems ?? []
+        #expect(parts.host == "github.com" && parts.path == "/organizations/fernway/settings/apps/new")
+        #expect(items.first { $0.name == "name" }?.value?.count == 34)
+        #expect(items.first { $0.name == "public" }?.value == "false")
+        #expect(items.first { $0.name == "webhook_url" }?.value == "https://gsam.example.com/hook")
+        #expect(!page.contains("secret"))
+        #expect(ChatGuide.gitHubRegistration(name: "n", organization: "a/../b", webhook: "https://gsam.example.com") == nil)
+        #expect(ChatGuide.gitHubRegistration(name: "n", organization: "", webhook: "http://gsam.example.com") == nil)
+    }
+
+    @Test func gitHubRulesKeepWhatTheAppDoesNotShow() throws {
+        var rules = try GSAMClient.decoder.decode(GitHubRulesRecord.self, from: Data(#"{"revision":3,"configuration":{"people":[{"id":7}],"defaults":{"invocation":"mentions_only","ratingThreshold":4,"eventPrompts":{"opened":"x"}}}}"#.utf8))
+        let before = rules
+        #expect(rules[text: "ratingThreshold"] == "4")
+        rules[on: "allowApprove"] = true
+        #expect(rules.configuration["people"] == before.configuration["people"])
+        #expect(rules.defaults["eventPrompts"] == before.defaults["eventPrompts"])
+        #expect(rules.defaults["allowApprove"] == .bool(true))
+    }
+
+    @Test func photonAsksWhichNumberAndForgetsTheSecret() async throws {
+        let transport = FakeTransport()
+        let line = { (id: String, free: Bool) in #"{"lineId":"\#(id)","phoneNumber":"+1555010014\#(id)","eligible":\#(free)}"# }
+        transport.on("POST /api/chat-endpoints/b1/photon/inspect", json: #"{"projectId":"p","projectName":"P","allocation":"dedicated","eligible":true,"lines":[\#(line("1", true)),\#(line("2", true))]}"#)
+        transport.on("POST /api/chat-endpoints/b1/setup", json: json("verifying", step: "test", provider: "imessage-photon", extra: #","botExternalId":"+15550100142","photonAllocation":"dedicated""#))
+        let model = try model("imessage-photon", json("draft", provider: "imessage-photon"), transport)
+        model.values = ["projectId": "p/../q", "projectSecret": "made-up"]
+        #expect(model.problem?.contains("Project ID") == true)
+        model.values["projectId"] = "p"
+        await model.connect()
+        #expect(model.photon?.lines.count == 2 && model.stage == .connect)
+        await model.usePhoton(model.photon?.lines[1])
+        #expect(model.values.isEmpty && model.photon == nil && model.stage == .test)
+        let body = try ConnectorSetupTests.body(transport, "/setup")
+        #expect(body["photon"] as? [String: String] == ["allocation": "dedicated", "projectId": "p", "lineId": "2"])
+
+        // Leaving the choice drops the secret.
+        let left = try self.model("imessage-photon", json("draft", provider: "imessage-photon"), transport)
+        left.values = ["projectId": "p", "projectSecret": "made-up"]
+        await left.connect()
+        await left.usePhoton(nil)
+        #expect(left.values.isEmpty)
+    }
+
+    @Test func aDroppedPhotonLineStaysOnTheTest() async throws {
+        let transport = FakeTransport()
+        let extra = #","photonAllocation":"shared""#
+        transport.on("POST /api/chat-endpoints/b1/setup", json: json("verifying", step: "test", provider: "imessage-photon", extra: extra))
+        transport.on("GET /api/chat-endpoints/b1", json: json("verifying", step: "test", provider: "imessage-photon", extra: extra))
+        let model = try model("imessage-photon", json("attention", step: "test", provider: "imessage-photon", extra: extra), transport)
+        #expect(model.stage == .test)
+        await model.look()
+        #expect(model.stage == .test && model.bot?.status == "verifying")
+        model.changeKeys()
+        #expect(model.stage == .connect)
+        model.values = ["projectSecret": "made-up"]
+        await model.connect()
+        #expect(model.stage == .test && model.values.isEmpty)
+        // Other apps, and a bot that was already live, still ask for the keys.
+        #expect(try self.model("telegram", json("attention", step: "test")).stage == .connect)
+        #expect(try self.model("imessage-photon", json("attention", step: "complete", provider: "imessage-photon", extra: extra)).stage == .connect)
     }
 
     @Test func aLostAnswerIsReadBackFromTheServer() async throws {

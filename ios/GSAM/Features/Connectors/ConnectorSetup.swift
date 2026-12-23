@@ -5,7 +5,7 @@ import Observation
 // what is sent, and whether the provider's sign-in really landed. The
 // endpoints and bodies are the website's own (`ConnectionSetupFlow`).
 
-/// The native steps for one method of one app. Only the GitHub and iMessage bots and AgentMail still go to the website.
+/// The native steps for one method of one app. A chat app this version does not know goes to the website.
 enum ConnectorFlow: Equatable, Sendable {
     /// The provider's sign-in, with nothing to register first.
     case signIn
@@ -20,7 +20,9 @@ enum ConnectorFlow: Equatable, Sendable {
     case sharedSheets(robotEmail: String)
     /// An agent people talk to in a chat app.
     case chatBot(provider: String)
-    /// A bot or inbox whose setup the app does not have yet.
+    /// An email address for an agent, through AgentMail.
+    case agentMail
+    /// A bot whose setup the app does not have.
     case website
     case aiKey
     /// A Claude subscription, by the token `claude setup-token` prints.
@@ -44,6 +46,7 @@ extension ConnectorCatalog.App {
                 : .unavailable("A \(name) subscription is signed in on the computer that runs GSAM, with a command in its Terminal. From here, connect \(name) with an API key instead.")
         }
         if method.purpose == "channel" || method.transport == "chat_sdk" {
+            if method.provider == "agentmail" { return .agentMail }
             return method.provider.flatMap { ChatBot.providers.contains($0) ? .chatBot(provider: $0) : nil } ?? .website
         }
         if RemoteMCP.guide(app: slug, method: method.key) != nil { return .serverURL }
@@ -204,12 +207,15 @@ enum ConnectorProblem {
     }
 }
 
-/// The provider's sign-in page and what came of it. The website finishes the
-/// sign-in in its own page, which tells the app nothing, so the app asks the
-/// server: while the page is open, and once more when it closes.
+/// A provider's sign-in page and what came of it. The page opens in a browser
+/// session of the app's own. A server that can hand the answer back does so
+/// through `gsam://oauth`, and the app passes it on with its own login; with
+/// any other server the website finishes in its page, which tells the app
+/// nothing. So the app also asks the server: while the page is open, and once
+/// more when it closes.
 @MainActor
 @Observable
-final class ProviderSignIn {
+class BrowserSignIn {
     enum Outcome: Equatable, Sendable {
         case connected
         /// The person said no on the provider's page.
@@ -228,26 +234,39 @@ final class ProviderSignIn {
     var page: URL?
     private(set) var outcome: Outcome?
     private(set) var checking = false
-    private(set) var connector: Connector
+    /// The server hands a signed-out browser's answer back to the app. Known once a sign-in was not finished.
+    private(set) var comesBack = false
     let client: GSAMClient
     let companyId: String
     let pause: Duration
-    private var before: Connector?
-    private var knownFailure: String?
+    @ObservationIgnored private var presenting = false
 
-    init(connector: Connector, client: GSAMClient, companyId: String, pause: Duration = .seconds(2)) {
-        self.connector = connector
+    init(client: GSAMClient, companyId: String, pause: Duration) {
         self.client = client
         self.companyId = companyId
         self.pause = pause
     }
 
-    /// Asks the server for a fresh sign-in and opens it.
+    // MARK: What each kind of sign-in does its own way
+
+    /// The one path this flow's provider answers to. Never read from a link.
+    var callbackPath: String { ConnectorOAuth.callbackPath }
+    /// Asks the server for a fresh sign-in.
+    func freshPage() async throws -> OAuthStart { throw GSAMError.unreadableResponse }
+    /// What it looked like before, so an old success or failure is not read as this one's.
+    func remember() async throws {}
+    /// The server's answer, or nil while there is none.
+    func ask() async throws -> Outcome? { nil }
+    /// What the server's reply to the passed-on answer already says.
+    func read(_ reply: URLComponents, denied: Bool) -> Outcome? { nil }
+
+    // MARK: The same for all
+
     func start() async {
         checking = true
         defer { checking = false }
         do {
-            let start = try await client.startOAuth(connector)
+            let start = try await freshPage()
             await open(start.authorizationUrl, handoff: start.handoff)
         } catch {
             outcome = .failed(ConnectorProblem.text(error))
@@ -256,40 +275,68 @@ final class ProviderSignIn {
 
     func open(_ address: String?, handoff: JSONValue?) async {
         outcome = nil
-        guard let url = ConnectorOAuth.safeSignInURL(address, handoff: handoff, server: client.baseURL) else {
-            outcome = .blocked(server: ConnectorOAuth.returnOrigin(address))
+        guard let url = ConnectorOAuth.safeSignInURL(address, handoff: handoff, server: client.baseURL, callback: callbackPath) else {
+            outcome = .blocked(server: ConnectorOAuth.returnOrigin(address, callback: callbackPath))
             return
         }
-        // What it looked like before, so an old success or failure is not read as this one's.
-        do {
-            let now = try await client.connector(id: connector.id)
-            before = now
-            connector = now
-            knownFailure = try await client.lastSignInFailure(companyId: companyId, connectorId: connector.id)?.id
-        } catch {
+        do { try await remember() } catch {
             outcome = .failed(ConnectorProblem.text(error))
             return
         }
         page = url
     }
 
-    /// Runs while the page is open; closes it once the server has an answer.
+    /// Shows the page in `browser` until it hands an answer back, the server
+    /// has one, or the person closes it. Must not run in a task tied to
+    /// `page`: closing the page would cancel the questions asked after it.
+    func present(_ browser: @escaping @MainActor (URL) async throws -> URL) async {
+        guard let page, !presenting else { return }
+        presenting = true
+        defer { presenting = false }
+        let back: URL? = await withTaskGroup(of: URL?.self) { group in
+            group.addTask { @MainActor in try? await browser(page) }
+            group.addTask { @MainActor in await self.watch(); return nil }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+        if outcome == nil, let back, let answer = ConnectorOAuth.answer(back, to: page) { await passOn(answer) }
+        await closed()
+        self.page = nil
+    }
+
+    /// Runs while the page is open, until the server has an answer.
     func watch() async {
         while page != nil, !Task.isCancelled {
             try? await Task.sleep(for: pause)
             guard page != nil, !Task.isCancelled else { return }
-            if let answer = try? await ask() {
+            if let answer = try? await ask(), !Task.isCancelled {
                 outcome = answer
-                page = nil
+                return
             }
         }
     }
 
-    /// The person closed the page. The server may still be finishing.
+    /// Gives the server the provider's answer as the person signed in here. The code is used once and kept nowhere.
+    private func passOn(_ answer: [URLQueryItem]) async {
+        checking = true
+        defer { checking = false }
+        do {
+            let reply = try await client.passOnSignIn(callbackPath, answer)
+            outcome = reply.flatMap { read($0, denied: answer.contains { $0.name == "error" && $0.value == "access_denied" }) }
+        } catch let error as GSAMError where error != .cannotReach {
+            outcome = .failed(ConnectorProblem.text(error, hiding: answer.filter { $0.name == "code" }.compactMap(\.value)))
+        } catch {
+            // The server may have it all the same; `closed` asks.
+        }
+    }
+
+    /// The page is gone. The server may still be finishing.
     func closed() async {
         guard outcome == nil else { return }
         checking = true
         defer { checking = false }
+        var last: Outcome = .notFinished
         for attempt in 0 ..< 3 {
             if attempt > 0 { try? await Task.sleep(for: pause) }
             do {
@@ -297,20 +344,44 @@ final class ProviderSignIn {
                     outcome = answer
                     return
                 }
-                outcome = .notFinished
+                last = .notFinished
             } catch {
-                outcome = .unknown
+                last = .unknown
             }
         }
+        if last == .notFinished { comesBack = await client.handsSignInsBack() == true }
+        outcome = last
     }
 
     func checkAgain() async {
         outcome = nil
         await closed()
     }
+}
 
-    /// The server's answer, or nil while there is none.
-    private func ask() async throws -> Outcome? {
+/// A connector's sign-in.
+@MainActor
+@Observable
+final class ProviderSignIn: BrowserSignIn {
+    private(set) var connector: Connector
+    @ObservationIgnored private var before: Connector?
+    @ObservationIgnored private var knownFailure: String?
+
+    init(connector: Connector, client: GSAMClient, companyId: String, pause: Duration = .seconds(2)) {
+        self.connector = connector
+        super.init(client: client, companyId: companyId, pause: pause)
+    }
+
+    override func freshPage() async throws -> OAuthStart { try await client.startOAuth(connector) }
+
+    override func remember() async throws {
+        let now = try await client.connector(id: connector.id)
+        before = now
+        connector = now
+        knownFailure = try await client.lastSignInFailure(companyId: companyId, connectorId: connector.id)?.id
+    }
+
+    override func ask() async throws -> Outcome? {
         let now = try await client.connector(id: connector.id)
         let landed = before?.isDraft == true || now.config?.connectedAt != before?.config?.connectedAt
         if now.status == "active", landed {
@@ -321,6 +392,44 @@ final class ProviderSignIn {
               failure.id != knownFailure else { return nil }
         return failure.details?.code == "oauth_authorization_denied" ? .denied
             : .failed(failure.details?.message ?? "The provider's sign-in did not work.")
+    }
+}
+
+extension GSAMClient {
+    /// Calls the callback the provider's answer was meant for, with this login.
+    /// Gives where the server would send a browser next; that page is not opened.
+    func passOnSignIn(_ path: String, _ answer: [URLQueryItem]) async throws -> URLComponents? {
+        // "text/html" as a browser asks: only then does the server record why it failed.
+        let request = try callback(path, answer, timeout: 60)
+        let data: Data, response: URLResponse
+        do { (data, response) = try await transport.sendOnce(request) } catch { throw GSAMError.cannotReach }
+        guard let http = response as? HTTPURLResponse else { throw GSAMError.unreadableResponse }
+        if !(300 ..< 400).contains(http.statusCode) { try Self.check(http, data: data) }
+        guard var reply = http.value(forHTTPHeaderField: "Location").flatMap({ URLComponents(string: $0) }) else { return nil }
+        // The server writes a space as "+", which Foundation leaves alone.
+        reply.percentEncodedQuery = reply.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%20")
+        return reply
+    }
+
+    /// Whether this server gives a sign-in from a signed-out browser back to
+    /// the app; nil when it did not answer. Asks as that browser would, with a
+    /// state no sign-in has.
+    func handsSignInsBack() async -> Bool? {
+        guard var request = try? callback(ConnectorOAuth.mailboxCallbackPath, [URLQueryItem(name: "state", value: "gsam-app-check")], timeout: 20) else { return nil }
+        request.setValue(nil, forHTTPHeaderField: "Authorization")
+        guard let (data, response) = try? await transport.sendOnce(request), let http = response as? HTTPURLResponse, http.statusCode < 500 else { return nil }
+        let start = "gsam://oauth?"
+        return http.value(forHTTPHeaderField: "Location")?.hasPrefix(start) == true || (http.statusCode == 200 && String(decoding: data, as: UTF8.self).contains(start))
+    }
+
+    private func callback(_ path: String, _ query: [URLQueryItem], timeout: TimeInterval) throws -> URLRequest {
+        var request = try makeRequest("GET", path, query: Dictionary(query.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first }))
+        request.setValue("text/html", forHTTPHeaderField: "Accept")
+        request.timeoutInterval = timeout
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        // Only the login in the header counts, never a leftover cookie.
+        request.httpShouldHandleCookies = false
+        return request
     }
 }
 
@@ -587,10 +696,25 @@ extension ConnectorOAuth {
     /// Where a refused sign-in would have come back to, when that is a GSAM
     /// callback at another address: the usual cause is signing in to the app
     /// at a different address than the server calls its own. Only for words.
-    static func returnOrigin(_ address: String?) -> String? {
+    static func returnOrigin(_ address: String?, callback: String = callbackPath) -> String? {
         guard let address, let back = URLComponents(string: address)?.queryItems?.first(where: { $0.name == "redirect_uri" })?.value,
-              let url = URL(string: back), url.path() == callbackPath, let host = url.host() else { return nil }
+              let url = URL(string: back), url.path() == callback, let host = url.host() else { return nil }
         return "\(url.scheme ?? "https")://\(host)\(url.port.map { ":\($0)" } ?? "")"
+    }
+
+    /// What `gsam://oauth` brought back, when it answers the page the app
+    /// opened: the same `state`, once. Only the four values the callback reads.
+    static func answer(_ link: URL, to page: URL) -> [URLQueryItem]? {
+        guard link.scheme?.lowercased() == "gsam", link.host()?.lowercased() == "oauth",
+              var parts = URLComponents(url: link, resolvingAgainstBaseURL: false),
+              let asked = URLComponents(url: page, resolvingAgainstBaseURL: false)?.queryItems?.filter({ $0.name == "state" }).map(\.value),
+              asked.count == 1, let state = asked[0], !state.isEmpty
+        else { return nil }
+        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%20")
+        let items = (parts.queryItems ?? []).filter { ["state", "code", "error", "iss"].contains($0.name) }
+        guard Set(items.map(\.name)).count == items.count, items.first(where: { $0.name == "state" })?.value == state,
+              items.contains(where: { $0.name == "code" || $0.name == "error" }) else { return nil }
+        return items
     }
 
     /// What to register with the provider: a server people sign in to keeps its own address as it is.

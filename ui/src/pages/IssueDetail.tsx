@@ -1523,6 +1523,7 @@ export function TaskDetailSurface({ conversation, tasksTab }: { tasksTab?: TaskS
 
             <TabsContent value="related-work" className={shellSectionClass}>
               <IssueRelatedWorkPanel
+                issueId={issue.id}
                 relatedWork={issue.relatedWork}
                 externalObjectsEnabled={externalObjectsState.isEnabled}
                 externalObjects={

@@ -3474,6 +3474,27 @@ describe("company portability", () => {
     });
   });
 
+  it("a safe import leaves an existing company's logo alone", async () => {
+    const portability = companyPortabilityService({} as any);
+    const include = { company: true, agents: false, projects: false, issues: false };
+    const exported = await portability.exportBundle("company-1", { include });
+    const source = { type: "inline" as const, rootPath: exported.rootPath, files: exported.files };
+    const target = { mode: "existing_company" as const, companyId: "company-1" };
+    companySvc.update.mockClear();
+
+    await portability.importBundle(
+      { source, include, target, collisionStrategy: "rename" },
+      "user-1",
+      { mode: "agent_safe", sourceCompanyId: "company-1" },
+    );
+    expect(companySvc.update).not.toHaveBeenCalled();
+
+    // The full import still replaces the company's details, logo included.
+    companySvc.update.mockResolvedValueOnce({ id: "company-1", name: "GS Agentic Manager" });
+    await portability.importBundle({ source, include, target, collisionStrategy: "rename" }, "user-1");
+    expect(companySvc.update).toHaveBeenCalledWith("company-1", { logoAssetId: null });
+  });
+
   it("copies source company memberships for safe new-company imports", async () => {
     const portability = companyPortabilityService({} as any);
 

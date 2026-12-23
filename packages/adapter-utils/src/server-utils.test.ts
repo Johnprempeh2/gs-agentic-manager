@@ -699,7 +699,9 @@ describe("runChildProcess", () => {
     } finally {
       await fs.rm(tempDir, { recursive: true, force: true });
     }
-  });
+    // Above the 10 s execFile budget: a slow tsx start on Windows CI must
+    // fail on that budget, not on vitest's 5 s default.
+  }, 15_000);
 
   it("does not arm a timeout when timeoutSec is 0", async () => {
     const result = await runChildProcess(
@@ -751,7 +753,8 @@ describe("runChildProcess", () => {
     expect(result.stdout).toBe("hello from stdin");
     expect(onSpawnCompletedAt).toBeGreaterThanOrEqual(startedAt + spawnDelayMs);
     expect(finishedAt - startedAt).toBeGreaterThanOrEqual(spawnDelayMs);
-  });
+    // Above the child's own budget (timeoutSec 5 + graceSec 1).
+  }, 10_000);
 
   it.skipIf(process.platform === "win32")(
     "kills descendant processes on timeout via the process group",

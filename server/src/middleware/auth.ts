@@ -26,6 +26,7 @@ import { isUuidLike, normalizeAgentApiKeyScope, type DeploymentMode } from "@gre
 import type { BetterAuthSessionResult } from "../auth/better-auth.js";
 import { logger } from "./logger.js";
 import { localAgentProcessBoundary, type LocalAgentProcessBoundary } from "./local-agent-process-boundary.js";
+import { sandboxRunCredential, type SandboxRunCredential } from "./sandbox-run-credential.js";
 import { localOperatorCredential, type LocalOperatorCredential } from "./local-operator-credential.js";
 import { captureRunIdentity } from "../services/run-identity.js";
 import { boardAuthService } from "../services/board-auth.js";
@@ -243,6 +244,8 @@ interface ActorMiddlewareOptions {
   resolveSession?: (req: Request) => Promise<BetterAuthSessionResult | null>;
   localAgentProcessBoundary?: LocalAgentProcessBoundary | null;
   localOperatorCredential?: LocalOperatorCredential | null;
+  /** Read per request when omitted: startup writes it after the app is built. */
+  sandboxRunCredential?: SandboxRunCredential | null;
 }
 
 const publicRoutineWebhookPath = /^\/api\/routine-triggers\/public\/[a-f0-9]{24}\/fire\/?$/i;
@@ -421,11 +424,14 @@ export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHa
         }
       }
       if (req.actor.source === "local_implicit") {
+        // The run that started this sandbox proves it by reading the sandbox's own token file.
+        const sandboxRun = opts.sandboxRunCredential === undefined ? sandboxRunCredential() : opts.sandboxRunCredential;
         const operatorPresent = !operatorCredential?.required
           || operatorCredential.hasOperatorHeader(req.headers)
           || operatorCredential.hasSocketToken(req.method, req.headers, req.query as Record<string, unknown>)
           || operatorCredential.hasDirectReadCookie(req.method, req.path, req.headers);
-        const granted = operatorPresent && (await localBoundary?.grantsImplicitBoard(req.socket)) === true;
+        const granted = sandboxRun?.matches(req.headers) === true
+          || (operatorPresent && (await localBoundary?.grantsImplicitBoard(req.socket)) === true);
         if (!granted) req.actor = { type: "none", source: "none" };
       }
       attachUnauthenticatedRunIdHeader(req, runIdHeader);

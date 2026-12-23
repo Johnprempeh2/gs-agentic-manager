@@ -92,6 +92,28 @@ function openLinkedIssueFilter(workspace: { id: string; companyId: string }) {
   );
 }
 
+// The open linked issues that still hold a workspace whose source issue is done
+// or cancelled: the ones whose next run could start in it. A follow-up bound to
+// a finished task's workspace starts in a fresh workspace instead (heartbeat
+// finishedOwnerFallback, GRE-9174), and so does one bound to an archived
+// workspace, so it no longer needs this one. A follow-up with no project has
+// nothing to make a fresh worktree from and still reuses it, so it still holds.
+// Holding for every bound follow-up kept clean, merged worktrees on disk for
+// weeks (GRE-9590: GRE-9194's worktree behind its in-review follow-up GRE-9232).
+// Use only when the source issue is terminal; otherwise every open linked issue
+// holds.
+function finishedWorkspaceHoldingIssueFilter(
+  workspace: { id: string; companyId: string; sourceIssueId: string | null },
+) {
+  return and(
+    openLinkedIssueFilter(workspace),
+    or(
+      ...(workspace.sourceIssueId ? [eq(issues.id, workspace.sourceIssueId)] : []),
+      and(isNull(issues.projectId), isNull(issues.projectWorkspaceId)),
+    ),
+  );
+}
+
 // Matches the other open workspace rows that record the same folder. Two rows
 // can record one worktree: a run withdrawn for reassignment still persisted its
 // row, and the next assignee's run made a second row on the same path
@@ -1526,7 +1548,10 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
       ));
   }
 
-  async function listOpenLinkedIssues(workspace: Pick<ExecutionWorkspaceRow, "id" | "companyId">) {
+  async function listOpenLinkedIssues(
+    workspace: Pick<ExecutionWorkspaceRow, "id" | "companyId" | "sourceIssueId">,
+    options: { sourceIssueTerminal?: boolean } = {},
+  ) {
     return db
       .select({
         id: issues.id,
@@ -1535,7 +1560,9 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
         status: issues.status,
       })
       .from(issues)
-      .where(openLinkedIssueFilter(workspace));
+      .where(options.sourceIssueTerminal
+        ? finishedWorkspaceHoldingIssueFilter(workspace)
+        : openLinkedIssueFilter(workspace));
   }
 
   async function findOpenWorkspaceSharingPath(
@@ -2663,7 +2690,7 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
         warnings: gitWarnings,
         statusInspectionSucceeded,
       } = await inspectGitCloseReadiness(executionWorkspace);
-      const { deliveryState } = await assessDelivery(workspace, git);
+      const { deliveryState, sourceIssueTerminal } = await assessDelivery(workspace, git);
       const warnings = [...gitWarnings];
       const blockingReasons: string[] = [];
       // Closing a record-only session deletes nothing, so an unreadable git
@@ -2687,7 +2714,18 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
         isTerminal: TERMINAL_ISSUE_STATUSES.has(issue.status),
       }));
 
-      const blockingIssues = await listOpenLinkedIssues(workspace);
+      const blockingIssues = await listOpenLinkedIssues(workspace, { sourceIssueTerminal });
+      // Open follow-ups of a finished task that no longer hold its workspace
+      // (see finishedWorkspaceHoldingIssueFilter). Named so a person closing it
+      // knows they are still bound.
+      const movedFollowUps = linkedIssueSummaries.filter(
+        (issue) => !issue.isTerminal && !blockingIssues.some((blocking) => blocking.id === issue.id),
+      );
+      if (movedFollowUps.length > 0) {
+        warnings.push(
+          `Open follow-ups ${movedFollowUps.map((issue) => issue.identifier ?? issue.id).join(", ")} are still bound to this workspace. The task that owns it is finished, so their next run starts in a fresh workspace.`,
+        );
+      }
       if (blockingIssues.length > 0) {
         const linkedIssueMessage =
           blockingIssues.length === 1
@@ -3014,10 +3052,18 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
         // workspace, for example through reuse_existing. The manual archive
         // refuses such a workspace, so the reaper keeps it too. It skips in
         // every mode, because archiving it strands the open issue's next run.
-        if ((await listOpenLinkedIssues(workspace)).length > 0) {
+        // A follow-up whose next run moves to a fresh workspace does not keep
+        // it (GRE-9590); see finishedWorkspaceHoldingIssueFilter.
+        if ((await listOpenLinkedIssues(workspace, { sourceIssueTerminal: true })).length > 0) {
           result.skippedOpenLinkedIssue += 1;
           continue;
         }
+        // Follow-ups still bound to this workspace. Their own work may be in it,
+        // so it is removed only when that loses nothing: clean, and every commit
+        // merged or on a remote. No patch-and-remove for these (GRE-9590).
+        const boundFollowUps = (await listOpenLinkedIssues(workspace)).map(
+          (issue) => issue.identifier ?? issue.id,
+        );
         // Another open row records the same folder, and its runs and issues are
         // invisible to the guards below, which key on this row's id. Removing
         // the folder here failed a live run on the other row with
@@ -3051,7 +3097,7 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
                 isNull(executionWorkspaces.closedAt),
                 sql<boolean>`(${executionWorkspaces.metadata} ->> ${EXECUTION_WORKSPACE_REOPEN_PENDING_METADATA_KEY}) IS DISTINCT FROM 'true'`,
                 notExists(
-                  tx.select({ one: sql`1` }).from(issues).where(openLinkedIssueFilter(workspace)),
+                  tx.select({ one: sql`1` }).from(issues).where(finishedWorkspaceHoldingIssueFilter(workspace)),
                 ),
               ))
               .returning()
@@ -3095,11 +3141,27 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
         // keeps the branch (GRE-452). Before this, such worktrees stayed for
         // ever and John removed them by hand.
         const savePatch = !recordOnly
+          && boundFollowUps.length === 0
           && merged
           && assessment.workspaceDirty
           && workspace.providerType === "git_worktree"
           && Boolean(git?.repoRoot && assessment.workspaceHeadSha);
         if (!recordOnly && !savePatch && (assessment.workspaceDirty || (!merged && !pushedOnly))) {
+          logger.info(
+            {
+              event: "execution_workspace.terminal_kept",
+              executionWorkspaceId: workspace.id,
+              sourceIssueId: workspace.sourceIssueId,
+              worktreePath: workspace.providerRef ?? workspace.cwd,
+              uncommitted: assessment.workspaceDirty,
+              unpushedCount: unpushed?.count ?? null,
+              deliveryState: assessment.deliveryState,
+              boundFollowUps,
+            },
+            assessment.workspaceDirty
+              ? "kept a finished task's worktree: it has uncommitted or untracked changes"
+              : "kept a finished task's worktree: it has commits that are not merged or on any remote",
+          );
           // Name the unpushed commits only when git confirmed them and no merged
           // pull request is pending a lookup, so the notice never guesses.
           const confirmedUnpushed = unpushed && unpushed.count > 0 && assessment.deliveryState === "unmerged"
@@ -3257,11 +3319,12 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
                   AND ${heartbeatRuns.status} IN ('queued', 'running')
                   AND ${runBoundToWorkspaceSql(workspace.id)}
               )`,
-              // Re-check under the lock that no open issue is bound to the
-              // workspace, so an issue that binds after the loop check above
-              // still keeps it.
+              // Re-check under the lock that no open issue that holds the
+              // workspace is bound to it, so an issue that binds after the loop
+              // check above still keeps it. A run that starts in it meanwhile is
+              // caught by the live-run checks above.
               notExists(
-                tx.select({ one: sql`1` }).from(issues).where(openLinkedIssueFilter(workspace)),
+                tx.select({ one: sql`1` }).from(issues).where(finishedWorkspaceHoldingIssueFilter(workspace)),
               ),
               // Re-check that no other open row records the same folder, so a
               // row made on this path after the loop check still keeps it

@@ -143,19 +143,23 @@ export async function detectLooksFinished(db: Db, companyId: string, now: Date =
     lastWorkActivityMap(db, companyId, ids),
   ]);
 
+  const blockersById = new Map<string, typeof blockers>();
+  for (const row of blockers) blockersById.set(row.blockedId, [...(blockersById.get(row.blockedId) ?? []), row]);
+  const hasOpenBlocker = (id: string) => (blockersById.get(id) ?? []).some((row) => !CLOSED.has(row.status));
+
   const childStatuses = new Map<string, string[]>();
   for (const child of children) {
     if (!child.parentId) continue;
     childStatuses.set(child.parentId, [...(childStatuses.get(child.parentId) ?? []), child.status]);
   }
   for (const [id, statuses] of childStatuses) {
+    // A task still waiting on an open blocker is not finished, whatever its sub-tasks say.
+    if (hasOpenBlocker(id)) continue;
     if (statuses.every((status) => CLOSED.has(status))) {
       add(id, `All ${statuses.length} sub-task${statuses.length === 1 ? " is" : "s are"} done or cancelled.`);
     }
   }
 
-  const blockersById = new Map<string, typeof blockers>();
-  for (const row of blockers) blockersById.set(row.blockedId, [...(blockersById.get(row.blockedId) ?? []), row]);
   for (const [id, rows] of blockersById) {
     if (!rows.every((row) => CLOSED.has(row.status))) continue;
     const lastClosedAt = maxDate(...rows.map((row) => row.completedAt ?? row.cancelledAt ?? row.updatedAt));

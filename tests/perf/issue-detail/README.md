@@ -72,6 +72,33 @@ pnpm exec playwright test --config tests/perf/issue-detail/playwright.config.ts 
 seed size. `GSAM_ISSUE_PERF_TRACE=1` records each API call's JavaScript call
 stack, including async parents, in `samples.json`.
 
+## Busy task payload budget (GRE-9594)
+
+`issue-payload.perf.spec.ts` seeds a task with 50 related tasks each way (50
+tasks mention it, and it mentions 50 others), reads `GET /api/issues/:id` five
+times for it and for a plain task, and fails when the busy task's response is
+over the budget. Since GRE-9593 the read carries at most 20 related tasks each
+way plus `outboundTotal` / `inboundTotal`; the rest pages from
+`GET /api/issues/:id/related-work`. Bytes are the decoded JSON body.
+
+```sh
+pnpm perf:issue-detail:payload
+```
+
+| | Bytes |
+| --- | --- |
+| **Budget: busy task (50 each way)** | **20,480 (20 KiB)** |
+| Baseline, busy task, capped | 16,063 |
+| Baseline, plain task | 2,991 |
+| Same busy task with the cap lifted | 35,041 (fails) |
+
+Baseline 2026-12-22, 5 samples each, identical on every sample (byte size has
+no run-to-run noise). The 20 KiB budget is the baseline plus about 27% for new
+fields on the issue read. It sits just above the 20,000-byte budget in the mocked route test
+(`issue-related-work-paging-routes.test.ts`). `GSAM_ISSUE_PERF_BUSY_RELATED`
+changes the seed size (minimum 21) and `GSAM_ISSUE_PERF_BUSY_PAYLOAD_BUDGET_BYTES`
+the budget. The run writes `test-results/issue-detail-perf/payload/payload.json`.
+
 ## Task layout stability
 
 `layout-stability.spec.ts` exercises the real task route, including Inbox

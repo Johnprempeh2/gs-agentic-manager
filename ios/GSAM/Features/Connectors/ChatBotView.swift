@@ -7,6 +7,7 @@ struct ChatBotSetup: View {
     /// Started before and not finished; carried on rather than made twice.
     var unfinished: [ChatBot] = []
     let close: () -> Void
+    @State private var runtimes: [String: AgentRuntime] = [:]
     @Environment(\.openURL) private var openURL
 
     private var guide: ChatGuide { .of(model.provider) }
@@ -15,7 +16,10 @@ struct ChatBotSetup: View {
         Group {
             switch model.stage {
             case .agent: agent
-            case .connect: connect
+            case .connect: if model.provider == "github", !model.keepsKeys, model.blocked == nil { GitHubAppForm(model: model) } else { connect }
+            case .install: install
+            case .repositories: repositories
+            case .check: check
             case .verify: verify
             case .test: test
             case .done: done
@@ -46,26 +50,19 @@ struct ChatBotSetup: View {
         SettingsSection {
             if ready.isEmpty { Text("No agent is ready for work. Hire one or resume one first.").foregroundStyle(GS.mutedForeground) }
             ForEach(ready) { agent in
-                let chosen = model.agentId == agent.id
-                Button { model.agentId = agent.id } label: {
-                    HStack(spacing: GS.Space.m) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(agent.name).foregroundStyle(GS.foreground)
-                            if let title = agent.title { Text(title).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground) }
-                        }
-                        Spacer()
-                        Image(systemName: chosen ? "checkmark.circle.fill" : "circle").foregroundStyle(chosen ? GS.primary : GS.mutedForeground)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(chosen ? .isSelected : [])
+                let fits = model.provider != "github" || runtimes[agent.id]?.worksOnGitHub != false
+                ChoiceRow(title: agent.name, subtitle: fits ? agent.title : "Needs the GSAM Runner or Codex to work on GitHub", chosen: model.agentId == agent.id) { model.agentId = agent.id }
+                    .disabled(!fits)
             }
         } header: { Text("Who answers in \(model.appName)?") } footer: {
             Text("One bot speaks for one agent, and that cannot be changed later. Add another bot for another agent.")
         }
+        if let chosen = model.agentId.flatMap({ runtimes[$0] }), model.provider == "github", !chosen.isGuarded { UnguardedAgent() }
         SettingsSection { main("Continue", enabled: model.agentId != nil) { await model.create() } }
+            .task {
+                guard model.provider == "github", let all = try? await model.client.agentRuntimes(companyId: model.companyId) else { return }
+                runtimes = Dictionary(all.map { ($0.id, $0) }) { first, _ in first }
+            }
     }
 
     // MARK: Keys
@@ -100,26 +97,99 @@ struct ChatBotSetup: View {
                     }
                 }
             } header: { Text(model.keepsKeys ? "Where its keys are" : model.provider == "slack" ? "Then, in Slack" : "In \(model.appName)") }
-            SettingsSection {
-                ForEach(model.fields, id: \.key) { ConnectorField(field: $0, text: $model.values[text: $0.key], saved: model.keepsKeys) }
-                if model.provider == "discord",
-                   let address = ChatGuide.discordInstall(applicationId: model.values[text: "applicationId"].tidy, guildId: model.values[text: "guildId"].tidy) {
-                    ProviderLink(title: "Add the bot to your server", address: address)
+            if let photon = model.photon {
+                SettingsSection {
+                    ForEach(photon.lines) { line in
+                        Button { Task { await model.usePhoton(line) } } label: {
+                            SettingsLabel(title: line.phoneNumber, symbol: "phone", subtitle: line.eligible ? "Use this number" : line.unavailableReason ?? "Cannot be used")
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!line.eligible || model.working)
+                    }
+                    Button("Use another project") { Task { await model.usePhoton(nil) } }
+                } header: { Text("Which number is \(model.bot?.agentName ?? "the agent")'s?") } footer: { Text("Each number speaks for one agent.") }
+            } else {
+                SettingsSection {
+                    ForEach(model.fields.filter { !(model.keepsKeys && $0.key == "projectId") }, id: \.key) { field in
+                        if field.key == "privateKey" { KeyFileField(text: $model.values[text: field.key], saved: model.keepsKeys) }
+                        else { ConnectorField(field: field, text: $model.values[text: field.key], saved: model.keepsKeys) }
+                    }
+                    if model.provider == "discord",
+                       let address = ChatGuide.discordInstall(applicationId: model.values[text: "applicationId"].tidy, guildId: model.values[text: "guildId"].tidy) {
+                        ProviderLink(title: "Add the bot to your server", address: address)
+                    }
+                    if model.provider == "microsoft-teams", let settings = ChatGuide.teamsSettings(clientId: model.values[text: "clientId"].tidy) {
+                        CopyRow(title: "Settings for the Teams app", value: settings)
+                        Text("With these, the bot receives every message in a team or group chat it is installed in. GSAM keeps only what its rules here let in. Tell the people who install it.")
+                            .font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
+                    }
+                } header: { Text(model.keepsKeys ? "New keys" : "Paste what it gives you") } footer: {
+                    Text("Sent once to your GSAM server, which keeps it in its vault. Never saved on this device.")
                 }
-                if model.provider == "microsoft-teams", let settings = ChatGuide.teamsSettings(clientId: model.values[text: "clientId"].tidy) {
-                    CopyRow(title: "Settings for the Teams app", value: settings)
-                    Text("With these, the bot receives every message in a team or group chat it is installed in. GSAM keeps only what its rules here let in. Tell the people who install it.")
-                        .font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
-                }
-            } header: { Text(model.keepsKeys ? "New keys" : "Paste what it gives you") } footer: {
-                Text("Sent once to your GSAM server, which keeps it in its vault. Never saved on this device.")
-            }
-            SettingsSection {
-                main(model.keepsKeys ? "Save and check" : "Connect", busy: "Checking with \(model.appName)…", enabled: model.problem == nil) { await model.connect() }
-            } footer: {
-                if model.error == nil, let problem = model.problem { Text(problem) }
+                connectButton
             }
         }
+    }
+
+    private var connectButton: some View {
+        SettingsSection {
+            main(model.keepsKeys ? "Save and check" : "Connect", busy: "Checking with \(model.appName)…", enabled: model.problem == nil) { await model.connect() }
+        } footer: {
+            if model.error == nil, let problem = model.problem { Text(problem) }
+        }
+    }
+
+    // MARK: GitHub
+
+    private var install: some View {
+        SettingsSection {
+            Text("\(model.bot?.mention ?? "The App") is made. Install it where people will use it, and choose the repositories it may see.")
+            if let address = model.bot?.setup?.github?.installationUrl { ProviderLink(title: "Install it on GitHub", address: address) }
+            main("I installed it", busy: "Asking GitHub…", enabled: true) { await model.readRepositories() }
+        } header: { Text("Install the App") }
+    }
+
+    @ViewBuilder
+    private var repositories: some View {
+        if model.rooms.isEmpty {
+            SettingsSection { Text("GitHub shows no repositories for this App yet. Give it some, then look again.").foregroundStyle(GS.mutedForeground) }
+        }
+        ChatRooms(model: model, canChange: true)
+        SettingsSection {
+            ProviderLink(title: "Change what it may see on GitHub", address: model.bot?.setup?.github?.managementUrl ?? "https://github.com/settings/installations")
+            Button("Look again") { Task { await model.readRepositories() } }.disabled(model.working)
+            main("Continue", busy: "Checking with GitHub…", enabled: model.rooms.contains(where: \.enabled)) { await model.useRepositories() }
+        } footer: { Text("Turn on at least one. The bot answers only there.") }
+    }
+
+    @ViewBuilder
+    private var check: some View {
+        SettingsSection {
+            if model.checks == nil { waiting("Looking at the App…") }
+            ForEach(model.checks?.checks ?? []) { item in
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.label)
+                        if !item.ok { Text(item.detail).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground) }
+                    }
+                } icon: {
+                    Image(systemName: item.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(item.ok ? GS.primary : GS.status("todo"))
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityValue(item.ok ? "Works" : "Needs a look")
+            }
+        } header: { Text("What still needs a look") }
+        SettingsSection {
+            if model.checks?.checks.contains(where: { $0.key == "tools" && !$0.ok }) == true {
+                Button { Task { await model.allowGitHubTools() } } label: {
+                    SettingsLabel(title: "Let \(model.bot?.agentName ?? "the agent") use GitHub", symbol: "wrench.and.screwdriver", subtitle: "They can read code and write comments and reviews there, as this App")
+                }
+                .buttonStyle(.plain)
+                .disabled(model.working)
+            }
+            ProviderLink(title: "Open the App on GitHub", address: "https://github.com/settings/apps")
+            main("Check again", busy: "Checking…", enabled: true) { await model.check() }
+        } footer: { Text("Once everything works, the last step opens.") }
     }
 
     private var slackApp: some View {
@@ -140,10 +210,7 @@ struct ChatBotSetup: View {
     }
 
     private func named(_ label: String, _ text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: GS.Space.xs) {
-            Text(label).font(GS.font(.caption, .semibold)).foregroundStyle(GS.mutedForeground).accessibilityHidden(true)
-            TextField(label, text: text).plainTyping()
-        }
+        NamedField(label: label) { TextField(label, text: text) }
     }
 
     // MARK: Checks
@@ -159,20 +226,34 @@ struct ChatBotSetup: View {
         }
     }
 
+    /// These go live on your linked account; the rest on a real answer.
+    private var needsOnlyMe: Bool { ["slack", "github"].contains(model.provider) }
+
     @ViewBuilder
     private var test: some View {
+        if model.bot?.status == "attention" {
+            SettingsSection {
+                Text(model.bot?.lastError ?? model.bot?.healthMessage ?? "\(model.appName) is not reachable right now.").foregroundStyle(GS.destructive)
+                Button("Change the keys") { model.changeKeys() }
+            } footer: { Text("If it says it is retrying, wait a moment. Otherwise check the keys.") }
+        }
         SettingsSection {
             StepList(steps: guide.test.map { $0.replacingOccurrences(of: "{bot}", with: model.bot?.mention ?? "the bot") })
             if model.provider == "slack", let command = model.bot?.setup?.command { CopyRow(title: "Command", value: "\(command) connect") }
-            if let address = model.bot?.setup?.providerUrl { ProviderLink(title: "Open \(model.appName)", address: address) }
+            if model.provider == "imessage-photon" {
+                if model.bot?.photonAllocation == "shared" {
+                    Text("A shared project knows only the people you add. Add your own number on Photon's Users page first; Photon then shows which number to write to.").font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
+                    ProviderLink(title: "Open Photon", address: "https://app.photon.codes/")
+                } else if let number = model.bot?.botExternalId { CopyRow(title: "The bot's number", value: number) }
+            } else if let address = model.bot?.setup?.providerUrl { ProviderLink(title: "Open \(model.appName)", address: address) }
         } header: { Text("Try it") } footer: { Text("The keys were accepted. The bot goes live once this works.") }
-        if model.provider != "telegram" { ChatRooms(model: model, canChange: true) }
+        if !["telegram", "imessage-photon"].contains(model.provider) { ChatRooms(model: model, canChange: true) }
         ChatPeople(model: model, people: model.candidates, title: "Your account", canChange: true)
         SettingsSection {
-            main(model.provider == "slack" ? "Finish" : "It answered, finish", busy: "Checking…", enabled: model.provider != "slack" || model.isLinkedToMe) { await model.finish() }
+            main(needsOnlyMe ? "Finish" : "It answered, finish", busy: "Checking…", enabled: !needsOnlyMe || model.isLinkedToMe) { await model.finish() }
         } footer: {
-            if model.provider == "slack" {
-                Text(model.isLinkedToMe ? "Your account is linked, so the bot can go live." : "Choose your Slack account first.")
+            if needsOnlyMe {
+                Text(model.isLinkedToMe ? "Your account is linked, so the bot can go live." : "Choose your \(model.appName) account first.")
             } else { Text("GSAM checks that the answer really arrived. You can also close this and come back later.") }
         }
     }
@@ -243,11 +324,16 @@ struct ChatBotSettings: View {
             }
             .disabled(model.working)
             ChatRooms(model: model, canChange: canChange)
-            SettingsSection {
+            if model.provider == "github" { GitHubRules(model: model, canChange: canChange) }
+            // GitHub has no private messages, and its guests are named one by one.
+            if model.provider != "github" { SettingsSection {
                 toggle("Direct messages", "People may write to the bot privately.", bot?.allowDirectMessages, "allowDirectMessages")
+                if model.provider == "imessage-photon", bot?.photonAllocation != "shared" { toggle("Group chats", "Each group also has its own switch, once the bot is in it. Everyone there sees its answers.", bot?.allowGroupChats, "allowGroupChats") }
                 if model.provider == "microsoft-teams" { toggle("Group chats", "In group chats where the app is installed.", bot?.allowGroupChats, "allowGroupChats") }
                 toggle("People GSAM does not know", "Guests whose work runs only in a sandbox. Without one, the bot turns them away.", bot?.allowUnlinkedPeople, "allowUnlinkedPeople")
-            } header: { Text("Who may write to it") }
+            } header: { Text("Who may write to it") } footer: {
+                if bot?.photonAllocation == "shared" { Text("A shared Photon project takes private messages only, from people you added on its Users page.") }
+            } }
             ChatPeople(model: model, people: model.people, title: "People", canChange: canChange)
             if model.provider == "slack", canChange {
                 SettingsSection {

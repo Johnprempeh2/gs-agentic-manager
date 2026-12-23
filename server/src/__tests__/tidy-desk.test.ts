@@ -233,6 +233,26 @@ describeEmbeddedPostgres("tidy desk", () => {
       expect(reasons.has(loneId)).toBe(false);
     });
 
+    it("does not flag a parent with closed sub-tasks while an open task still blocks it", async () => {
+      const { companyId } = await seedCompany("TDJ");
+      const now = new Date();
+      const openBlockerId = await insertIssue({ companyId, title: "Open blocker", status: "in_progress" });
+      const closedBlockerId = await insertIssue({ companyId, title: "Closed blocker", status: "done", completedAt: new Date(now.getTime() - 5 * 60 * 1000) });
+
+      const blockedParentId = await insertIssue({ companyId, title: "Blocked parent", status: "blocked" });
+      await insertIssue({ companyId, title: "e", status: "done", parentId: blockedParentId });
+      await blocks(companyId, openBlockerId, blockedParentId);
+      await blocks(companyId, closedBlockerId, blockedParentId);
+
+      const closedOnlyParentId = await insertIssue({ companyId, title: "Only closed blockers", status: "in_progress" });
+      await insertIssue({ companyId, title: "f", status: "done", parentId: closedOnlyParentId });
+      await blocks(companyId, closedBlockerId, closedOnlyParentId);
+
+      const { reasons } = await detectLooksFinished(db, companyId, now);
+      expect(reasons.has(blockedParentId)).toBe(false);
+      expect(reasons.get(closedOnlyParentId)).toEqual(["All 1 sub-task is done or cancelled."]);
+    });
+
     it("waits out the grace after a blocker closes so the unblock wake can act first", async () => {
       const { companyId } = await seedCompany("TDF");
       const now = new Date();
