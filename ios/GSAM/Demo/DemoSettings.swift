@@ -43,8 +43,17 @@ enum DemoSettings {
             [{"id":"k1","name":"GSAM iPhone","createdAt":"\(ago(259_200))","lastUsedAt":"\(ago(30))","expiresAt":null,"revokedAt":null},
              {"id":"k2","name":"gsam CLI on MacBook","createdAt":"\(ago(2_592_000))","lastUsedAt":"\(ago(7_200))","expiresAt":null,"revokedAt":null}]
             """
+        case ("GET", "/api/companies/c1/chat-endpoints"):
+            return "[\(bot(1)),\(bot(2))]"
         default:
             break
+        }
+        if path.hasPrefix("/api/chat-endpoints/") {
+            if path.hasSuffix("/principals") {
+                return #"[{"principalId":"p1","externalLabel":"Pat Owner","externalDetail":"@pat_test","paperclipUserId":"u1","status":"linked"},{"principalId":"p2","externalLabel":"Robin Guest","externalDetail":"@robin_test","status":"pending"}]"#
+            }
+            if path.hasSuffix("/resources") { return "[]" }
+            return bot(path.contains("bot-2") ? 2 : 1)
         }
         let parts = path.split(separator: "/").map(String.init)
         // /api/tool-connections/<id>[/…]
@@ -86,9 +95,17 @@ enum DemoSettings {
         ("cn-netlify", #""name":"Netlify","authKind":"api_key","status":"disabled","healthStatus":"ok","enabled":false,"healthCheckedAt":"\#(ago(604_800))""#),
     ]
 
+    /// Two Telegram bots: one that answers and one waiting for its first message.
+    private static func bot(_ number: Int) -> String {
+        let live = number == 1
+        return #"{"id":"bot-\#(number)","companyId":"c1","connectionId":"cn-bot-\#(number)","provider":"telegram","status":"\#(live ? "active" : "verifying")","assignedAgentId":"ag\#(number)","assignedAgentName":"\#(live ? "Everest" : "Quartz")","providerAccountId":"70\#(number)","botUsername":"\#(live ? "everest" : "quartz")_demo_bot","allowDirectMessages":true,"allowUnlinkedPeople":false,"setup":{"step":"\#(live ? "complete" : "test")"}}"#
+    }
+
     private static var connectors: [String] {
         // The gallery slug is how each finds its logo; Microsoft 365 has none bundled, so it shows initials.
-        rows.map { #"{"id":"\#($0.id)","companyId":"c1","applicationId":"app-\#($0.id)","transport":"remote_mcp","credentialPolicy":"shared","config":{"sourceTemplateKey":"\#($0.id.dropFirst(3))"\#($0.id == "cn-google-drive" ? #","connectionMethodKey":"customer-write-oauth","oauth":{"clientId":"4821-demo.apps.googleusercontent.com","clientRegistrationSource":"manual"}"# : "")},\#($0.json)}"# }
+        rows.map { #"{"id":"\#($0.id)","companyId":"c1","applicationId":"app-\#($0.id)","transport":"remote_mcp","credentialPolicy":"shared","config":{"sourceTemplateKey":"\#($0.id.dropFirst(3))"\#($0.id == "cn-google-drive" ? #","connectionMethodKey":"customer-write-oauth","oauth":{"clientId":"4821-demo.apps.googleusercontent.com","clientRegistrationSource":"manual"}"# : "")},\#($0.json)}"# } + [1, 2].map {
+            #"{"id":"cn-bot-\#($0)","companyId":"c1","name":"Telegram: \#($0 == 1 ? "Everest" : "Quartz")","transport":"chat_sdk","connectionPurpose":"channel","status":"active","healthStatus":"healthy","enabled":true,"config":{"provider":"telegram"}}"#
+        }
     }
 
     private static func connector(_ id: String) -> String? {
