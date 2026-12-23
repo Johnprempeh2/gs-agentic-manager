@@ -112,6 +112,15 @@ describe("sandbox callback bridge", () => {
     throw new Error(`Timed out waiting for a JSON file in ${directory}.`);
   }
 
+  // Queue a request file the way the in-sandbox gateway does: write a temp file,
+  // then rename it onto the `.json` path. A plain `writeFile` creates the `.json`
+  // path empty and fills it after, so a worker that is already polling can read
+  // it torn: an empty read answers 400, and a size that grows between the
+  // worker's stat and its read answers 503 (GRE-9649).
+  async function queueRequestFile(filePath: string, body: string): Promise<void> {
+    await createFileSystemSandboxCallbackBridgeQueueClient().writeTextFile(filePath, body);
+  }
+
   afterEach(async () => {
     while (cleanupFns.length > 0) {
       const cleanup = cleanupFns.pop();
@@ -311,7 +320,7 @@ describe("sandbox callback bridge", () => {
       { method: "GET", path: "/api/secrets" },
     ];
     for (const [index, request] of requests.entries()) {
-      await writeFile(path.join(directories.requestsDir, `schema-${index}.json`), JSON.stringify({
+      await queueRequestFile(path.join(directories.requestsDir, `schema-${index}.json`), JSON.stringify({
         id: `schema-${index}`, ...request, query: "", headers: {}, body: "", createdAt: new Date().toISOString(),
       }));
     }
@@ -344,7 +353,7 @@ describe("sandbox callback bridge", () => {
       },
     });
 
-    await writeFile(
+    await queueRequestFile(
       path.posix.join(directories.requestsDir, "req-1.json"),
       `${JSON.stringify({
         id: "req-1",
@@ -355,7 +364,6 @@ describe("sandbox callback bridge", () => {
         body: "",
         createdAt: new Date().toISOString(),
       })}\n`,
-      "utf8",
     );
 
     // Stop drains the queue and returns as soon as it is empty; the bound only
@@ -394,7 +402,7 @@ describe("sandbox callback bridge", () => {
       },
     });
 
-    await writeFile(
+    await queueRequestFile(
       path.posix.join(directories.requestsDir, "req-a.json"),
       `${JSON.stringify({
         id: "req-a",
@@ -405,9 +413,8 @@ describe("sandbox callback bridge", () => {
         body: "",
         createdAt: new Date().toISOString(),
       })}\n`,
-      "utf8",
     );
-    await writeFile(
+    await queueRequestFile(
       path.posix.join(directories.requestsDir, "req-b.json"),
       `${JSON.stringify({
         id: "req-b",
@@ -418,7 +425,6 @@ describe("sandbox callback bridge", () => {
         body: "",
         createdAt: new Date().toISOString(),
       })}\n`,
-      "utf8",
     );
 
     // Stop drains the queue and returns as soon as it is empty; the bound only
@@ -455,7 +461,7 @@ describe("sandbox callback bridge", () => {
       },
     });
 
-    await writeFile(
+    await queueRequestFile(
       path.posix.join(directories.requestsDir, "req-a.json"),
       `${JSON.stringify({
         id: "req-a",
@@ -466,9 +472,8 @@ describe("sandbox callback bridge", () => {
         body: "",
         createdAt: new Date().toISOString(),
       })}\n`,
-      "utf8",
     );
-    await writeFile(
+    await queueRequestFile(
       path.posix.join(directories.requestsDir, "req-b.json"),
       `${JSON.stringify({
         id: "req-b",
@@ -479,7 +484,6 @@ describe("sandbox callback bridge", () => {
         body: "",
         createdAt: new Date().toISOString(),
       })}\n`,
-      "utf8",
     );
 
     // Begin the short drain deadline only after the first handler has started.
@@ -585,7 +589,7 @@ describe("sandbox callback bridge", () => {
     });
 
     const requestId = "transient-recovery-1";
-    await writeFile(
+    await queueRequestFile(
       path.join(directories.requestsDir, `${requestId}.json`),
       JSON.stringify({
         id: requestId,
@@ -595,7 +599,6 @@ describe("sandbox callback bridge", () => {
         headers: {},
         body: "",
       }),
-      "utf8",
     );
 
     const responseFile = await waitForJsonFile(directories.responsesDir, 10_000);
