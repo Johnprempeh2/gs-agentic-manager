@@ -1,0 +1,317 @@
+import Observation
+import SwiftUI
+
+// The parts every editing settings page shares: the form's state, the save
+// row, the loading page, and "are you sure, then Face ID" actions.
+
+/// One form's typed values and how its save went. A failed save keeps what
+/// was typed; only a save the server accepted moves `saved` on.
+@MainActor
+@Observable
+final class SettingsEditor<Draft: Equatable> {
+    enum Phase: Equatable { case idle, saving, saved, failed(String) }
+
+    var draft: Draft {
+        didSet { if draft != oldValue, phase != .saving { phase = .idle } }
+    }
+    private(set) var saved: Draft
+    private(set) var phase: Phase = .idle
+
+    init(_ saved: Draft) {
+        self.saved = saved
+        draft = saved
+    }
+
+    var dirty: Bool { draft != saved }
+
+    @discardableResult
+    func save(_ send: (Draft) async throws -> Void) async -> Bool {
+        guard phase != .saving else { return false }
+        let sending = draft
+        phase = .saving
+        do {
+            try await send(sending)
+            saved = sending
+            // Typed on while it was sending: still something to save.
+            phase = draft == sending ? .saved : .idle
+            return true
+        } catch {
+            phase = .failed(settingsReason(error))
+            return false
+        }
+    }
+
+    /// Sets both sides, after reading the server again.
+    func reset(to value: Draft) {
+        saved = value
+        draft = value
+        phase = .idle
+    }
+}
+
+/// Why a change did not happen, in plain words.
+func settingsReason(_ error: Error) -> String {
+    if case GSAMError.forbidden = error { return "Your role can't change this. Ask an owner or admin." }
+    return error.localizedDescription
+}
+
+/// The form's Save button with saving, saved, or the reason it failed.
+struct SettingsSaveRow<Draft: Equatable>: View {
+    let editor: SettingsEditor<Draft>
+    var title = "Save"
+    var valid = true
+    /// Forms that start ready to send (a new secret, an invite) need no edit first.
+    var needsEdit = true
+    let save: (Draft) async throws -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: GS.Space.xs) {
+            Button {
+                Task { await editor.save(save) }
+            } label: {
+                HStack {
+                    Text(title).font(GS.font(.body, .semibold))
+                    Spacer()
+                    switch editor.phase {
+                    case .saving: ProgressView()
+                    case .saved: Label("Saved", systemImage: "checkmark").foregroundStyle(GS.mutedForeground)
+                    default: EmptyView()
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .disabled(editor.phase == .saving || !valid || (needsEdit && !editor.dirty))
+            if case let .failed(reason) = editor.phase {
+                Text(reason)
+                    .font(GS.font(.footnote))
+                    .foregroundStyle(GS.destructive)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onChange(of: editor.phase) { _, phase in
+            switch phase {
+            case .saved: AccessibilityNotification.Announcement("Saved").post()
+            case let .failed(reason): AccessibilityNotification.Announcement("Not saved. \(reason)").post()
+            default: break
+            }
+        }
+        .sensoryFeedback(.success, trigger: editor.phase) { _, new in new == .saved }
+    }
+}
+
+/// Reads something, then shows it; a refusal is explained and can be retried.
+struct SettingsLoad<Value, Content: View>: View {
+    var denied = "Your role can't see this. Ask an owner or admin."
+    let load: () async throws -> Value
+    @ViewBuilder let content: (Value, @escaping () async -> Void) -> Content
+    @State private var value: Value?
+    @State private var failure: String?
+
+    var body: some View {
+        Group {
+            if let value {
+                content(value) { await read() }
+            } else if let failure {
+                SettingsSection {
+                    Text(failure).foregroundStyle(GS.mutedForeground)
+                    Button("Try again") { Task { await read() } }
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity)
+            }
+        }
+        .task { if value == nil { await read() } }
+    }
+
+    private func read() async {
+        do {
+            value = try await load()
+            failure = nil
+        } catch is CancellationError {
+        } catch GSAMError.forbidden {
+            value = nil
+            failure = denied
+        } catch {
+            // A failed refresh keeps what is on screen.
+            failure = error.localizedDescription
+        }
+    }
+}
+
+/// Runs a page's one-off changes (remove, revoke, approve): one at a time,
+/// Face ID first when sensitive, and the reason when the server says no.
+@MainActor
+@Observable
+final class SettingsRunner {
+    private(set) var busy = false
+    var error: String?
+    @ObservationIgnored let gate: SensitiveGate
+
+    init(gate: SensitiveGate = SensitiveGate()) { self.gate = gate }
+
+    @discardableResult
+    func run(_ reason: String, sensitive: Bool = false, _ work: () async throws -> Void) async -> Bool {
+        guard !busy else { return false }
+        busy = true
+        defer { busy = false }
+        if sensitive, await !gate.allow(reason) { return false }
+        do {
+            try await work()
+            return true
+        } catch {
+            self.error = settingsReason(error)
+            return false
+        }
+    }
+}
+
+/// A button that asks "are you sure" (when `question` is set), then Face ID
+/// (when sensitive), then does it.
+struct SettingsActionButton: View {
+    let title: String
+    let runner: SettingsRunner
+    var role: ButtonRole?
+    var question: String?
+    var message: String?
+    var sensitive = false
+    let work: () async throws -> Void
+    @State private var asking = false
+
+    var body: some View {
+        Button(role: role) {
+            if question == nil { start() } else { asking = true }
+        } label: {
+            Text(title).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }
+        .disabled(runner.busy)
+        .confirmationDialog(question ?? "", isPresented: $asking, titleVisibility: .visible) {
+            Button(title, role: role) { start() }
+        } message: {
+            if let message { Text(message) }
+        }
+    }
+
+    private func start() {
+        Task { await runner.run(title, sensitive: sensitive, work) }
+    }
+}
+
+/// A switch that saves as it is flipped and goes back when the server refuses.
+struct SettingsSwitch: View {
+    let title: String
+    var detail: String?
+    let isOn: Bool
+    let runner: SettingsRunner
+    var sensitive = false
+    let set: (Bool) async throws -> Void
+    @State private var pending: Bool?
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { pending ?? isOn }, set: { value in
+            pending = value
+            Task {
+                await runner.run("Change \(title)", sensitive: sensitive) { try await set(value) }
+                pending = nil
+            }
+        })) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                if let detail { Text(detail).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground) }
+            }
+        }
+        .disabled(runner.busy)
+    }
+}
+
+extension View {
+    /// Shows why a runner's last change did not happen.
+    func settingsErrors(_ runner: SettingsRunner) -> some View {
+        alert("Not done", isPresented: Binding(get: { runner.error != nil }, set: { if !$0 { runner.error = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(runner.error ?? "") }
+    }
+}
+
+/// A two-line row: a name and what is true about it.
+struct SettingsFact: View {
+    let title: String
+    var detail: String?
+    var value: String?
+
+    var body: some View {
+        GSAdaptiveStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
+                if let detail, !detail.isEmpty {
+                    Text(detail).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground)
+                }
+            }
+            Spacer(minLength: GS.Space.s)
+            if let value { Text(value).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground) }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A labelled text field: the label stays readable once something is typed.
+struct SettingsField: View {
+    let title: String
+    @Binding var text: String
+    var prompt = ""
+    var lines: ClosedRange<Int>?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: GS.Space.xs) {
+            Text(title).font(GS.font(.caption, .medium)).foregroundStyle(GS.mutedForeground)
+                .accessibilityHidden(true)
+            Group {
+                if let lines {
+                    TextField(title, text: $text, prompt: Text(prompt), axis: .vertical).lineLimit(lines)
+                } else {
+                    TextField(title, text: $text, prompt: Text(prompt))
+                }
+            }
+            .accessibilityLabel(title)
+        }
+    }
+}
+
+// MARK: - Sending
+
+extension GSAMClient {
+    /// A settings change with a JSON body.
+    func change<Response: Decodable>(_ method: String, _ path: String, _ fields: [String: JSONValue] = [:], timeout: TimeInterval = 20) async throws -> Response {
+        try await send(method, path, rawBody: try JSONEncoder().encode(fields), timeout: timeout)
+    }
+
+    /// The same when the answer does not matter.
+    func change(_ method: String, _ path: String, _ fields: [String: JSONValue] = [:]) async throws {
+        let _: Ignored = try await change(method, path, fields)
+    }
+
+    /// One file and its text fields as a form upload.
+    func upload<Response: Decodable>(_ path: String, query: [String: String] = [:], file: ChatUpload, fileField: String = "file", fields: [String: String] = [:], timeout: TimeInterval = 20) async throws -> Response {
+        let form = MultipartForm(file: file, fileField: fileField, fields: fields)
+        return try await send("POST", path, query: query, rawBody: form.body, contentType: form.contentType, timeout: timeout)
+    }
+}
+
+/// `multipart/form-data` for one file.
+struct MultipartForm {
+    let boundary = "gsam-\(UUID().uuidString)"
+    private(set) var body = Data()
+    var contentType: String { "multipart/form-data; boundary=\(boundary)" }
+
+    init(file: ChatUpload, fileField: String = "file", fields: [String: String] = [:]) {
+        func part(_ header: String, _ value: Data) {
+            body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; \(header)\r\n\r\n".utf8))
+            body.append(value)
+            body.append(Data("\r\n".utf8))
+        }
+        for (name, value) in fields.sorted(by: { $0.key < $1.key }) { part("name=\"\(name)\"", Data(value.utf8)) }
+        // A quote or line break in a file name would end the header early.
+        let name = file.filename.replacingOccurrences(of: "[\"\\r\\n]", with: "_", options: .regularExpression)
+        part("name=\"\(fileField)\"; filename=\"\(name)\"\r\nContent-Type: \(file.contentType)", file.data)
+        body.append(Data("--\(boundary)--\r\n".utf8))
+    }
+}
