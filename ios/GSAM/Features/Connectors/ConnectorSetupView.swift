@@ -17,15 +17,17 @@ struct ConnectSheet: View {
     @State private var catalog: ConnectorCatalog?
     @State private var ready = false
     @State private var webPage: WebPage?
+    @State private var bots: [ChatBot] = []
 
     /// A connector being repaired keeps the way it connects.
-    private var fixedMethod: Bool { existing != nil && existing?.isDraft == false }
+    private var fixedMethod: Bool { existing != nil && (existing?.isDraft == false || existing?.isChannel == true) }
     private var resumed: Connector? {
         existing ?? unfinished
     }
     private var method: ConnectorCatalog.Method? {
         let key = methodKey ?? resumed?.config?.connectionMethodKey
         return app.methods.first { $0.key == key }
+            ?? (existing?.isChannel == true ? app.methods.first { $0.purpose == "channel" } : nil)
             ?? (fixedMethod ? app.methods.first { $0.auth == existing?.authKind } : nil) ?? app.bestMethod
     }
 
@@ -93,6 +95,7 @@ struct ConnectSheet: View {
         self.agents = (await agents ?? []).filter { $0.status != "terminated" }
         self.others = await others ?? []
         self.catalog = await catalog
+        if app.methods.contains(where: { $0.purpose == "channel" }) { bots = (try? await client.chatBots(companyId: companyId)) ?? [] }
         if existing == nil {
             if context.canManage { unfinished = try? await client.unfinished(app.slug, personal: false, companyId: companyId) }
             if unfinished == nil { unfinished = try? await client.unfinished(app.slug, personal: true, companyId: companyId) }
@@ -108,10 +111,21 @@ struct ConnectSheet: View {
                 Label("This one cannot be set up from the app", systemImage: "iphone.slash").font(GS.font(.body, .semibold))
                 Text(reason).foregroundStyle(GS.mutedForeground)
             }
+        case let .chatBot(provider):
+            let mine = bots.first { $0.connectionId == existing?.id && existing != nil }
+            if !context.canManage {
+                SettingsSection { Text("A chat bot works for the whole company, so an owner or admin sets it up.").foregroundStyle(GS.mutedForeground) }
+            } else if existing != nil, mine == nil {
+                SettingsSection { Text("This bot could not be loaded. Close this and try again.").foregroundStyle(GS.mutedForeground) }
+            } else {
+                ChatBotSetup(model: ChatBotModel(provider: provider, appName: app.name, fields: method.keyFields, bot: mine, client: client, companyId: companyId,
+                                                 repairing: mine?.isFinished == true),
+                             agents: agents, unfinished: mine == nil ? bots.filter { $0.provider == provider && !$0.isFinished } : [], close: { dismiss() })
+            }
         case .website:
             SettingsSection {
                 WebSettingsRow(title: "Set it up on the website", symbol: "safari", url: context.webURL(path: "/{p}/apps"),
-                               subtitle: "Chat bots and inboxes need more steps than the app has today.")
+                               subtitle: "This one needs more steps than the app has today.")
             }
         case .aiKey, .aiToken:
             AISetup(model: AIConnectModel(app: app, method: method, existing: fixedMethod ? existing : nil, client: client, companyId: companyId, canShare: context.canManage),

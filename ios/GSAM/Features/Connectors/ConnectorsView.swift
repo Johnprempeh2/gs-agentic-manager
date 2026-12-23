@@ -226,8 +226,14 @@ struct ConnectorDetailView: View {
                 draft
             } else {
                 if let signIn, signIn.outcome != .connected { SignInProgress(signIn: signIn, appName: model.app?.name ?? model.connector.name) }
-                health
-                agents
+                if let bot = model.bot, ChatBot.providers.contains(bot.provider), let client = context.client, let companyId = context.companyId {
+                    ChatBotSettings(model: ChatBotModel(provider: bot.provider, appName: model.app?.name ?? model.connector.name, fields: [], bot: bot, client: client, companyId: companyId),
+                                    canChange: model.canConfigure, replaceKey: model.app == nil ? nil : { settingUp = true }, changed: { Task { await model.load() } })
+                        .id("\(bot.id) \(bot.status)")
+                } else {
+                    health
+                    agents
+                }
             }
 
             if let grants = model.grants?.grants, !grants.isEmpty {
