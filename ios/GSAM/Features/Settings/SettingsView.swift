@@ -417,6 +417,9 @@ struct SettingsView: View {
         case .support: SupportSettingsView(context: context)
         case .about: AboutSettingsView(context: context, webPage: $webPage)
         case .updateLog: UpdateLogView { dismiss() }
+        case let .server(section): ServerSettingsView(context: context, section: section)
+        case .instanceAccess: InstanceAccessView(context: context)
+        case let .instancePerson(id): InstancePersonView(context: context, userId: id)
         case .connectors: connectorsPage
         case .connectorCatalog: catalogPage
         case .agentAccess:

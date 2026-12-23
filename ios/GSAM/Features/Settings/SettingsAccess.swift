@@ -54,6 +54,8 @@ struct SettingsAccess: Decodable, Equatable, Sendable {
 /// The settings the hosting operator hid (`GET /api/health` → `hiddenSettings`).
 struct ServerHealth: Decodable, Sendable {
     var hiddenSettings: [String]? = nil
+    var deploymentMode: String? = nil
+    var deploymentExposure: String? = nil
 }
 
 extension GSAMClient {

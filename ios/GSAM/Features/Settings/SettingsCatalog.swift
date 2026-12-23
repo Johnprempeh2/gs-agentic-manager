@@ -9,6 +9,7 @@ enum SettingsRoute: Hashable {
     case budgets, costs, billing
     case security, password(PasswordFlow.Purpose), signInHistory
     case about, updateLog, support
+    case server(ServerSection), instanceAccess, instancePerson(String)
     case connectors, connectorCatalog, agentAccess
     case connector(Connector)
 }
@@ -187,9 +188,28 @@ enum SettingsCatalog {
                      destination: .page(.signInHistory)),
 
         // Server (the instance's operators only)
+        SettingsItem(id: "serverSecurity", group: .server, title: "Server security", symbol: "lock.trianglebadge.exclamationmark",
+                     subtitle: "Two-step for everyone, failed sign-ins",
+                     keywords: ["require 2fa", "everyone", "two factor", "sign-in activity", "username", "logs", "wrong password"],
+                     needs: .instanceAdmin, destination: .page(.server(.security))),
+        SettingsItem(id: "serverRuns", group: .server, title: "How much agents run at once", symbol: "speedometer",
+                     keywords: ["run limits", "concurrent", "memory", "disk", "queue", "waiting", "slow", "ram"],
+                     needs: .instanceAdmin, hiddenKey: "instance.general.runAdmission", destination: .page(.server(.runs))),
+        SettingsItem(id: "serverAI", group: .server, title: "AI access route", symbol: "arrow.triangle.branch",
+                     keywords: ["claude", "codex", "subscription", "api key", "chatgpt", "openai", "every agent"],
+                     needs: .instanceAdmin, hiddenKey: "instance.general.aiAccessRoute", destination: .page(.server(.ai))),
+        SettingsItem(id: "serverVoice", group: .server, title: "Voice calls", symbol: "phone.bubble",
+                     keywords: ["speech", "voice", "call", "vocabulary", "transcript", "longest call"],
+                     needs: .instanceAdmin, hiddenKey: "instance.general.voiceCalls", destination: .page(.server(.voice))),
+        SettingsItem(id: "serverBackups", group: .server, title: "Backups and data", symbol: "externaldrive.badge.timemachine",
+                     keywords: ["backup", "retention", "how long", "feedback sharing", "privacy"],
+                     needs: .instanceAdmin, destination: .page(.server(.backups))),
+        SettingsItem(id: "serverTeams", group: .server, title: "Board email and team catalogue", symbol: "envelope.open",
+                     keywords: ["meeting reminders", "slippage", "why requests", "kpi", "greatstone teams", "catalog"],
+                     needs: .instanceAdmin, destination: .page(.server(.teams))),
         SettingsItem(id: "instanceAccess", group: .server, title: "Instance access", symbol: "person.badge.key",
-                     keywords: ["instance admin", "users", "promote"], needs: .instanceAdmin, hiddenKey: "instance.access",
-                     destination: .web("/{p}/company/settings/instance/access")),
+                     keywords: ["instance admin", "users", "promote", "operator", "company access"], needs: .instanceAdmin, hiddenKey: "instance.access",
+                     destination: .page(.instanceAccess)),
         SettingsItem(id: "environments", group: .server, title: "Environments", symbol: "server.rack",
                      keywords: ["sandbox", "runtime", "docker"], needs: .instanceAdmin, hiddenKey: "instance.environments",
                      destination: .web("/{p}/company/settings/instance/environments")),
