@@ -3,6 +3,7 @@
 # and database, no scheduler, no telemetry, no way out to the internet and a
 # pretend Claude that says hello and spends nothing.
 #
+#   pnpm --filter @greatstone/plugin-kitchen-sink-example build   (once: the plugins test installs it)
 #   ios/scripts/live-test-server.sh start     (needs `pnpm install` and Node 24.11 or later)
 #   TEST_RUNNER_GSAM_TEST_SERVER=http://127.0.0.1:34117 xcodebuild test … -only-testing:GSAMTests/LiveServerTests
 #   ios/scripts/live-test-server.sh stop      (also deletes the folder)
