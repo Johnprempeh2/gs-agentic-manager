@@ -264,7 +264,8 @@ extension View {
     /// slides under the floating tab bar, a composer or a bottom search bar
     /// instead of stopping at a hard line. Put it on the scroll view itself,
     /// inside any bottom `safeAreaInset`, so the fade sits above the bar.
-    func gsScrollEdgeFade() -> some View { modifier(ScrollEdgeFade()) }
+    /// `page` is the colour behind the content, when it is not the usual one.
+    func gsScrollEdgeFade(page: Color = GS.background) -> some View { modifier(ScrollEdgeFade(page: page)) }
 }
 
 /// The scroll view's bottom safe area is exactly what sits over it (the
@@ -276,6 +277,7 @@ extension View {
 /// iOS 26 and later it replaces the system's bottom scroll-edge effect, which
 /// draws the content again inside the bar, over any fade.
 struct ScrollEdgeFade: ViewModifier {
+    var page = GS.background
     @State private var bars: CGFloat = 0
 
     func body(content: Content) -> some View {
@@ -289,15 +291,15 @@ struct ScrollEdgeFade: ViewModifier {
             .overlay(alignment: .bottom) {
                 LinearGradient(
                     stops: [
-                        .init(color: GS.background.opacity(0), location: 0),
-                        .init(color: GS.background.opacity(0.6), location: 0.5),
-                        .init(color: GS.background, location: 1),
+                        .init(color: page.opacity(0), location: 0),
+                        .init(color: page.opacity(0.6), location: 0.5),
+                        .init(color: page, location: 1),
                     ],
                     startPoint: .top, endPoint: .bottom
                 )
                 .frame(height: GS.Space.xl)
                 .overlay(alignment: .bottom) {
-                    GS.background.frame(height: bars).offset(y: bars)
+                    page.frame(height: bars).offset(y: bars)
                 }
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)

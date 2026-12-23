@@ -3,7 +3,7 @@ import Foundation
 
 /// Sample answers for the Workspace screens. Nil means "not mine".
 enum DemoWorkspace {
-    static func body(path: String, method: String, empty: Bool) -> String? {
+    static func body(path: String, query: String = "", method: String, empty: Bool) -> String? {
         let ago = DemoExtra.ago
         if method == "POST" {
             if path.hasPrefix("/api/cases/"), path.hasSuffix("/transition") { return "{}" }
@@ -12,7 +12,9 @@ enum DemoWorkspace {
         }
         switch path {
         case "/api/companies/c1/organisations":
-            return empty ? "[]" : organisations(ago)
+            return organisationPage(empty ? "[]" : organisations(ago), query)
+        case "/api/companies/c1/organisations/counts":
+            return organisationCounts(empty ? "[]" : organisations(ago))
         case let p where p.hasPrefix("/api/companies/c1/organisations/"):
             let id = String(p.split(separator: "/").last ?? "")
             return organisationDetail(id: id, ago)
@@ -48,6 +50,32 @@ enum DemoWorkspace {
          {"id":"o4","name":"Northwind Logistics","status":"target","industry":"Logistics","country":"Netherlands"},
          {"id":"o5","name":"Ashford Capital","status":"former","industry":"Finance","country":"United Kingdom"}]
         """
+    }
+
+    private static func list(_ json: String) -> [[String: Any]] {
+        (try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]]) ?? []
+    }
+
+    private static func text(_ value: Any) -> String {
+        (try? JSONSerialization.data(withJSONObject: value)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+    }
+
+    /// The server's page: filtered by status and search. Without `limit`, the bare list.
+    private static func organisationPage(_ json: String, _ query: String) -> String {
+        let items = URLComponents(string: "?\(query)")?.queryItems ?? []
+        func asked(_ name: String) -> String? { items.first { $0.name == name }?.value }
+        let rows = list(json).filter { row in
+            (asked("status").map { row["status"] as? String == $0 } ?? true)
+                && (asked("q").map { ((row["name"] as? String) ?? "").localizedCaseInsensitiveContains($0) } ?? true)
+        }
+        return asked("limit") == nil ? text(rows) : text(["items": rows, "nextCursor": NSNull()])
+    }
+
+    private static func organisationCounts(_ json: String) -> String {
+        let rows = list(json)
+        var counts = ["all": rows.count]
+        for row in rows { counts[row["status"] as? String ?? "client", default: 0] += 1 }
+        return text(counts)
     }
 
     private static func organisationDetail(id: String, _ ago: (TimeInterval) -> String) -> String {

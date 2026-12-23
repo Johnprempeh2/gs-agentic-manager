@@ -227,6 +227,17 @@ struct WSListOverlay: View {
         (self.noun, self.isEmpty, self.isFiltered, self.emptySymbol, self.emptyMessage) = (noun, isEmpty, isFiltered, emptySymbol, emptyMessage)
     }
 
+    init(model: ClientsModel, noun: String, isEmpty: Bool, emptySymbol: String, emptyMessage: String) {
+        phase = switch model.state {
+        case .loading: .loading
+        case let .failed(message): .failed(message)
+        case .loaded: .loaded
+        }
+        (isOff, retry) = (model.isOff, { await model.load() })
+        isFiltered = !model.search.isEmpty || !model.status.isEmpty
+        (self.noun, self.isEmpty, self.emptySymbol, self.emptyMessage) = (noun, isEmpty, emptySymbol, emptyMessage)
+    }
+
     init(feed: DeliverablesFeed, noun: String, isEmpty: Bool, isFiltered: Bool, emptySymbol: String, emptyMessage: String) {
         phase = switch feed.state {
         case .loading: .loading
@@ -367,15 +378,6 @@ extension WSOrganisation {
         guard let site = (website ?? domain)?.trimmingCharacters(in: .whitespaces), !site.isEmpty else { return nil }
         return URL(string: site.contains("://") ? site : "https://\(site)")
     }
-
-    func matches(_ query: String) -> Bool {
-        query.isEmpty
-            || name.localizedCaseInsensitiveContains(query)
-            || (industry ?? "").localizedCaseInsensitiveContains(query)
-            || (domain ?? "").localizedCaseInsensitiveContains(query)
-            || (tags ?? []).contains { $0.localizedCaseInsensitiveContains(query) }
-            || (keyContacts ?? []).contains { $0.name.localizedCaseInsensitiveContains(query) }
-    }
 }
 
 enum WSContactLink {
@@ -393,59 +395,58 @@ enum WSContactLink {
 struct WSClientsView: View {
     let session: Session
     let onSessionEnded: @MainActor () -> Void
-    @State private var model: WorkspaceListModel<WSOrganisation>
-    @State private var search = ""
-    @State private var status = ""
+    @State private var model: ClientsModel
     @FocusState private var searchFocused: Bool
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
         self.session = session
         self.onSessionEnded = onSessionEnded
-        _model = State(initialValue: .clients(session: session, onSessionEnded: onSessionEnded))
-    }
-
-    private var query: String { search.trimmingCharacters(in: .whitespaces) }
-
-    private var visible: [CompanySection<WSOrganisation>] {
-        model.sections.compactMap { section in
-            let items = section.items.filter { (status.isEmpty || $0.status == status) && $0.matches(query) }
-            return items.isEmpty ? nil : CompanySection(company: section.company, items: items)
-        }
+        _model = State(initialValue: ClientsModel(session: session, onSessionEnded: onSessionEnded))
     }
 
     private var chips: [WSChips.Chip] {
-        let all = model.sections.flatMap(\.items)
-        func count(_ status: String) -> Int { all.filter { $0.status == status }.count }
-        return [
-            .init(id: "", label: "All", count: all.count),
-            .init(id: "client", label: "Clients", count: count("client")),
-            .init(id: "prospect", label: "Prospects", count: count("prospect")),
-            .init(id: "target", label: "Targets", count: count("target")),
-        ]
+        [("client", "Clients"), ("prospect", "Prospects"), ("target", "Targets"), ("former", "Former"), ("", "All")].map { id, label in
+            .init(id: id, label: label, count: model.counts.map { $0[id] ?? 0 })
+        }
     }
 
     var body: some View {
         List {
             if !model.isOff {
                 VStack(spacing: 10) {
-                    SearchField(text: $search, prompt: "Search clients", focused: $searchFocused)
+                    SearchField(text: $model.search, prompt: "Search clients", focused: $searchFocused)
                         .padding(.horizontal, 16)
-                    WSChips(chips: chips, selection: $status)
+                    WSChips(chips: chips, selection: $model.status)
                 }
                 .wsHeaderRow()
             }
-            ForEach(visible) { section in
+            ForEach(model.sections) { section in
                 Section {
                     ForEach(section.items) { org in
                         NavigationLink(value: WSLink(company: section.company, item: org)) {
                             WSClientRow(org: org)
                         }
                         .gsHidesDisclosure()
+                        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                         .wsRow()
                     }
                 } header: {
                     if session.companies.count > 1 { WSSectionHeader(title: section.company.name) }
                 }
+            }
+            if model.hasMore {
+                VStack(spacing: 8) {
+                    if let problem = model.moreProblem {
+                        Text(problem).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
+                        Button("Load more") { Task { await model.loadMore() } }
+                    } else {
+                        ProgressView().accessibilityLabel("Loading more clients")
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                // Again for each page: the row stays while there is more.
+                .task(id: model.sections.reduce(0) { $0 + $1.items.count }) { await model.loadMore() }
+                .wsRow()
             }
         }
         .listStyle(.plain)
@@ -453,11 +454,16 @@ struct WSClientsView: View {
         .refreshable { await model.load() }
         .overlay {
             WSListOverlay(
-                model: model, noun: "clients", isEmpty: visible.isEmpty, isFiltered: !query.isEmpty || !status.isEmpty,
+                model: model, noun: "clients", isEmpty: model.sections.isEmpty,
                 emptySymbol: "building.2", emptyMessage: "Ask your lead agent to add an organisation and it shows here."
             )
         }
-        .task { await model.load() }
+        .task(id: [model.status, model.search]) {
+            // A pause in the typing before asking the server.
+            if !model.search.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
+            guard !Task.isCancelled else { return }
+            await model.load()
+        }
         .navigationDestination(for: WSLink<WSOrganisation>.self) { link in
             WSClientDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
         }

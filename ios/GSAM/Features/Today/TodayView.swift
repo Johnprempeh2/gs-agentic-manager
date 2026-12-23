@@ -72,7 +72,7 @@ struct TodayView: View {
             .contentMargins(.bottom, GS.Space.xl, for: .scrollContent)
             .gsReadableWidth()
             .scrollIndicators(.hidden)
-            .gsScrollEdgeFade()
+            .gsScrollEdgeFade(page: GS.todayBackground)
             // Ask the lead agent, by the thumb; on this screen only, so it
             // never sits under a chat's own composer. A bar, not a plain
             // inset, so the content under it fades instead of showing through.
@@ -85,7 +85,7 @@ struct TodayView: View {
                     .padding(.horizontal, GS.Space.margin)
                     .padding(.bottom, GS.Space.s)
             }
-            .background { AuroraBackground() }
+            .background { AuroraBackground(vivid: true) }
             .refreshable {
                 session.client.agentsStore.clear()
                 await loadAll(force: true)
@@ -399,26 +399,48 @@ struct TodayView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if !typeSize.isAccessibilitySize {
-            Text(Date(), format: .dateTime.weekday(.wide).day().month(.wide))
-                .font(GS.font(.footnote, .semibold))
-                .textCase(.uppercase)
-                .kerning(1.2)
-                .foregroundStyle(GS.mutedForeground)
-            Text(greeting)
-                .font(GS.font(size: 30, .bold, relativeTo: .largeTitle))
-                .foregroundStyle(GS.foreground)
+        let counts = glance
+        return VStack(alignment: .leading, spacing: GS.Space.l) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(Date(), format: .dateTime.weekday(.wide).day().month(.wide))
+                    .font(GS.font(.footnote, .semibold))
+                    .textCase(.uppercase)
+                    .kerning(1.2)
+                    .foregroundStyle(GS.mutedForeground)
+                Text(greeting)
+                    .font(GS.font(size: 30, .bold, relativeTo: .largeTitle))
+                    .foregroundStyle(GS.foreground)
+                // The numbers below say the rest; words when there are none.
+                if counts.isEmpty {
+                    Text(briefSentence)
+                        .font(GS.font(.body, .medium))
+                        .foregroundStyle(GS.mutedForeground)
+                }
             }
-            Text(briefSentence)
-                .font(GS.font(.body, .medium))
-                .foregroundStyle(GS.mutedForeground)
-                .contentTransition(.numericText())
-                .animation(.snappy, value: decisions.count + agents.workingCount + blocked.total)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            if !counts.isEmpty {
+                HStack(spacing: GS.Space.s) {
+                    ForEach(counts) { GlanceTile(item: $0) }
+                }
+                .transition(.opacity)
+            }
         }
         .padding(.top, 8)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
+        .animation(reduceMotion ? nil : .snappy, value: counts.map(\.value))
+    }
+
+    /// What waits on John, as numbers to tap. None when GSAM was not reached
+    /// (zero then means unknown) or there is nothing at all.
+    private var glance: [GlanceItem] {
+        if case .failed = decisions.state { return [] }
+        let items = [
+            GlanceItem(value: decisions.count, label: "Decide", symbol: "checklist", color: GS.severity(.high)) { go(.needsYou) },
+            GlanceItem(value: messages.unreadCount, label: "Unread", symbol: "bubble.left.fill", color: GS.live) { go(.messages) },
+            GlanceItem(value: inbox.unreadRows.count, label: "Updates", symbol: "bolt.fill", color: GS.severity(.medium)) { openTasks(.updates) },
+            GlanceItem(value: blocked.total, label: "Blocked", symbol: "hand.raised.fill", color: GS.severity(.critical)) { path.append(TodayRoute.blocked) },
+        ]
+        return items.contains { $0.value > 0 } ? items : []
     }
 
     private var greeting: String {
@@ -638,6 +660,8 @@ struct TodayView: View {
             .background(alignment: .leading) {
                 Rectangle().fill(GS.severity(next.card.severity)).frame(width: GS.Size.accent)
             }
+            // A little of the severity's colour in the corner, so the card that matters stands out.
+            .background(LinearGradient(colors: [GS.severity(next.card.severity).opacity(0.14), .clear], startPoint: .topLeading, endPoint: .center))
             .background(GS.card)
             .clipShape(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).strokeBorder(GS.border))
@@ -1022,6 +1046,54 @@ enum Money {
         if share > elapsed + 0.1 { return "Ahead of pace for this point in the month." }
         if share < elapsed - 0.1 { return "Under pace. Plenty of room left." }
         return "On pace for the month."
+    }
+}
+
+/// One number at the top of Today.
+struct GlanceItem: Identifiable {
+    let value: Int
+    let label: String
+    let symbol: String
+    let color: Color
+    let action: () -> Void
+    var id: String { label }
+}
+
+struct GlanceTile: View {
+    let item: GlanceItem
+
+    var body: some View {
+        let on = item.value > 0
+        let color = on ? item.color : GS.mutedForeground
+        Button(action: item.action) {
+            VStack(spacing: GS.Space.xs) {
+                Image(systemName: item.symbol)
+                    .font(GS.font(.subheadline, .semibold))
+                    .foregroundStyle(color)
+                    .frame(width: GS.Size.icon, height: GS.Size.icon)
+                    .background(Circle().fill(color.opacity(on ? 0.18 : 0.10)))
+                Text(item.value > 99 ? "99+" : "\(item.value)")
+                    .font(GS.font(.title2, .bold))
+                    .foregroundStyle(on ? GS.foreground : GS.mutedForeground)
+                    .contentTransition(.numericText(value: Double(item.value)))
+                Text(item.label)
+                    .font(GS.font(.caption, .semibold))
+                    .foregroundStyle(GS.mutedForeground)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .padding(.vertical, GS.Space.m)
+            .padding(.horizontal, GS.Space.xs)
+            .frame(maxWidth: .infinity)
+            .background(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).fill(GS.card))
+            .overlay(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).strokeBorder(GS.border))
+            .contentShape(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(item.value) \(item.label)")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Opens them")
     }
 }
 
