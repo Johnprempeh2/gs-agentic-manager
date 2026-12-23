@@ -78,6 +78,8 @@ final class QuickActionSceneDelegate: NSObject, UIWindowSceneDelegate {
     }
 
     @MainActor static func open(_ url: URL) {
+        // A sign-in's answer counts only inside the browser session that asked for it.
+        guard url.host()?.lowercased() != "oauth" else { return }
         NotificationRouter.shared.pendingLink = DeepLink(url: url)
     }
 

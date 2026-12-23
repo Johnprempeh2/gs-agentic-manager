@@ -7,9 +7,7 @@ import UIKit
 /// Settings must not send people to the website.
 @Suite struct SettingsWebTests {
     /// The only rows that may still open a website page, and why.
-    static let allowed: [String: String] = [
-        "mailboxes": "Part of Connectors, which has its own work.",
-    ]
+    static let allowed: [String: String] = [:]
 
     /// A misspelt symbol draws an empty tile and nothing else complains.
     @Test func everyNamedSymbolExists() throws {

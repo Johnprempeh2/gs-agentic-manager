@@ -49,7 +49,7 @@ import UserNotifications
 /// `-GSAMCalendarAgents` to show the agents' work (off otherwise), `-GSAMCalendarHour 9` to open the grid at 9 am.
 /// `chatactions` is Everest's chat with decisions and link cards in the thread (a standalone host).
 /// `htmlviewer` opens the demo HTML deliverable in the safe HTML viewer.
-/// `settings` opens Settings over Today; `connectors` opens its Connectors, `connectorDetail` Gmail's page, `connectorCatalog` Add a connector, `connectGoogle`, `connectFields` and `connectKey` one app's setup (`-GSAMConnectApp <slug>` for any other), `connectDraft` an unfinished one, `connectPermissions` agents and actions, `connectAccess` every agent's access, `connectBot` a chat bot, `connectBotSetup` one being set up (`-GSAMBotApp telegram|discord|slack|microsoft-teams`, `-GSAMBotStep connect|blocked|attention|verify|test`), `updatelog` the Update log.
+/// `settings` opens Settings over Today; `connectors` opens its Connectors, `connectorDetail` Gmail's page, `connectorCatalog` Add a connector, `connectGoogle`, `connectFields` and `connectKey` one app's setup (`-GSAMConnectApp <slug>` for any other), `connectDraft` an unfinished one, `connectPermissions` agents and actions, `connectAccess` every agent's access, `connectBot` a chat bot, `connectBotSetup` one being set up (`-GSAMBotApp telegram|discord|slack|microsoft-teams|github|imessage-photon`, `-GSAMBotStep connect|blocked|attention|verify|install|repositories|check|test`), `updatelog` the Update log.
 /// Add `-GSAMSettingsPage <row id>` to `settings` for any page by its catalog id (`members`, `hire`), or `member`, `agentSetup`, `agentInstructions`, `agentFile`, `skill`, `twoStep`, `twoStepOff`.
 /// `-GSAMDemoRole viewer` shows those pages read-only; `-GSAMDemoConflict YES` has a file change on the server while it is open.
 /// `notifications` opens Settings on Notifications.
@@ -61,7 +61,7 @@ import UserNotifications
 struct DemoMode {
     static var botApp: String { UserDefaults.standard.string(forKey: "GSAMBotApp") ?? "telegram" }
     static var botStep: String { UserDefaults.standard.string(forKey: "GSAMBotStep") ?? "test" }
-    static var botAppName: String { botApp == "microsoft-teams" ? "Microsoft Teams" : botApp.capitalized }
+    static var botAppName: String { ["microsoft-teams": "Microsoft Teams", "github": "GitHub", "imessage-photon": "iMessage Photon"][botApp] ?? botApp.capitalized }
 
     enum Screen: String {
         case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, reviewshots, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, projectdeliverables, projectdeliverablesall, taskmap, taskmapwide, calendar, settings, connectors, connectorDetail, connectorCatalog, connectGoogle, connectFields, connectKey, connectDraft, connectPermissions, connectAccess, connectBot, connectBotSetup, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting, chatsteer, chatfind, chatfindolder, desk, deskdeliverables, deskunlinked, focusproject, focussession, focustoday, focusnew, voicelong
@@ -225,6 +225,8 @@ struct DemoMode {
         case .notifications: [.notifications]
         case .applocksettings: [.security]
         case .settings: switch UserDefaults.standard.string(forKey: "GSAMSettingsPage") {
+            case "inbox": [.connectors, .connector(Connector(id: "cn-inbox-1", name: "Email: Everest"))]
+            case "newMailbox": [.mailboxes]
             case "member": [.members, .member("m2")]
             case "agentSetup": [.agents, .agentSetup("ag2")]
             case "agentInstructions": [.agentInstructions("ag2")]
@@ -253,6 +255,7 @@ struct DemoMode {
         case .connectDraft, .connectBotSetup: "draft"
         case .connectPermissions: "permissions"
         case .connectAccess: "access"
+        case .settings where UserDefaults.standard.string(forKey: "GSAMSettingsPage") == "newMailbox": "mailbox"
         default: nil
         }
         if screen == .outbox { Self.seedOutbox() }

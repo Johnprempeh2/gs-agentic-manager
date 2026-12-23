@@ -1,7 +1,8 @@
 import Foundation
 import Observation
 
-// Chat bots: one agent people talk to in Telegram, Discord, Slack or Teams.
+// Chat bots: one agent people talk to in Telegram, Discord, Slack, Teams,
+// GitHub or iMessage.
 // Same endpoints as the website's (`/chat-endpoints`). The server checks
 // every key with the provider and says when a bot really answers.
 
@@ -18,6 +19,17 @@ struct ChatBot: Decodable, Identifiable, Equatable, Sendable {
         var webhookVerifiedAt: Date? = nil
         var command: String? = nil
         var slackApp: SlackApp? = nil
+        var github: GitHubApp? = nil
+    }
+
+    /// How far a GitHub App got.
+    struct GitHubApp: Decodable, Equatable, Sendable {
+        /// `install`, `repositories`, …
+        var stage: String? = nil
+        var appSlug: String? = nil
+        var installationUrl: String? = nil
+        /// Where its repositories are chosen.
+        var managementUrl: String? = nil
     }
 
     let id: String
@@ -29,6 +41,10 @@ struct ChatBot: Decodable, Identifiable, Equatable, Sendable {
     var assignedAgentName: String? = nil
     var providerAccountId: String? = nil
     var providerAccountLabel: String? = nil
+    /// The App ID in GitHub; the number for iMessage.
+    var botExternalId: String? = nil
+    /// iMessage: `shared` or `dedicated`.
+    var photonAllocation: String? = nil
     var botLabel: String? = nil
     var botUsername: String? = nil
     var allowDirectMessages: Bool? = nil
@@ -40,14 +56,25 @@ struct ChatBot: Decodable, Identifiable, Equatable, Sendable {
     var lastError: String? = nil
     var setup: Setup? = nil
 
-    /// The ones the app can set up; the rest have a setup of their own.
-    static let providers: Set<String> = ["telegram", "discord", "slack", "microsoft-teams"]
+    /// The ones the app can set up.
+    static let providers: Set<String> = ["telegram", "discord", "slack", "microsoft-teams", "github", "imessage-photon"]
 
     var agentName: String { assignedAgentName ?? "The agent" }
     /// Works or worked: paused counts, waiting for its first test does not.
     var isFinished: Bool { setup?.step == "complete" && ["active", "paused"].contains(status) }
     /// The bot as people type it.
-    var mention: String { "@" + (botUsername ?? botLabel ?? agentName).trimmingCharacters(in: CharacterSet(charactersIn: "@")) }
+    /// A GitHub App that waits for its repositories is unfinished, not broken.
+    var listStatus: String { provider == "github" && status == "attention" && setup?.step == "provider_setup" ? "draft" : status }
+
+    var mention: String {
+        let name = (botUsername ?? botLabel ?? agentName).trimmingCharacters(in: CharacterSet(charactersIn: "@"))
+        switch provider {
+        // A phone number, or a pool of them.
+        case "imessage-photon": return name
+        case "github": return "@" + name.replacingOccurrences(of: "[bot]", with: "")
+        default: return "@" + name
+        }
+    }
 }
 
 /// What Slack is told to create.
@@ -103,9 +130,9 @@ extension GSAMClient {
         try await send("PATCH", "/api/chat-endpoints/\(id)", rawBody: try JSONEncoder().encode(fields))
     }
 
-    /// Goes live, once the server saw the test: a real answer, or for Slack your linked account.
+    /// Goes live, once the server saw the test: a real answer, or for Slack and GitHub your linked account.
     func finishChatBot(_ bot: ChatBot) async throws -> ChatBot {
-        try await send("POST", "/api/chat-endpoints/\(bot.id)/\(bot.provider == "slack" ? "finish" : "test")")
+        try await send("POST", "/api/chat-endpoints/\(bot.id)/\(["slack", "github"].contains(bot.provider) ? "finish" : "test")")
     }
 
     func chatPeople(botId: String) async throws -> [ChatPerson] { try await send("GET", "/api/chat-endpoints/\(botId)/principals") }
@@ -145,6 +172,8 @@ final class ChatBotModel {
     enum Stage: Equatable, Sendable {
         case agent
         case connect
+        /// GitHub: put the App in an account, choose its repositories, then see that all of it works.
+        case install, repositories, check
         /// Slack must first reach the server.
         case verify
         case test
@@ -166,6 +195,10 @@ final class ChatBotModel {
     private(set) var repairing = false
     private(set) var people: [ChatPerson] = []
     private(set) var rooms: [ChatRoom] = []
+    /// GitHub: what the server found when it looked at the App.
+    private(set) var checks: GitHubChecks?
+    /// iMessage: the numbers to choose from, once Photon answered.
+    private(set) var photon: PhotonProject?
     /// The person signed in, to tell "you" from a teammate.
     private(set) var me: String?
     private(set) var working = false
@@ -176,7 +209,8 @@ final class ChatBotModel {
         self.provider = provider
         self.appName = appName
         // IDs before secrets, as the steps ask for them.
-        self.fields = fields.filter { !$0.isSecret } + fields.filter(\.isSecret)
+        let extra: [ConnectorCatalog.Field] = provider == "imessage-photon" ? [.init(key: "projectId", label: "Project ID", required: true, placeholder: "From your Photon project")] : []
+        self.fields = extra + fields.filter { !$0.isSecret } + fields.filter(\.isSecret)
         self.client = client
         self.companyId = companyId
         self.repairing = repairing
@@ -192,7 +226,13 @@ final class ChatBotModel {
 
     var stage: Stage {
         guard let bot else { return .agent }
-        if repairing || ["draft", "attention", "revoked"].contains(bot.status) { return .connect }
+        if provider == "github", !repairing, bot.setup?.step == "provider_setup", bot.setup?.github?.appSlug != nil {
+            return bot.setup?.github?.stage == "repositories" ? .repositories : .install
+        }
+        // Photon drops out and comes back by itself, so that alone does not ask for the keys again.
+        let dropped = provider == "imessage-photon" && bot.status == "attention" && bot.setup?.step == "test"
+        if repairing || (["draft", "attention", "revoked"].contains(bot.status) && !dropped) { return .connect }
+        if provider == "github", bot.setup?.step == "test", checks?.ready != true { return .check }
         switch bot.setup?.step {
         case "complete": return .done
         case "test": return .test
@@ -201,11 +241,19 @@ final class ChatBotModel {
     }
 
     /// The server may already hold this bot's keys, so blanks keep them.
-    var keepsKeys: Bool { bot.map { $0.status != "draft" } ?? false }
+    var keepsKeys: Bool {
+        guard let bot else { return false }
+        return switch provider {
+        // A refused first try leaves these two without anything to keep.
+        case "github": bot.setup?.github?.appSlug != nil || bot.botExternalId != nil
+        case "imessage-photon": bot.photonAllocation != nil
+        default: bot.status != "draft"
+        }
+    }
 
     /// Why this server cannot run such a bot at all; nil when it can.
     var blocked: String? {
-        guard let setup = bot?.setup, ["slack", "microsoft-teams"].contains(provider) else { return nil }
+        guard let setup = bot?.setup, ["slack", "microsoft-teams", "github"].contains(provider) else { return nil }
         guard let address = setup.webhookUrl ?? setup.messagingEndpoint, address.hasPrefix("https://") else {
             return "\(appName) sends messages to your GSAM server over the internet, and this server has no public HTTPS address yet."
         }
@@ -220,6 +268,7 @@ final class ChatBotModel {
             if value.isEmpty, keepsKeys { continue }
             if let problem = field.problem(value) ?? Self.problem(provider, field, value) { return problem }
         }
+        if provider == "github", !keepsKeys, (values["webhookSecret"] ?? "").isEmpty { return "Make the webhook secret first." }
         return nil
     }
 
@@ -235,6 +284,12 @@ final class ChatBotModel {
             value.lowercased().prefixMatch(of: /x[a-z0-9]*-/) == nil ? nil : "That is a token. The Signing Secret is under Basic Information and has no such start."
         case ("microsoft-teams", "clientId"), ("microsoft-teams", "tenantId"):
             UUID(uuidString: value) == nil ? "The \(field.label) looks like 1a2b3c4d-0000-0000-0000-000000000000." : nil
+        case ("github", "appId"):
+            value.wholeMatch(of: /[1-9]\d*/) == nil ? "The App ID is a number, near the top of the App's page." : nil
+        case ("github", "privateKey"):
+            value.contains("PRIVATE KEY") && value.count <= 32_000 ? nil : "That is not a private key. Choose the .pem file GitHub downloaded."
+        case ("imessage-photon", "projectId"):
+            value.wholeMatch(of: /[A-Za-z0-9_-]{1,128}/) == nil ? "The Project ID has only letters, numbers, hyphens and underscores." : nil
         default: nil
         }
     }
@@ -248,25 +303,124 @@ final class ChatBotModel {
 
     func connect() async {
         guard let bot, problem == nil, !working else { return }
+        if provider == "imessage-photon", !keepsKeys { return await askPhoton() }
         let sent = values.mapValues(\.tidy).filter { !$0.value.isEmpty }
-        let secret = Set(fields.filter(\.isSecret).map(\.key))
+        let secret = Set(fields.filter(\.isSecret).map(\.key) + ["webhookSecret"])
         // Out of the form before the request goes.
         values = values.filter { !secret.contains($0.key) }
+        let kept = keepsKeys
         await run(hiding: sent.filter { secret.contains($0.key) }.map(\.value)) { [self] in
             do {
-                self.bot = try await client.chatBotAction(id: bot.id, bot.status == "draft" ? "configure" : "reconnect", credentials: sent)
+                self.bot = provider == "github" && !kept ? try await client.connectGitHubApp(botId: bot.id, sent)
+                    : try await client.chatBotAction(id: bot.id, bot.status == "draft" ? "configure" : "reconnect", credentials: repairs(sent))
             } catch {
                 // The answer can be lost after the server did it, and a refusal changes the bot's state too.
                 if let now = try? await client.chatBot(id: bot.id) {
                     self.bot = now
-                    if bot.status != "verifying", now.status == "verifying" { repairing = false; return }
+                    if bot.status != "verifying", now.status == "verifying" || (bot.setup?.github == nil && now.setup?.github != nil) { repairing = false; return }
                 }
                 throw error
             }
             repairing = false
+            checks = nil
             values = [:]
         }
     }
+
+    /// What a repair sends: the server already knows a project, and takes a GitHub key only with its App.
+    private func repairs(_ sent: [String: String]) -> [String: String] {
+        switch provider {
+        case "imessage-photon": sent.filter { $0.key == "projectSecret" }
+        case "github": sent["privateKey"] == nil ? [:] : ["privateKey": sent["privateKey"]!, "appId": sent["appId"] ?? bot?.botExternalId ?? ""]
+        default: sent
+        }
+    }
+
+    // MARK: GitHub
+
+    /// The secret GitHub signs its messages with. Kept here until the App is connected.
+    func makeWebhookSecret() async {
+        guard let bot else { return }
+        await run { [self] in values["webhookSecret"] = try await client.chatWebhookSecret(botId: bot.id) }
+    }
+
+    /// Reads which repositories the App may use, after it was installed or changed.
+    func readRepositories() async {
+        guard let bot else { return }
+        await run { [self] in
+            rooms = try await client.gitHubRepositories(botId: bot.id)
+            self.bot = try await client.chatBot(id: bot.id)
+        }
+    }
+
+    /// Turns the bot on where it was let in, then looks whether all of it works.
+    func useRepositories() async {
+        guard let bot, rooms.contains(where: \.enabled) else { return }
+        await run { [self] in
+            _ = try await client.updateChatBot(id: bot.id, ["allowGroupChats": .bool(true)])
+            do { self.bot = try await client.chatBotAction(id: bot.id, ["draft", "attention"].contains(bot.status) ? "configure" : "reconnect") } catch {
+                if let now = try? await client.chatBot(id: bot.id) { self.bot = now }
+                throw error
+            }
+        }
+        if stage == .check { await check() }
+    }
+
+    func check() async {
+        guard let bot else { return }
+        await run { [self] in checks = try await client.checkGitHubBot(id: bot.id) }
+    }
+
+    /// Lets the agent read code and write reviews and comments as this App.
+    func allowGitHubTools() async {
+        guard let bot else { return }
+        await run { [self] in
+            var rules = try await client.gitHubRules(botId: bot.id)
+            rules.configuration["toolsEnabled"] = .bool(true)
+            _ = try await client.saveGitHubRules(botId: bot.id, rules)
+            checks = try await client.checkGitHubBot(id: bot.id)
+        }
+    }
+
+    // MARK: iMessage
+
+    /// Asks Photon for the project's numbers. With one way to go it connects;
+    /// else the secret waits for the choice, then goes.
+    private func askPhoton() async {
+        guard let bot else { return }
+        let projectId = values[text: "projectId"].tidy, secret = values[text: "projectSecret"].tidy
+        values["projectSecret"] = nil
+        await run(hiding: [secret]) { [self] in
+            let project = try await client.photonProject(botId: bot.id, projectId: projectId, secret: secret)
+            let lines = project.lines.filter(\.eligible)
+            guard project.eligible, project.allocation == "shared" || !lines.isEmpty else {
+                throw GSAMError.server(status: 422, message: project.lines.compactMap(\.unavailableReason).first ?? "This Photon project has no number an agent can use yet.")
+            }
+            if project.allocation == "shared" || lines.count == 1 {
+                self.bot = try await client.connectPhoton(botId: bot.id, project: project, line: lines.first, secret: secret)
+                values = [:]
+            } else {
+                photon = project
+                values["projectSecret"] = secret
+            }
+        }
+    }
+
+    func usePhoton(_ line: PhotonProject.Line?) async {
+        guard let bot, let project = photon else { return }
+        let secret = values[text: "projectSecret"]
+        values = [:]
+        photon = nil
+        guard let line else { return }
+        await run(hiding: [secret]) { [self] in
+            do { self.bot = try await client.connectPhoton(botId: bot.id, project: project, line: line, secret: secret) } catch {
+                if let now = try? await client.chatBot(id: bot.id) { self.bot = now }
+                throw error
+            }
+        }
+    }
+
+    // MARK: Slack
 
     /// Saves the names, then gives Slack's own "create this app" page.
     func slackCreationPage() async -> URL? {
@@ -300,6 +454,8 @@ final class ChatBotModel {
 
     /// Runs while the page waits for the provider or for the first message.
     func watch() async {
+        if stage == .check, checks == nil { await check() }
+        if stage == .repositories, rooms.isEmpty { await loadAround() }
         while !Task.isCancelled, stage == .verify || stage == .test {
             await look()
             try? await Task.sleep(for: pause)
@@ -313,8 +469,15 @@ final class ChatBotModel {
             self.bot = now
             if now.setup?.webhookVerifiedAt != nil { await run { [self] in self.bot = try await client.chatBotAction(id: bot.id, "verify") } }
         } else {
+            if provider == "imessage-photon", let now = try? await client.chatBot(id: bot.id), !working { self.bot = now }
             await loadAround()
         }
+    }
+
+    /// Back to the keys, when the ones it has turn out wrong.
+    func changeKeys() {
+        error = nil
+        repairing = true
     }
 
     /// Who wrote, where it may work, and who is asking. What fails keeps what it had.
@@ -456,6 +619,16 @@ struct ChatGuide: Sendable {
 
     static func of(_ provider: String) -> ChatGuide {
         switch provider {
+        case "github": ChatGuide(
+            steps: ["Open the page below. GitHub fills in the name, address, permissions and events.", "Paste the **webhook secret** where it asks, and create the App.", "Copy the **App ID**, then make a **private key**. GitHub downloads it as a .pem file."],
+            links: [("Open your GitHub Apps", "https://github.com/settings/apps")],
+            test: ["On an issue or pull request in a repository you turned on, write a comment: **{bot} help me test this**", "Your GitHub account appears under “Your account” below. Choose it.", "Then finish. The bot answers you from your next comment on."],
+            note: "Mention **{bot}** on an issue or pull request to start work.")
+        case "imessage-photon": ChatGuide(
+            steps: ["In Photon, open your project, or make one with iMessage turned on.", "Copy its **Project ID** and **Project secret** and paste them below."],
+            links: [("Open Photon", "https://app.photon.codes/"), ("Read Photon's guide", "https://photon.codes/docs/spectrum-ts/providers/imessage/connection-and-routing")],
+            test: ["In Messages, write to the bot: **Help me test this**", "Choose your account under “Your account” below, then write once more.", "When the agent has answered, come back and finish."],
+            note: nil)
         case "telegram": ChatGuide(
             steps: ["Open BotFather in Telegram and send **/newbot**.", "Give the bot a name, then a username that ends in **bot**.", "Copy the token it sends back and paste it below."],
             links: [("Open BotFather", "https://t.me/BotFather")],
@@ -488,6 +661,20 @@ struct ChatGuide: Sendable {
         guard applicationId.wholeMatch(of: /\d{17,20}/) != nil else { return nil }
         let server = guildId.wholeMatch(of: /\d{17,20}/) == nil ? "" : "&guild_id=\(guildId)&disable_guild_select=true"
         return "https://discord.com/oauth2/authorize?client_id=\(applicationId)&permissions=309237763136&scope=bot\(server)"
+    }
+
+    /// GitHub's own "new App" page, filled in. Only the secret is left to paste: GitHub takes none in an address.
+    static func gitHubRegistration(name: String, organization: String, webhook: String) -> String? {
+        guard webhook.hasPrefix("https://"), let hook = URLComponents(string: webhook), let host = hook.host else { return nil }
+        let organization = organization.tidy
+        guard organization.isEmpty || organization.wholeMatch(of: /[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/) != nil else { return nil }
+        var page = URLComponents(string: "https://github.com\(organization.isEmpty ? "" : "/organizations/\(organization)")/settings/apps/new")
+        page?.queryItems = [
+            "name": String(name.prefix(34)), "url": "https://\(host)", "public": "false", "webhook_active": "true", "webhook_url": webhook,
+            "contents": "read", "metadata": "read", "issues": "write", "pull_requests": "write", "checks": "write",
+        ].sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+            + ["issue_comment", "pull_request_review_comment", "pull_request"].map { URLQueryItem(name: "events[]", value: $0) }
+        return page?.url?.absoluteString
     }
 
     /// What the Teams app needs beside its name and icons.

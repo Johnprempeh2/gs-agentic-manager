@@ -450,6 +450,8 @@ struct SettingsView: View {
         case .connectorCatalog: catalogPage
         case .agentAccess:
             if let client, let companyId { AgentAccessView(client: client, companyId: companyId) } else { ProgressView() }
+        case .mailboxes:
+            if let client, let companyId { MailboxesView(model: MailboxesModel(client: client, companyId: companyId), context: context) } else { ProgressView() }
         case let .connector(connector):
             if let client { ConnectorDetailView(model: ConnectorDetailModel(connector: connector, client: client, companyId: companyId), context: context) }
         }

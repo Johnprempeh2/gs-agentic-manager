@@ -131,13 +131,8 @@ extension LiveServerTests {
             await #expect(throws: GSAMError.forbidden, "\(name)") { _ = try await client.importPreview(file, ImportChoices()) }
             await #expect(throws: (any Error).self, "\(name)") { try await client.deleteCompany(id: company) }
         }
-        for client in [viewer, stranger] {
+        for client in [viewer, worker, stranger] {
             await #expect(throws: GSAMError.forbidden) { _ = try await client.importPreview(file, ImportChoices(into: company)) }
-        }
-        // The app never offers it, but the server lets anyone who may write import
-        // into their company, and overwrite it. This starts failing once it is closed.
-        await withKnownIssue("the server lets an operator import into an existing company") {
-            await #expect(throws: GSAMError.forbidden) { _ = try await worker.importPreview(file, ImportChoices(into: company)) }
         }
         #expect(try await owner.client.companyDetail(id: company).name == "Test Doors")
     }

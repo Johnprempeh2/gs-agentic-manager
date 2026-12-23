@@ -117,6 +117,6 @@ struct RootView: View {
         .reportsProblems(store: store)
         .task { await store.restore() }
         // gsam://decisions, gsam://agent/<id>, gsam://briefing… from widgets, controls and Shortcuts.
-        .onOpenURL { NotificationRouter.shared.pendingLink = DeepLink(url: $0) }
+        .onOpenURL { QuickActionSceneDelegate.open($0) }
     }
 }

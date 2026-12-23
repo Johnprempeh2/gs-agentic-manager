@@ -53,8 +53,10 @@ struct Connector: Decodable, Identifiable, Hashable, Sendable {
         var subjectAgentId: String?
         /// A chat or email connection's provider.
         var provider: String?
+        /// The AgentMail key an address was made with.
+        var credentialConnectionId: String?
 
-        private enum Keys: String, CodingKey { case sourceTemplateKey, connectionMethodKey, methodConfig, oauth, provider }
+        private enum Keys: String, CodingKey { case sourceTemplateKey, connectionMethodKey, methodConfig, oauth, provider, credentialConnectionId }
         private struct OAuth: Decodable {
             var clientId: String?
             var clientRegistrationSource: String?
@@ -70,6 +72,7 @@ struct Connector: Decodable, Identifiable, Hashable, Sendable {
             connectionMethodKey = try? values.decode(String.self, forKey: .connectionMethodKey)
             methodConfig = ((try? values.decode([String: JSONValue].self, forKey: .methodConfig)) ?? [:]).compactMapValues(\.fieldText)
             provider = try? values.decode(String.self, forKey: .provider)
+            credentialConnectionId = try? values.decode(String.self, forKey: .credentialConnectionId)
             let oauth = try? values.decode(OAuth.self, forKey: .oauth)
             // Only a client someone typed; one the server registered itself is not theirs to reuse.
             clientId = oauth?.clientRegistrationSource == "manual" ? oauth?.clientId : nil
@@ -80,7 +83,7 @@ struct Connector: Decodable, Identifiable, Hashable, Sendable {
 
     /// The website's `appConnectionSourceSlug`.
     var brandKey: String? {
-        [config?.sourceTemplateKey, transportConfig?.sourceTemplateKey, isChannel ? config?.provider : nil]
+        [config?.sourceTemplateKey, transportConfig?.sourceTemplateKey, isChannel || isMailAccount ? config?.provider : nil]
             .compactMap { $0?.trimmingCharacters(in: .whitespaces) }
             .first { !$0.isEmpty }
     }
@@ -152,6 +155,10 @@ struct Connector: Decodable, Identifiable, Hashable, Sendable {
     /// A chat bot or an agent's inbox: it has its own setup and settings.
     var isChannel: Bool { connectionPurpose == "channel" || transport == "chat_sdk" }
     var isChatBot: Bool { transport == "chat_sdk" }
+    /// The AgentMail key that agents' addresses are made with.
+    var isMailAccount: Bool { config?.provider == "agentmail" && !isChannel }
+    /// One agent's own email address.
+    var isMailInbox: Bool { config?.provider == "agentmail" && isChannel }
 }
 
 struct ConnectorList: Decodable, Sendable {
@@ -503,7 +510,7 @@ extension GSAMClient {
         let list: ConnectorList = try await send("GET", "/api/companies/\(companyId)/tools/connections")
         let connectors = list.connections.filter { $0.status != "archived" }
         guard connectors.contains(where: \.isChatBot), let bots = try? await chatBots(companyId: companyId) else { return connectors }
-        let states = Dictionary(bots.compactMap { bot in bot.connectionId.map { ($0, bot.status) } }, uniquingKeysWith: { first, _ in first })
+        let states = Dictionary(bots.compactMap { bot in bot.connectionId.map { ($0, bot.listStatus) } }, uniquingKeysWith: { first, _ in first })
         return connectors.map { connector in
             var connector = connector
             connector.chatStatus = states[connector.id]
@@ -650,17 +657,19 @@ extension JSONValue {
 /// attached: the browser sheet carries only the provider's page.
 enum ConnectorOAuth {
     static let callbackPath = "/api/tools/oauth/callback"
+    static let mailboxCallbackPath = "/api/mailbox-oauth/callback"
 
-    static func safeSignInURL(_ text: String?, handoff: JSONValue? = nil, server: URL) -> URL? {
+    /// `callback` is the one path this flow comes back to.
+    static func safeSignInURL(_ text: String?, handoff: JSONValue? = nil, server: URL, callback: String = callbackPath) -> URL? {
         guard handoff == nil || handoff == .null,
               let text, let url = URL(string: text), url.scheme?.lowercased() == "https", url.host() != nil,
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         else { return nil }
         guard let redirect = components.queryItems?.first(where: { $0.name == "redirect_uri" })?.value else {
             // No redirect named: only the server's own start page may hand on.
-            return SameServer.url(url.absoluteString, server: server)
+            return callback == callbackPath ? SameServer.url(url.absoluteString, server: server) : nil
         }
-        guard let back = SameServer.url(redirect, server: server), back.path() == callbackPath else { return nil }
+        guard let back = SameServer.url(redirect, server: server), back.path() == callback else { return nil }
         return url
     }
 }
@@ -765,7 +774,7 @@ final class ConnectorDetailModel {
         }
         if connector.isChatBot, let companyId, let bots = try? await client.chatBots(companyId: companyId) {
             bot = bots.first { $0.connectionId == connector.id }
-            connector.chatStatus = bot?.status
+            connector.chatStatus = bot?.listStatus
         }
         self.grants = await grants
         self.installs = await installs
@@ -796,6 +805,11 @@ final class ConnectorDetailModel {
             if connector.isChatBot, let companyId, let bot = try await client.chatBots(companyId: companyId).first(where: { $0.connectionId == connector.id }) {
                 _ = try await client.chatBotAction(id: bot.id, "remove")
             } else {
+                // An address stops first. What AgentMail would not clear is said; asking again goes on without it.
+                if connector.isMailInbox, let companyId, let inbox = try await client.agentInboxes(companyId: companyId).first(where: { $0.connectionId == connector.id }), inbox.status != "archived",
+                   let left = try await client.inboxAction(id: inbox.id, "remove").lastError {
+                    throw GSAMError.server(status: 409, message: left)
+                }
                 try await client.disconnect(connectorId: connector.id)
             }
             disconnected = true
