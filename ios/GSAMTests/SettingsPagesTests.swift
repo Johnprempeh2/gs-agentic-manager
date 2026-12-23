@@ -10,14 +10,6 @@ import Testing
         "export": "The package is a zip of the whole company, chosen file by file on the website.",
         "import": "Creates or overwrites a company from a zip, after a file-by-file check.",
         "mailboxes": "Part of Connectors, which has its own work.",
-<<<<<<< HEAD
-        "instanceAccess": "Server operators only; next to build.",
-        "environments": "Server operators only; next to build.",
-        "plugins": "Server operators only; next to build.",
-        "adapters": "Server operators only; next to build.",
-        "experimental": "Server operators only; next to build.",
-=======
->>>>>>> ios-settings
     ]
 
     @Test func onlyTheListedRowsOpenTheWebsite() {
