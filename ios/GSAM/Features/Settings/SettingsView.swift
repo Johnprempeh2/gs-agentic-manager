@@ -400,6 +400,7 @@ struct SettingsView: View {
         case let .member(id): MemberSettingsView(context: context, memberId: id)
         case .invites: InvitesSettingsView(context: context)
         case .secrets: SecretsSettingsView(context: context)
+        case .personalKeys: PersonalKeysView(context: context)
         case .integrations: IntegrationsSettingsView(context: context)
         case .skills: SkillsSettingsView(context: context)
         case let .skill(id): SkillSettingsView(context: context, skillId: id)
@@ -440,6 +441,8 @@ struct SettingsView: View {
         case let .agentPipelines(id): AgentPipelinesView(context: context, agentId: id)
         case .keysNeeded: KeysNeededView(context: context)
         case let .skillVersions(id, name, editable): SkillVersionsView(context: context, skillId: id, name: name, editable: editable)
+        case .routines: RoutinesView(context: context)
+        case let .routine(id): RoutineView(context: context, routineId: id)
         case .environments: EnvironmentsView(context: context)
         case let .environment(id): EnvironmentView(context: context, environmentId: id)
         case .plugins: PluginsView(context: context)
@@ -739,7 +742,7 @@ struct SettingsChevron<Label: View>: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            label
+            label.frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "chevron.right")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(GS.mutedForeground)

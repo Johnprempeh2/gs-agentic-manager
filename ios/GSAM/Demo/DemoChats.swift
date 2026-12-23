@@ -11,6 +11,11 @@ enum DemoChats {
         }
         if path.hasSuffix("/user-directory") { return empty ? #"{"users":[]}"# : people }
         if path.hasSuffix("/team-chats/direct"), method == "POST" { return direct }
+        if path.hasPrefix("/api/team-chats/") {
+            if path.hasSuffix("/reactions") { return #"[{"commentId":"m4","reactions":[{"emoji":"👍","by":[{"name":"John"},{"name":"Ben Carter"}],"mine":true},{"emoji":"🎉","by":[{"name":"Ridge"}],"mine":false}]}]"# }
+            if path.hasSuffix("/open-items") || path.hasSuffix("/pin") { return #"{"pinned":[{"commentId":"m1","text":"Good morning John. Three tasks finished overnight.","author":"Everest"},{"commentId":"m4","text":"The deck is ready.","author":"Everest"}]}"# }
+            if path.contains("/polls") { return #"[{"commentId":"m3","question":"When shall we deploy?","multiple":false,"options":[{"id":"a","label":"Tonight, after six","voters":[{"name":"Ben Carter"}]},{"id":"b","label":"Monday morning","voters":[]}],"mine":[],"voted":1,"people":2}]"# }
+        }
         if path.hasPrefix("/api/team-chats/tc2") { return direct }
         if path.hasPrefix("/api/team-chats/") { return group }
         return nil

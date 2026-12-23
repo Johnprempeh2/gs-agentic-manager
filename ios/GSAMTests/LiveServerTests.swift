@@ -265,6 +265,32 @@ struct LiveServerTests {
         #expect(try await secret() == nil)
     }
 
+    /// An admin asks for a key; each person adds, replaces and removes their own.
+    @Test func everyoneAddsTheirOwnKey() async throws {
+        let (owner, company) = try await LiveServer.shared.newCompany("Own keys")
+        let client = owner.client
+        func mine() async throws -> PersonalKey { try #require(try await client.personalKeys(companyId: company).first) }
+
+        try await client.askForPersonalKey(companyId: company, PersonalKeyDraft(name: "Design tool key", about: "Drafts", help: "Ask Kai"))
+        var entry = try await mine()
+        #expect(entry.definition.key == "DESIGN_TOOL_KEY" && entry.definition.usageGuidance == "Ask Kai" && entry.missing)
+        #expect(try await client.personalKeyCount(companyId: company, id: entry.id) == PersonalKeyCount(configuredCount: 0, missingCount: 1))
+
+        try await client.savePersonalKey(companyId: company, entry, value: "invented-1")
+        entry = try await mine()
+        #expect(entry.state == "Added")
+        #expect(try await client.personalKeyCount(companyId: company, id: entry.id).configuredCount == 1)
+        try await client.savePersonalKey(companyId: company, entry, value: "invented-2")
+
+        try await client.setPersonalKeyKind(companyId: company, id: entry.id, on: false)
+        #expect(try await mine().state == "Not in use")
+        try await client.setPersonalKeyKind(companyId: company, id: entry.id, on: true)
+        try await client.removePersonalKey(companyId: company, id: try #require(entry.secret).id)
+        #expect(try await mine().missing)
+        try await client.deletePersonalKeyKind(companyId: company, id: entry.id)
+        #expect(try await client.personalKeys(companyId: company).isEmpty)
+    }
+
     // MARK: Drafts and steps
 
     @Test func anEditedDraftAndATypedSecretArrive() async throws {
@@ -311,6 +337,52 @@ struct LiveServerTests {
 
     // MARK: Company and money
 
+    /// A routine from the app: made, moved to another time, run, turned off and archived.
+    @Test func aRoutineIsSetUpFromTheApp() async throws {
+        let (owner, company) = try await LiveServer.shared.newCompany("Repeats")
+        struct Made: Decodable { let id: String }
+        let agent: Made = try await owner.client.change("POST", "/api/companies/\(company)/agents", ["name": .string("Sage"), "adapterType": .string("process")])
+        var draft = RoutineDraft()
+        draft.title = "Morning brief"
+        draft.agent = agent.id
+        draft.times[0].timezone = "Europe/London"
+        let maker = RoutineSaver(client: owner.client, companyId: company, saved: nil, draft: draft)
+        try await maker.save(draft)
+        let id = try #require(maker.id)
+        var saved = try await owner.client.routine(id: id)
+        #expect(saved.status == "active" && saved.schedules.map(\.cronExpression) == ["0 9 * * *"] && saved.schedules[0].nextRunAt != nil)
+
+        var edited = RoutineDraft(saved)
+        let changer = RoutineSaver(client: owner.client, companyId: company, saved: saved, draft: edited)
+        edited.details = "Five lines."
+        edited.times[0].schedule.repeats = .weekdays
+        edited.times.append(RoutineDraft.Time())
+        try await changer.save(edited)
+        // Saved again with nothing new: nothing is added twice.
+        try await changer.save(edited)
+        saved = try await owner.client.routine(id: id)
+        #expect(saved.description == "Five lines." && Set(saved.schedules.compactMap(\.cronExpression)) == ["0 9 * * 1-5", "0 9 * * *"])
+
+        // Someone who opened it before that change is told, not allowed to undo it.
+        var stale = RoutineDraft(saved)
+        let old = RoutineSaver(client: owner.client, companyId: company, saved: saved, draft: stale)
+        edited.title = "Morning five"
+        try await changer.save(edited)
+        stale.title = "Mine"
+        await #expect(throws: (any Error).self) { try await old.save(stale) }
+
+        let run = try await owner.client.runRoutine(id: id, variables: [:])
+        #expect(run.status != "failed", "\(run.failureReason ?? run.status)")
+        edited.on = false
+        edited.times.removeLast()
+        try await changer.save(edited)
+        let listed = try #require(try await owner.client.routines(companyId: company).first { $0.id == id })
+        #expect(listed.status == "paused" && listed.title == "Morning five" && listed.schedules.count == 1)
+        #expect(try await owner.client.routine(id: id).recentRuns?.isEmpty == false)
+        try await owner.client.change("PATCH", "/api/routines/\(id)", ["status": .string("archived")])
+        #expect(try await owner.client.routine(id: id).status == "archived")
+    }
+
     /// A group chat from the app: members, mute, when the agent joins in, and leaving.
     @Test func aGroupChatIsRunFromTheApp() async throws {
         let (owner, company) = try await LiveServer.shared.newCompany("Rooms")
@@ -330,6 +402,22 @@ struct LiveServerTests {
         let sage = try #require(mine.members("agent").first)
         await mine.listen(sage, true)
         #expect(mine.error == nil && mine.chat?.muted == true && mine.members("agent").first?.listening == true)
+
+        // A message is reacted to and pinned, and Ama votes in a poll.
+        let said: Made = try await owner.client.change("POST", "/api/issues/\(chat.id)/comments", ["body": .string("Ready to go?")])
+        let social = ChatSocial(client: ama.client, chatId: chat.id)
+        try await social.startPoll(question: "When?", options: ["Now", "Later"], multiple: false)
+        let poll = try #require(social.polls.values.first)
+        await social.react(said.id, "🎉")
+        await social.pin(said.id)
+        await social.load()
+        #expect(social.error == nil && social.reactions[said.id]?.first?.mine == true && social.pins.map(\.id) == [said.id])
+        let open = try #require(social.polls[poll.commentId])
+        await social.vote(open, open.options[1].id)
+        #expect(social.error == nil && social.polls[poll.commentId]?.options[1].voters.count == 1)
+        await social.react(said.id, "🎉")
+        await social.pin(said.id)
+        #expect(social.reactions.isEmpty && social.pins.isEmpty)
 
         // Ama sees it, unmuted for her, and leaves; the agent is taken out.
         let theirs = details(ama.client, them)

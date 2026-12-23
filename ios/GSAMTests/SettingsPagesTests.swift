@@ -279,6 +279,32 @@ import UIKit
         #expect(try body("POST", "/api/companies/c1/secrets") == ["name": .string("Key"), "value": .string(" v "), "description": .null])
     }
 
+    @Test func aPersonsOwnKeyIsAddedThenReplaced() async throws {
+        let path = "/api/companies/c1/me/user-secrets"
+        ok("POST \(path)")
+        ok("PATCH \(path)")
+        var entry = PersonalKey(definition: PersonalKeyKind(id: "d1", key: "K", name: "K"))
+        #expect(entry.missing && entry.state == "Not added")
+        try await client.savePersonalKey(companyId: "c1", entry, value: " v ")
+        #expect(try body("POST", path) == ["definitionId": .string("d1"), "value": .string(" v ")])
+
+        entry.secret = PersonalKey.Mine(id: "s1", status: "active")
+        #expect(!entry.missing)
+        try await client.savePersonalKey(companyId: "c1", entry, value: "w")
+        #expect(try body("POST", "\(path)/s1/rotate") == ["value": .string("w")])
+        #expect(!transport.sent.contains { $0.httpMethod == "PATCH" })
+
+        // One that was off comes back on with its new value.
+        entry.secret?.status = "disabled"
+        #expect(entry.missing)
+        try await client.savePersonalKey(companyId: "c1", entry, value: "x")
+        #expect(try body("PATCH", "\(path)/s1") == ["status": .string("active")])
+
+        #expect(PersonalKeyDraft(name: " Café API-key 2 ").key == "CAFE_API_KEY_2")
+        #expect(!PersonalKeyDraft(name: "!!").ready)
+        #expect(await PersonalKeysView.summary([entry]) == "1 key still needs you.")
+    }
+
     @Test func anUpdatesAddressMustBeHTTPS() {
         #expect(OutboundDraft(name: "S", url: "https://hooks.example/x").ready)
         #expect(!OutboundDraft(name: "S", url: "http://hooks.example/x").ready)

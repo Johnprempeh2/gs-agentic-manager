@@ -52,7 +52,6 @@ struct ConnectorSetupTests {
             for method in app.methods {
                 let flow = app.flow(method), name = "\(app.slug)/\(method.key)"
                 switch flow {
-                case .website: #expect(method.purpose == "channel", "\(name) goes to the website")
                 case let .unavailable(why):
                     #expect(why.count > 40, "\(name)")
                     #expect(method.oauthStrategy != nil || name == "google-sheets/local" || (method.ai?.method == "subscription" && method.ai?.provider != "anthropic"), "\(name) has no way in")

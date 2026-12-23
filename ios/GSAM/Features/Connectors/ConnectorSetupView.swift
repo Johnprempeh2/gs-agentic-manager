@@ -136,11 +136,6 @@ struct ConnectSheet: View {
                                                      draft: inbox, client: client, companyId: companyId),
                                agents: agents, close: { dismiss() })
             }
-        case .website:
-            SettingsSection {
-                WebSettingsRow(title: "Set it up on the website", symbol: "safari", url: context.webURL(path: "/{p}/apps"),
-                               subtitle: "This one needs more steps than the app has today.")
-            }
         case .aiKey, .aiToken:
             AISetup(model: AIConnectModel(app: app, method: method, existing: fixedMethod ? existing : nil, client: client, companyId: companyId, canShare: context.canManage),
                     method: method, agents: agents, close: { dismiss() })
