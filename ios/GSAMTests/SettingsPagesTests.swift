@@ -9,7 +9,6 @@ import Testing
     static let allowed: [String: String] = [
         "export": "The package is a zip of the whole company, chosen file by file on the website.",
         "import": "Creates or overwrites a company from a zip, after a file-by-file check.",
-        "mailboxes": "Part of Connectors, which has its own work.",
     ]
 
     @Test func onlyTheListedRowsOpenTheWebsite() {

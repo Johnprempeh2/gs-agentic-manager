@@ -231,14 +231,25 @@ struct ConnectorDetailView: View {
                                     canChange: model.canConfigure, replaceKey: model.app == nil ? nil : { settingUp = true }, changed: { Task { await model.load() } })
                         // The app's name arrives with the catalog.
                         .id("\(bot.id) \(bot.status) \(model.app?.name ?? "")")
+                } else if model.connector.isMailInbox, let client = context.client, let companyId = context.companyId {
+                    AgentInboxSettings(model: AgentInboxModel(connectionId: model.connector.id, client: client, companyId: companyId),
+                                       agentNames: agentNames, canChange: model.canConfigure, changed: { Task { await model.load() } })
                 } else {
                     health
+                    if model.connector.isMailAccount, model.canConfigure, model.app != nil {
+                        SettingsSection {
+                            Button { settingUp = true } label: {
+                                SettingsLabel(title: "Give an agent an address", symbol: "envelope.badge", subtitle: "Each address shows as its own connector")
+                            }
+                            .buttonStyle(.plain)
+                        } footer: { Text("Disconnecting this key also stops the addresses made with it.") }
+                    }
                     agents
                 }
             }
 
-            // A bot has keys, not a sign-in; who may write to it is above.
-            if !model.connector.isChatBot, let grants = model.grants?.grants, !grants.isEmpty {
+            // A bot or address has keys, not a sign-in; who may write to it is above.
+            if !model.connector.isChatBot, !model.connector.isMailInbox, let grants = model.grants?.grants, !grants.isEmpty {
                 SettingsSection {
                     ForEach(grants) { grant in
                         HStack {
@@ -271,7 +282,7 @@ struct ConnectorDetailView: View {
                     Button("Rename") { newName = model.connector.name; renaming = true }
                     Button("Disconnect \(model.connector.name)", role: .destructive) { confirmingDisconnect = true }
                 } footer: {
-                    Text("\(model.connector.isChatBot ? "The bot stops answering" : "Agents lose access") at once. The server keeps a record in the activity log.")
+                    Text("\(model.connector.isChatBot ? "The bot stops answering" : model.connector.isMailInbox ? "Email to this address no longer reaches the agent" : "Agents lose access") at once. The server keeps a record in the activity log.")
                 }
             }
         }
@@ -370,7 +381,9 @@ struct ConnectorDetailView: View {
     /// that is about to run out is replaced before it stops.
     @ViewBuilder
     private var fix: some View {
-        if model.connector.isChannel {
+        if model.connector.isMailAccount {
+            EmptyView()
+        } else if model.connector.isChannel {
             if model.canConfigure, model.loaded {
                 WebSettingsRow(title: "Bot and inbox settings", symbol: "bubble.left.and.bubble.right", url: context.webURL(path: "/{p}/apps"))
             }

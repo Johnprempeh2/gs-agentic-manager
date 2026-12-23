@@ -48,9 +48,13 @@ struct ConnectorPolicy: Decodable, Sendable {
             catalogEntryId = try? values.decode(String.self, forKey: .catalogEntryId)
         }
     }
+    var id: String? = nil
+    var name: String? = nil
     var policyType: String? = nil
     var enabled: Bool? = nil
     var config: Config? = nil
+    var selectors: [String: JSONValue]? = nil
+    var conditions: JSONValue? = nil
 }
 
 extension GSAMClient {

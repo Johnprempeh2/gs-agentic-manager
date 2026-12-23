@@ -212,6 +212,117 @@ struct ChatBotLiveTests {
         try await remove(lab, model)
     }
 
+    private func agent(_ lab: ConnectorLab, _ name: String, _ adapter: String) async throws -> String {
+        let made: Named = try await lab.client.send("POST", "/api/companies/\(lab.company)/agents", rawBody: try JSONEncoder().encode(["name": JSONValue.string(name), "adapterType": .string(adapter)]))
+        return made.id
+    }
+
+    @Test func gitHubFromNothingToLive() async throws {
+        struct Key: Decodable { let key: String }
+        let lab = try await ConnectorLab.shared()
+        let key = try JSONDecoder().decode(Key.self, from: try await URLSession.shared.data(from: lab.provider.appending(path: "github/key")).0).key
+        let model = try await model(lab, "github")
+        model.agentId = try await agent(lab, "Reviewer", "codex_local")
+        #expect(try await lab.client.agentRuntimes(companyId: lab.company).first { $0.id == model.agentId }?.worksOnGitHub == true)
+        #expect(try await lab.client.agentRuntimes(companyId: lab.company).first { $0.id == lab.agents[0] }?.worksOnGitHub == false)
+        await model.create()
+        #expect(model.error == nil && model.blocked == nil && model.stage == .connect)
+        await model.makeWebhookSecret()
+        let secret = try #require(model.values["webhookSecret"])
+        let address = try #require(model.bot?.setup?.webhookUrl)
+        #expect(ChatGuide.gitHubRegistration(name: "Sage", organization: "", webhook: address) != nil)
+
+        model.values["appId"] = "101"
+        model.values["privateKey"] = key
+        await model.connect()
+        #expect(model.error == nil, "\(model.error ?? "")")
+        #expect(model.values.isEmpty)
+        #expect(model.stage == .install, "\(String(describing: model.bot))")
+
+        // Not installed yet: said, and nothing moves.
+        await model.readRepositories()
+        #expect(model.error != nil && model.stage == .install)
+        _ = try await URLSession.shared.data(from: lab.provider.appending(path: "github/install"))
+        await model.readRepositories()
+        #expect(model.error == nil && model.stage == .repositories, "\(model.error ?? "")")
+        await model.setRoom(try #require(model.rooms.first), true)
+        #expect(model.error == nil && model.rooms.first?.enabled == true)
+
+        func say(_ event: String, _ body: [String: Any]) async throws {
+            let data = try JSONSerialization.data(withJSONObject: body)
+            let mark = HMAC<SHA256>.authenticationCode(for: data, using: SymmetricKey(data: Data(secret.utf8))).map { String(format: "%02x", $0) }.joined()
+            let status = try await deliver(lab, address, data, ["Content-Type": "application/json", "X-GitHub-Event": event, "X-GitHub-Delivery": UUID().uuidString.lowercased(),
+                                                                "X-Hub-Signature-256": "sha256=\(mark)", "X-GitHub-Hook-Installation-Target-ID": "101", "X-GitHub-Hook-Installation-Target-Type": "integration"])
+            #expect((200 ..< 300).contains(status), "\(event): \(status)")
+        }
+        try await say("ping", ["zen": "Made up.", "hook_id": 1, "hook": ["type": "App", "id": 1, "app_id": 101, "active": true] as [String: Any]])
+        await model.useRepositories()
+        #expect(model.error == nil, "\(model.error ?? "")")
+        if model.checks?.ready == false {
+            #expect(model.stage == .check)
+            await model.allowGitHubTools()
+        }
+        #expect(model.checks?.ready == true && model.stage == .test, "\(String(describing: model.checks)) \(model.error ?? "")")
+        await model.finish()
+        #expect(model.error != nil && model.stage == .test)
+
+        let owner: [String: Any] = ["id": 201, "login": "fernway", "type": "Organization"], person: [String: Any] = ["id": 501, "login": "pat-test", "type": "User"]
+        let now = ISO8601DateFormatter().string(from: .now)
+        try await say("issue_comment", [
+            "action": "created", "sender": person, "installation": ["id": 401],
+            "repository": ["id": 301, "name": "notes", "full_name": "fernway/notes", "private": true, "owner": owner] as [String: Any],
+            "issue": ["id": 601, "number": 7, "title": "A note", "body": "", "state": "open", "user": person, "html_url": "https://github.com/fernway/notes/issues/7"] as [String: Any],
+            "comment": ["id": 701, "body": "@sage-test help me test this", "user": person, "author_association": "MEMBER", "created_at": now, "updated_at": now, "html_url": "https://github.com/fernway/notes/issues/7#issuecomment-701"] as [String: Any],
+        ])
+        try await eventually("nobody appeared after the comment") { await model.look(); return !model.candidates.isEmpty }
+        await model.linkMe(try #require(model.candidates.first))
+        #expect(model.error == nil && model.isLinkedToMe)
+        await model.finish()
+        #expect(model.error == nil && model.stage == .done, "\(model.error ?? "")")
+
+        // The rules are saved, read back, and refused when they are old.
+        let id = try #require(model.bot?.id)
+        let old = try await lab.client.gitHubRules(botId: id)
+        var rules = old
+        rules[text: "instructions"] = "Look at the tests first."
+        rules[list: "targetBranches"] = ["main"]
+        _ = try await lab.client.saveGitHubRules(botId: id, rules)
+        let read = try await lab.client.gitHubRules(botId: id)
+        #expect(read[text: "instructions"] == "Look at the tests first." && read[list: "targetBranches"] == ["main"])
+        #expect(read.configuration["toolsEnabled"] == .bool(true))
+        await #expect(throws: GSAMError.self) { try await lab.client.saveGitHubRules(botId: id, old) }
+        try await remove(lab, model)
+    }
+
+    @Test func iMessageAsksPhotonForItsNumber() async throws {
+        let lab = try await ConnectorLab.shared()
+        let model = try await model(lab, "imessage-photon")
+        await model.create()
+        model.values = ["projectId": "refused", "projectSecret": "made-up-secret"]
+        await model.connect()
+        #expect(model.error != nil && model.stage == .connect && model.values["projectSecret"] == nil)
+        #expect(!model.keepsKeys)
+
+        model.values = ["projectId": "fernway", "projectSecret": "made-up-secret"]
+        await model.connect()
+        #expect(model.error == nil, "\(model.error ?? "")")
+        #expect(model.photon?.lines.count == 2)
+        await model.usePhoton(model.photon?.lines.first { $0.phoneNumber == "+15550100177" })
+        #expect(model.error == nil && model.values.isEmpty, "\(model.error ?? "")")
+        #expect(model.stage == .test && model.bot?.photonAllocation == "dedicated" && model.bot?.botExternalId == "+15550100177", "\(String(describing: model.bot))")
+        await model.finish()
+        #expect(model.error != nil && model.stage == .test)
+        try await remove(lab, model)
+
+        // A shared project has one way to go, so nothing is asked.
+        let shared = try await self.model(lab, "imessage-photon", agent: 1)
+        await shared.create()
+        shared.values = ["projectId": "shared-one", "projectSecret": "made-up-secret"]
+        await shared.connect()
+        #expect(shared.error == nil && shared.photon == nil && shared.stage == .test && shared.bot?.photonAllocation == "shared", "\(shared.error ?? "")")
+        try await remove(lab, shared)
+    }
+
     private func remove(_ lab: ConnectorLab, _ model: ChatBotModel) async throws {
         let page = lab.page(try #require(try await listed(lab, model)))
         await page.disconnect()

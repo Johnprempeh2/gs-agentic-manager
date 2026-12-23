@@ -2,8 +2,9 @@
 // A made-up app for `ConnectorLiveTests`: a sign-in (OAuth 2.1 with PKCE and
 // self-registration) and tools behind it. Loopback only, keeps nothing.
 //   node ios/scripts/pretend-provider.mjs [port]
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
+import { createServer as createMailServer } from "node:net";
 
 const port = Number(process.argv[2] ?? 34227);
 const origin = `http://127.0.0.1:${port}`;
@@ -18,6 +19,13 @@ const tools = [
 // throwaway server is sent here by `pretend-chat-apps.mjs`. Every token but
 // one that says "wrong" is accepted.
 const telegram = { messages: [] };
+const mail = { inboxes: [], sends: [] };
+const github = {
+  permissions: { issues: "write", pull_requests: "write", metadata: "read", contents: "read", checks: "write" },
+  installed: false,
+  repository: { id: 301, name: "notes", full_name: "fernway/notes", private: true, owner: { id: 201, login: "fernway", type: "Organization" } },
+  installation: () => ({ id: 401, account: github.repository.owner, permissions: github.permissions, suspended_at: null }),
+};
 const discordGuild = "100000000000000002", slackScopes = [
   "app_mentions:read", "assistant:write", "channels:history", "channels:read", "chat:write", "commands", "files:read", "files:write", "groups:history", "groups:read",
   "im:history", "im:read", "mpim:history", "mpim:read", "reactions:read", "reactions:write", "users:read",
@@ -66,6 +74,50 @@ function chatApps(path, request, body, json) {
       "users.info": { ok: true, user },
     }[path.split("/").at(-1)] ?? { ok: true }, 200, { "x-oauth-scopes": slackScopes });
   }
+  if (path === "/agentmail/seen") return json(mail);
+  if (path.startsWith("/api.agentmail.to/v0/")) {
+    if (wrong) return json({ message: "Forbidden" }, 403);
+    const asked = path.slice("/api.agentmail.to/v0/".length), [, id, what] = asked.split("/").map(decodeURIComponent);
+    if (/send|reply/.test(asked)) { mail.sends.push(asked); return json({ message_id: "m1", thread_id: "t1" }); }
+    // The key an inbox was given says which inbox it is for.
+    const own = (request.headers.authorization ?? "").match(/key-for-(.+)$/)?.[1];
+    if (asked === "auth/me") return json({ scope_type: own ? "inbox" : "organization", organization_id: "o1", ...(own ? { inbox_id: own } : {}) });
+    if (what === "api-keys") return json({ api_key: `key-for-${id}`, api_key_id: "k1" });
+    if (asked === "domains") return json({ domains: [{ domain_id: "d1", domain: "mail.fernway.example" }] });
+    if (asked === "domains/d1") return json({ domain_id: "d1", domain: "mail.fernway.example", status: "VERIFIED" });
+    if (asked === "inboxes" && request.method === "POST") {
+      const inbox = { inbox_id: `${sent().username}@${sent().domain ?? "agentmail.to"}` };
+      mail.inboxes.push(inbox);
+      return json(inbox);
+    }
+    if (asked === "inboxes") return json({ inboxes: mail.inboxes });
+    if (what === undefined) return json({ inbox_id: id });
+    return json({ messages: [], threads: [], count: 0 });
+  }
+  if (path === "/github/key") return json({ key: generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } }).privateKey });
+  if (path === "/github/install") { github.installed = true; return json({ ok: true }); }
+  if (path.startsWith("/api.github.com/")) {
+    const asked = path.slice("/api.github.com/".length);
+    const found = {
+      "app": { id: 101, slug: "sage-test", name: "Sage test", owner: { login: "fernway" }, permissions: github.permissions, events: ["issue_comment", "pull_request_review_comment", "pull_request"] },
+      "app/hook/config": { url: "https://chat.test.example/", content_type: "json", insecure_ssl: "0" },
+      "app/hook/deliveries": [],
+      "app/installations": github.installed ? [github.installation()] : [],
+      "app/installations/401": github.installation(),
+      "installation/repositories": { total_count: 1, repositories: [github.repository] },
+    }[asked];
+    if (found) return json(found);
+    if (asked === "app/installations/401/access_tokens") return json({ token: "made-up", expires_at: new Date(Date.now() + 3_600_000).toISOString(), permissions: github.permissions }, 201);
+    return json(request.method === "GET" ? { message: "Not Found" } : { id: 1 }, request.method === "GET" ? 404 : 201);
+  }
+  if (path.startsWith("/spectrum.photon.codes/projects/")) {
+    // The secret travels in the header, encoded.
+    const [, , , project, , tokens] = path.split("/");
+    if (project.includes("refused")) return json({ succeed: false }, 401);
+    if (!tokens) return json({ succeed: true, data: { id: project, name: "Fernway" } });
+    return json({ succeed: true, data: project.includes("shared") ? { type: "shared", token: "made-up", expiresIn: 3600 }
+      : { type: "dedicated", auth: { l1: "made-up-1", l2: "made-up-2" }, numbers: { l1: "+15550100142", l2: "+15550100177" }, expiresIn: 3600 } });
+  }
   if (path.startsWith("/login.microsoftonline.com/")) {
     return wrong ? json({ error: "invalid_client", error_description: "AADSTS7000215: Invalid client secret provided." }, 401)
       : json({ token_type: "Bearer", expires_in: 3600, access_token: `made-up-${randomUUID()}` });
@@ -81,7 +133,7 @@ createServer(async (request, response) => {
     response.end(value === undefined ? "" : JSON.stringify(value));
   };
 
-  if (/^\/(telegram\/seen|api\.telegram\.org\/|discord\.com\/|slack\.com\/|login\.microsoftonline\.com\/)/.test(url.pathname)) return chatApps(url.pathname, request, body, json);
+  if (/^\/(telegram\/seen|agentmail\/seen|github\/|api\.agentmail\.to\/|api\.github\.com\/|spectrum\.photon\.codes\/|api\.telegram\.org\/|discord\.com\/|slack\.com\/|login\.microsoftonline\.com\/)/.test(url.pathname)) return chatApps(url.pathname, request, body, json);
   switch (url.pathname) {
     case "/.well-known/oauth-protected-resource/signed-in":
       return json({ resource: `${origin}/signed-in`, authorization_servers: [origin] });
@@ -152,3 +204,21 @@ createServer(async (request, response) => {
       return json({ error: "not_found" }, 404);
   }
 }).listen(port, "127.0.0.1", () => console.log(origin));
+
+// A mail server (IMAP) on the next port, for `MailLiveTests`: signs in, lists folders.
+createMailServer((socket) => {
+  socket.on("error", () => {});
+  socket.write("* OK pretend mail\r\n");
+  let rest = "";
+  socket.on("data", (part) => {
+    rest += part;
+    for (let end; (end = rest.indexOf("\r\n")) >= 0; rest = rest.slice(end + 2)) {
+      const line = rest.slice(0, end), [tag, command = ""] = line.split(" "), verb = command.toUpperCase();
+      if (verb === "LOGIN" && line.includes("wrong")) { socket.write(`${tag} NO [AUTHENTICATIONFAILED] refused\r\n`); continue; }
+      if (verb === "CAPABILITY") socket.write("* CAPABILITY IMAP4rev1\r\n");
+      if (verb === "LIST" || verb === "LSUB") socket.write(`* ${verb} (\\HasNoChildren) "/" "INBOX"\r\n* ${verb} (\\HasNoChildren) "/" "Drafts"\r\n`);
+      if (verb === "LOGOUT") { socket.end(`* BYE\r\n${tag} OK\r\n`); return; }
+      socket.write(`${tag} OK done\r\n`);
+    }
+  });
+}).listen(port + 1, "127.0.0.1");

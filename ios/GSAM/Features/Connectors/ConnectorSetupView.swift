@@ -18,6 +18,7 @@ struct ConnectSheet: View {
     @State private var ready = false
     @State private var webPage: WebPage?
     @State private var bots: [ChatBot] = []
+    @State private var inbox: AgentInbox?
 
     /// A connector being repaired keeps the way it connects.
     private var fixedMethod: Bool { existing != nil && (existing?.isDraft == false || existing?.isChannel == true) }
@@ -57,7 +58,7 @@ struct ConnectSheet: View {
                     steps(method).id(method.key)
                 }
             }
-            .settingsPage(existing == nil ? "Connect \(app.name)" : existing?.isDraft == true ? "Finish \(app.name)" : "Set up \(app.name) again")
+            .settingsPage(existing?.isMailAccount == true ? "An agent's address" : existing == nil ? "Connect \(app.name)" : existing?.isDraft == true ? "Finish \(app.name)" : "Set up \(app.name) again")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
             }
@@ -96,6 +97,7 @@ struct ConnectSheet: View {
         self.others = await others ?? []
         self.catalog = await catalog
         if app.methods.contains(where: { $0.purpose == "channel" }) { bots = (try? await client.chatBots(companyId: companyId)) ?? [] }
+        if existing?.isMailInbox == true { inbox = try? await client.agentInboxes(companyId: companyId).first { $0.connectionId == existing?.id } }
         if existing == nil {
             if context.canManage { unfinished = try? await client.unfinished(app.slug, personal: false, companyId: companyId) }
             if unfinished == nil { unfinished = try? await client.unfinished(app.slug, personal: true, companyId: companyId) }
@@ -121,6 +123,17 @@ struct ConnectSheet: View {
                 ChatBotSetup(model: ChatBotModel(provider: provider, appName: app.name, fields: method.keyFields, bot: mine, client: client, companyId: companyId,
                                                  repairing: mine?.isFinished == true),
                              agents: agents, unfinished: mine == nil ? bots.filter { $0.provider == provider && !$0.isFinished } : [], close: { dismiss() })
+            }
+        case .agentMail:
+            let accounts = others.filter { $0.isMailAccount && $0.state == .connected }
+            if !context.canManage {
+                SettingsSection { Text("Email for an agent works for the whole company, so an owner or admin sets it up.").foregroundStyle(GS.mutedForeground) }
+            } else if existing?.isMailInbox == true, inbox == nil {
+                SettingsSection { Text("This address could not be loaded. Close this and try again.").foregroundStyle(GS.mutedForeground) }
+            } else {
+                AgentMailSetup(model: AgentMailModel(accounts: accounts, account: existing?.isMailAccount == true ? existing : accounts.first { $0.id == existing?.config?.credentialConnectionId && existing != nil },
+                                                     draft: inbox, client: client, companyId: companyId),
+                               agents: agents, close: { dismiss() })
             }
         case .website:
             SettingsSection {

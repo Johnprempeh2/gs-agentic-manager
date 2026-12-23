@@ -13,7 +13,7 @@ enum SettingsRoute: Hashable {
     case agentVariables(String), agentTiming(String), agentPermissions(String)
     case pipelineAccess, agentPipelines(String), keysNeeded, skillVersions(String, String, editable: Bool)
     case environments, environment(String?), plugins, plugin(String), adapters, experimental
-    case connectors, connectorCatalog, agentAccess
+    case connectors, connectorCatalog, agentAccess, mailboxes
     case connector(Connector)
 }
 
@@ -171,7 +171,7 @@ enum SettingsCatalog {
         SettingsItem(id: "addConnector", group: .connectors, title: "Add a connector", symbol: "plus.app",
                      keywords: ["connect", "new app", "catalog", "install"], needs: .write, destination: .page(.connectorCatalog)),
         SettingsItem(id: "mailboxes", group: .connectors, title: "Mailboxes", symbol: "envelope.badge",
-                     keywords: ["email", "inbox", "drafts"], needs: .manager, destination: .web("/{p}/apps/mailboxes")),
+                     keywords: ["email", "inbox", "drafts"], needs: .manager, destination: .page(.mailboxes)),
         SettingsItem(id: "agentAccess", group: .connectors, title: "Agent access to apps", symbol: "lock.square.stack",
                      keywords: ["permissions", "tools", "profiles", "policies", "ask first"], destination: .page(.agentAccess)),
 

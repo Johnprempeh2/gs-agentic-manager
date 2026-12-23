@@ -24,6 +24,14 @@ enum DemoSettings {
             return gallery
         case ("GET", "/api/companies/c1/tools/profiles"):
             return #"{"profiles":[{"profileKey":"app:cn-gmail","entries":[{"effect":"include","catalogEntryId":"t1"},{"effect":"include","catalogEntryId":"t2"},{"effect":"include","catalogEntryId":"t3"}],"bindings":[{"targetType":"agent","targetId":"ag1"},{"targetType":"agent","targetId":"ag2"}]}]}"#
+        case ("GET", "/api/companies/c1/mailboxes"):
+            return #"[{"id":"mb1","label":"Support","address":"support@fernway.example","host":"imap.fernway.example","provider":"imap","healthStatus":"ok","healthCheckedAt":"\#(ago(3_600))","allAgents":false,"agentIds":["ag1","ag2"],"allowDrafts":true},{"id":"mb2","label":"pat@fernway.example","address":"pat@fernway.example","host":"outlook.office365.com","provider":"microsoft","healthStatus":"failed","healthMessage":"The sign-in ran out.","healthCheckedAt":"\#(ago(7_200))","allAgents":true,"agentIds":[],"allowDrafts":false}]"#
+        case ("POST", "/api/companies/c1/email/connections"):
+            return #"{"id":"cn-agentmail-2","companyId":"c1","name":"AgentMail","status":"active","healthStatus":"ok","enabled":true,"transport":"rest_api","config":{"provider":"agentmail"}}"#
+        case ("GET", "/api/companies/c1/email/inboxes"):
+            return #"[{"id":"in1","companyId":"c1","connectionId":"cn-inbox-1","assignedAgentId":"ag1","address":"everest@agentmail.to","status":"active","receiveMode":"websocket","lastSyncAt":"\#(ago(240))"}]"#
+        case ("POST", "/api/companies/c1/email/inboxes"):
+            return #"{"id":"in2","companyId":"c1","connectionId":"cn-inbox-2","assignedAgentId":"ag2","address":"quartz@agentmail.to","status":"active","receiveMode":"websocket"}"#
         case ("GET", "/api/companies/c1/tools/policies"):
             return #"{"policies":[{"policyType":"require_approval","enabled":true,"config":{"source":"app_gallery_finish","connectionId":"cn-gmail","catalogEntryId":"t3"}}]}"#
         case ("GET", "/api/companies/c1/tools/agent-access"):
@@ -49,13 +57,30 @@ enum DemoSettings {
         default:
             break
         }
+        if path.hasSuffix("/inspect"), path.contains("/email/connections/") {
+            return #"{"scope":{"scope_type":"organization"},"inboxes":[{"inbox_id":"hello@agentmail.to"}],"domains":[{"domain_id":"d1","domain":"mail.fernway.example","status":"VERIFIED"}]}"#
+        }
         if path.hasPrefix("/api/chat-endpoints/") {
+            if path.hasSuffix("/setup-secret") { return #"{"webhookSecret":"made-up-for-the-demo"}"# }
+            if path.hasSuffix("/github/verify") {
+                return #"{"ready":\#(DemoMode.botStep != "check"),"checks":[{"key":"delivery","label":"Signed webhook delivery","ok":true,"detail":""},{"key":"permissions","label":"Review installation permissions","ok":true,"detail":""},{"key":"tools","label":"Assigned agent's effective GitHub tools","ok":false,"detail":"Assign the bot's GitHub tools to this agent, then verify again."}]}"#
+            }
+            if path.hasSuffix("/github/configuration") {
+                return #"{"revision":1,"configuration":{"toolsEnabled":true,"defaults":{"invocation":"linked_authors","events":["opened","ready_for_review"],"reviewDrafts":false,"publishSummary":true,"publishInline":true,"minimumCommentSeverity":"warning","allowApprove":false,"allowRequestChanges":false,"ratingThreshold":null,"instructions":"Look at security first.","targetBranches":["main"]}}}"#
+            }
+            if path.hasSuffix("/photon/inspect") {
+                return #"{"projectId":"demo","projectName":"Fernway","allocation":"dedicated","eligible":true,"lines":[{"lineId":"l1","phoneNumber":"+1 555 010 0142","eligible":true},{"lineId":"l3","phoneNumber":"+1 555 010 0158","eligible":true},{"lineId":"l2","phoneNumber":"+1 555 010 0177","eligible":false,"unavailableReason":"Another agent uses it."}]}"#
+            }
             if path.hasSuffix("/principals") {
                 return #"[{"principalId":"p1","externalLabel":"Pat Owner","externalDetail":"@pat_test","paperclipUserId":"u1","status":"linked","lastConnectAt":"\#(ago(30))"},{"principalId":"p2","externalLabel":"Robin Guest","externalDetail":"@robin_test","status":"pending","lastConnectAt":"\#(ago(60))"}]"#
             }
             if path.hasSuffix("/resources") {
-                return DemoMode.botApp == "telegram" ? "[]" : #"[{"id":"r1","type":"channel","label":"\u0023help","availability":"available","enabled":true},{"id":"r2","type":"channel","label":"\u0023general","availability":"available","enabled":false},{"id":"r3","type":"channel","label":"\u0023old-projects","availability":"unavailable","enabled":true}]"#
+                if DemoMode.botApp == "github" {
+                    return #"[{"id":"r1","type":"repository","label":"fernway/website","availability":"available","enabled":true},{"id":"r2","type":"repository","label":"fernway/notes","availability":"available","enabled":false}]"#
+                }
+                return ["telegram", "imessage-photon"].contains(DemoMode.botApp) ? "[]" : #"[{"id":"r1","type":"channel","label":"\u0023help","availability":"available","enabled":true},{"id":"r2","type":"channel","label":"\u0023general","availability":"available","enabled":false},{"id":"r3","type":"channel","label":"\u0023old-projects","availability":"unavailable","enabled":true}]"#
             }
+            if path.hasSuffix("/setup"), DemoMode.botApp == "imessage-photon" { return bot(2, step: "test") }
             // Finishing works, so the last page can be seen too.
             return path.hasSuffix("/test") || path.hasSuffix("/finish") ? bot(2, step: "done") : bot(path.contains("bot-2") ? 2 : 1)
         }
@@ -106,19 +131,23 @@ enum DemoSettings {
         case "connect", "blocked": ("draft", "provider_setup")
         case "attention": ("attention", "test")
         case "verify": ("verifying", "provider_setup")
+        case "install", "repositories": ("attention", "provider_setup")
         case "done": ("active", "complete")
         default: ("verifying", "test")
         }
         let name = number == 1 ? "Everest" : "Quartz"
         let address = #""\#(app == "microsoft-teams" ? "messagingEndpoint" : "webhookUrl")":"\#(step == "blocked" ? "http" : "https")://gsam.example.com/api/chat-webhooks/demo/\#(app)""#
-        return #"{"id":"bot-\#(number)","companyId":"c1","connectionId":"cn-bot-\#(number)","provider":"\#(app)","status":"\#(status)","assignedAgentId":"ag\#(number)","assignedAgentName":"\#(name)","providerAccountId":\#(status == "draft" ? "null" : #""70\#(number)""#),"botUsername":\#(status == "draft" ? "null" : #""\#(name.lowercased())_demo_bot""#),"allowDirectMessages":true,"allowGroupChats":false,"allowUnlinkedPeople":false,"lastError":\#(step == "attention" ? #""The provider no longer accepts the saved keys.""# : "null"),"setup":{"step":"\#(saved)","testStartedAt":"\#(ago(600))","command":"/\#(name.lowercased())",\#(address)}}"#
+        // What only GitHub and iMessage bots have.
+        let github = app == "github" && status != "draft" ? #","github":{"stage":"\#(step == "install" ? "install" : "repositories")","appSlug":"quartz-demo","installationUrl":"https://github.com/apps/quartz-demo/installations/new"}"# : ""
+        let line = app == "imessage-photon" && status != "draft" ? #","botExternalId":"+15550100142","photonAllocation":"dedicated""# : ""
+        return #"{"id":"bot-\#(number)","companyId":"c1","connectionId":"cn-bot-\#(number)","provider":"\#(app)","status":"\#(status)","assignedAgentId":"ag\#(number)","assignedAgentName":"\#(name)","providerAccountId":\#(status == "draft" ? "null" : #""70\#(number)""#),"botUsername":\#(status == "draft" ? "null" : #""\#(name.lowercased())_demo_bot""#),"allowDirectMessages":true,"allowGroupChats":false,"allowUnlinkedPeople":false,"lastError":\#(step == "attention" ? #""The provider no longer accepts the saved keys.""# : "null"),"setup":{"step":"\#(saved)","testStartedAt":"\#(ago(600))","command":"/\#(name.lowercased())",\#(address)\#(github)}\#(line)}"#
     }
 
     private static var connectors: [String] {
         // The gallery slug is how each finds its logo; Microsoft 365 has none bundled, so it shows initials.
         rows.map { #"{"id":"\#($0.id)","companyId":"c1","applicationId":"app-\#($0.id)","transport":"remote_mcp","credentialPolicy":"shared","config":{"sourceTemplateKey":"\#($0.id.dropFirst(3))"\#($0.id == "cn-google-drive" ? #","connectionMethodKey":"customer-write-oauth","oauth":{"clientId":"4821-demo.apps.googleusercontent.com","clientRegistrationSource":"manual"}"# : "")},\#($0.json)}"# } + [1, 2].map {
             #"{"id":"cn-bot-\#($0)","companyId":"c1","name":"\#(DemoMode.botAppName): \#($0 == 1 ? "Everest" : "Quartz")","transport":"chat_sdk","connectionPurpose":"channel","status":"active","healthStatus":"healthy","enabled":true,"config":{"provider":"\#(DemoMode.botApp)"}}"#
-        }
+        } + [#"{"id":"cn-inbox-1","companyId":"c1","name":"Email: Everest","transport":"rest_api","connectionPurpose":"channel","status":"active","healthStatus":"healthy","enabled":true,"config":{"provider":"agentmail","credentialConnectionId":"cn-agentmail"}}"#]
     }
 
     private static func connector(_ id: String) -> String? {
@@ -163,6 +192,8 @@ enum DemoSettings {
       {"slug":"openai","name":"OpenAI","description":"Connect OpenAI accounts for your agents.","categories":["ai"],"methods":[{"key":"ai-subscription","label":"OpenAI subscription","purpose":"ai","transport":"runtime_auth","auth":"oauth","ai":{"provider":"openai","method":"subscription"},"grantKinds":["user","organization"],"ownershipModes":["customer"],"whenToUse":"Authenticate an agent with this account.","guidanceMd":"Use your personal account or an explicitly shared company account."},{"key":"ai-api_key","label":"OpenAI API key","purpose":"ai","transport":"runtime_auth","auth":"api_key","ai":{"provider":"openai","method":"api_key"},"grantKinds":["user","organization"],"ownershipModes":["customer"],"whenToUse":"Authenticate an agent with this account.","guidanceMd":"Use your personal account or an explicitly shared company account.","credentialFields":[{"key":"apiKey","label":"API key","type":"password","required":true,"placeholder":"Enter API key","secret":true}],"keyPlacement":{"location":"env","name":"OPENAI_API_KEY"}}]},
       {"slug":"microsoft-teams","name":"Microsoft Teams","description":"Let people start and continue Greatstone work with an agent from Microsoft Teams.","categories":["communication"],"featured":false,"methods":[{"key":"chat-agent","label":"Chat with an agent","purpose":"channel","provider":"microsoft-teams","transport":"chat_sdk","auth":"api_key","ownershipModes":["customer"],"whenToUse":"Let people in Microsoft Teams start and continue work with one Greatstone agent.","credentialFields":[{"key":"clientId","label":"Application / Client ID","type":"text","required":true,"placeholder":"00000000-0000-0000-0000-000000000000","secret":false},{"key":"tenantId","label":"Directory / Tenant ID","type":"text","required":true,"placeholder":"00000000-0000-0000-0000-000000000000","secret":false},{"key":"clientSecret","label":"Client secret","type":"password","required":true,"placeholder":"Paste the client-secret value","secret":true}],"guidanceMd":"Use a Microsoft 365 work or school organization where you can register an Entra app, create a single-tenant Azure Bot, and upload or install a Teams app. Personal or free Teams accounts at teams.live.com cannot complete this setup. Enable personal, team, and groupChat bot scopes and the ChannelMessage.Read.Group and ChatMessage.Read.Chat resource-specific application permissions. Those RSC grants let an installed app receive every message in a team or group chat without an @mention, so explain that access to installers. One team install covers its standard channels; private and shared channels require a separate installation and are not supported by this release.","consoleLinks":{"register":"https://dev.teams.microsoft.com/apps","docs":"https://learn.microsoft.com/en-us/microsoftteams/platform/bots/how-to/create-a-bot-for-teams"}}]},
       {"slug":"discord","name":"Discord","description":"Let people start and continue Greatstone work with an agent from Discord.","categories":["communication"],"featured":false,"methods":[{"key":"chat-agent","label":"Chat with an agent","purpose":"channel","provider":"discord","transport":"chat_sdk","auth":"api_key","ownershipModes":["customer"],"whenToUse":"Let people in Discord start and continue work with one Greatstone agent.","credentialFields":[{"key":"botToken","label":"Bot token","type":"password","required":true,"placeholder":"Paste the Discord bot token","secret":true},{"key":"applicationId","label":"Application ID","type":"text","required":true,"placeholder":"123456789012345678","secret":false},{"key":"guildId","label":"Server ID","type":"text","required":true,"placeholder":"123456789012345678","secret":false}],"guidanceMd":"Create one dedicated Discord application and bot, enable the Message Content intent, install it in one server with the documented bot permissions, then connect its bot token, Application ID, and server ID. Greatstone starts one Discord thread per root bot mention and keeps the linked Greatstone task authoritative.","consoleLinks":{"register":"https://discord.com/developers/applications","docs":"https://discord.com/developers/docs/quick-start/getting-started"}}]},
+      {"slug":"agentmail","name":"AgentMail","description":"Give agents email inboxes and handle each conversation as a task.","categories":["communication"],"featured":false,"methods":[{"key":"email-agent","label":"Email with an agent","purpose":"channel","provider":"agentmail","transport":"rest_api","auth":"api_key","ownershipModes":["customer"],"whenToUse":"Assign an inbox to an agent and manage email conversations in tasks.","credentialFields":[{"key":"apiKey","label":"AgentMail API key","type":"password","placeholder":"am_…","required":true,"secret":true}],"guidanceMd":"Connect an AgentMail API key, then create or select an inbox for your agent. WebSocket receiving works without a public URL.","consoleLinks":{"keys":"https://console.agentmail.to","docs":"https://docs.agentmail.to/inboxes"},"riskTier":"S3","requiredResourceFilters":["inbox"]}]},
+      {"slug":"imessage-photon","name":"iMessage Photon","description":"Message a Greatstone agent from Apple Messages using Photon Cloud. Pro supports DMs; dedicated lines also support groups.","categories":["communication"],"featured":false,"methods":[{"key":"chat-agent","label":"Chat with an agent","purpose":"channel","provider":"imessage-photon","transport":"chat_sdk","auth":"api_key","ownershipModes":["customer"],"whenToUse":"Let people in iMessage Photon start and continue work with one Greatstone agent.","credentialFields":[{"key":"projectSecret","label":"Project secret","type":"password","required":true,"placeholder":"Photon project secret","secret":true}],"guidanceMd":"Connect a Photon Cloud project. Pro shared lines support DMs after sender enrollment in Photon and identity linking in Greatstone. Dedicated lines also support individually enabled groups.","consoleLinks":{"register":"https://photon.codes/","docs":"https://photon.codes/docs/spectrum-ts/providers/imessage/connection-and-routing"},"riskTier":"S3","requiredResourceFilters":["direct_message","group_chat"]}]},
       {"slug":"telegram","name":"Telegram","description":"Let people start and continue Greatstone work with an agent from Telegram.","categories":["communication"],"featured":false,"methods":[{"key":"chat-agent","label":"Chat with an agent","purpose":"channel","provider":"telegram","transport":"chat_sdk","auth":"api_key","ownershipModes":["customer"],"whenToUse":"Let people in Telegram start and continue work with one Greatstone agent.","credentialFields":[{"key":"botToken","label":"Bot token","type":"password","required":true,"placeholder":"123456789:AA...","secret":true}],"guidanceMd":"Create one dedicated bot with BotFather, then connect its token to the public Greatstone webhook endpoint.","consoleLinks":{"register":"https://t.me/BotFather","docs":"https://core.telegram.org/bots/tutorial"}}]}
     ]}
     """#
