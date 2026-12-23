@@ -61,6 +61,17 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 110...110, date: "2026-12-22", headline: "A brighter Today, and Clients in a moment",
+              changes: [
+                  "Today has a fresh green light behind it, and four numbers under your name: Decide, Unread, Updates and Blocked. Tap one to open it. The top decision card picks up the colour of its urgency.",
+                  "Pipelines opens again. It could say GSAM sent an answer the app cannot read.",
+                  "Clients opens on your clients, a page at a time, instead of loading every organisation first. Prospects, Targets and Former load when you tap them, and search looks through everything on the server.",
+                  "A new deal has a searchable client picker in place of one very long menu.",
+              ], tags: [.today, .workspace, .speed, .fixes], tryIt: .today),
+        Build(builds: 109...109, date: "2026-12-22", headline: "Lists stop still at the top",
+              changes: [
+                  "Projects, Tasks, Updates, Messages, Desk and Calendar no longer shake when you scroll back to the top. The title now stays on the top row beside the buttons at one height, which also leaves more room for your list.",
+              ], tags: [.tasks, .chat, .decisions, .fixes]),
         Build(builds: 108...108, date: "2026-12-22", headline: "Chats show the whole reply again",
               changes: [
                   "In a chat, a dark block could cover the newest messages above the reply suggestions, while text showed through behind them. The fade now stays behind the suggestions and the message box, and the same fix covers every screen with a bar at the bottom.",

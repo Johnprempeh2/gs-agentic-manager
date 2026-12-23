@@ -93,15 +93,6 @@ extension GSAMError {
     }
 }
 
-extension WorkspaceListModel where Item == WSOrganisation {
-    static func clients(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) -> WorkspaceListModel {
-        WorkspaceListModel(session: session, offWhenMissing: true, onSessionEnded: onSessionEnded) { client, company, _ in
-            try await client.wsOrganisations(companyId: company.id)
-                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        }
-    }
-}
-
 extension WorkspaceListModel where Item == WSPipeline {
     static func pipelines(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) -> WorkspaceListModel {
         WorkspaceListModel(session: session, offWhenMissing: true, onSessionEnded: onSessionEnded) { client, company, _ in
@@ -219,7 +210,7 @@ final class PipelineBoardModel {
             pipeline = loaded
             state = .loaded(Self.columns(stages: loaded.stages ?? pipeline.stages ?? [], deals: rows))
             if organisations.isEmpty, let company, rows.contains(where: { $0.case.organisationId != nil }),
-               let orgs = try? await client.wsOrganisations(companyId: company.id) {
+               let orgs = try? await client.wsOrganisations(companyId: company.id, pipelineId: id) {
                 // Clients may be switched off; the cards just go without.
                 organisations = Dictionary(orgs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             }

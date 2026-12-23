@@ -55,12 +55,97 @@ import Testing
 
     @Test func clientsOffShowsOffNotError() async {
         transport.on("GET /api/companies/c1/organisations", json: #"{"error":"Not found"}"#, status: 404)
-        let model = WorkspaceListModel.clients(session: session)
+        let model = ClientsModel(session: session)
 
         await model.load()
 
         #expect(model.isOff)
         #expect(model.state == .loaded([]))
+    }
+
+    // MARK: Clients, a page at a time (APP-57)
+
+    private func asked(_ index: Int) -> [String: String] {
+        let items = URLComponents(url: transport.sent[index].url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        return Dictionary(uniqueKeysWithValues: items.map { ($0.name, $0.value ?? "") })
+    }
+
+    @Test func clientsOpenOnOnePageOfClientsThenCount() async {
+        transport.on("GET /api/companies/c1/organisations/counts", json: #"{"all":13410,"client":1680,"prospect":5,"target":11725,"former":0}"#)
+        transport.on("GET /api/companies/c1/organisations",
+                     .init(body: #"{"items":[{"id":"o1","name":"Harbour","status":"client"}],"nextCursor":"n1"}"#),
+                     .init(body: #"{"items":[{"id":"o1","name":"Harbour"},{"id":"o2","name":"Meridian"}],"nextCursor":null}"#))
+        let model = ClientsModel(session: session)
+        await model.load()
+
+        #expect(asked(0) == ["status": "client", "limit": "50"])
+        #expect(model.counts?["client"] == 1680 && model.counts?[""] == 13410)
+        #expect(model.hasMore)
+
+        await model.loadMore()
+        #expect(asked(2) == ["status": "client", "limit": "50", "cursor": "n1"])
+        #expect(model.sections[0].items.map(\.id) == ["o1", "o2"], "no client twice")
+        #expect(!model.hasMore)
+        await model.loadMore()
+        #expect(transport.sent.count == 3)
+    }
+
+    /// Today's live server refuses `limit` and has no counts.
+    @Test func anOlderServerIsAskedForClientsOnly() async {
+        transport.on("GET /api/companies/c1/organisations/counts", json: #"{"error":"Organisation not found"}"#, status: 404)
+        transport.on("GET /api/companies/c1/organisations",
+                     .init(status: 400, body: #"{"error":"Invalid query"}"#),
+                     .init(body: #"[{"id":"o2","name":"Meridian"},{"id":"o1","name":"Harbour"}]"#))
+        let model = ClientsModel(session: session)
+        await model.load()
+
+        #expect(asked(1) == ["status": "client"])
+        #expect(model.sections[0].items.map(\.name) == ["Harbour", "Meridian"])
+        #expect(model.counts == nil && !model.hasMore && !model.isOff)
+    }
+
+    @Test func aCompanyWithNoClientsOpensOnEverything() async {
+        transport.on("GET /api/companies/c1/organisations/counts", json: #"{"all":1,"prospect":1}"#)
+        transport.on("GET /api/companies/c1/organisations",
+                     .init(body: #"{"items":[],"nextCursor":null}"#),
+                     .init(body: #"{"items":[{"id":"o3","name":"Lumen","status":"prospect"}],"nextCursor":null}"#))
+        let model = ClientsModel(session: session)
+        await model.load()
+        #expect(model.status == "" && model.sections[0].items.count == 1)
+    }
+
+    @Test func clientSearchGoesToTheServerAndAnOldAnswerIsDropped() async {
+        transport.on("GET /api/companies/c1/organisations/counts", json: #"{"all":1}"#)
+        transport.on("GET /api/companies/c1/organisations",
+                     .init(body: #"{"items":[{"id":"slow","name":"Old"}]}"#, delay: .milliseconds(300)),
+                     .init(body: #"{"items":[{"id":"new","name":"A&B + Co"}]}"#))
+        let model = ClientsModel(session: session)
+        let first = Task { await model.load() }
+        await eventually { !transport.sent.isEmpty }
+        model.search = "A&B + Co "
+        await model.load()
+        await first.value
+        #expect(asked(1)["q"] == "A&B + Co")
+        #expect(transport.sent[1].url?.query()?.contains("q=A%26B%20%2B%20Co") == true)
+        #expect(model.sections[0].items.map(\.id) == ["new"])
+    }
+
+    @Test func aBoardAsksOnlyForItsOwnClients() async throws {
+        transport.on("GET /api/companies/c1/organisations", json: #"[{"id":"o1","name":"Harbour"}]"#)
+        _ = try await session.client.wsOrganisations(companyId: "c1", pipelineId: "p1")
+        #expect(asked(0) == ["pipelineId": "p1"])
+    }
+
+    // MARK: Pipelines with the server's raw dates (APP-56)
+
+    /// Both live samples from 22 December 2026.
+    @Test func pipelinesReadPostgresDates() throws {
+        let json = #"[{"id":"a","name":"A","lastActivityAt":"2026-12-15 14:29:47.19+00"},{"id":"b","name":"B","lastActivityAt":"2026-10-18 11:46:05.365083+01"},{"id":"c","name":"C","lastActivityAt":null}]"#
+        let rows = try GSAMClient.decoder.decode([WSPipeline].self, from: Data(json.utf8))
+        #expect(rows[0].lastActivityAt == ISO8601.parse("2026-12-15T14:29:47.190Z"))
+        #expect(rows[1].lastActivityAt == ISO8601.parse("2026-10-18T10:46:05.365Z"))
+        #expect(ISO8601.parse("2026-12-15 14:29:47+05:30") == ISO8601.parse("2026-12-15T08:59:47Z"))
+        #expect(ISO8601.parse("15 December") == nil)
     }
 
     // MARK: Pipeline board
