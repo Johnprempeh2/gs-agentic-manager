@@ -186,6 +186,40 @@ import Testing
         #expect(model.error == nil)
     }
 
+    @Test func aDraftGoesBackEditedAndAStepSendsItsSecret() async throws {
+        transport.on("POST /api/issues/i1/interactions/", json: "{}")
+        try await client().answer(QuestionRef(issueId: "i1", interactionId: "int-d"), with: .accept(editedBody: "Hello all", learnFromEdits: false))
+        let edited = body(transport.sent.last)
+        #expect(edited?.count == 2)
+        #expect(edited?["editedBody"] as? String == "Hello all")
+        #expect(edited?["learnFromEdits"] as? Bool == false)
+
+        try await client().answer(QuestionRef(issueId: "i1", interactionId: "int-s"), with: .accept(secretValue: "typed"))
+        #expect(body(transport.sent.last) as? [String: String] == ["secretValue": "typed"])
+    }
+
+    /// Someone else answered while the person was editing: never say their edits went.
+    @Test(arguments: [("Hello", false), ("Hello all", true)])
+    func editsCountAsSentOnlyWhenTheServerHasThem(final: String, sent: Bool) async throws {
+        transport.on("POST /api/issues/i1/interactions/int-d/accept", FakeTransport.Reply(status: 409, body: #"{"error":"Interaction is no longer pending"}"#))
+        transport.on("GET /api/issues/i1/interactions",
+                     FakeTransport.Reply(body: Self.interactions),
+                     FakeTransport.Reply(body: #"[{"id":"int-d","kind":"request_draft_review","status":"accepted","payload":{"body":"Hello"},"result":{"version":1,"outcome":"accepted","draft":{"originalBody":"Hello","finalBody":"\#(final)","edited":true}}}]"#))
+        let model = AnswerChecklistModel(decision: try Self.decision(items: [Self.item("int-d", "request_draft_review")]), client: client(),
+                                         authenticator: FakeAuthenticator(.approved))
+        model.isUnlocked = { true }
+        await model.load()
+        model.drafts["int-d"] = "Hello all"
+        #expect(model.hasUnsentEdits)
+
+        model.send(.accept(editedBody: "Hello all", learnFromEdits: true), for: model.items[0], label: "Send edits")
+        await model.lastSend?.value
+        #expect(model.answered.contains("int-d") == sent)
+        #expect((model.error == nil) == sent)
+        #expect(model.drafts["int-d"] == "Hello all")
+        #expect(model.hasUnsentEdits == !sent)
+    }
+
     // MARK: Safety
 
     @Test func nothingSendsWhileLockedOrSignedOut() async throws {

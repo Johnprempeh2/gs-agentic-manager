@@ -58,6 +58,17 @@ struct AgentQuestionSet: Decodable, Equatable, Sendable, Identifiable {
             var link: Link? = nil
             var expect: String? = nil
         }
+        struct StepsSecret: Decodable, Equatable, Sendable {
+            let secretName: String
+            let description: String
+            var expectedPrefix: String? = nil
+        }
+        struct SecretAccess: Decodable, Equatable, Sendable {
+            let addresseeCanSave: Bool
+            var whoCan: [String]? = nil
+        }
+        /// The steps ticked so far.
+        struct Progress: Decodable, Equatable, Sendable { let tickedSteps: [Int] }
         struct ToolAction: Decodable, Equatable, Sendable {
             var previewMarkdown: String? = nil
         }
@@ -97,8 +108,10 @@ struct AgentQuestionSet: Decodable, Equatable, Sendable, Identifiable {
         var why: String? = nil
         var minutes: Double? = nil
         var steps: [Step]? = nil
-        /// A secret John must type in: the website takes it, the phone does not.
-        var secret: JSONValue? = nil
+        /// A secret the person types in. Only its name comes back.
+        var secret: StepsSecret? = nil
+        var secretAccess: SecretAccess? = nil
+        var progress: Progress? = nil
     }
 
     let id: String
@@ -107,6 +120,13 @@ struct AgentQuestionSet: Decodable, Equatable, Sendable, Identifiable {
     var title: String? = nil
     var summary: String? = nil
     var payload: Payload? = nil
+    var result: Result? = nil
+
+    /// Only what tells whether this device's edits are the ones the server has.
+    struct Result: Decodable, Equatable, Sendable {
+        struct Draft: Decodable, Equatable, Sendable { let finalBody: String }
+        var draft: Draft? = nil
+    }
 
     var openQuestions: [Question]? {
         kind == "ask_user_questions" && status == "pending" ? payload?.questions : nil

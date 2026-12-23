@@ -2,7 +2,7 @@
 import Foundation
 
 /// `-GSAMDemo answerlist`: Decisions one at a time on Everest's card for the
-/// launch checklist, which holds a confirmation and three suggested tasks.
+/// launch checklist, which holds a confirmation, three suggested tasks, a draft and steps with a secret.
 /// Answer opens the native checklist (APP-17). Nothing leaves the phone.
 enum DemoAnswerList {
     /// The demo server's answers; nil means "not mine".
@@ -19,12 +19,12 @@ enum DemoAnswerList {
 
     private static var feed: String {
         let at = DemoExtra.ago(1_800)
-        let items = [("int-confirm", "request_confirmation"), ("int-tasks", "suggest_tasks")]
+        let items = [("int-confirm", "request_confirmation"), ("int-tasks", "suggest_tasks"), ("int-draft", "request_draft_review"), ("int-steps", "request_steps")]
             .map { String(format: item, $0.0, $0.0, $0.1, at) }.joined(separator: ",")
         return """
         {"count":1,"assignableAgents":[{"id":"ag1","name":"Everest"}],"cards":[
           {"id":"task:i520","kind":"question","task":{"kind":"issue","id":"i520","title":"Launch the client portal","identifier":"GRE-520","status":"in_progress","href":"/GRE/issues/GRE-520"},
-           "title":"Launch the client portal","decision":"Everest needs two answers before the portal goes live.",
+           "title":"Launch the client portal","decision":"Everest needs four answers before the portal goes live.",
            "why":{"text":"The launch waits on it.","waitingSince":"\(at)"},"recommendation":null,"questions":[],
            "reason":"Everest asked you.","waiting":{"id":"ag1","name":"Everest"},"nextStep":"Everest launches the portal.","severity":"medium","activityAt":"\(at)",
            "actions":[
@@ -44,6 +44,12 @@ enum DemoAnswerList {
           {"clientKey":"faq","title":"Write the portal FAQ","description":"Ten common questions, from sign-in to invoices."},
           {"clientKey":"video","title":"Record a two-minute walkthrough","description":"Screen recording of the first sign-in."},
           {"clientKey":"survey","title":"Send a feedback survey after a week","priority":"low"}]}},
+         {"id":"int-draft","kind":"request_draft_review","status":"pending","payload":{"version":1,"purpose":"Launch email to clients","channel":"email",
+          "subject":"Your new client portal is ready","recipients":["clients@example.com"],
+          "body":"Hello,\\n\\nYour client portal opens on Monday. You can see your projects, invoices and files in one place.\\n\\nYour sign-in link is below. It takes about a minute.\\n\\nKind regards,\\nThe team"}},
+         {"id":"int-steps","kind":"request_steps","status":"pending","payload":{"version":1,"title":"Create the email sending key","why":"The launch email goes out through it.","minutes":3,"risk":"low",
+          "steps":[{"text":"Open the API keys page","link":{"label":"API keys","url":"https://example.com"}},{"text":"Create a key named Portal launch","copy":["Portal launch"],"expect":"The key shows once."}],
+          "secret":{"secretName":"EMAIL_API_KEY","description":"Lets Everest send the launch email.","expectedPrefix":"em_"},"secretAccess":{"addresseeCanSave":true,"whoCan":[]},"progress":{"tickedSteps":[0]}}},
          {"id":"old","kind":"ask_user_questions","status":"answered","payload":{"questions":[]}}]
         """
     }
