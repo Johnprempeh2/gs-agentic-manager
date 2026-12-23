@@ -210,7 +210,7 @@ struct ConnectorDetailView: View {
             Group {
                 VStack(spacing: 10) {
                     ConnectorTile(name: model.connector.name, logo: model.logo, size: 64)
-                    Text(model.connector.name).font(GS.font(.title3, .bold))
+                    Text(model.connector.name).font(GS.font(.title3, .bold)).multilineTextAlignment(.center)
                     Label(model.connector.state.label, systemImage: model.connector.state.symbol)
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(ConnectorRow.color(model.connector.state))
