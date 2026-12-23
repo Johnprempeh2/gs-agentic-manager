@@ -175,6 +175,7 @@ import Testing
     @Test func hiringSendsTheWebsitesDefaults() async throws {
         ok("GET /api/companies/c1/environments", "[]")
         ok("GET /api/instance/settings", "{}")
+        ok("POST /api/companies/c1/adapters/codex_local/test-environment", #"{"status":"pass","checks":[{"code":"codex_hello_probe_passed","level":"info"}]}"#)
         ok("POST /api/companies/c1/agent-hires", #"{"agent":{"id":"n1","name":"Sage"},"approval":{"id":"ap1"}}"#)
         let account = AIBinding(provider: "openai", method: "subscription", mode: "responsible_user")
         let result = try await client.hireAgent(companyId: "c1", HireDraft(name: " Sage ", account: account), team: [])
@@ -188,6 +189,26 @@ import Testing
         #expect(config["dangerouslyBypassApprovalsAndSandbox"] == .bool(true))
         #expect(config["model"] == .string("gpt-5.6-sol"))
         #expect(runtime["aiConnection"] == account.json)
+    }
+
+    @Test func nobodyIsHiredOnAnAccountThatFailsItsTest() async throws {
+        ok("GET /api/companies/c1/environments", "[]")
+        ok("GET /api/instance/settings", "{}")
+        // Ready to run, then no hello from the CLI: the second answer decides.
+        transport.on("POST /api/companies/c1/adapters/claude_local/test-environment",
+                     FakeTransport.Reply(body: #"{"status":"pass","checks":[{"code":"claude_acp_runtime_scaffold","level":"info"}]}"#),
+                     FakeTransport.Reply(body: #"{"status":"warn","checks":[{"code":"claude_hello_probe_timed_out","level":"warn","message":"Claude hello probe timed out."}]}"#))
+        let account = AIBinding(provider: "anthropic", method: "subscription", mode: "responsible_user")
+        await #expect(throws: ConnectionTest.Failure(detail: "Claude hello probe timed out.")) {
+            _ = try await client.hireAgent(companyId: "c1", HireDraft(name: "Sage", account: account), team: [])
+        }
+        let tests = transport.sent.filter { $0.url?.path().hasSuffix("test-environment") == true }
+        #expect(tests.count == 2)
+        #expect(!transport.sent.contains { $0.url?.path().hasSuffix("agent-hires") == true })
+    }
+
+    @Test func aiCompaniesAreSpelledTheirWay() {
+        #expect(["openai", "xai", "openrouter", "somebody_new"].map(AgentHarness.maker) == ["OpenAI", "xAI", "OpenRouter", "somebody_new"])
     }
 
     @Test func aServerWithOnePlaceForAgentsIsRespected() throws {
@@ -237,7 +258,7 @@ import Testing
     }
 
     @Test func onlyAFaultCanBeUrgent() async throws {
-        ok("POST /api/companies/c1/client-support/tickets", #"{"id":"t","kind":"upgrade","title":"T","summary":"","priority":"P3","status":"queued","createdAt":"2026-12-01T00:00:00.000Z","replies":[],"attachments":[]}"#)
+        ok("POST /api/companies/c1/client-support/tickets", #"{"id":"t","kind":"upgrade","title":"T","summary":"","priority":"P3","status":"queued","createdAt":"2026-12-01T00:00:00.000Z"}"#)
         _ = try await client.openSupportTicket(companyId: "c1", SupportDraft(kind: "upgrade", title: "T", priority: "P1"))
         #expect(try body("POST", "/api/companies/c1/client-support/tickets")["priority"] == .string("P3"))
         #expect(SupportDraft(title: " ").problem != nil)

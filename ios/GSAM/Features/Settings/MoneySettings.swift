@@ -373,7 +373,7 @@ struct CostsSettingsView: View {
                         if costs.summary.budgetCents > 0 { LabeledContent("Budget", value: money(costs.summary.budgetCents)) }
                     }
                     rows("By agent", costs.agents.map { ($0.agentName ?? "Unknown agent", $0.tasksDone.map { "\($0) tasks finished" }, $0.costCents) })
-                    rows("By model", costs.models.map { ($0.model, $0.provider.capitalized, $0.costCents) })
+                    rows("By model", costs.models.map { ($0.model, AgentHarness.maker($0.provider), $0.costCents) })
                     rows("By project", costs.projects.map { ($0.projectName ?? "No project", nil, $0.costCents) })
                 }
                 // A new period is a new read.

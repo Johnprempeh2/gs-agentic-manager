@@ -38,13 +38,19 @@ enum AgentHarness {
     static let effortKeys = ["claude_local": "effort", "codex_local": "modelReasoningEffort", "grok_local": "reasoningEffort", "opencode_local": "variant"]
     /// Which harness runs on each provider's account (`AI_CONNECTION_CAPABILITIES`).
     static let byProvider = ["anthropic": "claude_local", "openai": "codex_local", "xai": "grok_local", "openrouter": "opencode_local"]
-    static let names = ["claude_local": "Claude", "codex_local": "Codex", "grok_local": "Grok", "opencode_local": "OpenCode"]
+    static let names: [String: String] = ["claude_local": "Claude", "codex_local": "Codex", "grok_local": "Grok", "opencode_local": "OpenCode"]
 
     static func name(_ type: String) -> String {
         names[type] ?? type.replacingOccurrences(of: "_", with: " ").capitalized
     }
 
-    static func name(provider: String) -> String { byProvider[provider].map { name($0) } ?? provider.capitalized }
+    static func name(provider: String) -> String { byProvider[provider].map { name($0) } ?? maker(provider) }
+
+    /// The company behind an account, spelled its own way (`providerDisplayName`).
+    static func maker(_ provider: String) -> String {
+        ["anthropic": "Anthropic", "aws_bedrock": "AWS Bedrock", "openai": "OpenAI", "openrouter": "OpenRouter", "chatgpt": "ChatGPT",
+         "google": "Google", "cursor": "Cursor", "jetbrains": "JetBrains AI", "xai": "xAI"][provider.lowercased()] ?? provider
+    }
 
     /// A new agent's starting configuration, the same as the website's.
     static func newConfig(_ type: String, model: String) -> [String: JSONValue] {
@@ -175,8 +181,9 @@ extension GSAMClient {
         return page.connections
     }
 
-    func models(companyId: String, harness: String) async throws -> [AIModel] {
-        try await send("GET", "/api/companies/\(companyId)/adapters/\(harness)/models")
+    /// `provider` narrows OpenCode's list to what an OpenRouter account offers.
+    func models(companyId: String, harness: String, provider: String?) async throws -> [AIModel] {
+        try await send("GET", "/api/companies/\(companyId)/adapters/\(harness)/models", query: provider.map { ["provider": $0] } ?? [:])
     }
 
     func instructionsBundle(agentId: String) async throws -> InstructionsBundle {
@@ -212,7 +219,7 @@ struct AgentsSettingsView: View {
                         ForEach(agents.filter { $0.status != "terminated" }) { agent in
                             SettingsLink(value: .agentSetup(agent.id)) {
                                 HStack(spacing: GS.Space.m) {
-                                    Avatar(name: agent.name, imagePath: agent.avatarPath, size: 40, live: agent.isWorking)
+                                    Avatar(name: agent.name, imagePath: agent.avatarPath, size: 40, live: agent.isWorking).settingsPicture(width: 40)
                                     SettingsFact(title: agent.name, detail: [agent.title, agent.status.map { $0 == "running" ? "Working" : $0.capitalized }]
                                         .compactMap { $0 }.joined(separator: " · "))
                                 }
@@ -242,7 +249,7 @@ struct AgentSetupView: View {
                     async let team = client.agents(companyId: company)
                     async let accounts = client.aiAccounts(companyId: company, agentId: agentId)
                     let setup = try await agent
-                    let models = (try? await client.models(companyId: company, harness: setup.adapterType)) ?? []
+                    let models = (try? await client.models(companyId: company, harness: setup.adapterType, provider: setup.aiBinding?.provider)) ?? []
                     return Loaded(agent: setup, team: (try? await team) ?? [], accounts: (try? await accounts) ?? [], models: models)
                 } content: { loaded, reload in
                     AgentSetupForm(client: client, context: context, loaded: loaded, reload: reload)
@@ -297,7 +304,7 @@ private struct AgentSetupForm: View {
             } label: {
                 SettingsChevron {
                     HStack(spacing: GS.Space.m) {
-                        Avatar(name: agent.name, imagePath: agent.avatarUrl, size: 48)
+                        Avatar(name: agent.name, imagePath: agent.avatarUrl, size: 48).settingsPicture(width: 48)
                         SettingsFact(title: agent.name, detail: "Open the profile: chat, pause, make lead")
                     }
                 }
@@ -394,22 +401,26 @@ private struct AgentSetupForm: View {
             model.draft.model = harness == agent.adapterType ? agent.config("model") : ""
             models = harness == agent.adapterType ? loaded.models : []
             guard harness != agent.adapterType, let company = context.companyId else { return }
-            Task { models = (try? await client.models(companyId: company, harness: harness)) ?? [] }
+            let provider = model.draft.account?.provider
+            Task { models = (try? await client.models(companyId: company, harness: harness, provider: provider)) ?? [] }
         }
     }
 
     private var permissionsSection: some View {
         let creates = agent.permissions?.canCreateAgents ?? false
         let assigns = agent.access?.canAssignTasks ?? agent.permissions?.canAssignTasks ?? false
+        // The server keeps this on for the lead and for any agent that hires.
+        let always = agent.role == "ceo" ? "Always on for the lead agent." : creates ? "Always on while it can hire." : nil
         return SettingsSection("What it may do") {
-            SettingsSwitch(title: "Hire other agents", isOn: creates, runner: runner) { on in
-                try await client.setAgentPermissions(id: agent.id, createAgents: on, assignTasks: assigns)
+            SettingsSwitch(title: "Hire other agents", detail: "Also lets it give tasks.", isOn: creates, runner: runner) { on in
+                try await client.setAgentPermissions(id: agent.id, createAgents: on, assignTasks: on || assigns)
                 await reload()
             }
-            SettingsSwitch(title: "Give tasks to others", isOn: assigns, runner: runner) { on in
+            SettingsSwitch(title: "Give tasks to others", detail: always, isOn: assigns, runner: runner) { on in
                 try await client.setAgentPermissions(id: agent.id, createAgents: creates, assignTasks: on)
                 await reload()
             }
+            .disabled(always != nil)
         }
         .disabled(!canEdit)
     }

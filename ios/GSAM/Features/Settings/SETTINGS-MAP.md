@@ -82,7 +82,7 @@ All paths are under `/api`. The "Who" column names the check the server runs. Th
 | Appearance | Theme | localStorage (web) / `@AppStorage` (app) | self | **Native** | Per device. |
 | Skills (`/skills`) | Company skills | `/companies/:id/skills` | skill policy | **Native** (SKILL.md, add, delete) | Versions, tests, sharing and extra files stay on the website; nothing in the app links there. |
 | Agents (`/agents/:id/:tab`) | name, title, icon, reportsTo, adapter, runtime, instructions, budget, status | GET `/agents/:id`; PATCH `/agents/:id` | company access; pause/budget need board; adapter changes need `agents:configure` | **Native** (Agents) | Details, AI account, model, effort, permissions, instructions, let go. Environment, environment variables, timeouts and timers are not in the app. |
-| Hire an agent (`/agents/new`) | Wizard | POST `/companies/:id/agents` | `agents:create` | **Native** (Hire an agent) | Uses an AI account that is already connected; POST `/companies/:id/agent-hires`. |
+| Hire an agent (`/agents/new`) | Wizard | POST `/companies/:id/agent-hires` | `agents:create` | **Native** (Hire an agent) | Uses an AI account that is already connected; tested first with POST `/companies/:id/adapters/:type/test-environment`, then POST `/companies/:id/agent-hires`. |
 | Commerce, Releases | Read-only views | — | — | — | Not settings. |
 
 ## App-only settings (no website page)

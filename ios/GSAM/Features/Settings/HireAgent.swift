@@ -48,13 +48,41 @@ struct ServerEnvironment: Decodable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// What a harness said when asked to try an AI account.
+struct ConnectionTest: Decodable, Equatable, Sendable {
+    struct Check: Decodable, Equatable, Sendable { let code: String; var level: String? = nil; var message: String? = nil }
+    let status: String
+    let checks: [Check]
+
+    static let signInMissing = "adapter_auth_missing"
+    var blocked: Bool { status == "fail" || checks.contains { $0.code == Self.signInMissing } }
+    /// It was asked to say hello, and it did.
+    var asked: Bool { checks.contains { $0.code.contains("hello_probe") } }
+    var answered: Bool { checks.contains { $0.code.hasSuffix("hello_probe_passed") } }
+
+    var failure: Failure {
+        let worst = checks.first { $0.level == "error" } ?? checks.first { $0.code == Self.signInMissing }
+            ?? checks.first { $0.level == "warn" && $0.code.contains("hello_probe") }
+        return Failure(detail: worst?.message)
+    }
+
+    struct Failure: LocalizedError, Equatable {
+        var detail: String?
+        var errorDescription: String? {
+            "The AI account did not pass its test, so nobody was hired. " + (detail ?? "Check it in Connectors, then try again.")
+        }
+    }
+}
+
 extension GSAMClient {
     func environments(companyId: String) async throws -> [ServerEnvironment] { try await send("GET", "/api/companies/\(companyId)/environments") }
 
-    func serverSettings(_ page: String) async throws -> [String: JSONValue] { try await send("GET", "/api/instance/settings/\(page)") }
+    func serverSettings(_ page: String? = nil) async throws -> [String: JSONValue] {
+        try await send("GET", "/api/instance/settings" + (page.map { "/" + $0 } ?? ""))
+    }
 
-    func hireAgent(companyId: String, _ draft: HireDraft, team: [Agent]) async throws -> HireResult {
-        guard let account = draft.account, let harness = AgentHarness.byProvider[account.provider] else { throw GSAMError.unreadableResponse }
+    /// Where a new agent must run, and where its connection test should run.
+    private func hirePlaces(companyId: String) async throws -> (hire: String?, test: String?) {
         async let environments = environments(companyId: companyId)
         async let general = serverSettings("general")
         async let experimental = serverSettings("experimental")
@@ -62,7 +90,39 @@ extension GSAMClient {
         var mode: String?
         if case let .string(value)? = (try? await general)?["executionMode"] { mode = value }
         let managedOnly = (try? await experimental)?["enableManagedSandboxOnly"] == .bool(true)
-        let place = try ServerEnvironment.forced(executionMode: mode, managedOnly: managedOnly, in: (try? await environments) ?? [])
+        let all = (try? await environments) ?? []
+        let forced = try ServerEnvironment.forced(executionMode: mode, managedOnly: managedOnly, in: all)
+        if let forced { return (forced, forced) }
+        // With no choice made, the server tests in the place a real run would use.
+        guard let usual = try? await serverSettings(), usual["defaultEnvironmentId"] == nil || usual["defaultEnvironmentId"] == .null else { return (nil, nil) }
+        return (nil, all.first { $0.driver == "local" && $0.metadata?["defaultForInstance"] == .bool(true) }?.id)
+    }
+
+    /// Asks the chosen AI account to say hello, as the website does before a
+    /// hire. Throws the reason when it does not answer.
+    func testConnection(companyId: String, harness: String, model: String, account: AIBinding, environmentId place: String?) async throws {
+        func ask(_ config: [String: JSONValue]) async throws -> ConnectionTest {
+            try await change("POST", "/api/companies/\(companyId)/adapters/\(harness)/test-environment", [
+                "adapterConfig": .object(config), "aiConnection": account.json, "environmentId": place.map(JSONValue.string) ?? .null,
+            ], timeout: 180)
+        }
+        var config = AgentHarness.newConfig(harness, model: model)
+        var result = try await ask(config)
+        // Claude and Codex may only say they are ready; their CLI's hello proves the account works.
+        if !result.blocked, !result.asked, ["claude_local", "codex_local"].contains(harness) {
+            config["engine"] = .string("cli")
+            let second = try await ask(config)
+            result = ConnectionTest(status: second.status, checks: result.checks + second.checks)
+        }
+        // Every other harness has no hello to wait for.
+        let needsHello = ["claude_local", "codex_local", "grok_local"].contains(harness)
+        if result.blocked || (needsHello && !result.answered) { throw result.failure }
+    }
+
+    func hireAgent(companyId: String, _ draft: HireDraft, team: [Agent]) async throws -> HireResult {
+        guard let account = draft.account, let harness = AgentHarness.byProvider[account.provider] else { throw GSAMError.unreadableResponse }
+        let place = try await hirePlaces(companyId: companyId)
+        try await testConnection(companyId: companyId, harness: harness, model: draft.model, account: account, environmentId: place.test)
 
         var runtime = AgentHarness.newRuntime
         runtime["aiConnection"] = account.json
@@ -72,14 +132,14 @@ extension GSAMClient {
             "role": .string(team.isEmpty ? "ceo" : "general"),
             "adapterType": .string(harness),
             "adapterConfig": .object(AgentHarness.newConfig(harness, model: draft.model)),
-            "defaultEnvironmentId": place.map(JSONValue.string) ?? .null,
+            "defaultEnvironmentId": place.hire.map(JSONValue.string) ?? .null,
             "runtimeConfig": .object(runtime),
             "budgetMonthlyCents": .number(0),
         ]
         let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !title.isEmpty { fields["title"] = .string(title) }
         if let lead = team.first(where: { $0.role == "ceo" && $0.status != "terminated" }) { fields["reportsTo"] = .string(lead.id) }
-        return try await change("POST", "/api/companies/\(companyId)/agent-hires", fields, timeout: 60)
+        return try await change("POST", "/api/companies/\(companyId)/agent-hires", fields, timeout: 180)
     }
 }
 
@@ -152,12 +212,12 @@ private struct HireForm: View {
                     hired = try await client.hireAgent(companyId: company, draft, team: loaded.team)
                 }
             } footer: {
-                Text("Personal means the account of whoever gives it work. It starts with no monthly limit and wakes only when it has work. Set a limit in Budgets.")
+                Text("Hiring first checks that the AI account answers, which can take a minute. Personal means the account of whoever gives it work. It starts with no monthly limit and wakes only when it has work. Set a limit in Budgets.")
             }
             .task(id: harness) {
                 editor.draft.model = ""
                 models = []
-                if let company = context.companyId { models = (try? await client.models(companyId: company, harness: harness)) ?? [] }
+                if let company = context.companyId { models = (try? await client.models(companyId: company, harness: harness, provider: editor.draft.account?.provider)) ?? [] }
             }
         }
     }
