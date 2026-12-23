@@ -61,6 +61,27 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 113...113, date: "2026-12-23", headline: "Run your company from Settings",
+              changes: [
+                  "People: invite someone, change what they can do, suspend them, or remove them and hand their work to someone else.",
+                  "Agents: hire one, and change its instructions, model, manager and skills. The AI account is tested before anyone is hired.",
+                  "Money: set budgets, start an agent again after it reaches its limit, and see costs, your plan and invoices.",
+                  "You: change your photo and password, turn two-step sign-in on or off, and see where you have signed in.",
+                  "Company: logo, details and agent hours, secrets, calendar and Slack or Teams links, pause or archive, and support tickets.",
+              ], tags: [.settings, .security, .team], tryIt: nil),
+        Build(builds: 112...112, date: "2026-12-23", headline: "Connect your apps from the app",
+              changes: [
+                  "Gmail, Google Drive and the other Google apps can be set up here. The app walks you through what Google needs, asks for your company\u{2019}s client ID and secret, opens the sign-in and tells you how it went.",
+                  "Slack tools, Notion, Linear, Stripe, Supabase, Shopify and most other apps connect here too, by sign-in, key or address. Keys now go to the right place and setup finishes properly.",
+                  "An unfinished connector says Finish setting up or Remove. One whose sign-in ran out says Sign in again.",
+                  "Agents and actions: choose which agents use an app, and which actions are off, ask first or allowed.",
+              ], tags: [.workspace, .settings, .fixes], tryIt: nil),
+        Build(builds: 111...111, date: "2026-12-23", headline: "The Greatstone wave",
+              changes: [
+                  "The Greatstone wave of time flows behind Today, sign-in, the welcome tour and the lock screen. It stays still when Reduce Motion is on, and rests in Low Power Mode.",
+                  "Open task, after you report a problem, has dark text on lime so you can read it. So does Try again when GSAM cannot be reached.",
+                  "The glow behind Settings and other pages is a clean green, no longer brown.",
+              ], tags: [.today, .accessibility, .fixes], tryIt: .today),
         Build(builds: 110...110, date: "2026-12-22", headline: "A brighter Today, and Clients in a moment",
               changes: [
                   "Today has a fresh green light behind it, and four numbers under your name: Decide, Unread, Updates and Blocked. Tap one to open it. The top decision card picks up the colour of its urgency.",

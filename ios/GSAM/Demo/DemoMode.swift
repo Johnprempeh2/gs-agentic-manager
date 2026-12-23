@@ -49,7 +49,9 @@ import UserNotifications
 /// `-GSAMCalendarAgents` to show the agents' work (off otherwise), `-GSAMCalendarHour 9` to open the grid at 9 am.
 /// `chatactions` is Everest's chat with decisions and link cards in the thread (a standalone host).
 /// `htmlviewer` opens the demo HTML deliverable in the safe HTML viewer.
-/// `settings` opens Settings over Today; `connectors` opens its Connectors, `connectorDetail` Gmail's page, `connectorCatalog` Add a connector, `updatelog` the Update log.
+/// `settings` opens Settings over Today; `connectors` opens its Connectors, `connectorDetail` Gmail's page, `connectorCatalog` Add a connector, `connectGoogle`, `connectFields` and `connectKey` one app's setup, `connectDraft` an unfinished one, `connectPermissions` agents and actions, `connectAccess` every agent's access, `updatelog` the Update log.
+/// Add `-GSAMSettingsPage <row id>` to `settings` for any page by its catalog id (`members`, `hire`), or `member`, `agentSetup`, `agentInstructions`, `agentFile`, `skill`, `twoStep`, `twoStepOff`.
+/// `-GSAMDemoRole viewer` shows those pages read-only; `-GSAMDemoConflict YES` has a file change on the server while it is open.
 /// `notifications` opens Settings on Notifications.
 /// `applock` is the lock screen over Today with Settings open; `applocksettings` is Settings › Sign-in and devices with the lock on.
 /// Both use a fake authenticator: demo mode never calls LocalAuthentication.
@@ -58,7 +60,7 @@ import UserNotifications
 /// Add `-GSAMTab projects|messages|needsYou|calendar` to open on another tab.
 struct DemoMode {
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, reviewshots, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, projectdeliverables, projectdeliverablesall, taskmap, taskmapwide, calendar, settings, connectors, connectorDetail, connectorCatalog, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting, chatsteer, chatfind, chatfindolder, desk, deskdeliverables, deskunlinked, focusproject, focussession, focustoday, focusnew, voicelong
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, reviewshots, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, projectdeliverables, projectdeliverablesall, taskmap, taskmapwide, calendar, settings, connectors, connectorDetail, connectorCatalog, connectGoogle, connectFields, connectKey, connectDraft, connectPermissions, connectAccess, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting, chatsteer, chatfind, chatfindolder, desk, deskdeliverables, deskunlinked, focusproject, focussession, focustoday, focusnew, voicelong
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -67,6 +69,8 @@ struct DemoMode {
     nonisolated(unsafe) static var opensAgentChat: String?
     /// Messages opens New message, with people as well as agents.
     nonisolated(unsafe) static var opensNewMessage = false
+    /// Connectors opens this app's setup, or its named page.
+    nonisolated(unsafe) static var opensConnect: String?
     /// Workspace screens open from Today.
     nonisolated(unsafe) static var opensWorkspace: WorkspaceDestination?
     nonisolated(unsafe) static var opensBlocked = false
@@ -176,7 +180,7 @@ struct DemoMode {
         case .calendar: .calendar
         case .blocked, .tasks, .board, .newTask, .inbox, .taskdetail, .taskedit: .today
         case .agents, .orgChart, .team, .agentProfile, .watch, .watchlive, .search, .searchEmpty: .today
-        case .settings, .connectors, .connectorDetail, .connectorCatalog, .updatelog, .notifications, .newProject, .deal, .applock, .applocksettings: .today
+        case .settings, .connectors, .connectorDetail, .connectorCatalog, .connectGoogle, .connectFields, .connectKey, .connectDraft, .connectPermissions, .connectAccess, .updatelog, .notifications, .newProject, .deal, .applock, .applocksettings: .today
         case .focustoday, .focusnew: .today
         case .today, .newcompany, .newcompanydone, .feedback, .report, .reportagent, .reportcustomer, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
         default: .messages
@@ -201,14 +205,36 @@ struct DemoMode {
         UserDefaults.standard.removeObject(forKey: DeskModel.selectionKey("c1"))
         Self.opensTriage = screen == .triage || screen == .answer || screen == .answerlist
         Self.opensAnswer = screen == .answer || screen == .answerlist
-        Self.opensSettings = [.settings, .connectors, .connectorDetail, .connectorCatalog, .updatelog, .notifications, .applock, .applocksettings].contains(screen)
+        Self.opensSettings = [.settings, .connectors, .connectorDetail, .connectorCatalog, .connectGoogle, .connectFields, .connectKey, .connectDraft, .connectPermissions, .connectAccess, .updatelog, .notifications, .applock, .applocksettings].contains(screen)
         Self.settingsPage = switch screen {
         case .connectors: [.connectors]
         case .connectorDetail: [.connectors, .connector(Connector(id: "cn-gmail", name: "Gmail"))]
-        case .connectorCatalog: [.connectors, .connectorCatalog]
+        case .connectorCatalog, .connectGoogle, .connectFields, .connectKey: [.connectors, .connectorCatalog]
+        case .connectDraft: [.connectors, .connector(Connector(id: "cn-google-drive", name: "Google Drive for the organization", status: "draft"))]
+        case .connectPermissions: [.connectors, .connector(Connector(id: "cn-gmail", name: "Gmail"))]
+        case .connectAccess: [.connectors]
         case .updatelog: [.updateLog]
         case .notifications: [.notifications]
         case .applocksettings: [.security]
+        case .settings: switch UserDefaults.standard.string(forKey: "GSAMSettingsPage") {
+            case "member": [.members, .member("m2")]
+            case "agentSetup": [.agents, .agentSetup("ag2")]
+            case "agentInstructions": [.agentInstructions("ag2")]
+            case "agentFile": [.agentFile("ag2", "AGENTS.md", editable: DemoSettingsPages.role == "owner")]
+            case "skill": [.skills, .skill("sk1")]
+            case "twoStep": [.password(.turnOnTwoStep)]
+            case "twoStepOff": [.password(.turnOffTwoStep)]
+            case let id: SettingsView.path(forSection: id)
+            }
+        default: nil
+        }
+        Self.opensConnect = switch screen {
+        case .connectGoogle: "gmail"
+        case .connectFields: "supabase"
+        case .connectKey: "stripe"
+        case .connectDraft: "draft"
+        case .connectPermissions: "permissions"
+        case .connectAccess: "access"
         default: nil
         }
         if screen == .outbox { Self.seedOutbox() }
@@ -345,6 +371,9 @@ struct DemoTransport: HTTPTransport {
         }
         if DemoFirstRun.covers(screen), let data = DemoFirstRun.response(screen: screen, path: path, method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if DemoSettingsPages.refuses(path: path) {
+            return (Data("{}".utf8), HTTPURLResponse(url: request.url!, statusCode: 403, httpVersion: nil, headerFields: nil)!)
         }
         if let data = DemoSettings.response(path: path, method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)

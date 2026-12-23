@@ -316,6 +316,7 @@ struct LockScreen: View {
                 .disabled(lock.authenticating)
                 .accessibilityLabel("Unlock")
                 .accessibilityHint("Asks for \(lock.method.spoken)")
+                .frame(maxWidth: 420)
                 .padding(.horizontal, 32)
                 .padding(.bottom, 24)
                 .gsTransition(.move(edge: .bottom).combined(with: .opacity))
@@ -323,7 +324,7 @@ struct LockScreen: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Opaque under the aurora: nothing of the app shows through.
-        .background { GS.background.overlay { AuroraBackground() }.ignoresSafeArea() }
+        .background { GS.background.overlay { AuroraBackground() }.overlay { TideWaves() }.ignoresSafeArea() }
         .accessibilityElement(children: lock.isLocked ? .contain : .ignore)
         .accessibilityAddTraits(.isModal)
         .animation(.easeOut(duration: 0.25), value: lock.isLocked)

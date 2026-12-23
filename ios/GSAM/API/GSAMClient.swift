@@ -399,9 +399,11 @@ struct GSAMClient: Sendable {
         query: [String: String] = [:],
         body: [String: String]? = nil,
         rawBody: Data? = nil,
-        contentType: String = "application/json"
+        contentType: String = "application/json",
+        timeout: TimeInterval = 20
     ) async throws -> Response {
-        let request = try makeRequest(method, path, query: query, body: body, rawBody: rawBody, contentType: contentType)
+        var request = try makeRequest(method, path, query: query, body: body, rawBody: rawBody, contentType: contentType)
+        request.timeoutInterval = timeout
         // A write may change an agent (pause, rename, a new lead): ask afresh.
         if method != "GET" { agentsStore.clear() }
         defer { if method != "GET" { agentsStore.clear() } }
@@ -437,6 +439,12 @@ struct GSAMClient: Sendable {
         }
     }
 
+    /// 403 codes whose message is worth showing as it is.
+    private static let explainedRefusals: Set<String> = [
+        "reauth_required", "budget_above_operator_ceiling", "budget_cap_operator_managed", "budget_approver_required",
+        "settings_operator_managed", "operator_approval_required", "not_entitled",
+    ]
+
     /// Throws the app's error for a status other than 2xx.
     static func check(_ http: HTTPURLResponse, data: Data) throws {
         switch http.statusCode {
@@ -446,7 +454,8 @@ struct GSAMClient: Sendable {
             throw GSAMError.signedOut
         case 403:
             // A live release asks for the password in a browser: say so, not "cannot see this".
-            if let body = try? JSONDecoder().decode(ErrorBody.self, from: data), body.code == "reauth_required" {
+            // The same for the money and operator rules, whose reason says what to do.
+            if let body = try? JSONDecoder().decode(ErrorBody.self, from: data), let code = body.code, explainedRefusals.contains(code) {
                 throw GSAMError.server(status: 403, message: body.error)
             }
             throw GSAMError.forbidden
@@ -475,7 +484,8 @@ struct GSAMClient: Sendable {
         }
         guard let url = components.url else { throw GSAMError.cannotReach }
 
-        var request = URLRequest(url: url, timeoutInterval: 20)
+        // Connecting an app waits while the server talks to the provider.
+        var request = URLRequest(url: url, timeoutInterval: path.hasSuffix("/tools/apps/connect") ? 90 : 20)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let token {
@@ -531,7 +541,7 @@ enum ISO8601 {
     }
 }
 
-private extension String {
+extension String {
     func trimmingSuffix(_ suffix: String) -> String {
         hasSuffix(suffix) ? String(dropLast(suffix.count)) : self
     }
