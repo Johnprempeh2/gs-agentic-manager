@@ -328,7 +328,7 @@ struct ChatBotSettings: View {
             // GitHub has no private messages, and its guests are named one by one.
             if model.provider != "github" { SettingsSection {
                 toggle("Direct messages", "People may write to the bot privately.", bot?.allowDirectMessages, "allowDirectMessages")
-                if model.provider == "imessage-photon", bot?.photonAllocation != "shared" { toggle("Group chats", "In the groups you turn on above. Everyone there sees its answers.", bot?.allowGroupChats, "allowGroupChats") }
+                if model.provider == "imessage-photon", bot?.photonAllocation != "shared" { toggle("Group chats", "Each group also has its own switch, once the bot is in it. Everyone there sees its answers.", bot?.allowGroupChats, "allowGroupChats") }
                 if model.provider == "microsoft-teams" { toggle("Group chats", "In group chats where the app is installed.", bot?.allowGroupChats, "allowGroupChats") }
                 toggle("People GSAM does not know", "Guests whose work runs only in a sandbox. Without one, the bot turns them away.", bot?.allowUnlinkedPeople, "allowUnlinkedPeople")
             } header: { Text("Who may write to it") } footer: {
