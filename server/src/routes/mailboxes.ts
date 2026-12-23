@@ -22,6 +22,7 @@ import { isLoopbackHost } from "../url-utils.js";
 import { trustedBoardMutationOrigin } from "../middleware/board-mutation-guard.js";
 import { runtimeCanonicalOrigin } from "../services/cloud-runtime-identity.js";
 import type { OAuthFetch } from "../services/mailbox-oauth.js";
+import { handOffToApp } from "./oauth-app-handoff.js";
 import type { StorageService } from "../storage/types.js";
 import {
   mailboxService,
@@ -175,10 +176,12 @@ export function mailboxRoutes(
     },
   );
 
-  // Always a redirect, never a 4xx: the query carries the one-time code, and
+  // A signed-out browser hands the answer to the phone app, before the state is
+  // spent. Otherwise always a redirect, never a 4xx: the query carries the one-time code, and
   // failure logs copy the query string. Outcomes use our own wording only;
   // the provider's error_description is never shown.
   router.get("/mailbox-oauth/callback", async (req, res) => {
+    if (handOffToApp(req, res)) return;
     const state = typeof req.query.state === "string" ? req.query.state : "";
     const code = typeof req.query.code === "string" ? req.query.code : "";
     res.set("Cache-Control", "no-store").set("Referrer-Policy", "no-referrer");

@@ -28,7 +28,7 @@
         "serverUrl": "https://mcp.asana.com/v2/mcp",
         "tokenEndpoint": "https://app.asana.com/-/oauth_token"
       },
-      "guidanceMd": "Connect Asana in the browser. Create an Asana MCP OAuth app and register Greatstone's callback URI; DCR is not supported.",
+      "guidanceMd": "Connect Asana in the browser. Create an Asana MCP OAuth app and register GSAM's callback URI; DCR is not supported.",
       "riskTier": "S3",
       "label": "Use your own OAuth app",
       "consoleLinks": {
@@ -36,7 +36,7 @@
         "docs": "https://developers.asana.com/docs/integrating-with-asanas-mcp-server"
       },
       "warnings": [
-        "Create an Asana MCP OAuth app and register Greatstone's callback URI; DCR is not supported."
+        "Create an Asana MCP OAuth app and register GSAM's callback URI; DCR is not supported."
       ]
     }
   ]

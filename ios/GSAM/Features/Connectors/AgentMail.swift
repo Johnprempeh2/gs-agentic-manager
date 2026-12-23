@@ -101,6 +101,14 @@ extension GSAMClient {
         let old = rules.first { $0.name == MailRule.name(agentId) }?.id
         let _: Ignored = try await send(old == nil ? "POST" : "PATCH", "/api/companies/\(companyId)/tools/policies\(old.map { "/\($0)" } ?? "")", rawBody: try JSONEncoder().encode(MailRule.body(agentId: agentId)))
     }
+
+    /// Turns off every rule that stops this agent, and no other rule.
+    func letSendAlone(companyId: String, agentId: String) async throws {
+        for rule in try await connectorPolicies(companyId: companyId) where MailRule.stops(agentId, in: [rule]) {
+            guard let id = rule.id else { continue }
+            let _: Ignored = try await send("PATCH", "/api/companies/\(companyId)/tools/policies/\(id)", rawBody: try JSONEncoder().encode(["enabled": false]))
+        }
+    }
 }
 
 /// Giving an agent an address: the AgentMail key, then which address, whose.
@@ -419,6 +427,10 @@ final class AgentInboxModel {
         await run { [companyId] in try await $0.stopSendingAlone(companyId: companyId, agentId: $1.assignedAgentId) }
     }
 
+    func letSendAlone() async {
+        await run { [companyId] in try await $0.letSendAlone(companyId: companyId, agentId: $1.assignedAgentId) }
+    }
+
     func reconnect() async {
         let key = apiKey.tidy
         guard !key.isEmpty else { return }
@@ -444,6 +456,7 @@ struct AgentInboxSettings: View {
     let canChange: Bool
     let changed: () -> Void
     @State private var replacing = false
+    @State private var asksToLift = false
 
     private var agentName: String { model.inbox.flatMap { agentNames[$0.assignedAgentId] } ?? "The agent" }
 
@@ -485,11 +498,18 @@ struct AgentInboxSettings: View {
                         }
                     } else {
                         Label("\(agentName) cannot send email alone", systemImage: "hand.raised")
-                        Text("They write the answer in the task. A person checks it and sends it from the task on the website.").font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
+                        Text("They write the answer in the task. You check it and send it from the task, with Reply by email.").font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
+                        if canChange {
+                            Button { asksToLift = true } label: { SettingsLabel(title: "Let them send alone", symbol: "paperplane") }
+                                .buttonStyle(.plain)
+                                .confirmationDialog("Let \(agentName) send email alone?", isPresented: $asksToLift, titleVisibility: .visible) {
+                                    Button("Let them send") { Task { await model.letSendAlone() } }
+                                } message: {
+                                    Text("\(agentName) can then email anyone from this address, and nobody checks it first. You can stop this here at any time.")
+                                }
+                        }
                     }
-                } header: { Text("Sending") } footer: {
-                    if !alone { Text("An owner or admin can lift this under the tool rules on the website.") }
-                }
+                } header: { Text("Sending") }
             }
             MailSafety()
         }

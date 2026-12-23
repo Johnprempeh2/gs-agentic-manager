@@ -562,4 +562,17 @@ describe("mailbox connections (GRE-1343)", () => {
     expect(search.status).toBe(404);
     expect(await resolveConnectorAssignments(db, { companyId: f.companyId, agentId: f.agentId })).toEqual([]);
   });
+
+  it("adds a removed mailbox again, and refuses the same address twice", async () => {
+    const f = await fixture();
+    const first = await f.connect({ idempotencyKey: randomUUID() });
+    expect(first.status).toBe(201);
+    const twice = await f.connect({ idempotencyKey: randomUUID() });
+    expect(twice.status).toBe(409);
+    expect(twice.body.error).toContain("is already added");
+    await request(f.app).delete(`/api/companies/${f.companyId}/mailboxes/${first.body.id}`).expect(200);
+    const again = await f.connect({ idempotencyKey: randomUUID() });
+    expect(again.status, JSON.stringify(again.body)).toBe(201);
+    expect((await request(f.app).get(`/api/companies/${f.companyId}/mailboxes`)).body).toHaveLength(1);
+  });
 });

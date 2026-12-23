@@ -11059,11 +11059,18 @@ describeEmbeddedPostgres("tool access service", () => {
       "state",
     )!;
 
+    // A signed-out browser completes nothing: it gets the page that hands the
+    // answer to the phone app, and the sign-in stays unspent.
     const anonymousApp = createRouteApp(db, { type: "none", source: "none" });
-    await request(anonymousApp)
+    const providerCall = vi.spyOn(globalThis, "fetch");
+    const handedOff = await request(anonymousApp)
       .get("/api/tools/oauth/callback")
       .query({ state, code: "oauth-code" })
-      .expect(403);
+      .expect(200);
+    expect(handedOff.text).toContain("gsam://oauth?");
+    expect(providerCall).not.toHaveBeenCalled();
+    providerCall.mockRestore();
+    await expect(db.select().from(toolOauthStates)).resolves.toHaveLength(1);
 
     const otherApp = createRouteApp(
       db,

@@ -245,8 +245,10 @@ describe("AppDefinition catalog", () => {
 
   it("validates all Wave 1 definitions", () =>
     expect(() => appDefinitionsSchema.parse(APP_DEFINITIONS)).not.toThrow());
-  it("says Greatstone, not the platform name, in app card and setup text", () => {
+  it("says GSAM, not the platform name or one company, in app card and setup text", () => {
     expect(JSON.stringify(APP_DEFINITIONS)).not.toContain("GS Agentic Manager");
+    // Other companies read this too, so it never names Greatstone.
+    expect(JSON.stringify(APP_DEFINITIONS)).not.toMatch(/greatstone(?!\/)/i);
   });
   it("contains every established provider plus the reviewed self-serve catalog", () => {
     expect(APP_DEFINITIONS.map((app) => app.slug)).toEqual(
@@ -402,7 +404,7 @@ describe("AppDefinition catalog", () => {
       "installation_repositories",
     );
     expect(channel("github")?.guidanceMd).toContain(
-      "Generate the webhook secret in Greatstone",
+      "Generate the webhook secret in GSAM",
     );
     expect(channel("github")?.guidanceMd).toContain("SSL-verified");
     expect(channel("microsoft-teams")?.guidanceMd).toContain(
@@ -426,7 +428,7 @@ describe("AppDefinition catalog", () => {
       "One team install covers its standard channels",
     );
     expect(channel("telegram")?.guidanceMd).toContain(
-      "public Greatstone webhook endpoint",
+      "public GSAM webhook endpoint",
     );
     expect(channel("slack")?.guidanceMd).toContain("reactions");
     expect(channel("slack")?.guidanceMd).toContain("direct messages");
@@ -727,7 +729,7 @@ describe("AppDefinition catalog", () => {
         "https://developers.google.com/workspace/preview",
       );
       expect(prerequisite?.description, slug).toContain(
-        "does not enable unrelated Greatstone customers",
+        "does not enable unrelated GSAM customers",
       );
       expect(prerequisite?.steps?.join(" "), slug).toContain(
         "final project-registration email",
