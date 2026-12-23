@@ -154,6 +154,23 @@ import Testing
 
     /// APP-55: with a pinned row, the header is one height wherever the list
     /// is, so nothing at the top can move the list back and forth.
+    /// The system's prominent button writes white on our lime in dark mode
+    /// (TestFlight, 22 Dec 2026). Use `GSPrimaryButtonStyle`, or set the text colour.
+    @Test func noSystemProminentButtonWithoutItsOwnTextColour() throws {
+        let app = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "GSAM")
+        let files = try #require(FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil))
+        var swift = 0
+        for case let file as URL in files where file.pathExtension == "swift" {
+            swift += 1
+            let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
+            for (n, line) in lines.enumerated() where line.contains(".borderedProminent") || line.contains(".glassProminent") {
+                let after = lines[n ..< min(n + 4, lines.count)].joined()
+                #expect(after.contains("primaryForeground"), "\(file.lastPathComponent):\(n + 1)")
+            }
+        }
+        #expect(swift > 50, "The app's source was not found")
+    }
+
     @Test func aPinnedRowsHeaderKeepsOneHeightWhileScrolling() async throws {
         struct Screen: View {
             var body: some View {
