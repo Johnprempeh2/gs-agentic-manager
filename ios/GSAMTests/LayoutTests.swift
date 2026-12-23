@@ -171,6 +171,21 @@ import Testing
         #expect(swift > 50, "The app's source was not found")
     }
 
+    /// The tide only moves outward, keeps its brightness in range and never
+    /// jumps where an arc is recycled.
+    @Test func theTideFlowsOutwardWithoutPopping() {
+        #expect(TideField.arcs(at: nil) == TideField.arcs(at: nil))
+        #expect(TideField.arcs(at: nil).contains { $0.crest > 0.5 }, "The still picture shows the crest")
+        for step in 0 ..< 400 {
+            let t = 820_000_000 + Double(step) / 20
+            let now = TideField.arcs(at: t), next = TideField.arcs(at: t + 0.05)
+            #expect(now.allSatisfy { (0 ... 1).contains($0.opacity) && (0 ... 1).contains($0.crest) })
+            for arc in now where arc.reach < 0.98 {
+                #expect(next.contains { $0.reach > arc.reach && $0.reach - arc.reach < 0.001 && abs($0.opacity - arc.opacity) < 0.08 })
+            }
+        }
+    }
+
     @Test func aPinnedRowsHeaderKeepsOneHeightWhileScrolling() async throws {
         struct Screen: View {
             var body: some View {
