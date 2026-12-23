@@ -105,7 +105,7 @@ struct AdaptersView: View {
     }
 
     private func offered(_ adapter: ServerAdapter, _ client: GSAMClient, uses: [String: Int]?, _ reload: @escaping () async -> Void) -> some View {
-        SettingsSwitch(title: adapter.title, detail: [adapter.modelsCount.map { "\($0) models" }, uses?[adapter.type].map { "\($0) \($0 == 1 ? "agent" : "agents")" }].compactMap { $0 }.joined(separator: " · "),
+        SettingsSwitch(title: adapter.title, detail: [adapter.modelsCount.map { "\($0) \($0 == 1 ? "model" : "models")" }, uses?[adapter.type].map { "\($0) \($0 == 1 ? "agent" : "agents")" }].compactMap { $0 }.joined(separator: " · "),
                        isOn: adapter.disabled != true, runner: runner, warn: { on in
             on || (uses != nil && uses?[adapter.type] == nil) ? nil
                 : SettingsWarning(title: "Stop offering \(adapter.title)?", message: "\(Self.use(adapter.type, uses)) They carry on working, but nobody can choose it for a new agent or switch one to it.", confirm: "Stop offering it")

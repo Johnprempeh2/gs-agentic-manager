@@ -120,7 +120,7 @@ struct EnvVariablesSection: View {
                         }
                         .disabled(runner.busy)
                     }
-                    Button("Remove \(row.name.isEmpty ? "this variable" : row.name)", role: .destructive) { rows.removeAll { $0.id == row.id } }
+                    Button("Remove \(row.name.isEmpty ? "this variable" : row.name)", role: .destructive) { rows.removeAll { $0.id == row.id } }.multilineTextAlignment(.leading)
                 }
                 // One tap area each: a row of buttons would otherwise act as one.
                 .buttonStyle(.borderless)

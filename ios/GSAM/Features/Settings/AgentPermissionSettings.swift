@@ -205,7 +205,7 @@ struct AgentPermissionsView: View {
         } header: {
             Text("Website")
         } footer: {
-            Text("Only people can publish.")
+            Text("Only people can publish." + (context.canManage && !context.access.instanceAdmin && context.companyId.flatMap(context.access.role) != "owner" ? " Changing these takes the right to manage people's permissions, which owners have." : ""))
         }
     }
 

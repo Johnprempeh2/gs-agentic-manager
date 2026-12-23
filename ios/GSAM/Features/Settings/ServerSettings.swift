@@ -421,7 +421,7 @@ private struct VoiceSections: View {
         } footer: {
             VStack(alignment: .leading, spacing: GS.Space.xs) {
                 Text(VoiceSettings.speechNotes[speech] ?? "")
-                if let status { Text(status.ready ? "Ready: the Call button shows in agent chats." : "Not available: \(status.detail ?? "the server did not say why").") }
+                if let status { Text(status.ready ? "Ready: the Call button shows in agent chats." : "Not available: \(status.detail ?? "the server did not say why.")") }
             }
         }
         .task { await readStatus() }
