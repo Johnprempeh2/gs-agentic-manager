@@ -1,10 +1,10 @@
-import AuthenticationServices
 import SwiftUI
 
 /// Every connector the company has, needs-attention first, with search.
 struct ConnectorsView: View {
     @State var model: ConnectorsModel
     let context: SettingsContext
+    @State private var showsAccess = false
 
     var body: some View {
         SettingsScroll {
@@ -41,7 +41,10 @@ struct ConnectorsView: View {
                     SettingsLink(value: SettingsRoute.connectorCatalog) {
                         SettingsLabel(title: "Add a connector", symbol: "plus.app")
                     }
-                    WebSettingsRow(title: "Agent access to apps", symbol: "lock.square.stack", url: context.webURL(path: "/{p}/apps/access"))
+                    Button { showsAccess = true } label: {
+                        SettingsChevron { SettingsLabel(title: "Agent access to apps", symbol: "lock.square.stack") }
+                    }
+                    .buttonStyle(.plain)
                 } footer: {
                     Text("Keys go straight to your GSAM server. They are never saved on this device.")
                 }
@@ -50,7 +53,15 @@ struct ConnectorsView: View {
         .searchable(text: $model.query, prompt: "Search connectors")
         .settingsPage("Connectors")
         .refreshable { await model.load() }
-        .task { await model.load() }
+        .navigationDestination(isPresented: $showsAccess) {
+            if let client = context.client, let companyId = context.companyId { AgentAccessView(client: client, companyId: companyId) }
+        }
+        .task {
+            await model.load()
+            #if DEBUG
+            if DemoMode.opensConnect == "access" { DemoMode.opensConnect = nil; showsAccess = true }
+            #endif
+        }
     }
 
     @ViewBuilder
@@ -184,11 +195,15 @@ struct ConnectorDetailView: View {
     @State var model: ConnectorDetailModel
     let context: SettingsContext
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.webAuthenticationSession) private var webAuth
-    @Environment(\.openSettingsWeb) private var openWeb
     @State private var confirmingDisconnect = false
     @State private var revoking: ConnectorGrants.Grant?
     @State private var agentNames: [String: String] = [:]
+    @State private var signIn: ProviderSignIn?
+    @State private var settingUp = false
+    @State private var renaming = false
+    @State private var newName = ""
+    @State private var limiting: ConnectorGrants.Grant?
+    @State private var showsPermissions = false
 
     var body: some View {
         SettingsScroll {
@@ -207,52 +222,12 @@ struct ConnectorDetailView: View {
                 .gsGlass(cornerRadius: 24, tint: ConnectorRow.color(model.connector.state).opacity(0.10))
             }
 
-            SettingsSection {
-                Button {
-                    Task { await model.test() }
-                } label: {
-                    HStack {
-                        SettingsLabel(title: "Test the connection", symbol: "stethoscope", subtitle: model.note)
-                        if model.working { ProgressView() }
-                    }
-                }
-                .disabled(model.working)
-                if model.connector.state == .needsAttention, model.connector.isOAuth, model.canConfigure || model.connector.credentialPolicy == "per_user" {
-                    Button { Task { await reconnect() } } label: {
-                        SettingsLabel(title: "Sign in again", symbol: "arrow.triangle.2.circlepath")
-                    }
-                } else if model.connector.state == .needsAttention, model.canConfigure {
-                    WebSettingsRow(title: "Fix it on the web", symbol: "wrench.and.screwdriver", url: permissionsURL)
-                }
-                if model.canConfigure {
-                    Toggle(isOn: Binding(get: { model.connector.enabled && model.connector.pauseSuspendedAt == nil },
-                                         set: { value in Task { await model.setEnabled(value) } })) {
-                        SettingsLabel(title: "Agents may use it", symbol: "power", subtitle: "Turn off to pause it for everyone")
-                    }
-                    .disabled(model.working)
-                }
-            } footer: {
-                if let error = model.error { Text(error).foregroundStyle(GS.destructive) }
-            }
-            .foregroundStyle(GS.foreground)
-
-            SettingsSection {
-                if let installs = model.installs?.installs {
-                    if installs.contains(where: { $0.targetType == "company" }) {
-                        Label("Every agent", systemImage: "person.3")
-                    } else if installs.isEmpty {
-                        Text("No agents yet").foregroundStyle(GS.mutedForeground)
-                    } else {
-                        ForEach(installs, id: \.targetId) { install in
-                            Label(agentNames[install.targetId] ?? "An agent", systemImage: "person.crop.circle")
-                        }
-                    }
-                } else {
-                    Text("Only people who manage connectors see this.").foregroundStyle(GS.mutedForeground)
-                }
-                WebSettingsRow(title: "Choose agents and actions", symbol: "slider.horizontal.3", url: permissionsURL)
-            } header: {
-                Text("Agents that use it")
+            if model.connector.isDraft {
+                draft
+            } else {
+                if let signIn, signIn.outcome != .connected { SignInProgress(signIn: signIn, appName: model.app?.name ?? model.connector.name) }
+                health
+                agents
             }
 
             if let grants = model.grants?.grants, !grants.isEmpty {
@@ -266,6 +241,10 @@ struct ConnectorDetailView: View {
                                 }
                             }
                             Spacer()
+                            if grant.capabilities?.canEditAudience == true, model.grants?.members?.isEmpty == false {
+                                Button("People") { limiting = grant }.buttonStyle(.borderless)
+                                    .accessibilityHint("Chooses who may use this sign-in")
+                            }
                             if grant.capabilities?.canRevoke == true {
                                 Button("Remove", role: .destructive) { revoking = grant }
                                     .buttonStyle(.borderless)
@@ -279,8 +258,9 @@ struct ConnectorDetailView: View {
                 }
             }
 
-            if model.canConfigure {
+            if model.canConfigure, !model.connector.isDraft {
                 SettingsSection {
+                    Button("Rename") { newName = model.connector.name; renaming = true }
                     Button("Disconnect \(model.connector.name)", role: .destructive) { confirmingDisconnect = true }
                 } footer: {
                     Text("Agents lose access at once. The server keeps a record in the activity log.")
@@ -288,13 +268,34 @@ struct ConnectorDetailView: View {
             }
         }
         .settingsPage(model.connector.name)
-        .confirmationDialog("Disconnect \(model.connector.name)?", isPresented: $confirmingDisconnect, titleVisibility: .visible) {
-            Button("Disconnect", role: .destructive) { Task { await model.disconnect() } }
+        .confirmationDialog(model.connector.isDraft ? "Remove this unfinished setup?" : "Disconnect \(model.connector.name)?", isPresented: $confirmingDisconnect, titleVisibility: .visible) {
+            Button(model.connector.isDraft ? "Remove" : "Disconnect", role: .destructive) { Task { await model.disconnect() } }
         } message: {
-            Text("Every agent using it stops. You can connect it again later.")
+            Text(model.connector.isDraft ? "Nothing uses it yet. You can start again any time." : "Every agent using it stops. You can connect it again later.")
         }
+        .alert("Rename", isPresented: $renaming) {
+            TextField("Name", text: $newName)
+            Button("Save") { Task { await model.rename(newName) } }
+            Button("Cancel", role: .cancel) {}
+        }
+        .sheet(isPresented: $settingUp, onDismiss: { Task { await model.load() } }) {
+            if let app = model.app, let client = context.client, let companyId = context.companyId {
+                ConnectSheet(app: app, client: client, companyId: companyId, context: context, existing: model.connector)
+            }
+        }
+        .sheet(item: $limiting) { grant in
+            AudienceSheet(people: model.grants?.members ?? [], chosen: Set((grant.members ?? []).filter { $0.source != "team" }.map(\.subjectId)), hasTeams: grant.teamIds?.isEmpty == false) { ids in
+                Task { await model.setAudience(grant, userIds: ids) }
+            }
+        }
+        .onChange(of: signIn?.outcome) { if signIn?.outcome == .connected { Task { await model.load() } } }
         .confirmationDialog("Remove this sign-in?", isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }), titleVisibility: .visible, presenting: revoking) { grant in
             Button("Remove", role: .destructive) { Task { await model.revoke(grant) } }
+        }
+        .navigationDestination(isPresented: $showsPermissions) {
+            if let client = context.client, let companyId = context.companyId {
+                ConnectorPermissionsView(connector: model.connector, client: client, companyId: companyId)
+            }
         }
         .onChange(of: model.disconnected) { if model.disconnected { dismiss() } }
         .task {
@@ -303,11 +304,116 @@ struct ConnectorDetailView: View {
                let agents = try? await client.agents(companyId: id) {
                 agentNames = Dictionary(agents.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
             }
+            #if DEBUG
+            if DemoMode.opensConnect == "permissions" { DemoMode.opensConnect = nil; showsPermissions = true }
+            if DemoMode.opensConnect == "draft" { DemoMode.opensConnect = nil; settingUp = true }
+            #endif
         }
     }
 
-    private var permissionsURL: URL? {
-        context.webURL(path: "/{p}/apps/\(model.connector.id)/permissions")
+    /// Started and not finished: carry on, or clear it away.
+    private var draft: some View {
+        SettingsSection {
+            if model.app != nil {
+                Button { settingUp = true } label: {
+                    Text("Finish setting up").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(GSPrimaryButtonStyle())
+            } else if model.connector.isChannel {
+                WebSettingsRow(title: "Finish it on the website", symbol: "safari", url: context.webURL(path: "/{p}/apps"))
+            }
+            if model.canConfigure {
+                Button("Remove", role: .destructive) { confirmingDisconnect = true }.disabled(model.working)
+            }
+        } footer: {
+            if let error = model.error { Text(error).foregroundStyle(GS.destructive) }
+            else { Text("Agents cannot use it until the setup is finished.") }
+        }
+    }
+
+    private var health: some View {
+        SettingsSection {
+            Button {
+                Task { await model.test() }
+            } label: {
+                HStack {
+                    SettingsLabel(title: "Test the connection", symbol: "stethoscope", subtitle: model.note)
+                    if model.working { ProgressView() }
+                }
+            }
+            .disabled(model.working)
+            fix
+            if model.canConfigure {
+                Toggle(isOn: Binding(get: { model.connector.enabled && model.connector.pauseSuspendedAt == nil },
+                                     set: { value in Task { await model.setEnabled(value) } })) {
+                    SettingsLabel(title: "Agents may use it", symbol: "power", subtitle: "Turn off to pause it for everyone")
+                }
+                .disabled(model.working)
+            }
+        } footer: {
+            if let error = model.error { Text(error).foregroundStyle(GS.destructive) }
+        }
+        .foregroundStyle(GS.foreground)
+    }
+
+    /// Signing in again, or a new key, whether or not it is broken: a key
+    /// that is about to run out is replaced before it stops.
+    @ViewBuilder
+    private var fix: some View {
+        if model.connector.isChannel {
+            if model.canConfigure {
+                WebSettingsRow(title: "Bot and inbox settings", symbol: "bubble.left.and.bubble.right", url: context.webURL(path: "/{p}/apps"))
+            }
+        } else if model.canReconnect {
+            if model.connector.isOAuth, !model.connector.isAI {
+                Button { Task { await signInAgain() } } label: {
+                    SettingsLabel(title: "Sign in again", symbol: "arrow.triangle.2.circlepath")
+                }
+                .disabled(signIn?.checking == true)
+                if model.method?.takesOwnApp == true, model.canConfigure {
+                    Button { settingUp = true } label: {
+                        SettingsLabel(title: "Change the sign-in app", symbol: "key", subtitle: "A new client ID or secret")
+                    }
+                }
+            } else if model.app != nil {
+                Button { settingUp = true } label: {
+                    SettingsLabel(title: model.connector.authKind == "none" ? "Set it up again" : "Replace the key", symbol: "key")
+                }
+            }
+        }
+    }
+
+    private var agents: some View {
+        SettingsSection {
+            if let installs = model.installs?.installs {
+                if installs.contains(where: { $0.targetType == "company" }) {
+                    Label("Every agent", systemImage: "person.3")
+                } else if installs.isEmpty {
+                    Text("No agents yet").foregroundStyle(GS.mutedForeground)
+                } else {
+                    ForEach(installs, id: \.targetId) { install in
+                        Label(agentNames[install.targetId] ?? "An agent", systemImage: "person.crop.circle")
+                    }
+                }
+            } else {
+                Text("Only people who manage connectors see this.").foregroundStyle(GS.mutedForeground)
+            }
+            if !model.connector.isChannel {
+                Button { showsPermissions = true } label: {
+                    SettingsChevron { SettingsLabel(title: "Choose agents and actions", symbol: "slider.horizontal.3") }
+                }
+                .buttonStyle(.plain)
+            }
+        } header: {
+            Text("Agents that use it")
+        }
+    }
+
+    private func signInAgain() async {
+        guard let client = context.client, let companyId = context.companyId else { return }
+        let next = ProviderSignIn(connector: model.connector, client: client, companyId: companyId)
+        signIn = next
+        await next.start()
     }
 
     private func grantTitle(_ grant: ConnectorGrants.Grant) -> String {
@@ -317,21 +423,35 @@ struct ConnectorDetailView: View {
         default: grant.subjectUserId == model.grants?.currentUserId ? "Your own sign-in" : "A teammate's own sign-in"
         }
     }
+}
 
-    /// A fresh provider sign-in in the system browser session, then a fresh read.
-    private func reconnect() async {
-        guard let client = context.client else { return }
-        do {
-            let start = try await client.startOAuth(model.connector)
-            if let url = ConnectorOAuth.safeSignInURL(start.authorizationUrl, handoff: start.handoff, server: client.baseURL) {
-                _ = try? await webAuth.authenticate(using: url, callbackURLScheme: "gsam", preferredBrowserSession: .shared)
-            } else if let url = permissionsURL {
-                openWeb(url)
+/// Who may use a shared sign-in. Nobody ticked means everyone.
+private struct AudienceSheet: View {
+    let people: [ConnectorGrants.Person]
+    @State var chosen: Set<String>
+    /// Shared with teams too, which stay as they are.
+    let hasTeams: Bool
+    let save: (Set<String>) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            SettingsScroll {
+                SettingsSection {
+                    ForEach(people) { person in
+                        Toggle(person.label, isOn: Binding(get: { chosen.contains(person.userId) }, set: { if $0 { chosen.insert(person.userId) } else { chosen.remove(person.userId) } }))
+                    }
+                } footer: {
+                    Text(hasTeams ? "Agents working for these people, and for the teams it is shared with, use this sign-in."
+                        : chosen.isEmpty ? "Nobody is ticked, so everyone in the company may use it." : "Only agents working for these people use this sign-in.")
+                }
             }
-        } catch {
-            model.error = error.localizedDescription
+            .settingsPage("Who may use it")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Save") { save(chosen); dismiss() } }
+            }
         }
-        await model.load()
     }
 }
 
@@ -372,7 +492,6 @@ struct ConnectorCatalogView: View {
                             Image(systemName: "plus.circle.fill").foregroundStyle(GS.primary).accessibilityHidden(true)
                         }
                     }
-                    .disabled(!app.available)
                     .accessibilityHint("Connects it")
                 }
             }
@@ -387,140 +506,11 @@ struct ConnectorCatalogView: View {
                 all = try await client.connectorCatalog(companyId: companyId)
                 catalog = .loaded(all.apps)
                 ConnectorGallery.shared.keep(all, client: client, companyId: companyId)
+                #if DEBUG
+                if let slug = DemoMode.opensConnect { DemoMode.opensConnect = nil; connecting = all.apps.first { $0.slug == slug } }
+                #endif
             } catch {
-                catalog = .failed(message: error.localizedDescription)
-            }
-        }
-    }
-}
-
-/// Connect one app: choose how, type a key or sign in with the provider.
-struct ConnectSheet: View {
-    let app: ConnectorCatalog.App
-    let client: GSAMClient
-    let companyId: String
-    let context: SettingsContext
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.webAuthenticationSession) private var webAuth
-    @State private var methodKey: String?
-    @State private var model: ConnectModel?
-    @State private var webPage: WebPage?
-
-    private var methods: [ConnectorCatalog.Method] { app.methods.filter { $0.purpose != "ai" } }
-    private var method: ConnectorCatalog.Method? { methods.first { $0.key == methodKey } ?? methods.first }
-
-    var body: some View {
-        NavigationStack {
-            SettingsScroll {
-                SettingsSection {
-                    HStack(spacing: 14) {
-                        ConnectorTile(name: app.name, logo: app.logo, size: 52)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(app.name).font(GS.font(.headline, .bold))
-                            Text(app.description).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground).gsLineLimit(3)
-                                .multilineTextAlignment(.leading)
-                        }
-                    }
-                }
-                if methods.count > 1 {
-                    Picker("How to connect", selection: Binding(get: { method?.key }, set: { methodKey = $0; model = nil })) {
-                        ForEach(methods, id: \.key) { Text($0.label ?? ($0.auth == "oauth" ? "Sign in" : "API key")).tag(Optional($0.key)) }
-                    }
-                }
-                if let method {
-                    if method.connectsNatively, let model, model.method == method {
-                        nativeForm(method, model: model)
-                    } else {
-                        SettingsSection {
-                            WebSettingsRow(title: "Connect on the web", symbol: "safari",
-                                           url: client.settingsWebURL("/\(context.company?.issuePrefix ?? "")/apps"),
-                                           subtitle: "This app needs a few more steps than the phone offers.")
-                        }
-                    }
-                    if !method.whenToUse.isEmpty {
-                        SettingsSection { Text(method.whenToUse).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground) }
-                    }
-                }
-            }
-            .settingsPage("Connect \(app.name)")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            }
-            .sheet(item: $webPage) { SafariView(url: $0.url).ignoresSafeArea() }
-            .task(id: method?.key) {
-                if let method, method.connectsNatively {
-                    model = ConnectModel(app: app, method: method, client: client, companyId: companyId, canShare: context.canManage)
-                }
-            }
-            .environment(\.openSettingsWeb) { url in webPage = WebPage(url: url) }
-        }
-    }
-
-
-    @ViewBuilder
-    private func nativeForm(_ method: ConnectorCatalog.Method, model: ConnectModel) -> some View {
-        @Bindable var model = model
-        if model.connectedId != nil, model.signInURL == nil, !model.needsWeb {
-            SettingsSection {
-                Label("\(app.name) is connected", systemImage: "checkmark.circle.fill").foregroundStyle(GS.primary)
-                WebSettingsRow(title: "Choose agents and actions", symbol: "slider.horizontal.3",
-                               url: context.webURL(path: "/{p}/apps/\(model.connectedId!)/permissions"))
-                Button("Done") { dismiss() }
-            } footer: {
-                Text("No agent uses it until you choose which ones may.")
-            }
-        } else {
-            if method.auth == "api_key" {
-                SettingsSection {
-                    ForEach(method.visibleFields, id: \.key) { field in
-                        let binding = Binding(get: { model.values[field.key] ?? "" }, set: { model.values[field.key] = $0 })
-                        if field.isSecret {
-                            SecureField(field.placeholder ?? field.label, text: binding)
-                                .textContentType(nil)
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                        } else {
-                            TextField(field.placeholder ?? field.label, text: binding)
-                                .textContentType(nil)
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                        }
-                    }
-                } header: {
-                    Text("Key")
-                } footer: {
-                    Text("Sent once to your GSAM server, which keeps it in its vault. Never saved on this device.")
-                }
-            }
-            if context.canManage {
-                SettingsSection {
-                    Toggle("Only me", isOn: $model.personal)
-                } footer: {
-                    Text(model.personal ? "Only your own sign-in. Teammates connect their own." : "Shared with the company. You choose which agents may use it next.")
-                }
-            }
-            SettingsSection {
-                Button {
-                    Task {
-                        await model.submit()
-                        if let url = model.signInURL {
-                            _ = try? await webAuth.authenticate(using: url, callbackURLScheme: "gsam", preferredBrowserSession: .shared)
-                            model.signInURL = nil
-                        } else if model.needsWeb, let id = model.connectedId, let url = context.webURL(path: "/{p}/apps/\(id)/permissions") {
-                            webPage = WebPage(url: url)
-                            model.needsWeb = false
-                        }
-                    }
-                } label: {
-                    HStack {
-                        Text(method.auth == "oauth" ? "Sign in with \(app.name)" : "Connect")
-                        if model.sending { Spacer(); ProgressView() }
-                    }
-                }
-                .disabled(!model.ready || model.sending)
-            } footer: {
-                if let error = model.error { Text(error).foregroundStyle(GS.destructive) }
-                else if method.auth == "oauth" { Text("\(app.name)'s own sign-in page opens. GSAM never sees your password.") }
+                catalog = .failed(message: ConnectorProblem.text(error))
             }
         }
     }

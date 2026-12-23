@@ -4,7 +4,7 @@ import Foundation
 enum SettingsRoute: Hashable {
     case profile, notifications, appearance, problems, whatsNew
     case company, agents, budgets, security, about, updateLog
-    case connectors, connectorCatalog
+    case connectors, connectorCatalog, agentAccess
     case connector(Connector)
 }
 
@@ -160,7 +160,7 @@ enum SettingsCatalog {
         SettingsItem(id: "mailboxes", group: .connectors, title: "Mailboxes", symbol: "envelope.badge",
                      keywords: ["email", "inbox", "drafts"], needs: .manager, destination: .web("/{p}/apps/mailboxes")),
         SettingsItem(id: "agentAccess", group: .connectors, title: "Agent access to apps", symbol: "lock.square.stack",
-                     keywords: ["permissions", "tools", "profiles", "policies", "ask first"], destination: .web("/{p}/apps/access")),
+                     keywords: ["permissions", "tools", "profiles", "policies", "ask first"], destination: .page(.agentAccess)),
 
         // Budgets and usage
         SettingsItem(id: "budgets", group: .budgets, title: "Budgets and spend", symbol: "chart.pie",

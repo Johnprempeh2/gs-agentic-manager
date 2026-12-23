@@ -475,7 +475,8 @@ struct GSAMClient: Sendable {
         }
         guard let url = components.url else { throw GSAMError.cannotReach }
 
-        var request = URLRequest(url: url, timeoutInterval: 20)
+        // Connecting an app waits while the server talks to the provider.
+        var request = URLRequest(url: url, timeoutInterval: path.hasSuffix("/tools/apps/connect") ? 90 : 20)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let token {
