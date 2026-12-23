@@ -22,8 +22,6 @@ enum ConnectorFlow: Equatable, Sendable {
     case chatBot(provider: String)
     /// An email address for an agent, through AgentMail.
     case agentMail
-    /// A bot whose setup the app does not have.
-    case website
     case aiKey
     /// A Claude subscription, by the token `claude setup-token` prints.
     case aiToken
@@ -47,7 +45,8 @@ extension ConnectorCatalog.App {
         }
         if method.purpose == "channel" || method.transport == "chat_sdk" {
             if method.provider == "agentmail" { return .agentMail }
-            return method.provider.flatMap { ChatBot.providers.contains($0) ? .chatBot(provider: $0) : nil } ?? .website
+            return method.provider.flatMap { ChatBot.providers.contains($0) ? .chatBot(provider: $0) : nil }
+                ?? .unavailable("This version of the app does not know this chat app. Update the app.")
         }
         if RemoteMCP.guide(app: slug, method: method.key) != nil { return .serverURL }
         switch method.auth {

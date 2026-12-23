@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 125...125, date: "2026-12-23", headline: "See what a chat bot did",
+              changes: [
+                  "Connectors, a chat bot, What it did: its conversations and the task each one feeds.",
+                  "A message that failed can be tried again, and one that may not have arrived can be settled.",
+                  "Setting up and fixing chat bots no longer sends you to the website.",
+              ], tags: [.settings], tryIt: nil),
         Build(builds: 124...124, date: "2026-12-23", headline: "Add your own keys",
               changes: [
                   "Settings, Your keys: add the keys agents use when they work for you.",

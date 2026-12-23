@@ -108,6 +108,18 @@ struct ChatBotLiveTests {
         let connector = try #require(try await listed(lab, model))
         #expect(connector.state == .connected && !connector.isDraft)
 
+        // What it did, and the server's own no for what did not fail.
+        let botId = try #require(model.bot?.id)
+        let talk = try #require(try await lab.client.botConversations(botId: botId).first)
+        #expect(talk.taskHref?.contains("/issues/") == true, "\(talk)")
+        let did = try await lab.client.botActivity(botId: botId)
+        let came = try #require(did.items.first { $0.kind == "delivery" && $0.status == "processed" })
+        let went = try #require(did.items.first { $0.kind == "publication" && $0.status == "published" })
+        #expect(!came.canGoAgain && went.choices.isEmpty)
+        await #expect(throws: (any Error).self) { try await lab.client.replay(came, botId: botId) }
+        do { try await lab.client.replay(came, botId: botId) } catch { #expect(ConnectorProblem.text(error).contains("Only a failed delivery"), "\(error)") }
+        do { try await lab.client.settle(went, .arrived, botId: botId); Issue.record("a sent answer was settled") } catch GSAMError.server(let status, _) { #expect(status == 409) }
+
         // Changes are read back by a page that knows nothing.
         await model.set("allowDirectMessages", .bool(false))
         await model.set("allowUnlinkedPeople", .bool(true))

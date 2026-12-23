@@ -309,6 +309,13 @@ struct ChatBotSettings: View {
                 if let note = ChatGuide.of(model.provider).note {
                     Text(LocalizedStringKey(note.replacingOccurrences(of: "{bot}", with: bot?.mention ?? "the bot"))).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
                 }
+                if let bot {
+                    NavigationLink {
+                        BotActivityView(client: model.client, botId: bot.id, appName: model.appName, canChange: canChange)
+                    } label: {
+                        SettingsChevron { SettingsLabel(title: "What it did", symbol: "list.bullet.rectangle", subtitle: "Its conversations, and any message that failed") }
+                    }
+                }
                 if canChange {
                     if bot?.isFinished == true {
                         Toggle(isOn: Binding(get: { bot?.status == "active" }, set: { on in Task { await model.setPaused(!on); changed() } })) {
