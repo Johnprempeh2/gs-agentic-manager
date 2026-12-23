@@ -112,9 +112,12 @@ measure the row and re-add it, or write a new date with the reason (GRE-9301).
   fixtures (1 cold and 10 warm samples) and writes `test-results/skill-prep/metrics.json`.
   `pnpm bench:skill-prep --slow[=ms]` adds a delay (default 1000 ms) to each timed call
   to show the budget failing (GRE-7191).
-  The workflow runs every Monday at 04:00 UTC (and by hand). The weekly
+  The workflow runs every Sunday at 20:00 UTC (and by hand), so a start that
+  GitHub delays by hours still ends before the Monday 06:00 routine (GRE-9675). The weekly
   tracked-numbers routine then runs `node scripts/metric-budgets-breach-task.mjs`
-  (`--dry-run` to preview). It reads the latest scheduled run on main. A failed,
+  (`--dry-run` to preview). It reads the latest scheduled run on main. If that run
+  started more than 3 days ago, it prints `STALE` and changes nothing: last week's
+  pass is not read as this week's. A failed,
   timed-out or cancelled run opens one task, "Metric budgets weekly run failed:
   UI speed or skill-prep budget broken" (default assignee Everest, who routes it
   to W3/W4), or comments on that task while it is open. A run already named on
