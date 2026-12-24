@@ -84,6 +84,7 @@ describe("settings and prompt", () => {
     expect(prompt).toContain("You are Everest, CEO at Greatstone");
     expect(prompt).toContain("with John");
     expect(prompt).toContain("hand_to_agent");
+    expect(prompt).toContain("calm, confident chief of staff");
     expect(prompt).toMatch(/what they need to decide, what is waiting on them.*call waiting_on_me/);
     expect(prompt).not.toMatch(/[–—]/);
   });
