@@ -1,4 +1,7 @@
+import { and, eq, inArray } from "drizzle-orm";
+import { companySecretBindings, type Db } from "@greatstone/db";
 import { envBindingSchema, type SecretProjectionClass, type SecretVersionSelector } from "@greatstone/shared";
+import { forbidden } from "../errors.js";
 
 interface AgentSecretBindingSyncService {
   syncSecretRefsForTarget?: (
@@ -172,4 +175,78 @@ export async function syncAgentAdapterEnvBindings(input: {
     { targetType: "agent", targetId: input.agentId },
     envValue,
   );
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * Returns the subset of `secretIds` currently granted to `agentId` via active
+ * `company_secret_bindings` rows in `companyId`.
+ */
+export async function loadAgentGrantedCompanySecretIds(
+  db: Pick<Db, "select">,
+  companyId: string,
+  agentId: string,
+  secretIds: readonly string[],
+): Promise<Set<string>> {
+  const uniqueIds = [...new Set(secretIds.map((id) => id.trim().toLowerCase()))].filter((id) => UUID_RE.test(id));
+  if (uniqueIds.length === 0) return new Set();
+  const bindingRows = await db
+    .select({ secretId: companySecretBindings.secretId })
+    .from(companySecretBindings)
+    .where(
+      and(
+        eq(companySecretBindings.companyId, companyId),
+        eq(companySecretBindings.targetType, "agent"),
+        eq(companySecretBindings.targetId, agentId),
+        inArray(companySecretBindings.secretId, uniqueIds),
+      ),
+    );
+  return new Set(bindingRows.map((row) => row.secretId.toLowerCase()));
+}
+
+/**
+ * Ensures an agent caller only introduces company `secret_ref` bindings that it
+ * already holds via active `company_secret_bindings` or that are already bound
+ * on the target agent (upstream paperclipai/paperclip#27079).
+ */
+export async function assertAgentAuthorizedSecretRefs(
+  db: Pick<Db, "select">,
+  input: {
+    companyId: string;
+    callerAgentId: string | null | undefined;
+    nextAdapterConfig: unknown;
+    existingTargetAdapterConfig?: unknown;
+  },
+): Promise<void> {
+  const requestedSecretIds = [
+    ...new Set(collectSecretRefs(input.nextAdapterConfig).map((ref) => ref.secretId.trim().toLowerCase())),
+  ];
+  if (requestedSecretIds.length === 0) return;
+
+  const existingTargetSecretIds = new Set(
+    collectSecretRefs(input.existingTargetAdapterConfig).map((ref) => ref.secretId.trim().toLowerCase()),
+  );
+  const newlyBoundSecretIds = requestedSecretIds.filter((id) => !existingTargetSecretIds.has(id));
+  if (newlyBoundSecretIds.length === 0) return;
+
+  if (!input.callerAgentId) {
+    throw forbidden(
+      "Agents cannot bind company secrets they are not granted; submit a secret proposal for board approval instead.",
+    );
+  }
+
+  const grantedIds = await loadAgentGrantedCompanySecretIds(
+    db,
+    input.companyId,
+    input.callerAgentId,
+    newlyBoundSecretIds,
+  );
+
+  const unauthorized = newlyBoundSecretIds.filter((id) => !grantedIds.has(id));
+  if (unauthorized.length > 0) {
+    throw forbidden(
+      "Agents cannot bind company secrets they are not granted; submit a secret proposal for board approval instead.",
+    );
+  }
 }

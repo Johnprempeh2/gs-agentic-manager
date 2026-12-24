@@ -208,6 +208,7 @@ export function emailConnectionService(
           actorId: actor.userId ?? "board",
           actorSource: actor.localImplicit ? "local_implicit" : "session",
         },
+        { trustedSecretIds: [secret.id] },
       );
       await db
         .update(toolConnections)
