@@ -9,6 +9,7 @@ import {
 import { LOW_TRUST_REVIEW_PRESET } from "@greatstone/shared";
 import { createGitRemoteAuthProvider } from "../services/git-credentials.js";
 import { projectGitAuthorizationService } from "../services/project-git-authorization.js";
+import * as remoteHttpFetch from "../services/remote-http-fetch.js";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 
 const access = vi.hoisted(() => ({ refreshManagedGitHubGrantAccess: vi.fn() }));
@@ -32,6 +33,9 @@ const support = await getEmbeddedPostgresTestSupport();
   afterAll(async () => { await database?.cleanup(); }, 60_000);
   beforeEach(async () => {
     vi.restoreAllMocks();
+    // GitHub reads now go through the guarded fetch (upstream #27044), which
+    // never calls global fetch; route it to the fetch stub each test sets.
+    vi.spyOn(remoteHttpFetch, "guardedRemoteHttpFetch").mockImplementation((url, init) => globalThis.fetch(url, init));
     vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 404 })));
     secrets.getByName.mockClear();
     secrets.resolveSecretValue.mockClear();

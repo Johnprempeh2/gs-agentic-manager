@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { companies, companySkills, createDb, projects, projectWorkspaces } from "@greatstone/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { companySkillService } from "../services/company-skills.js";
+import * as remoteHttpFetch from "../services/remote-http-fetch.js";
 import { removeRuntimeSkillCache } from "../services/runtime-skill-cache.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
@@ -65,6 +66,12 @@ describeEmbeddedPostgres("company skill import with stripScripts (GRE-757)", () 
     home = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-skill-strip-home-"));
     process.env.GSAM_HOME = home;
     process.env.GSAM_INSTANCE_ID = "default";
+  });
+
+  beforeEach(() => {
+    // GitHub reads now go through the guarded fetch (upstream #27044), which
+    // never calls global fetch; route it to the fetch stub each test sets.
+    vi.spyOn(remoteHttpFetch, "guardedRemoteHttpFetch").mockImplementation((url, init) => globalThis.fetch(url, init));
   });
 
   afterEach(async () => {
