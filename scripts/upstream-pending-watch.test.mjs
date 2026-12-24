@@ -1,7 +1,7 @@
 // Tests for scripts/upstream-pending.sh: watched upstream PRs (--watch).
 // Fixtures in upstream-pending.fixture.mjs.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
@@ -130,6 +130,80 @@ test("--watch-diff keys decided lines by PR number: a later decision here replac
     r = diff();
     assert.equal(r.status, 2, r.stderr);
     assert.equal(r.stdout, `${old}\nWatch lines missing: 1\n`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A branch from main with the watch file set to `body`, committed at `date`,
+// published as refs/remotes/origin/<name> (as after git fetch origin). The date
+// is written into the commit object: some git wrappers drop GIT_COMMITTER_DATE.
+function checkBranch(dir, name, date, body) {
+  git(dir, "checkout", "--quiet", "-b", name, "main");
+  writeFileSync(join(dir, "doc/upstream-watch.txt"), body);
+  git(dir, "commit", "--quiet", "-am", `docs: daily check ${date}`);
+  const stamp = `${Date.parse(`${date}T07:05:00Z`) / 1000} +0000`;
+  const dated = git(dir, "cat-file", "commit", "HEAD").replace(/^((?:author|committer) .*>) \d+ [+-]\d{4}$/gm, `$1 ${stamp}`);
+  const sha = execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin"], { cwd: dir, input: `${dated}\n`, encoding: "utf8" }).trim();
+  git(dir, "update-ref", `refs/remotes/origin/${name}`, sha);
+  git(dir, "checkout", "--quiet", "main");
+}
+
+test("--watch-diff names a line found only on a recent upstream-check branch (GRE-9698)", () => {
+  const { dir } = fixture();
+  try {
+    // #150 was on main and was dropped on purpose; #101 has a later decision on main.
+    writeFileSync(join(dir, "doc/upstream-watch.txt"), "#101 2026-12-01 kept\n#150 2026-12-01 closed upstream\n");
+    git(dir, "add", "doc");
+    git(dir, "commit", "--quiet", "-m", "docs: watch list");
+    checkBranch(
+      dir,
+      "GRE-1-upstream-check",
+      "2026-12-20",
+      "#101 2026-12-01 kept\n#150 2026-12-01 closed upstream\ndecided #101 2026-12-10 wait GRE-1 old\n#26277 2026-12-20 only on the check branch\n",
+    );
+    writeFileSync(join(dir, "doc/upstream-watch.txt"), "#101 2026-12-01 kept\ndecided #101 2026-12-16 port GRE-2 newer\n");
+    git(dir, "commit", "--quiet", "-am", "docs: drop #150, decide #101");
+    git(dir, "branch", "log");
+    const diff = () =>
+      spawnSync("bash", [SCRIPT, "--upstream", "refs/upstream/nope", "--watch-diff", "log", "--main", "main", "--today", "2026-12-23"], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+    let r = diff();
+    assert.equal(r.status, 2, r.stderr);
+    assert.equal(r.stdout, "#26277 2026-12-20 only on the check branch  [only on origin/GRE-1-upstream-check]\nWatch lines missing: 1\n");
+    // The sync branch takes the line: nothing missing.
+    writeFileSync(join(dir, "doc/upstream-watch.txt"), "#101 2026-12-01 kept\ndecided #101 2026-12-16 port GRE-2 newer\n#26277 2026-12-20 only on the check branch\n");
+    r = diff();
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, "Watch lines missing: 0\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--watch-diff does not read an upstream-check branch with no commit in the last 14 days", () => {
+  const { dir } = fixture();
+  try {
+    writeFileSync(join(dir, "doc/upstream-watch.txt"), "#101 2026-12-01 kept\n");
+    git(dir, "add", "doc");
+    git(dir, "commit", "--quiet", "-m", "docs: watch list");
+    git(dir, "branch", "log");
+    checkBranch(dir, "GRE-2-upstream-check", "2026-12-08", "#101 2026-12-01 kept\n#202 2026-12-08 old check branch\n");
+    const diff = (today) =>
+      spawnSync("bash", [SCRIPT, "--upstream", "refs/upstream/nope", "--watch-diff", "log", "--main", "main", "--today", today], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+    // 15 days old: not read.
+    let r = diff("2026-12-23");
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, "Watch lines missing: 0\n");
+    // 14 days old: read.
+    r = diff("2026-12-22");
+    assert.equal(r.status, 2, r.stderr);
+    assert.equal(r.stdout, "#202 2026-12-08 old check branch  [only on origin/GRE-2-upstream-check]\nWatch lines missing: 1\n");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
