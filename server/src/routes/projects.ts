@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { and, eq, sql } from "drizzle-orm";
 import { activityLog } from "@greatstone/db";
 import { projectToolContext } from "../services/project-tool-context.js";
@@ -272,6 +273,14 @@ export function projectRoutes(db: Db) {
     const { workspace, repositoryIds, repositoryUrls, idempotencyKey, ...projectData } = req.body as CreateProjectPayload & { idempotencyKey?: string; repositoryUrls?: string[] };
     const runContext = req.actor.type === "agent" && req.actor.source === "agent_jwt" && req.actor.runId
       ? await projectToolContext(db, req.actor, true) : null;
+    if (req.actor.type === "agent") {
+      if (projectData.env !== undefined) {
+        throw forbidden("Agents cannot configure project environment variables");
+      }
+      if (projectData.executionWorkspacePolicy?.authorizationPolicy !== undefined) {
+        throw forbidden("Agents cannot configure project workspace authorization policies");
+      }
+    }
     await assertProjectEnvironmentSelection(
       companyId,
       readProjectPolicyEnvironmentId(projectData.executionWorkspacePolicy),
@@ -357,6 +366,29 @@ export function projectRoutes(db: Db) {
     const existing = await getAccessibleResource(req, res, svc.getById(id), "Project not found");
     if (!existing) return;
     const body = { ...req.body };
+    if (req.actor.type === "agent") {
+      if (body.env !== undefined) {
+        throw forbidden("Agents cannot configure project environment variables");
+      }
+      if (body.executionWorkspacePolicy !== undefined) {
+        const nextPolicy =
+          body.executionWorkspacePolicy && typeof body.executionWorkspacePolicy === "object" && !Array.isArray(body.executionWorkspacePolicy)
+            ? (body.executionWorkspacePolicy as unknown as Record<string, unknown>)
+            : null;
+        const existingPolicy =
+          existing.executionWorkspacePolicy && typeof existing.executionWorkspacePolicy === "object" && !Array.isArray(existing.executionWorkspacePolicy)
+            ? (existing.executionWorkspacePolicy as unknown as Record<string, unknown>)
+            : null;
+        const nextAuth = nextPolicy?.authorizationPolicy;
+        const existingAuth = existingPolicy?.authorizationPolicy;
+        const mutatesAuthPolicy = nextAuth !== undefined
+          ? !isDeepStrictEqual(nextAuth, existingAuth)
+          : existingAuth !== undefined && existingAuth !== null;
+        if (mutatesAuthPolicy) {
+          throw forbidden("Agents cannot configure project workspace authorization policies");
+        }
+      }
+    }
     assertNoAgentHostWorkspaceCommandMutation(
       req,
       collectProjectExecutionWorkspaceCommandPaths(body.executionWorkspacePolicy),

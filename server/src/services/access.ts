@@ -19,6 +19,7 @@ import { conflict, unprocessable } from "../errors.js";
 import { assertAssignableAgent } from "./agent-assignability.js";
 import { authorizationService, type AuthorizationActor, type AuthorizationResource } from "./authorization.js";
 import { ensureHumanRoleDefaultGrants } from "./principal-access-compatibility.js";
+import { grantsForHumanRole, normalizeHumanRole } from "./company-member-roles.js";
 import { WEBSITE_MESSAGES } from "./website/messages.js";
 
 type MembershipRow = typeof companyMemberships.$inferSelect;
@@ -1149,7 +1150,7 @@ export function accessService(db: Db) {
         await sweepMemberConnectionAccess(tx, companyId, existing.principalId, now);
       }
 
-      return tx
+      const updated = await tx
         .update(companyMemberships)
         .set({
           membershipRole: nextMembershipRole,
@@ -1159,6 +1160,61 @@ export function accessService(db: Db) {
         .where(eq(companyMemberships.id, existing.id))
         .returning()
         .then((rows) => rows[0] ?? existing);
+      const roleRank: Record<string, number> = { viewer: 1, operator: 2, admin: 3, owner: 4 };
+      const orderedRoles = ["viewer", "operator", "admin", "owner"] as const;
+      const prevRole = normalizeHumanRole(existing.membershipRole, "operator");
+      const nextRole = normalizeHumanRole(nextMembershipRole, "operator");
+      if (
+        existing.principalType === "user" &&
+        data.membershipRole !== undefined &&
+        roleRank[nextRole]! < roleRank[prevRole]!
+      ) {
+        const nextAllowedKeys = new Set(grantsForHumanRole(nextRole).map((grant) => grant.permissionKey));
+        if (nextRole === "viewer") {
+          // Memory grants have their own lifecycle and survive role changes.
+          const viewerKeys = [...nextAllowedKeys];
+          await tx
+            .delete(principalPermissionGrants)
+            .where(
+              viewerKeys.length === 0
+                ? and(
+                    eq(principalPermissionGrants.companyId, companyId),
+                    eq(principalPermissionGrants.principalType, existing.principalType),
+                    eq(principalPermissionGrants.principalId, existing.principalId),
+                    keepsMemoryGrants,
+                  )
+                : and(
+                    eq(principalPermissionGrants.companyId, companyId),
+                    eq(principalPermissionGrants.principalType, existing.principalType),
+                    eq(principalPermissionGrants.principalId, existing.principalId),
+                    notInArray(principalPermissionGrants.permissionKey, viewerKeys),
+                    keepsMemoryGrants,
+                  ),
+            );
+        } else {
+          const revokedHigherRoleKeys = Array.from(
+            new Set(
+              orderedRoles
+                .filter((role) => roleRank[role]! > roleRank[nextRole]!)
+                .flatMap((role) => grantsForHumanRole(role).map((grant) => grant.permissionKey))
+                .filter((key) => !nextAllowedKeys.has(key)),
+            ),
+          );
+          if (revokedHigherRoleKeys.length > 0) {
+            await tx
+              .delete(principalPermissionGrants)
+              .where(
+                and(
+                  eq(principalPermissionGrants.companyId, companyId),
+                  eq(principalPermissionGrants.principalType, existing.principalType),
+                  eq(principalPermissionGrants.principalId, existing.principalId),
+                  inArray(principalPermissionGrants.permissionKey, revokedHigherRoleKeys),
+                ),
+              );
+          }
+        }
+      }
+      return updated;
     });
   }
 
