@@ -309,6 +309,20 @@ describeEmbeddedPostgres("POST /api/companies/:companyId/onboarding-seed", () =>
     expect(await ctx.db.select().from(companyOnboardingSeeds)).toHaveLength(0);
   });
 
+  it("rejects an agent key, even one in the company", async () => {
+    const { companyId } = await seedCompany();
+    const agentApp = routeApp(
+      ctx.db,
+      { type: "agent", agentId: randomUUID(), companyId, source: "agent_key" } as unknown as BoardActor,
+      onboardingSeedRoutes,
+    );
+
+    const response = await post(agentApp, companyId, SEED);
+
+    expect(response.status).toBe(403);
+    expect(await ctx.db.select().from(companyOnboardingSeeds)).toHaveLength(0);
+  });
+
   it("rejects a body missing the revision", async () => {
     const { companyId, app } = await seedCompany();
 

@@ -8803,14 +8803,17 @@ export function issueRoutes(
       directGoalPromise,
     ]);
 
-    if (directGoal) {
+    // Upstream #27042: never return a goal from another company.
+    if (directGoal && directGoal.companyId === issue.companyId) {
       return { project, goal: directGoal };
     }
 
     const projectGoalId = project?.goalId ?? project?.goalIds[0] ?? null;
     if (projectGoalId) {
       const projectGoal = await goalsSvc.getById(projectGoalId);
-      return { project, goal: projectGoal };
+      if (projectGoal && projectGoal.companyId === issue.companyId) {
+        return { project, goal: projectGoal };
+      }
     }
 
     if (!issue.projectId) {

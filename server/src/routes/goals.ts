@@ -12,7 +12,8 @@ import {
 import { trackGoalCreated } from "@greatstone/shared/telemetry";
 import { forbidden, unprocessable } from "../errors.js";
 import { validate } from "../middleware/validate.js";
-import { goalService, logActivity } from "../services/index.js";
+import { accessService, goalService, logActivity } from "../services/index.js";
+import { authorizationDeniedDetails } from "../services/authorization.js";
 import { isAcceptingDraftKpi } from "../services/goals.js";
 import { assertEntitled, isEntitled, requireEntitlement } from "../services/entitlements.js";
 import { strategyBoardService } from "../services/strategy-board.js";
@@ -38,6 +39,7 @@ function assertMayEditGoalKinds(req: Request, companyId: string, ...kinds: Array
 export function goalRoutes(db: Db) {
   const router = Router();
   const svc = goalService(db);
+  const access = accessService(db);
   const board = strategyBoardService(db);
   // GRE-1382: plain goals are Foundation; the KPI cascade (goals with a kind)
   // and KPI readings are the Strategy module.
@@ -49,6 +51,19 @@ export function goalRoutes(db: Db) {
    * open or clear its red spell and alert the chair once. A failure here is
    * logged and never fails the write; the hourly sweep checks again.
    */
+  // Upstream #27097: goal reads and writes go through the access decision, so a
+  // viewer cannot change goals and a paused or low-trust agent cannot touch them.
+  async function assertGoalAction(req: Request, companyId: string, action: "goal:read" | "goal:manage") {
+    const decision = await access.decide({
+      actor: req.actor,
+      action,
+      resource: { type: "company", companyId },
+    });
+    if (!decision.allowed) {
+      throw forbidden(decision.explanation, authorizationDeniedDetails(decision));
+    }
+  }
+
   async function checkKpiAlert(companyId: string, goalId: string, readingId: string | null = null) {
     try {
       if (!(await isEntitled(db, "enableStrategyBoard"))) return;
@@ -66,6 +81,7 @@ export function goalRoutes(db: Db) {
   router.get("/companies/:companyId/goals", async (req, res) => {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
+    await assertGoalAction(req, companyId, "goal:read");
     const result = await svc.listWithProgress(companyId);
     res.json(result);
   });
@@ -74,6 +90,7 @@ export function goalRoutes(db: Db) {
     const id = req.params.id as string;
     const goal = await getAccessibleResource(req, res, svc.getDetail(id), "Goal not found");
     if (!goal) return;
+    await assertGoalAction(req, goal.companyId, "goal:read");
     res.json(goal);
   });
 
@@ -81,6 +98,7 @@ export function goalRoutes(db: Db) {
     const id = req.params.id as string;
     const goal = await getAccessibleResource(req, res, svc.getById(id), "Goal not found");
     if (!goal) return;
+    await assertGoalAction(req, goal.companyId, "goal:read");
     res.json(await svc.listCheckIns(goal.id));
   });
 
@@ -89,6 +107,7 @@ export function goalRoutes(db: Db) {
     const goal = await getAccessibleResource(req, res, svc.getById(id), "Goal not found");
     if (!goal) return;
     await assertGoalWrite(req, goal.companyId);
+    await assertGoalAction(req, goal.companyId, "goal:manage");
     const actor = getActorInfo(req);
     // Agents check in on goals they own; the lead agent may check in on any
     // goal. Board users are not limited.
@@ -122,6 +141,7 @@ export function goalRoutes(db: Db) {
     const id = req.params.id as string;
     const goal = await getAccessibleResource(req, res, svc.getById(id), "Goal not found");
     if (!goal) return;
+    await assertGoalAction(req, goal.companyId, "goal:read");
     res.json(await svc.listReadings(goal.id));
   });
 
@@ -136,6 +156,7 @@ export function goalRoutes(db: Db) {
     const goal = await getAccessibleResource(req, res, svc.getById(id), "Goal not found");
     if (!goal) return;
     await assertGoalWrite(req, goal.companyId);
+    await assertGoalAction(req, goal.companyId, "goal:manage");
     if (goal.kind !== "kpi") throw unprocessable("Readings can only be recorded on a KPI goal");
     const actor = getActorInfo(req);
     const source = req.body.source as KpiReadingSource;
@@ -188,6 +209,7 @@ export function goalRoutes(db: Db) {
     const parent = await getAccessibleResource(req, res, svc.getById(id), "Goal not found");
     if (!parent) return;
     await assertGoalWrite(req, parent.companyId);
+    await assertGoalAction(req, parent.companyId, "goal:manage");
     const actor = getActorInfo(req);
     const created = await svc.createKpiDraftsFromPack(parent, req.body, {
       agentId: actor.agentId,
@@ -216,6 +238,7 @@ export function goalRoutes(db: Db) {
     if (req.body.kind) await assertStrategy();
     assertCompanyAccess(req, companyId);
     await assertGoalWrite(req, companyId);
+    await assertGoalAction(req, companyId, "goal:manage");
     assertMayEditGoalKinds(req, companyId, req.body.kind);
     const goal = await svc.create(companyId, req.body);
     const actor = getActorInfo(req);
@@ -242,6 +265,7 @@ export function goalRoutes(db: Db) {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
     await assertGoalWrite(req, companyId);
+    await assertGoalAction(req, companyId, "goal:manage");
     assertMayEditGoalKinds(req, companyId, "vision");
     const created = await svc.createStrategicPlan(companyId);
     const actor = getActorInfo(req);
@@ -264,6 +288,7 @@ export function goalRoutes(db: Db) {
     const existing = await getAccessibleResource(req, res, svc.getById(id), "Goal not found");
     if (!existing) return;
     await assertGoalWrite(req, existing.companyId);
+    await assertGoalAction(req, existing.companyId, "goal:manage");
     // Turning a strategy goal into a plain goal (kind: null) stays open.
     if (existing.kind && req.body.kind !== null) await assertStrategy();
     assertMayEditGoalKinds(req, existing.companyId, existing.kind, req.body.kind);
@@ -298,6 +323,7 @@ export function goalRoutes(db: Db) {
     const existing = await getAccessibleResource(req, res, svc.getById(id), "Goal not found");
     if (!existing) return;
     await assertGoalWrite(req, existing.companyId);
+    await assertGoalAction(req, existing.companyId, "goal:manage");
     assertMayEditGoalKinds(req, existing.companyId, existing.kind);
     const goal = await svc.remove(id);
     if (!goal) {

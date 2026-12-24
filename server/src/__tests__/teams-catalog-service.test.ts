@@ -24,9 +24,34 @@ vi.mock("../services/company-portability.js", () => ({
   companyPortabilityService: () => mockCompanyPortabilityService,
 }));
 
+const mockCompanySkillPolicyService = vi.hoisted(() => ({
+  resolveAgentPrincipal: vi.fn(async (_companyId: string, agentId: string) => ({
+    type: "agent" as const,
+    id: agentId,
+    role: "engineer",
+  })),
+  evaluate: vi.fn(async () => ({
+    allowed: true,
+    action: "skills.install" as const,
+    reason: "no_policy_default" as const,
+    policyRevision: 0,
+    matchedRuleId: null,
+    remediation: null,
+  })),
+}));
+
+vi.mock("../services/company-skill-policy.js", () => ({
+  companySkillPolicyService: () => mockCompanySkillPolicyService,
+}));
+
 vi.mock("../services/company-skills.js", () => ({
   companySkillService: () => mockCompanySkillService,
+  listPackageSkillPolicyResources: () => [],
+  resolveSkillImportPolicyResource: (source: string) => ({ sourceType: "git", sourceLocator: source }),
 }));
+
+const companyRow = vi.hoisted(() => vi.fn());
+const testDb = { select: () => ({ from: () => ({ where: () => ({ limit: companyRow }) }) }) };
 
 vi.mock("../services/activity-log.js", () => ({
   logActivity: vi.fn(),
@@ -62,6 +87,7 @@ function agentWithCatalogTeam(originHash: string | null, extra: Record<string, u
 describe("teamsCatalogService", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    companyRow.mockResolvedValue([{ requireBoardApprovalForNewAgents: false }]);
     mockAgentService.getById.mockResolvedValue({
       id: "manager-1",
       companyId: "company-1",
@@ -100,7 +126,7 @@ describe("teamsCatalogService", () => {
   });
 
   it("builds an inline portability source with catalog skill keys and target-manager reparenting", async () => {
-    const svc = teamsCatalogService({} as any);
+    const svc = teamsCatalogService(testDb as any);
 
     const prepared = await svc.prepareCatalogTeamSource("company-1", "core-exec-team", {
       targetManagerAgentId: "manager-1",
@@ -118,7 +144,7 @@ describe("teamsCatalogService", () => {
     mockAgentService.list.mockResolvedValue([
       { id: "manager-1", companyId: "company-1", name: "CEO" },
     ]);
-    const svc = teamsCatalogService({} as any);
+    const svc = teamsCatalogService(testDb as any);
 
     const prepared = await svc.prepareCatalogTeamSource("company-1", "core-exec-team", {
       targetManagerSlug: "ceo",
@@ -130,7 +156,7 @@ describe("teamsCatalogService", () => {
   });
 
   it("preserves package-declared GS Agentic Manager sidecar permissions while adding generated catalog provenance", async () => {
-    const svc = teamsCatalogService({} as any);
+    const svc = teamsCatalogService(testDb as any);
 
     const prepared = await svc.prepareCatalogTeamSource("company-1", "product-engineering");
 
@@ -141,7 +167,7 @@ describe("teamsCatalogService", () => {
   });
 
   it("preserves package sidecar permissions when generated target-manager metadata is merged onto the same root agent", async () => {
-    const svc = teamsCatalogService({} as any);
+    const svc = teamsCatalogService(testDb as any);
 
     const prepared = await svc.prepareCatalogTeamSource("company-1", "product-engineering", {
       targetManagerAgentId: "manager-1",
@@ -156,7 +182,7 @@ describe("teamsCatalogService", () => {
 
   it("rejects missing target-manager slugs instead of emitting unresolved reparent metadata", async () => {
     mockAgentService.list.mockResolvedValue([]);
-    const svc = teamsCatalogService({} as any);
+    const svc = teamsCatalogService(testDb as any);
 
     await expect(
       svc.prepareCatalogTeamSource("company-1", "core-exec-team", {
@@ -166,7 +192,7 @@ describe("teamsCatalogService", () => {
   });
 
   it("previews through company portability in agent-safe mode", async () => {
-    const svc = teamsCatalogService({} as any);
+    const svc = teamsCatalogService(testDb as any);
 
     const preview = await svc.previewCatalogTeamImport("company-1", "content-machine");
 
@@ -188,7 +214,7 @@ describe("teamsCatalogService", () => {
   });
 
   it("forces catalog previews to exclude company metadata even when requested", async () => {
-    const svc = teamsCatalogService({} as any);
+    const svc = teamsCatalogService(testDb as any);
 
     await svc.previewCatalogTeamImport("company-1", "content-machine", {
       include: { company: true, agents: false },
@@ -219,7 +245,7 @@ describe("teamsCatalogService", () => {
       warnings: [],
       errors: ["Safe import does not allow process adapter type."],
     });
-    const svc = teamsCatalogService({} as any);
+    const svc = teamsCatalogService(testDb as any);
 
     await expect(svc.installCatalogTeam("company-1", "core-exec-team")).rejects.toMatchObject({ status: 422 });
 
@@ -229,7 +255,7 @@ describe("teamsCatalogService", () => {
 
   it("does not install catalog skills when bundle import fails", async () => {
     mockCompanyPortabilityService.importBundle.mockRejectedValueOnce(new Error("import failed"));
-    const svc = teamsCatalogService({} as any);
+    const svc = teamsCatalogService(testDb as any);
 
     await expect(svc.installCatalogTeam("company-1", "core-exec-team")).rejects.toThrow("import failed");
 
@@ -239,7 +265,7 @@ describe("teamsCatalogService", () => {
 
   it("surfaces post-import catalog skill install failures as warnings", async () => {
     mockCompanySkillService.installFromCatalog.mockRejectedValueOnce(new Error("catalog unavailable"));
-    const svc = teamsCatalogService({} as any);
+    const svc = teamsCatalogService(testDb as any);
 
     const result = await svc.installCatalogTeam("company-1", "core-exec-team");
 
@@ -251,8 +277,49 @@ describe("teamsCatalogService", () => {
     );
   });
 
+  it("refuses to create agents directly when the company needs board approval for new agents (upstream #27097)", async () => {
+    companyRow.mockResolvedValue([{ requireBoardApprovalForNewAgents: true }]);
+    const preview = await mockCompanyPortabilityService.previewImport();
+    mockCompanyPortabilityService.previewImport.mockResolvedValueOnce({
+      ...preview,
+      plan: { ...preview.plan, agentPlans: [{ slug: "ceo", action: "create" }] },
+    });
+    const svc = teamsCatalogService(testDb as any);
+
+    await expect(svc.installCatalogTeam("company-1", "core-exec-team")).rejects.toMatchObject({
+      status: 403,
+      details: { code: "board_hire_approval_required" },
+    });
+    expect(mockCompanyPortabilityService.importBundle).not.toHaveBeenCalled();
+  });
+
+  it("refuses an install the company skill policy denies, and an agent that relaxes the source policy (upstream #27097)", async () => {
+    mockCompanySkillPolicyService.evaluate.mockResolvedValueOnce({
+      allowed: false,
+      action: "skills.install",
+      reason: "policy_default",
+      policyRevision: 1,
+      matchedRuleId: null,
+      remediation: null,
+    } as never);
+    const svc = teamsCatalogService(testDb as any);
+    const agentActor = { actorType: "agent" as const, actorId: "agent-1", agentId: "agent-1" };
+
+    await expect(svc.installCatalogTeam("company-1", "core-exec-team", { actor: agentActor })).rejects.toMatchObject({
+      status: 403,
+      details: { code: "skill_policy_denied" },
+    });
+    await expect(
+      svc.installCatalogTeam("company-1", "core-exec-team", {
+        actor: agentActor,
+        sourcePolicy: { allowExternalSources: true },
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(mockCompanyPortabilityService.importBundle).not.toHaveBeenCalled();
+  });
+
   it("injects safe claude_local adapter defaults for every bundled agent when no overrides are supplied", async () => {
-    const svc = teamsCatalogService({} as any);
+    const svc = teamsCatalogService(testDb as any);
 
     await svc.installCatalogTeam("company-1", "core-exec-team");
 
@@ -268,7 +335,7 @@ describe("teamsCatalogService", () => {
     const previousDefault = process.env.GSAM_TEAMS_CATALOG_DEFAULT_ADAPTER_TYPE;
     process.env.GSAM_TEAMS_CATALOG_DEFAULT_ADAPTER_TYPE = "opencode_local";
     try {
-      const svc = teamsCatalogService({} as any);
+      const svc = teamsCatalogService(testDb as any);
 
       await svc.installCatalogTeam("company-1", "core-exec-team");
 
@@ -288,7 +355,7 @@ describe("teamsCatalogService", () => {
   });
 
   it("supplies safe adapter defaults for product-design and product-engineering installs", async () => {
-    const svc = teamsCatalogService({} as any);
+    const svc = teamsCatalogService(testDb as any);
 
     await svc.installCatalogTeam("company-1", "product-design");
     const [designInput] = mockCompanyPortabilityService.importBundle.mock.calls.at(-1)!;
@@ -306,7 +373,7 @@ describe("teamsCatalogService", () => {
   });
 
   it("never sends a forbidden process adapter type from the default catalog path", async () => {
-    const svc = teamsCatalogService({} as any);
+    const svc = teamsCatalogService(testDb as any);
 
     await svc.installCatalogTeam("company-1", "core-exec-team");
 
@@ -318,7 +385,7 @@ describe("teamsCatalogService", () => {
   });
 
   it("preserves an explicit caller adapter override for the affected slug", async () => {
-    const svc = teamsCatalogService({} as any);
+    const svc = teamsCatalogService(testDb as any);
 
     const callerOverrides = {
       cto: { adapterType: "opencode_local", adapterConfig: { model: "anthropic/claude-opus-4" } },
@@ -340,7 +407,7 @@ describe("teamsCatalogService", () => {
   });
 
   it("omits the default-adapter warning when every agent has an explicit override", async () => {
-    const svc = teamsCatalogService({} as any);
+    const svc = teamsCatalogService(testDb as any);
 
     const result = await svc.installCatalogTeam("company-1", "core-exec-team", {
       adapterOverrides: {
@@ -356,7 +423,7 @@ describe("teamsCatalogService", () => {
   });
 
   it("passes install secretValues through to company portability import", async () => {
-    const svc = teamsCatalogService({} as any);
+    const svc = teamsCatalogService(testDb as any);
 
     await svc.installCatalogTeam("company-1", "core-exec-team", {
       secretValues: { "agent:ceo:OPENAI_API_KEY": "sk-imported" },
@@ -395,7 +462,7 @@ describe("teamsCatalogService", () => {
         agentWithCatalogTeam("sha256:stale-hash"),
         { id: "no-provenance", companyId: "company-1", metadata: null },
       ]);
-      const svc = teamsCatalogService({} as any);
+      const svc = teamsCatalogService(testDb as any);
 
       const installed = await svc.listInstalledCatalogTeams("company-1");
 
@@ -414,7 +481,7 @@ describe("teamsCatalogService", () => {
 
     it("marks a team up to date when the installed originHash matches the catalog hash", async () => {
       mockAgentService.list.mockResolvedValue([agentWithCatalogTeam(CORE_EXEC_TEAM_HASH)]);
-      const svc = teamsCatalogService({} as any);
+      const svc = teamsCatalogService(testDb as any);
 
       const installed = await svc.listInstalledCatalogTeams("company-1");
 
@@ -430,7 +497,7 @@ describe("teamsCatalogService", () => {
           metadata: { paperclip: { catalogTeam: { catalogId: "paperclipai:bundled:gone:removed", originHash: "sha256:x" } } },
         },
       ]);
-      const svc = teamsCatalogService({} as any);
+      const svc = teamsCatalogService(testDb as any);
 
       const installed = await svc.listInstalledCatalogTeams("company-1");
 
@@ -441,7 +508,7 @@ describe("teamsCatalogService", () => {
 
     it("returns an empty list when no agents carry catalog-team provenance", async () => {
       mockAgentService.list.mockResolvedValue([{ id: "a", companyId: "company-1", metadata: {} }]);
-      const svc = teamsCatalogService({} as any);
+      const svc = teamsCatalogService(testDb as any);
 
       expect(await svc.listInstalledCatalogTeams("company-1")).toEqual([]);
     });

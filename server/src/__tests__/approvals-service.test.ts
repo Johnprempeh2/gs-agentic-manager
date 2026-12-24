@@ -3,6 +3,7 @@ import { approvalService } from "../services/approvals.ts";
 
 const mockAgentService = vi.hoisted(() => ({
   activatePendingApproval: vi.fn(),
+  getById: vi.fn(async (id: string) => ({ id, companyId: id === "agent-other" ? "company-2" : "company-1" })),
   create: vi.fn(),
   terminate: vi.fn(),
 }));
@@ -103,6 +104,20 @@ describe("approvalService resolution idempotency", () => {
     expect(result.applied).toBe(true);
     expect(mockAgentService.activatePendingApproval).toHaveBeenCalledWith("agent-1", approved.payload);
     expect(mockNotifyHireApproved).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not activate or terminate an agent from another company", async () => {
+    const approved = { ...createApproval("approved"), payload: { agentId: "agent-other" } };
+    const svc = approvalService(createDbStub([[{ ...createApproval("pending"), payload: approved.payload }]], [approved]).db as any);
+    const approveResult = await svc.approve("approval-1", "board", "ship it");
+    expect(approveResult.applied).toBe(true);
+    expect(mockAgentService.activatePendingApproval).not.toHaveBeenCalled();
+    expect(mockNotifyHireApproved).not.toHaveBeenCalled();
+
+    const rejected = { ...createApproval("rejected"), payload: { agentId: "agent-other" } };
+    const rejectSvc = approvalService(createDbStub([[{ ...createApproval("pending"), payload: rejected.payload }]], [rejected]).db as any);
+    await rejectSvc.reject("approval-1", "board", "no");
+    expect(mockAgentService.terminate).not.toHaveBeenCalled();
   });
 
   it("creates the agent from payload when approval does not reference a pending agent", async () => {
