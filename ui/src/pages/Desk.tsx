@@ -1210,7 +1210,7 @@ function DeskRowsSkeleton({ rows }: { rows: number }) {
 /** The Desk's own shape while it loads: the same sections and headings, so nothing moves. */
 function DeskSkeleton() {
   return (
-    <div className="min-w-0 flex-1 space-y-6" aria-busy="true" aria-label="Loading your Desk" data-desk-skeleton>
+    <div className="min-w-0 flex-1 space-y-6" role="status" aria-busy="true" aria-label="Loading your Desk" data-desk-skeleton>
       <DeskSection id="desk-needs-me-loading" title="Decisions">
         <div className="space-y-4">
           <Skeleton className="h-28 w-full" />

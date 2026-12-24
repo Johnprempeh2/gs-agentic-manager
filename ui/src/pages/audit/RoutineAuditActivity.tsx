@@ -54,7 +54,7 @@ export function RoutineAuditActivity({
   }
 
   return (
-    <div className="border-y border-border" aria-label="Routine activity">
+    <div className="border-y border-border" role="region" aria-label="Routine activity">
       {events.map((event) => (
         <RoutineActivityRow key={event.id} event={event} />
       ))}

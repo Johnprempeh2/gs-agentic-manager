@@ -366,6 +366,7 @@ export function TaskChatQueuedMessages({
     <div
       className="relative z-page mx-3 -mb-px overflow-hidden rounded-t-xl rounded-b-none border border-b-0 border-border/75 bg-card shadow-sm"
       data-testid="task-chat-queued-messages"
+      role="group"
       aria-label="Queued messages"
     >
       {queue.executionWait && (
