@@ -45,6 +45,7 @@ import {
   collectProjectWorkspaceCommandPaths,
 } from "./workspace-command-authz.js";
 import { assertCanManageProjectWorkspaceRuntimeServices } from "./workspace-runtime-service-authz.js";
+import { assertStandardTrustForControlPlaneWrite } from "./agent-request-trust.js";
 import { findExistingManagedProjectCheckout, readCheckoutHead } from "../services/managed-project-checkout.js";
 import { previewUpdateService, type PreviewUpdateOutcome } from "../services/preview-update.js";
 import { logger } from "../middleware/logger.js";
@@ -151,6 +152,14 @@ export function projectRoutes(db: Db) {
       throw conflict("Project shortname is ambiguous in this company. Use the project ID.");
     }
     return resolved.project?.id ?? rawId;
+  }
+
+  /**
+   * A low-trust run may read projects in its boundary but never create,
+   * change or delete one, or its workspaces (upstream #27098).
+   */
+  function assertProjectWrite(req: Request, companyId: string) {
+    return assertStandardTrustForControlPlaneWrite(db, req, companyId, "projects");
   }
 
   async function assertProjectReadAllowed(req: Request, res: Response, project: { id: string; companyId: string }) {
@@ -264,6 +273,7 @@ export function projectRoutes(db: Db) {
   router.post("/companies/:companyId/projects", validate(createProjectSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
+    await assertProjectWrite(req, companyId);
     type CreateProjectPayload = Parameters<typeof svc.create>[1] & {
       workspace?: Parameters<typeof svc.createWorkspace>[1];
       repositoryIds?: string[];
@@ -356,6 +366,7 @@ export function projectRoutes(db: Db) {
     const id = req.params.id as string;
     const existing = await getAccessibleResource(req, res, svc.getById(id), "Project not found");
     if (!existing) return;
+    await assertProjectWrite(req, existing.companyId);
     const body = { ...req.body };
     assertNoAgentHostWorkspaceCommandMutation(
       req,
@@ -435,6 +446,7 @@ export function projectRoutes(db: Db) {
     const id = req.params.id as string;
     const existing = await getAccessibleResource(req, res, svc.getById(id), "Project not found");
     if (!existing) return;
+    await assertProjectWrite(req, existing.companyId);
     assertNoAgentHostWorkspaceCommandMutation(
       req,
       collectProjectWorkspaceCommandPaths(req.body),
@@ -474,6 +486,7 @@ export function projectRoutes(db: Db) {
       const workspaceId = req.params.workspaceId as string;
       const existing = await getAccessibleResource(req, res, svc.getById(id), "Project not found");
       if (!existing) return;
+      await assertProjectWrite(req, existing.companyId);
       assertNoAgentHostWorkspaceCommandMutation(
         req,
         collectProjectWorkspaceCommandPaths(req.body),
@@ -889,6 +902,7 @@ export function projectRoutes(db: Db) {
     const workspaceId = req.params.workspaceId as string;
     const existing = await getAccessibleResource(req, res, svc.getById(id), "Project not found");
     if (!existing) return;
+    await assertProjectWrite(req, existing.companyId);
     const workspace = await svc.removeWorkspace(id, workspaceId);
     if (!workspace) {
       res.status(404).json({ error: "Project workspace not found" });
@@ -917,6 +931,7 @@ export function projectRoutes(db: Db) {
     const id = req.params.id as string;
     const existing = await getAccessibleResource(req, res, svc.getById(id), "Project not found");
     if (!existing) return;
+    await assertProjectWrite(req, existing.companyId);
     // Hard delete is for the owner and admins; others archive.
     assertOwnerOrAdminForPerson(req, existing.companyId);
     const project = await svc.remove(id);

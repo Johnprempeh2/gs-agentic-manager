@@ -516,6 +516,7 @@ export function mailboxService(
           ],
         },
         boardActor(actor),
+        { trustedSecretIds: [secret.id] },
       );
       await db
         .update(toolConnections)

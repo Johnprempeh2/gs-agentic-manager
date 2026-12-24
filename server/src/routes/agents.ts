@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { resolveAgentAppearance, agentAvatarUrl, HEARTBEAT_RUN_STATUSES } from "@greatstone/shared";
 import { listOpenRouterModels } from "../services/openrouter-models.js";
 import { prepareManagedAiRuntime, assertManagedAiProjectAuth, stripAiAuthBindings } from "../services/ai-connection-runtime.js";
+import { assertAgentAuthorizedSecretRefs } from "../services/agent-secret-bindings.js";
 import { ADAPTER_AUTH_MISSING_CHECK_CODE, AI_CONNECTION_CAPABILITIES, aiConnectionBindingSchema, type AiConnectionBinding } from "@greatstone/shared";
 import { toolConnections } from "@greatstone/db";
 import { aiConnectionService, aiSignInRefusedMessage } from "../services/ai-connections.js";
@@ -4655,6 +4656,14 @@ export function agentRoutes(
     const rollbackAdapterConfig = asRecord(rollbackConfig.adapterConfig) ?? {};
     assertNoAgentSelfSandboxChange(req, existing, rollbackAdapterType, rollbackAdapterConfig);
     assertNoAgentLaunchArgInjection(req, rollbackAdapterConfig);
+    if (req.actor.type === "agent") {
+      await assertAgentAuthorizedSecretRefs(db, {
+        companyId: existing.companyId,
+        callerAgentId: req.actor.agentId,
+        nextAdapterConfig: rollbackAdapterConfig,
+        existingTargetAdapterConfig: existing.adapterConfig,
+      });
+    }
     assertExternalInstructionsAdmin(req, existing);
     assertExternalInstructionsAdmin(req, {
       ...existing,
@@ -4814,6 +4823,13 @@ export function agentRoutes(
       rawHireAdapterConfig,
     );
     assertNoAgentAdapterConfigMutation(req, rawHireAdapterConfig);
+    if (req.actor.type === "agent") {
+      await assertAgentAuthorizedSecretRefs(db, {
+        companyId,
+        callerAgentId: req.actor.agentId,
+        nextAdapterConfig: rawHireAdapterConfig,
+      });
+    }
     const hiredAgentId = randomUUID();
     const authInheritance = await applyHiringAgentAuthInheritance(
       req,
@@ -5129,6 +5145,13 @@ export function agentRoutes(
       rawCreateAdapterConfig,
     );
     assertNoAgentAdapterConfigMutation(req, rawCreateAdapterConfig);
+    if (req.actor.type === "agent") {
+      await assertAgentAuthorizedSecretRefs(db, {
+        companyId,
+        callerAgentId: req.actor.agentId,
+        nextAdapterConfig: rawCreateAdapterConfig,
+      });
+    }
     const agentId = randomUUID();
     const requestedAdapterConfig = applyCodexLocalKeyIsolation(
       companyId,
@@ -5891,6 +5914,14 @@ export function agentRoutes(
         rawEffectiveAdapterConfig = normalizePaperclipRunnerAdapterConfig(requestedAdapterType, rawEffectiveAdapterConfig);
       }
       assertNoAgentSelfSandboxChange(req, existing, requestedAdapterType, rawEffectiveAdapterConfig);
+      if (req.actor.type === "agent") {
+        await assertAgentAuthorizedSecretRefs(db, {
+          companyId: existing.companyId,
+          callerAgentId: req.actor.agentId,
+          nextAdapterConfig: rawEffectiveAdapterConfig,
+          existingTargetAdapterConfig: existingAdapterConfig,
+        });
+      }
       const existingRunnerProvider =
         existing.adapterType === "paperclip_runner"
           ? existingAdapterConfig.provider
