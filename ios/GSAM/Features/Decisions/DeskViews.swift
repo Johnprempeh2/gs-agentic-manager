@@ -93,23 +93,16 @@ struct DeskDeliverableRow: View {
         .accessibilityHint(deliverable.canOpen ? "Opens it" : "Nothing to open yet")
     }
 
-    /// "Deck · GRE-4101 · Pick the new board header": its kind, then its task.
+    /// "Deck · Pick the new board header": its kind, then its task.
     private var taskLine: String? {
         let kind = deliverable.kind.map { _ in WSDeliverable.kindLabel(deliverable.kind) }
-        let parts = [kind, deliverable.issue?.identifier, deliverable.issue?.title].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
-    /// "GRE-4101 · Pick the new board header", for the spoken label.
-    private var spokenTask: String? {
-        guard let issue = deliverable.issue else { return nil }
-        let parts = [issue.identifier, issue.title].compactMap { $0 }
+        let parts = [kind, deliverable.issue?.title].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private var spoken: String {
         var parts = [WSDeliverable.kindLabel(deliverable.kind), deliverable.title]
-        if let task = spokenTask { parts.append("for \(task)") }
+        if let task = deliverable.issue?.title { parts.append("for \(task)") }
         if let project { parts.append(project.name) }
         if let who = deliverable.createdByAgent?.name { parts.append("by \(who)") }
         if let updated = deliverable.updatedAt { parts.append(updated.formatted(.relative(presentation: .named))) }

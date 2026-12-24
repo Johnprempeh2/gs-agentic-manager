@@ -86,8 +86,7 @@ struct ApprovalLinkSheet: View {
                 message: pending ? "It still waits, at your computer or on someone else." : Self.decidedMessage(status)
             ) {
                 if let task {
-                    let name = task.identifier ?? "the task"
-                    Button("Open \(name)") { onOpen(.task(prefix: nil, id: task.identifier ?? task.id)) }
+                    Button("Open the task") { onOpen(.task(prefix: nil, id: task.identifier ?? task.id)) }
                         .buttonStyle(GSPrimaryButtonStyle())
                         .accessibilityHint(task.title ?? "Opens the approval's task")
                 }

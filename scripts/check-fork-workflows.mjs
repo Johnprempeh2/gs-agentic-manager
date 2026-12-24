@@ -30,7 +30,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WORKFLOWS_DIR = ".github/workflows";
 
-export const FORK_WORKFLOWS = ["aura-macos.yml", "fork-ci.yml", "ios.yml", "ios-testflight.yml", "metric-budgets.yml", "release-assets.yml", "secret-history-scan.yml", "windows-ci.yml"];
+export const FORK_WORKFLOWS = ["aura-macos.yml", "fork-ci.yml", "ios.yml", "ios-capacity-rerun.yml", "ios-testflight.yml", "metric-budgets.yml", "release-assets.yml", "secret-history-scan.yml", "windows-ci.yml"];
 
 let present = [];
 try {

@@ -93,7 +93,12 @@ struct TodayView: View {
             .navigationTitle("Today")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                // Two buttons a side, so the title sits in the middle (APP-73).
                 ToolbarItem(placement: .topBarLeading) { AccountMenu() }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { showsTeamLive = true } label: { Label("Team view", systemImage: "circle.hexagongrid") }
+                        .accessibilityHint("Shows the team as a live map")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { openTasks(.tasks) } label: {
                         Label("Tasks", systemImage: "checkmark.circle")
@@ -103,10 +108,6 @@ struct TodayView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { search = TypedRequest() } label: { Label("Search", systemImage: "magnifyingglass") }
                         .accessibilityHint("Searches tasks, agents, chats and clients")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showsTeamLive = true } label: { Label("Team view", systemImage: "circle.hexagongrid") }
-                        .accessibilityHint("Shows the team as a live map")
                 }
             }
             .fullScreenCover(isPresented: $week.isPresented) {
