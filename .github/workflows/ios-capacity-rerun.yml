@@ -4,8 +4,12 @@
 # GRE-9719 (register row 919): a push to main gets a 4th rerun after a 45
 # minute wait, if it is still the newest iOS run on main (runs 51353537468 and
 # 51365111043 lost their Mac on all 4 attempts).
+# GRE-9825 (register row 928): the same for Release assets (release-assets.yml).
+# Its Mac jobs run on macos-latest, the same arm64 pool; on live-2026-12-23.1,
+# 24.1 and 24.2 they lost their Mac, publish was skipped, and the website's
+# downloads stayed on live-2026-12-22.1. A rerun publishes the tag.
 #
-# When an iOS run (ios.yml) ends red on attempt 1, 2 or 3, this reads each red
+# When an iOS or Release assets run ends red on attempt 1, 2 or 3, this reads each red
 # job's annotations. If every one is only "The job was not acquired by Runner"
 # (GitHub's macOS arm64 pool was short of machines), it waits 5, 10 or 15
 # minutes and reruns the failed and cancelled jobs. A real test or build
@@ -20,7 +24,7 @@ name: iOS capacity rerun
 
 on:
   workflow_run:
-    workflows: [iOS]
+    workflows: [iOS, Release assets]
     types: [completed]
 
 permissions:
