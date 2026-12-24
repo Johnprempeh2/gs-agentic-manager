@@ -39,7 +39,7 @@ import {
   issueService,
   logActivity,
 } from "../services/index.js";
-import { isGitRepoSkillImportSource, parseSkillImportSourceInput } from "../services/company-skills.js";
+import { resolveSkillImportPolicyResource } from "../services/company-skills.js";
 import {
   getCatalogSkillOrThrow,
   listCatalogSkillsOrEmpty,
@@ -186,14 +186,7 @@ export function companySkillRoutes(db: Db) {
   }
 
   function skillImportPolicyResource(source: string): SkillPolicyEvaluationResource {
-    const parsed = parseSkillImportSourceInput(source);
-    const resolvedSource = parsed.resolvedSource;
-    return {
-      sourceType: normalizeSkillPolicySourceType(
-        isGitRepoSkillImportSource(resolvedSource) ? "git" : /^https?:\/\//i.test(resolvedSource) ? "external_package" : "workspace",
-      ),
-      sourceLocator: normalizeSkillPolicySourceLocator(resolvedSource),
-    };
+    return resolveSkillImportPolicyResource(source);
   }
 
   async function assertCanMutateCompanySkills(

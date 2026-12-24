@@ -1,6 +1,6 @@
 import { Router, type Request } from "express";
-import { eq } from "drizzle-orm";
-import { heartbeatRuns, type Db } from "@greatstone/db";
+import { and, eq } from "drizzle-orm";
+import { agents, heartbeatRuns, type Db } from "@greatstone/db";
 import {
   AI_ROUTE_CHANGE_APPROVAL_TYPE,
   BUDGET_TOP_UP_APPROVAL_TYPE,
@@ -416,7 +416,27 @@ export function approvalRoutes(
         : approvalInput.payload;
 
     const actor = getActorInfo(req);
-    const requestedByAgentId = approvalInput.requestedByAgentId ?? (actor.actorType === "agent" ? actor.actorId : null);
+    // Upstream #27038: the target and requesting agents must be in this company,
+    // and an agent always asks as itself.
+    const agentInCompany = async (agentId: string) => {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(agentId)) return false;
+      const [row] = await db
+        .select({ id: agents.id })
+        .from(agents)
+        .where(and(eq(agents.id, agentId), eq(agents.companyId, companyId)))
+        .limit(1);
+      return Boolean(row);
+    };
+    const targetAgentId = approvalInput.type === "hire_agent" && typeof normalizedPayload?.agentId === "string"
+      ? normalizedPayload.agentId.trim()
+      : "";
+    if (targetAgentId && !(await agentInCompany(targetAgentId))) {
+      throw unprocessable("Target agent must belong to this company");
+    }
+    const requestedByAgentId = actor.actorType === "agent" ? actor.actorId : (approvalInput.requestedByAgentId ?? null);
+    if (requestedByAgentId && actor.actorType !== "agent" && !(await agentInCompany(requestedByAgentId.trim()))) {
+      throw unprocessable("Requesting agent must belong to this company");
+    }
     const approval = await svc.create(companyId, {
       ...approvalInput,
       payload: normalizedPayload,
