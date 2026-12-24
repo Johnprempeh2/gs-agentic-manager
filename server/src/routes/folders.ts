@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Request } from "express";
 import type { Db } from "@greatstone/db";
 import {
   createFolderSchema,
@@ -12,10 +12,16 @@ import { validate } from "../middleware/validate.js";
 import { badRequest, forbidden } from "../errors.js";
 import { folderService, logActivity } from "../services/index.js";
 import { assertCompanyAccess, getActorInfo } from "./authz.js";
+import { assertStandardTrustForControlPlaneWrite } from "./agent-request-trust.js";
 
 export function folderRoutes(db: Db) {
   const router = Router();
   const svc = folderService(db);
+
+  async function assertFolderWrite(req: Request, companyId: string) {
+    assertCompanyAccess(req, companyId);
+    await assertStandardTrustForControlPlaneWrite(db, req, companyId, "folders");
+  }
 
   function parseKind(value: unknown) {
     const result = folderKindSchema.safeParse(value);
@@ -31,7 +37,7 @@ export function folderRoutes(db: Db) {
 
   router.post("/companies/:companyId/folders", validate(createFolderSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
-    assertCompanyAccess(req, companyId);
+    await assertFolderWrite(req, companyId);
     const created = await svc.create(companyId, req.body);
     const actor = getActorInfo(req);
     await logActivity(db, {
@@ -54,7 +60,7 @@ export function folderRoutes(db: Db) {
     validate(ensureMySkillFolderSchema),
     async (req, res) => {
       const companyId = req.params.companyId as string;
-      assertCompanyAccess(req, companyId);
+      await assertFolderWrite(req, companyId);
       if (req.actor.type !== "board" || !req.actor.userId) {
         throw forbidden("A signed-in board user is required to create a personal skill folder");
       }
@@ -79,7 +85,7 @@ export function folderRoutes(db: Db) {
   router.patch("/companies/:companyId/folders/:folderId", validate(updateFolderSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
     const folderId = req.params.folderId as string;
-    assertCompanyAccess(req, companyId);
+    await assertFolderWrite(req, companyId);
     const updated = await svc.update(companyId, folderId, req.body);
     if (!updated) {
       res.status(404).json({ error: "Folder not found" });
@@ -103,7 +109,7 @@ export function folderRoutes(db: Db) {
 
   router.post("/companies/:companyId/folders/items/move", validate(moveFolderItemSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
-    assertCompanyAccess(req, companyId);
+    await assertFolderWrite(req, companyId);
     const moved = await svc.moveItem(companyId, req.body);
     const actor = getActorInfo(req);
     await logActivity(db, {
@@ -124,7 +130,7 @@ export function folderRoutes(db: Db) {
   router.post("/companies/:companyId/folders/:folderId/move", validate(moveFolderSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
     const folderId = req.params.folderId as string;
-    assertCompanyAccess(req, companyId);
+    await assertFolderWrite(req, companyId);
     const updated = await svc.moveFolder(companyId, folderId, req.body);
     if (!updated) {
       res.status(404).json({ error: "Folder not found" });
@@ -149,7 +155,7 @@ export function folderRoutes(db: Db) {
   router.delete("/companies/:companyId/folders/:folderId", async (req, res) => {
     const companyId = req.params.companyId as string;
     const folderId = req.params.folderId as string;
-    assertCompanyAccess(req, companyId);
+    await assertFolderWrite(req, companyId);
     const deleted = await svc.deleteFolder(companyId, folderId);
     if (!deleted) {
       res.status(404).json({ error: "Folder not found" });
