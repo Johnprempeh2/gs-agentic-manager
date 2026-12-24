@@ -69,6 +69,10 @@ Integrations) and choose Hosted speech. Roughly 1 to 3 pence a minute of
 talking. It is a separate key from any agent's OpenAI account, so voice spend
 is never mixed with agent spend.
 
+## How Everest sounds
+
+Calls and spoken voice notes (morning briefs, phone replies) share one personality, set in `server/src/services/voice-calls/personality.ts`: a calm, confident chief of staff with a view, who leads with what matters most, gives an honest read and a recommendation, and speaks in short sentences with natural pauses. John chose it on 24 Dec 2026 after hearing three scripted personalities read by the same voice; the voice itself stays Kokoro. Voice notes are rewritten for speech first (`spoken-rewrite.ts`), so the written message is never read out word for word.
+
 ## Hearing names and jargon right
 
 Speech-to-text does not know a company's own words. Calls handle this in three ways.
