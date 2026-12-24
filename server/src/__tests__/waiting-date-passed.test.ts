@@ -294,8 +294,11 @@ describeEmbeddedPostgres("waiting on someone outside until a date: sweep", () =>
       payload: expect.objectContaining({ issueId, expectedBy: "2026-10-20", waitingOn: "client" }),
     });
 
+    // The woken run checked the task out, which drops the note (GRE-9839);
+    // the activity row below is what keeps the date spent.
     const row = await db.select().from(issues).where(eq(issues.id, issueId)).then((rows) => rows[0]!);
-    expect(row.unblockDescriptor).toMatchObject({ expectedBy: "2026-10-20", expectedByWokenFor: "2026-10-20" });
+    expect(row.status).toBe("in_progress");
+    expect(row.unblockDescriptor).toBeNull();
 
     const logged = await db
       .select()
@@ -356,6 +359,33 @@ describeEmbeddedPostgres("waiting on someone outside until a date: sweep", () =>
       buildWaitingDatePassedIdempotencyKey(issueId, "2026-10-20"),
       buildWaitingDatePassedIdempotencyKey(issueId, "2026-10-26"),
     ]);
+  });
+
+  // GRE-9839: the woken run's checkout drops the note and its marker. Blocking
+  // again with the same date must not earn a second wake for it.
+  it("re-blocking after the woken run's checkout with the same date does not wake again", async () => {
+    const company = await seedCompany();
+    const issueId = await seedIssue(company);
+    expect((await sweep()).issueIds).toEqual([issueId]);
+    const checkedOut = await db.select().from(issues).where(eq(issues.id, issueId)).then((rows) => rows[0]!);
+    expect(checkedOut.status).toBe("in_progress");
+    expect(checkedOut.unblockDescriptor).toBeNull();
+
+    await issueService(db).update(issueId, {
+      status: "blocked",
+      unblockDescriptor: {
+        owner: { agentId: company.agentId },
+        action: "Chased the client again.",
+        waitingOn: "client",
+        expectedBy: "2026-10-20",
+      },
+    });
+    const reblocked = await db.select().from(issues).where(eq(issues.id, issueId)).then((rows) => rows[0]!);
+    expect(reblocked.status).toBe("blocked");
+    expect(reblocked.unblockDescriptor).toMatchObject({ expectedBy: "2026-10-20", expectedByWokenFor: "2026-10-20" });
+
+    expect((await sweep()).issueIds).toEqual([]);
+    expect(await dateWakes(company.companyId)).toHaveLength(1);
   });
 
   it("ignores unblocked, hidden, undated and future-dated tasks, and the expected day itself", async () => {
@@ -431,12 +461,16 @@ describeEmbeddedPostgres("waiting on someone outside until a date: sweep", () =>
         instruction: expect.stringContaining("recheck 2 Nov."),
       }),
     });
+    // The woken run checked the task out, which drops the note (GRE-9839).
     const row = await db.select().from(issues).where(eq(issues.id, issueId)).then((rows) => rows[0]!);
-    expect(row.unblockDescriptor).toMatchObject({ expectedByWokenFor: "2026-11-02" });
-    expect(row.unblockDescriptor).not.toHaveProperty("expectedBy");
+    expect(row.unblockDescriptor).toBeNull();
 
-    // The test run checked the task out; put it back to waiting.
-    await db.update(issues).set({ status: "blocked" }).where(eq(issues.id, issueId));
+    // The test run checked the task out; put it back to waiting, as of before
+    // the note's date (a real re-block stamps the transition time).
+    await db
+      .update(issues)
+      .set({ status: "blocked", blockedTransitionAt: new Date("2026-10-10T09:00:00Z") })
+      .where(eq(issues.id, issueId));
     // Same date again, on a later sweep: no wake.
     expect((await sweep({ now: afterDate })).issueIds).toEqual([]);
     // Same date again, after the note is rewritten: no wake.
