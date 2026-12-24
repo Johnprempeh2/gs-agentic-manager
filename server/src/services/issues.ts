@@ -12438,6 +12438,14 @@ export function issueService(db: Db) {
             eq(issues.executionRunId, checkoutRunId),
           )
         : isNull(issues.executionRunId);
+      // Leaving `blocked` drops the unblock note, the same as update(): a
+      // later re-block must not route the old owner and action again.
+      // SET reads the pre-update row, so this keys off the old status.
+      const clearUnblockStateIfBlocked = {
+        unblockDescriptor: sql`CASE WHEN ${issues.status} = 'blocked' THEN NULL ELSE ${issues.unblockDescriptor} END`,
+        blockedTransitionAt: sql`CASE WHEN ${issues.status} = 'blocked' THEN NULL ELSE ${issues.blockedTransitionAt} END`,
+        blockedOwnerNotifiedAt: sql`CASE WHEN ${issues.status} = 'blocked' THEN NULL ELSE ${issues.blockedOwnerNotifiedAt} END`,
+      };
       const updated = await db
         .update(issues)
         .set({
@@ -12448,6 +12456,7 @@ export function issueService(db: Db) {
           status: "in_progress",
           startedAt: now,
           updatedAt: now,
+          ...clearUnblockStateIfBlocked,
         })
         .where(
           and(
@@ -12558,6 +12567,7 @@ export function issueService(db: Db) {
             executionLockedAt: now,
             status: "in_progress",
             updatedAt: now,
+            ...clearUnblockStateIfBlocked,
           };
           if (current.status !== "in_progress") {
             adoptionSet.startedAt = now;
