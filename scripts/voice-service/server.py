@@ -164,7 +164,14 @@ def synthesize(text: str, voice: str, style: str = "call") -> bytes:
         with tts_lock:
             # ptts 0.10 takes conditions on the model, not per call.
             phonon.set_conditions({"duration_delta": PHONON_NOTE_DELTA if note else PHONON_CALL_DELTA})
-            audio = np.asarray(phonon.synth(text, voice=voice), dtype=np.float32)
+            try:
+                audio = np.asarray(phonon.synth(text, voice=voice), dtype=np.float32)
+            except Exception as error:  # noqa: BLE001
+                if voice == VOICE:
+                    raise
+                # A voice Phonon does not know (a typo in Settings): speak in the default one.
+                log(f"Phonon voice {voice!r} failed ({error}); using {VOICE}")
+                audio = np.asarray(phonon.synth(text, voice=VOICE), dtype=np.float32)
         rate = phonon.sample_rate
     else:
         if not is_kokoro_voice(voice):
@@ -263,7 +270,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorised():
             return
         if self.path == "/health":
-            self._json(200, {"ok": True, "stt": STT_MODEL, "sttDevice": stt_device, "voice": VOICE, "ttsEngine": engine_for(VOICE), "ttsDevice": tts_device})
+            self._json(200, {"ok": True, "stt": STT_MODEL, "sttDevice": stt_device, "voice": VOICE if engine_for(VOICE) == "phonon" or is_kokoro_voice(VOICE) else "bf_emma", "ttsEngine": engine_for(VOICE), "ttsDevice": tts_device})
         else:
             self._json(404, {"error": "not found"})
 
