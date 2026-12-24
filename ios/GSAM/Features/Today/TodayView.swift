@@ -505,7 +505,7 @@ struct TodayView: View {
             }
         }
         .padding(14)
-        .gsGlass(cornerRadius: 20)
+        .gsClearCard(cornerRadius: 20)
         .transition(.opacity.combined(with: .scale(scale: 0.95)))
     }
 
@@ -564,7 +564,7 @@ struct TodayView: View {
                 }
                 .padding(GS.Space.l)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .gsGlass(cornerRadius: GS.Radius.card, tint: GS.primary.opacity(0.08), interactive: true)
+                .gsClearCard(tint: GS.primary.opacity(0.08), interactive: true)
                 .contentShape(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -663,9 +663,8 @@ struct TodayView: View {
             }
             // A little of the severity's colour in the corner, so the card that matters stands out.
             .background(LinearGradient(colors: [GS.severity(next.card.severity).opacity(0.14), .clear], startPoint: .topLeading, endPoint: .center))
-            .background(GS.card)
             .clipShape(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).strokeBorder(GS.border))
+            .gsClearCard()
             // Tap anywhere off the buttons: the whole decision, and its agent to talk to.
             .contentShape(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous))
             .onTapGesture { focus = FocusedDecision(id: next.id) }
@@ -697,7 +696,7 @@ struct TodayView: View {
                     .accessibilityHint("Opens Desk")
             }
             .padding(.horizontal, GS.Space.l)
-            .gsGlass(cornerRadius: GS.Radius.card)
+            .gsClearCard()
         }
     }
 
@@ -756,8 +755,7 @@ struct TodayView: View {
                     if decision.id != rest.last?.id { Divider().overlay(GS.border).padding(.leading, GS.Space.l + 28 + 10) }
                 }
             }
-            .background(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).fill(GS.card))
-            .overlay(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).strokeBorder(GS.border))
+            .gsClearCard()
         }
     }
 
@@ -829,8 +827,7 @@ struct TodayView: View {
                         if conversation.id != waiting.last?.id { Divider().overlay(GS.border).padding(.leading, 70) }
                     }
                 }
-                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(GS.card))
-                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(GS.border))
+                .gsClearCard(cornerRadius: 20)
             }
         }
     }
@@ -865,8 +862,7 @@ struct TodayView: View {
                         .foregroundStyle(GS.mutedForeground)
                 }
                 .padding(16)
-                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(GS.card))
-                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(GS.border))
+                .gsClearCard(cornerRadius: 20)
                 .accessibilityElement(children: .combine)
             }
         }
@@ -1086,8 +1082,7 @@ struct GlanceTile: View {
             .padding(.vertical, GS.Space.m)
             .padding(.horizontal, GS.Space.xs)
             .frame(maxWidth: .infinity)
-            .background(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).fill(GS.card))
-            .overlay(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).strokeBorder(GS.border))
+            .gsClearCard()
             .contentShape(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -1138,7 +1133,7 @@ struct PulseTile: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .gsGlass(cornerRadius: 20, interactive: true)
+        .gsClearCard(cornerRadius: 20, interactive: true)
     }
 
     private var tall: some View {
@@ -1169,7 +1164,7 @@ struct PulseTile: View {
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .gsGlass(cornerRadius: 20, interactive: true)
+            .gsClearCard(cornerRadius: 20, interactive: true)
     }
 }
 
@@ -1197,8 +1192,7 @@ struct WorkspaceTile: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(GS.card))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(GS.border))
+        .gsClearCard(cornerRadius: 18)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
@@ -1229,8 +1223,7 @@ struct AgentChip: View {
         }
         .padding(12)
         .frame(width: 168, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(GS.card))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(row.agent.isWorking ? GS.live.opacity(0.5) : GS.border))
+        .gsClearCard(cornerRadius: 18, stroke: row.agent.isWorking ? GS.live.opacity(0.5) : GS.border)
         .accessibilityElement(children: .combine)
     }
 }

@@ -71,7 +71,7 @@ export function SidebarStarredPipelines() {
     });
 
   return (
-    <div className="flex flex-col gap-0.5" aria-label="Starred pipelines">
+    <div className="flex flex-col gap-0.5" role="group" aria-label="Starred pipelines">
       {starredPipelines.map((pipeline) => {
         const isActive = activeId === pipeline.id;
         const pending =

@@ -292,6 +292,7 @@ export function ClientUploadZone({
         intake.dragging && "border-primary bg-accent",
       )}
       {...intake.targetProps}
+      role="group"
       aria-label={`${label}: drop files here, or paste a screenshot`}
       data-testid="client-upload-zone"
     >

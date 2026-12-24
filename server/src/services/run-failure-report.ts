@@ -92,7 +92,8 @@ async function captureTerminalRunFailure(
       runStatus,
     });
   } catch (err) {
-    logger.warn({ err, runId: run.id }, "failed to report run failure to Sentry");
+    const errorName = err instanceof Error ? err.name : typeof err;
+    logger.warn({ errorName, runId: run.id }, "failed to report run failure to Sentry");
   }
 }
 

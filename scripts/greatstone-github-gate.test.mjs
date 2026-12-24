@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FULL_MATRIX, WORKFLOW_PATH, check, checkOnce, judgeJobs, testedCommitFromLog } from "./greatstone-github-gate.mjs";
+import { FULL_MATRIX, WORKFLOW_PATH, check, checkOnce, judgeJobs, newerMainRunOnce, testedCommitFromLog } from "./greatstone-github-gate.mjs";
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const SHA = "a".repeat(40);
@@ -71,6 +71,48 @@ test("a commit with the same files as a pull request's green tested merge passes
   assert.equal(checkOnce(fakeApi(table), SHA).state, "pending");
 });
 
+// GRE-9810: a burst of merges tests only the newest main commit.
+const NEWER = "d".repeat(40);
+const mainRun = (id, run_number, head_sha, status, extra = {}) => run(id, "push", { run_number, head_sha, head_branch: "main", status, ...extra });
+const mainRuns = (...runs) => fakeApi({ "repos/actions/workflows/fork-ci.yml/runs?branch=main&event=push&per_page=50": { workflow_runs: runs } });
+
+test("an older main run skips while a newer main push run waits, and names the newer commit", () => {
+  const api = mainRuns(
+    mainRun(10, 100, SHA, "in_progress"),
+    mainRun(11, 101, HEAD, "queued"),
+    mainRun(12, 102, NEWER, "queued"),
+    mainRun(13, 103, MERGE, "queued", { event: "pull_request", head_branch: "feature" }),
+    mainRun(14, 104, MERGE, "queued", { path: ".github/workflows/metric-budgets.yml" }),
+  );
+  const older = newerMainRunOnce(api, SHA, 100);
+  assert.equal(older.state, "superseded");
+  assert.equal(older.newer, NEWER, "names the newest waiting main commit, not the next one");
+  assert.match(older.message, /^GitHub: a newer main commit, ddddddddd \(run 102, queued, https:\/\/x\/runs\/12\), will test the changes of aaaaaaaaa together with its own, so run 100 skips the matrix\./);
+  // The middle run skips for the same newest commit; the newest run does not skip.
+  assert.equal(newerMainRunOnce(api, HEAD, 101).newer, NEWER);
+  const newest = newerMainRunOnce(api, NEWER, 102);
+  assert.equal(newest.state, "newest");
+  assert.equal(newest.newer, null);
+});
+
+test("a finished newer main run, or none, does not make a run skip", () => {
+  assert.equal(newerMainRunOnce(mainRuns(mainRun(10, 100, SHA, "in_progress"), mainRun(11, 101, NEWER, "completed")), SHA, 100).state, "newest");
+  assert.equal(newerMainRunOnce(mainRuns(), SHA, 100).state, "newest");
+  // An older run still waiting never makes the newer one skip.
+  assert.equal(newerMainRunOnce(mainRuns(mainRun(9, 99, HEAD, "queued"), mainRun(10, 100, SHA, "in_progress")), SHA, 100).state, "newest");
+});
+
+test("a commit whose main run skipped for a newer run is not releasable from that run", () => {
+  // Every job but the dedupe and the result job is skipped: no Tests lane ran.
+  const skippedJobs = [ok("Already tested"), ...["Rebrand and workflow guard", "Typecheck", "Build", ...FULL_MATRIX].map((name) => ({ name, status: "completed", conclusion: "skipped" })), ok("Fork CI")];
+  assert.equal(judgeJobs(skippedJobs).state, "incomplete");
+  const api = fakeApi({
+    [`repos/actions/runs?head_sha=${SHA}&per_page=50`]: { workflow_runs: [run(1, "push")] },
+    "repos/actions/runs/1/jobs?filter=latest&per_page=100": { jobs: skippedJobs },
+  });
+  assert.notEqual(checkOnce(api, SHA).state, "passed");
+});
+
 test("check waits while Fork CI runs, up to the cap", async () => {
   let polls = 0;
   const api = fakeApi({
@@ -118,4 +160,18 @@ console.log(typeof t[k] === "string" ? t[k] : JSON.stringify(t[k]));
   assert.match(offline.stdout, /^GitHub could not be asked: error connecting to api\.github\.com$/m);
   assert.equal(cli({ GSAM_GH_BIN: join(dir, "no-such-gh") }).status, 3);
   assert.match(testedCommitFromLog("nothing here") ?? "none", /none/);
+  // --newer-main-run: 0 skip (names the newer commit), 1 run in full, 3 GitHub unreachable.
+  writeFileSync(tableFile, JSON.stringify({ "fork-ci.yml/runs?branch=main&event=push&per_page=50": { workflow_runs: [mainRun(10, 100, SHA, "in_progress"), mainRun(11, 101, NEWER, "queued")] } }));
+  const skip = cli({}, "--newer-main-run", "100");
+  assert.equal(skip.status, 0);
+  assert.match(skip.stdout, /a newer main commit, ddddddddd \(run 101, queued/);
+  assert.equal(cli({}, "--newer-main-run", "101").status, 1);
+  assert.equal(cli({ OFFLINE: "1" }, "--newer-main-run", "100").status, 3);
+  assert.equal(cli({}, "--newer-main-run", "x").status, 64);
+});
+
+test("Fork CI's dedupe job skips for a newer main run on first attempts only", () => {
+  const yml = readFileSync(join(scriptsDir, "..", ".github", "workflows", "fork-ci.yml"), "utf8");
+  assert.match(yml, /\[ "\$\{\{ github\.run_attempt \}\}" = 1 \] \\\n\s+&& newer="\$\(node scripts\/greatstone-github-gate\.mjs "\$\{\{ github\.sha \}\}" --newer-main-run "\$\{\{ github\.run_number \}\}"\)"; then\n\s+echo "\$newer" \| tee -a "\$GITHUB_STEP_SUMMARY"/);
+  assert.match(yml, /cron: "30 2 \* \* \*"/, "the nightly full run stays");
 });

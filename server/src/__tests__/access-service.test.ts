@@ -109,6 +109,42 @@ describeEmbeddedPostgres("access service", () => {
     expect(unchanged.membershipRole).toBe("owner");
   });
 
+  it("revokes higher-role grants when a member is demoted, keeping memory grants", async () => {
+    const { company } = await createCompanyWithOwner(db);
+    const member = await db
+      .insert(companyMemberships)
+      .values({
+        companyId: company.id,
+        principalType: "user",
+        principalId: `admin-${randomUUID()}`,
+        status: "active",
+        membershipRole: "admin",
+      })
+      .returning()
+      .then((rows) => rows[0]!);
+    await db.insert(principalPermissionGrants).values(
+      ["agents:create", "users:invite", "tasks:assign", "memory:read"].map((permissionKey) => ({
+        companyId: company.id,
+        principalType: "user",
+        principalId: member.principalId,
+        permissionKey,
+      })),
+    );
+    const grantKeys = () =>
+      db
+        .select({ key: principalPermissionGrants.permissionKey })
+        .from(principalPermissionGrants)
+        .where(eq(principalPermissionGrants.principalId, member.principalId))
+        .then((rows) => rows.map((row) => row.key).sort());
+    const access = accessService(db);
+
+    await access.updateMember(company.id, member.id, { membershipRole: "operator" });
+    expect(await grantKeys()).toEqual(["memory:read", "tasks:assign"]);
+
+    await access.updateMember(company.id, member.id, { membershipRole: "viewer" });
+    expect(await grantKeys()).toEqual(["memory:read"]);
+  });
+
   it("keeps an existing grant scope when re-ensuring without a scope", async () => {
     const { company, owner } = await createCompanyWithOwner(db);
     const access = accessService(db);

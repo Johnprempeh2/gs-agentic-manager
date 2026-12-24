@@ -404,6 +404,18 @@ Merging does not change the live app. A version goes live in these steps.
    green). A test that fails only sometimes is a flake: fix its timing, and
    say so. The release task names the gate result.
 
+   **Only the newest main commit is tested when merges queue up (GRE-9810,
+   24 Dec 2026).** A main push run whose newer main push run has not finished
+   skips the matrix; its job summary ("Already tested") names the newer
+   commit that tests its changes. The nightly 02:30 run still tests `main` in
+   full. A skipped commit is not releasable from that run (no Tests lane ran),
+   so release the newest green commit. **Finding the bad merge after a red
+   newest run:** in the Actions list for `main`, open the skipped runs between
+   the last green commit and the red one and choose "Re-run all jobs" on each
+   (a re-run never skips for a newer run), or bisect: re-run the middle one
+   first and halve the range by its result. The first red commit after a
+   green one is the bad merge; fix it on `main` as above.
+
    **The PC gate is a deliberate, explicit fallback only.** When GitHub cannot
    be asked (no `gh`, no network), a queued release FAILS and releases nothing;
    it never starts the full suite on the PC by itself. On 18 Oct 2026 three full

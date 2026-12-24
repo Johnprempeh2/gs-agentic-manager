@@ -138,6 +138,7 @@ export function AgentBasicsDialog({
       >
         <div
           className="flex items-center gap-2 px-6 py-5 text-xs text-muted-foreground"
+          role="group"
           aria-label="New agent progress"
         >
           <span

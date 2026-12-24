@@ -9,6 +9,7 @@ const mockAgentService = vi.hoisted(() => ({
 const mockAccessService = vi.hoisted(() => ({
   canUser: vi.fn(),
   hasPermission: vi.fn(),
+  decide: vi.fn(),
 }));
 
 const mockTeamsCatalogService = vi.hoisted(() => ({
@@ -97,6 +98,12 @@ describe("teams catalog routes", () => {
     mockInstanceSettingsService.getGeneral.mockResolvedValue({ teamCatalogFilter: "all" });
     mockAccessService.canUser.mockResolvedValue(true);
     mockAccessService.hasPermission.mockResolvedValue(false);
+    mockAccessService.decide.mockResolvedValue({
+      allowed: true,
+      action: "agents:create",
+      reason: "allow_test",
+      explanation: "Allowed by test mock.",
+    });
     mockAgentService.getById.mockResolvedValue({
       id: "agent-1",
       companyId,
@@ -305,12 +312,12 @@ describe("teams catalog routes", () => {
   });
 
   it("blocks same-company agents without management permission from installing catalog teams", async () => {
-    mockAgentService.getById.mockResolvedValue({
-      id: "agent-1",
-      companyId,
-      permissions: {},
+    mockAccessService.decide.mockResolvedValue({
+      allowed: false,
+      action: "agents:create",
+      reason: "deny_missing_grant",
+      explanation: "Missing permission: agents:create.",
     });
-    mockAccessService.hasPermission.mockResolvedValue(false);
     const app = await createApp({
       type: "agent",
       agentId: "agent-1",
@@ -324,6 +331,22 @@ describe("teams catalog routes", () => {
 
     expect(res.status, JSON.stringify(res.body)).toBe(403);
     expect(mockTeamsCatalogService.installCatalogTeam).not.toHaveBeenCalled();
+  });
+
+  it("blocks an agent that relaxes the source policy on preview or install (upstream #27097)", async () => {
+    const app = await createApp({ type: "agent", agentId: "agent-1", companyId, runId: "run-1" });
+
+    const install = await request(app)
+      .post(`/api/companies/${companyId}/teams/catalog/product-engineering/install`)
+      .send({ sourcePolicy: { allowExternalSources: true } });
+    const preview = await request(app)
+      .post(`/api/companies/${companyId}/teams/catalog/product-engineering/preview`)
+      .send({ sourcePolicy: { allowLocalPathSources: true } });
+
+    expect(install.status, JSON.stringify(install.body)).toBe(403);
+    expect(preview.status, JSON.stringify(preview.body)).toBe(403);
+    expect(mockTeamsCatalogService.installCatalogTeam).not.toHaveBeenCalled();
+    expect(mockTeamsCatalogService.previewCatalogTeamImport).not.toHaveBeenCalled();
   });
 
   describe("Greatstone-only catalogue filter (GRE-427)", () => {
@@ -460,7 +483,12 @@ describe("teams catalog routes", () => {
     });
 
     it("uses the install permission check", async () => {
-      mockAgentService.getById.mockResolvedValue({ id: "agent-1", companyId, permissions: {} });
+      mockAccessService.decide.mockResolvedValue({
+        allowed: false,
+        action: "agents:create",
+        reason: "deny_missing_grant",
+        explanation: "Missing permission: agents:create.",
+      });
       const agentApp = await createApp({ type: "agent", agentId: "agent-1", companyId, runId: "run-1" });
       const otherCompanyApp = await createApp({
         ...boardActor,
@@ -524,6 +552,7 @@ describe("teams catalog routes", () => {
       source: "session",
       isInstanceAdmin: true,
     };
+    const agentActor = { type: "agent", agentId: "agent-1", companyId, runId: "run-1" };
 
     function installAs(actor: Record<string, unknown>) {
       return createApp(actor).then((app) =>
@@ -573,13 +602,41 @@ describe("teams catalog routes", () => {
       expect(mockTeamsCatalogService.installCatalogTeam).toHaveBeenCalledTimes(1);
     });
 
-    it("keeps the agent rule in request mode", async () => {
+    // GRE-9775: agents may only ask in request mode, like client board users.
+    it("refuses an agent in request mode and installs nothing", async () => {
       setAddMode("request");
 
-      const res = await installAs({ type: "agent", agentId: "agent-1", companyId, runId: "run-1" });
+      const res = await installAs(agentActor);
+
+      expect(res.status, JSON.stringify(res.body)).toBe(403);
+      expect(res.body.error).toMatch(/use request/i);
+      expect(mockTeamsCatalogService.installCatalogTeam).not.toHaveBeenCalled();
+    });
+
+    it("lets an agent install in install mode", async () => {
+      setAddMode("install");
+
+      const res = await installAs(agentActor);
 
       expect(res.status, JSON.stringify(res.body)).toBe(201);
       expect(mockTeamsCatalogService.installCatalogTeam).toHaveBeenCalledTimes(1);
+    });
+
+    it("still lets an agent ask in request mode", async () => {
+      setAddMode("request");
+      mockTeamsCatalogService.requestCatalogTeam.mockResolvedValue({
+        approval: { id: "approval-1", type: "request_board_approval", status: "pending" },
+        created: true,
+      });
+      const app = await createApp(agentActor);
+
+      const res = await request(app)
+        .post(`/api/companies/${companyId}/teams/catalog/product-engineering/request`)
+        .send({});
+
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      expect(mockTeamsCatalogService.requestCatalogTeam).toHaveBeenCalledTimes(1);
+      expect(mockTeamsCatalogService.installCatalogTeam).not.toHaveBeenCalled();
     });
 
     it("still lets a client board user ask in request mode", async () => {

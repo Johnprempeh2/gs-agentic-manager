@@ -117,7 +117,7 @@ function RoleTrend({ data }: { data: UsageBreakdown }) {
         <CardDescription>Each bar is one day of usage. Watch the checking share after workflow changes.</CardDescription>
       </CardHeader>
       <CardContent className="px-5 pb-5 pt-2">
-        <div className="flex h-40 items-stretch gap-1" aria-label="Daily share of usage by role">
+        <div className="flex h-40 items-stretch gap-1" role="group" aria-label="Daily share of usage by role">
           {days.map((day) => (
             <div key={day.day} className="flex min-w-0 flex-1 flex-col-reverse overflow-hidden rounded-sm" title={day.day}>
               {day.parts.map((part) =>

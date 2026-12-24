@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Liquid Glass on iOS 26 and later; a frosted material before. Glass is for
-/// floating controls and hero tiles only, never list rows or chat bubbles.
+/// floating controls, hero tiles and Today's cards, never chat bubbles.
 extension View {
     func gsGlass(cornerRadius: CGFloat = 22, tint: Color? = nil, interactive: Bool = false) -> some View {
         gsGlass(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous), tint: tint, interactive: interactive)
@@ -23,6 +23,11 @@ extension View {
         #endif
     }
 
+    /// A card on Today: clear Liquid Glass, so the wave shows through it.
+    func gsClearCard(cornerRadius: CGFloat = GS.Radius.card, tint: Color? = nil, stroke: Color = GS.border, interactive: Bool = false) -> some View {
+        modifier(ClearCard(shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous), tint: tint, stroke: stroke, interactive: interactive))
+    }
+
     /// The tab bar shrinks while reading, and grows back on scroll up.
     @ViewBuilder
     func gsMinimizesTabBar() -> some View {
@@ -34,6 +39,41 @@ extension View {
         }
         #else
         self
+        #endif
+    }
+}
+
+/// Regular glass blurs the wave's thin lines away; clear glass bends them. A
+/// veil of the card colour keeps the words readable over a passing crest.
+/// Solid under Reduce Transparency or Increase Contrast.
+private struct ClearCard: ViewModifier {
+    let shape: RoundedRectangle
+    let tint: Color?
+    let stroke: Color
+    let interactive: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        if reduceTransparency || contrast == .increased {
+            content.background(shape.fill(GS.card)).overlay(shape.strokeBorder(stroke))
+        } else {
+            glass(content.background(shape.fill(tint ?? .clear)).background(shape.fill(GS.card.opacity(scheme == .dark ? 0.25 : 0.28))))
+                .overlay(shape.strokeBorder(stroke))
+        }
+    }
+
+    @ViewBuilder
+    private func glass(_ content: some View) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            content.glassEffect(Glass.clear.interactive(interactive), in: shape)
+        } else {
+            content
+        }
+        #else
+        content
         #endif
     }
 }

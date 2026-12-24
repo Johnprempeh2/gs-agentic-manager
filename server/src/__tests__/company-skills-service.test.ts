@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { promises as fs } from "node:fs";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import {
   agents,
@@ -23,6 +23,7 @@ import {
 import { ensureCodexSkillsInjected } from "@greatstone/adapter-codex-local/server";
 import { rebrandGsamSkillText } from "@greatstone/adapter-utils/server-utils";
 import { companySkillService } from "../services/company-skills.ts";
+import * as remoteHttpFetch from "../services/remote-http-fetch.js";
 import { removeRuntimeSkillCache } from "../services/runtime-skill-cache.js";
 import { folderService } from "../services/folders.js";
 
@@ -62,6 +63,12 @@ describeEmbeddedPostgres("companySkillService.list", () => {
     process.env.GSAM_INSTANCE_ID = "default";
     db = createDb(tempDb.connectionString);
     svc = companySkillService(db);
+  });
+
+  beforeEach(() => {
+    // GitHub reads now go through the guarded fetch (upstream #27044), which
+    // never calls global fetch; route it to the fetch stub each test sets.
+    vi.spyOn(remoteHttpFetch, "guardedRemoteHttpFetch").mockImplementation((url, init) => globalThis.fetch(url, init));
   });
 
   afterEach(async () => {

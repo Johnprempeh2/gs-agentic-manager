@@ -392,7 +392,7 @@ function ToolsStrip({ entries }: { entries: IntelligenceBoardView["entries"] }) 
 /** Placeholder in the shape of the page while the first data loads. */
 function IntelligenceSkeleton() {
   return (
-    <div className="space-y-8" aria-busy="true" aria-label="Loading intelligence">
+    <div className="space-y-8" role="status" aria-busy="true" aria-label="Loading intelligence">
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="overflow-hidden rounded-lg border border-border lg:col-span-2">
           <Skeleton className="aspect-video rounded-none" />

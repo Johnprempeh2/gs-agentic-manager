@@ -199,6 +199,7 @@ export function TaskChatBlockerLinks({
     : "Ultimately blocked by";
   return (
     <div
+      role="group"
       aria-label="Task blockers"
       data-placement={placement}
       data-testid="task-chat-blocker-links"
@@ -223,6 +224,7 @@ export function TaskChatLiveWorkLinks({
   const heading = streamlined && placement === "bottom" ? "Still waiting on live work" : "Waiting on live work";
   return (
     <div
+      role="group"
       aria-label="Tasks waiting on live work"
       data-placement={placement}
       data-testid="task-chat-live-work-links"

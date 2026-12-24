@@ -177,7 +177,7 @@ struct YourDayCard: View {
                 }
             }
             .padding(.vertical, 4)
-            .gsGlass(cornerRadius: 20)
+            .gsClearCard(cornerRadius: 20)
         }
     }
 

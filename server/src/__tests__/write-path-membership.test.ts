@@ -34,6 +34,10 @@ const mockGoalService = vi.hoisted(() => ({
   remove: vi.fn(),
 }));
 
+const mockAccessService = vi.hoisted(() => ({
+  decide: vi.fn(),
+}));
+
 const mockLogActivity = vi.hoisted(() => vi.fn());
 const mockGetTelemetryClient = vi.hoisted(() => vi.fn());
 
@@ -46,6 +50,7 @@ vi.mock("../telemetry.js", () => ({
 }));
 
 vi.mock("../services/index.js", () => ({
+  accessService: () => mockAccessService,
   goalService: () => mockGoalService,
   logActivity: mockLogActivity,
 }));
@@ -114,6 +119,12 @@ function resetMocks() {
   mockGoalService.create.mockImplementation(async () => ({ ...baseGoal }));
   mockGoalService.update.mockImplementation(async () => ({ ...baseGoal }));
   mockGoalService.remove.mockImplementation(async () => ({ ...baseGoal }));
+  mockAccessService.decide.mockResolvedValue({
+    allowed: true,
+    action: "goal:manage",
+    reason: "allow_test",
+    explanation: "Allowed by test mock.",
+  });
   mockLogActivity.mockImplementation(async () => undefined);
   mockGetTelemetryClient.mockReturnValue({ track: vi.fn() });
 }

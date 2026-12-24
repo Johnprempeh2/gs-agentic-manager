@@ -50,7 +50,7 @@ export function clientAcceptancePublicRoutes(db: Db, storage?: StorageService) {
     object.stream.pipe(res);
   });
 
-  router.post("/client-acceptance/:token/accept", validate(acceptClientEngagementSchema), async (req, res) => {
+  router.post("/client-acceptance/:token/accept", validate(acceptClientEngagementSchema, { allowUnauthenticated: true }), async (req, res) => {
     noStore(res);
     const token = req.params.token as string;
     await svc.accept(token, req.body as AcceptClientEngagement, {

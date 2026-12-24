@@ -16,6 +16,11 @@ export function approvalService(db: Db) {
   const budgets = budgetService(db);
   const instanceSettings = instanceSettingsService(db);
   const canResolveStatuses = new Set(["pending", "revision_requested"]);
+
+  async function agentInCompany(agentId: string, companyId: string) {
+    const agent = await agentsSvc.getById(agentId);
+    return agent?.companyId === companyId;
+  }
   const resolvableStatuses = Array.from(canResolveStatuses);
   type ApprovalRecord = typeof approvals.$inferSelect;
   type ResolutionResult = { approval: ApprovalRecord; applied: boolean };
@@ -163,9 +168,12 @@ export function approvalService(db: Db) {
         const payload = updated.payload as Record<string, unknown>;
         const payloadAgentId = typeof payload.agentId === "string" ? payload.agentId : null;
         if (payloadAgentId) {
-          await agentsSvc.activatePendingApproval(payloadAgentId, payload);
-          await reconcileApprovedBuiltInAgent(updated.companyId, payload);
-          hireApprovedAgentId = payloadAgentId;
+          // Upstream #27038: a hire card acts only on an agent in its own company.
+          if (await agentInCompany(payloadAgentId, updated.companyId)) {
+            await agentsSvc.activatePendingApproval(payloadAgentId, payload);
+            await reconcileApprovedBuiltInAgent(updated.companyId, payload);
+            hireApprovedAgentId = payloadAgentId;
+          }
         } else {
           const created = await agentsSvc.create(updated.companyId, {
             name: String(payload.name ?? "New Agent"),
@@ -251,7 +259,7 @@ export function approvalService(db: Db) {
       if (applied && updated.type === "hire_agent") {
         const payload = updated.payload as Record<string, unknown>;
         const payloadAgentId = typeof payload.agentId === "string" ? payload.agentId : null;
-        if (payloadAgentId) {
+        if (payloadAgentId && await agentInCompany(payloadAgentId, updated.companyId)) {
           await agentsSvc.terminate(payloadAgentId);
         }
       }

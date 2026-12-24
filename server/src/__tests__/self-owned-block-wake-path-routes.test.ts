@@ -8,6 +8,7 @@ import {
   companies,
   companyMemberships,
   createDb,
+  heartbeatRuns,
   issues,
   issueThreadInteractions,
 } from "@greatstone/db";
@@ -110,17 +111,20 @@ describeEmbeddedPostgres("GRE-6360: a self-owned block needs a wake path", () =>
       }).returning();
       return issue!;
     };
+    let acting: { agentId: string; runId: string } | null = null;
     const app = express();
     app.use(express.json());
     app.use((req, _res, next) => {
-      req.actor = {
-        type: "board",
-        userId: "board-user",
-        companyIds: [companyId],
-        memberships: [{ companyId, membershipRole: "operator", status: "active" }],
-        isInstanceAdmin: true,
-        source: "local_implicit",
-      };
+      req.actor = acting
+        ? { type: "agent", ...acting, companyId, source: "agent_key" }
+        : {
+          type: "board",
+          userId: "board-user",
+          companyIds: [companyId],
+          memberships: [{ companyId, membershipRole: "operator", status: "active" }],
+          isInstanceAdmin: true,
+          source: "local_implicit",
+        };
       next();
     });
     app.use("/api", issueRoutes(db, {} as any));
@@ -131,6 +135,23 @@ describeEmbeddedPostgres("GRE-6360: a self-owned block needs a wake path", () =>
       flint: flint!,
       keystone: keystone!,
       seedIssue,
+      /** Act as the agent from a running heartbeat run that has the task checked out. */
+      actAsAssigneeRun: async (agentId: string, issueId: string) => {
+        const runId = randomUUID();
+        await db.insert(heartbeatRuns).values({
+          id: runId,
+          companyId,
+          agentId,
+          invocationSource: "assignment",
+          triggerDetail: "system",
+          status: "running",
+          contextSnapshot: { issueId, wakeReason: "issue_assigned" },
+        });
+        await db.update(issues)
+          .set({ status: "in_progress", checkoutRunId: runId, executionRunId: runId })
+          .where(eq(issues.id, issueId));
+        acting = { agentId, runId };
+      },
       patch: (issueId: string, body: Record<string, unknown>) =>
         request(app).patch(`/api/issues/${issueId}`).send(body),
       create: (body: Record<string, unknown>) =>
@@ -227,6 +248,45 @@ describeEmbeddedPostgres("GRE-6360: a self-owned block needs a wake path", () =>
       });
       expect(res.status, JSON.stringify(res.body)).toBe(200);
       expect(await statusOf(task.id)).toBe("blocked");
+    });
+
+    // GRE-9811: the agent's own run set the block; waking it at once finds
+    // nothing new. The later wake (here the date) still moves it.
+    it("does not wake the agent at once when it blocks its own task", async () => {
+      const f = await seedFixture();
+      const task = await f.seedIssue("Release the build", { assigneeAgentId: f.flint.id });
+      await f.actAsAssigneeRun(f.flint.id, task.id);
+      const res = await f.patch(task.id, {
+        status: "blocked",
+        unblockDescriptor: {
+          owner: { agentId: f.flint.id },
+          action: "Chase the client for the logo.",
+          expectedBy: "2099-01-01",
+        },
+      });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(await statusOf(task.id)).toBe("blocked");
+      expect(unblockWakesFor(f.flint.id)).toHaveLength(0);
+      const [row] = await db
+        .select({ blockedOwnerNotifiedAt: issues.blockedOwnerNotifiedAt })
+        .from(issues)
+        .where(eq(issues.id, task.id));
+      expect(row!.blockedOwnerNotifiedAt).toBeInstanceOf(Date);
+    });
+
+    it("still wakes the assignee when the board sets the self-owned block", async () => {
+      const f = await seedFixture();
+      const task = await f.seedIssue("Release the build", { assigneeAgentId: f.flint.id });
+      const res = await f.patch(task.id, {
+        status: "blocked",
+        unblockDescriptor: {
+          owner: { agentId: f.flint.id },
+          action: "Chase the client for the logo.",
+          expectedBy: "2099-01-01",
+        },
+      });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(unblockWakesFor(f.flint.id)).toHaveLength(1);
     });
   });
 

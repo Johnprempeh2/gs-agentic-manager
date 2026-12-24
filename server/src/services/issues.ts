@@ -2940,6 +2940,20 @@ async function listUnresolvedBlockerIssueIds(
     )
     .then((rows) => rows.map((row) => row.id));
 }
+/** Upstream #27042: an issue may name only a goal of its own company. */
+async function assertGoalInCompany(
+  db: ProjectGoalReader,
+  companyId: string,
+  goalId: string | null | undefined,
+) {
+  if (typeof goalId !== "string" || goalId.trim().length === 0) return;
+  const [owned] = await db
+    .select({ id: goals.id })
+    .from(goals)
+    .where(and(eq(goals.id, goalId), eq(goals.companyId, companyId)))
+    .limit(1);
+  if (!owned) throw unprocessable("Goal must belong to this company");
+}
 async function getProjectDefaultGoalId(
   db: ProjectGoalReader,
   companyId: string,
@@ -11002,6 +11016,7 @@ export function issueService(db: Db) {
           },
         );
 
+        await assertGoalInCompany(tx, companyId, issueData.goalId);
         const values = {
           ...issueData,
           originRunId: issueData.originRunId ?? actorRunId ?? null,
@@ -11861,6 +11876,7 @@ export function issueService(db: Db) {
           ),
         ]);
 
+        await assertGoalInCompany(tx, existing.companyId, issueData.goalId);
         patch.goalId = resolveNextIssueGoalId({
           currentProjectId: existing.projectId,
           currentGoalId: existing.goalId,
@@ -14254,6 +14270,7 @@ export function issueService(db: Db) {
     getAncestors: async (issueId: string) => {
       const raw: Array<{
         id: string;
+        companyId: string;
         identifier: string | null;
         title: string;
         description: string | null;
@@ -14275,6 +14292,7 @@ export function issueService(db: Db) {
         const parent = await db
           .select({
             id: issues.id,
+            companyId: issues.companyId,
             identifier: issues.identifier,
             title: issues.title,
             description: issues.description,
@@ -14291,6 +14309,7 @@ export function issueService(db: Db) {
         if (!parent) break;
         raw.push({
           id: parent.id,
+          companyId: parent.companyId,
           identifier: parent.identifier ?? null,
           title: parent.title,
           description: parent.description ?? null,
@@ -14426,6 +14445,7 @@ export function issueService(db: Db) {
         const rows = await db
           .select({
             id: goals.id,
+            companyId: goals.companyId,
             title: goals.title,
             description: goals.description,
             level: goals.level,
@@ -14433,13 +14453,14 @@ export function issueService(db: Db) {
           })
           .from(goals)
           .where(inArray(goals.id, goalIds));
-        for (const r of rows) goalMap.set(r.id, r);
+        // Upstream #27042: key goals by company so an ancestor never shows another company's goal.
+        for (const { companyId: goalCompanyId, ...goal } of rows) goalMap.set(`${goalCompanyId}:${goal.id}`, goal);
       }
 
-      return raw.map((a) => ({
+      return raw.map(({ companyId: ancestorCompanyId, ...a }) => ({
         ...a,
         project: a.projectId ? (projectMap.get(a.projectId) ?? null) : null,
-        goal: a.goalId ? (goalMap.get(a.goalId) ?? null) : null,
+        goal: a.goalId ? (goalMap.get(`${ancestorCompanyId}:${a.goalId}`) ?? null) : null,
       }));
     },
   };

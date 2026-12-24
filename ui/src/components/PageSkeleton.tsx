@@ -102,7 +102,7 @@ export function PageSkeleton({ variant = "list", toolbar = false }: PageSkeleton
   // Only the list: the Inbox draws its real toolbar above this, so a fake one would jump.
   if (variant === "inbox") {
     return (
-      <div aria-busy="true" aria-label="Loading the inbox" className="space-y-4">
+      <div role="status" aria-busy="true" aria-label="Loading the inbox" className="space-y-4">
         <Skeleton className="mx-auto h-4 w-16 rounded-full" />
         <SkeletonRows count={9} />
       </div>
@@ -152,7 +152,7 @@ export function PageSkeleton({ variant = "list", toolbar = false }: PageSkeleton
   // one would show two toolbars and then drop one.
   if (variant === "issues-list") {
     return (
-      <div aria-busy="true" aria-label="Loading tasks" className="space-y-4">
+      <div role="status" aria-busy="true" aria-label="Loading tasks" className="space-y-4">
         {toolbar ? (
           <div className="flex items-center gap-2">
             <Skeleton className="h-10 w-28" />

@@ -441,6 +441,7 @@ import {
   type AuthorizationActor,
 } from "./authorization.js";
 import { createToolGatewayService } from "./tool-gateway.js";
+import { installTargetsAgentSql } from "./tool-access-connection-boundary.js";
 import { toolAccessService } from "./tool-access.js";
 import { visibleIssueCondition } from "./issue-visibility.js";
 import { ISSUE_BLOCKERS_RESOLVED_WAKE_REASON } from "./issue-dependency-wakeups.js";
@@ -1699,6 +1700,10 @@ const LOW_TRUST_SENSITIVE_ENV_KEY_RE =
 // 3. Any other GSAM_*-named binding is user data and flows through to
 //    the run env like any non-prefixed binding.
 const FORBIDDEN_ENV_BINDING_KEYS = new Set([
+  "BASH_ENV", "ZDOTDIR", "GH_CONFIG_DIR",
+  "NODE_OPTIONS", "NODE_EXTRA_CA_CERTS",
+  "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
+  "PYTHONPATH", "PYTHONSTARTUP", "RUBYOPT", "PERL5OPT", "ENV", "CDPATH",
   "GSAM_RUNNER_NETWORK_ACCESS",
   "GSAM_RUNNER_NETWORK_ROOTS",
   "GSAM_API_KEY",
@@ -1718,7 +1723,7 @@ const MANAGED_GITHUB_TOKEN_KEYS = new Set([
   "GSAM_GIT_TOKEN",
 ]);
 
-function stripForbiddenEnvBindings(
+export function stripForbiddenEnvBindings(
   envValue: unknown,
   managedGitHubCredentials = false,
 ): Record<string, unknown> | null {
@@ -1726,7 +1731,7 @@ function stripForbiddenEnvBindings(
   const filtered = Object.fromEntries(
     Object.entries(record).filter(
       ([key]) =>
-        !FORBIDDEN_ENV_BINDING_KEYS.has(key) &&
+        !FORBIDDEN_ENV_BINDING_KEYS.has(key.toUpperCase()) &&
         !(managedGitHubCredentials && MANAGED_GITHUB_TOKEN_KEYS.has(key)),
     ),
   );
@@ -5300,6 +5305,8 @@ export async function createManagedMcpRunConfig(input: {
   config: Record<string, unknown>;
   projectId: string | null;
   issueId: string | null;
+  /** A low_trust_review run gets only connections installed for its agent (upstream #26992). */
+  lowTrust?: boolean;
 }): Promise<ManagedMcpGatewayRunConfig | null> {
   if (!adapterSupportsManagedMcpConfig(input.agent.adapterType)) return null;
   if (input.config.managedMcpOnly === false) return null;
@@ -5345,7 +5352,11 @@ export async function createManagedMcpRunConfig(input: {
     .where(
       and(
         eq(toolConnectionInstalls.companyId, input.agent.companyId),
-        sql`((${toolConnectionInstalls.targetType} = 'company' and ${toolConnectionInstalls.targetId} = ${input.agent.companyId}) or (${toolConnectionInstalls.targetType} = 'agent' and ${toolConnectionInstalls.targetId} = ${input.agent.id}))`,
+        installTargetsAgentSql({
+          companyId: input.agent.companyId,
+          agentId: input.agent.id,
+          lowTrust: input.lowTrust === true,
+        }),
       ),
     );
   const [runIdentity] = await input.db
@@ -28106,6 +28117,7 @@ export function heartbeatService(
               config: runtimeConfig,
               projectId: issueRef?.projectId ?? null,
               issueId: issueRef?.id ?? null,
+              lowTrust: trustPreset.kind !== "standard",
             });
             if (managedMcpConfig) {
               adapterContext.paperclipManagedMcp = managedMcpConfig;

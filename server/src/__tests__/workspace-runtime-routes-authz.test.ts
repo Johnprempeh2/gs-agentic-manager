@@ -69,6 +69,14 @@ vi.mock("../routes/workspace-runtime-service-authz.js", () => ({
   assertCanManageExecutionWorkspaceRuntimeServices: mockAssertCanManageExecutionWorkspaceRuntimeServices,
 }));
 
+// These agents run at standard trust; low-trust project writes are covered in
+// low-trust-control-plane-routes.test.ts against a real database.
+const mockAssertStandardTrustForControlPlaneWrite = vi.hoisted(() => vi.fn(async () => undefined));
+
+vi.mock("../routes/agent-request-trust.js", () => ({
+  assertStandardTrustForControlPlaneWrite: mockAssertStandardTrustForControlPlaneWrite,
+}));
+
 function registerWorkspaceRouteMocks() {
   vi.doMock("../telemetry.js", () => ({
     getTelemetryClient: mockGetTelemetryClient,
@@ -97,6 +105,10 @@ function registerWorkspaceRouteMocks() {
   vi.doMock("../routes/workspace-runtime-service-authz.js", () => ({
     assertCanManageProjectWorkspaceRuntimeServices: mockAssertCanManageProjectWorkspaceRuntimeServices,
     assertCanManageExecutionWorkspaceRuntimeServices: mockAssertCanManageExecutionWorkspaceRuntimeServices,
+  }));
+
+  vi.doMock("../routes/agent-request-trust.js", () => ({
+    assertStandardTrustForControlPlaneWrite: mockAssertStandardTrustForControlPlaneWrite,
   }));
 }
 
