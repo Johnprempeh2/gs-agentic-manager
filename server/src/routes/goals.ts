@@ -18,6 +18,7 @@ import { assertEntitled, isEntitled, requireEntitlement } from "../services/enti
 import { strategyBoardService } from "../services/strategy-board.js";
 import { logger } from "../middleware/logger.js";
 import { assertCompanyAccess, getAccessibleResource, getActorInfo, hasCompanyBoardRole } from "./authz.js";
+import { assertStandardTrustForControlPlaneWrite } from "./agent-request-trust.js";
 import { getTelemetryClient } from "../telemetry.js";
 
 export const BOARD_LAYER_REQUIRED_MESSAGE =
@@ -57,6 +58,11 @@ export function goalRoutes(db: Db) {
     }
   }
 
+  /** Goals are company strategy, never inside a low-trust boundary (upstream #27098). */
+  function assertGoalWrite(req: Request, companyId: string) {
+    return assertStandardTrustForControlPlaneWrite(db, req, companyId, "goals");
+  }
+
   router.get("/companies/:companyId/goals", async (req, res) => {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
@@ -82,6 +88,7 @@ export function goalRoutes(db: Db) {
     const id = req.params.id as string;
     const goal = await getAccessibleResource(req, res, svc.getById(id), "Goal not found");
     if (!goal) return;
+    await assertGoalWrite(req, goal.companyId);
     const actor = getActorInfo(req);
     // Agents check in on goals they own; the lead agent may check in on any
     // goal. Board users are not limited.
@@ -128,6 +135,7 @@ export function goalRoutes(db: Db) {
     const id = req.params.id as string;
     const goal = await getAccessibleResource(req, res, svc.getById(id), "Goal not found");
     if (!goal) return;
+    await assertGoalWrite(req, goal.companyId);
     if (goal.kind !== "kpi") throw unprocessable("Readings can only be recorded on a KPI goal");
     const actor = getActorInfo(req);
     const source = req.body.source as KpiReadingSource;
@@ -179,6 +187,7 @@ export function goalRoutes(db: Db) {
     const id = req.params.id as string;
     const parent = await getAccessibleResource(req, res, svc.getById(id), "Goal not found");
     if (!parent) return;
+    await assertGoalWrite(req, parent.companyId);
     const actor = getActorInfo(req);
     const created = await svc.createKpiDraftsFromPack(parent, req.body, {
       agentId: actor.agentId,
@@ -206,6 +215,7 @@ export function goalRoutes(db: Db) {
     const companyId = req.params.companyId as string;
     if (req.body.kind) await assertStrategy();
     assertCompanyAccess(req, companyId);
+    await assertGoalWrite(req, companyId);
     assertMayEditGoalKinds(req, companyId, req.body.kind);
     const goal = await svc.create(companyId, req.body);
     const actor = getActorInfo(req);
@@ -231,6 +241,7 @@ export function goalRoutes(db: Db) {
   router.post("/companies/:companyId/goals/strategic-plan", requireStrategy, async (req, res) => {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
+    await assertGoalWrite(req, companyId);
     assertMayEditGoalKinds(req, companyId, "vision");
     const created = await svc.createStrategicPlan(companyId);
     const actor = getActorInfo(req);
@@ -252,6 +263,7 @@ export function goalRoutes(db: Db) {
     if (req.body.kind) await assertStrategy();
     const existing = await getAccessibleResource(req, res, svc.getById(id), "Goal not found");
     if (!existing) return;
+    await assertGoalWrite(req, existing.companyId);
     // Turning a strategy goal into a plain goal (kind: null) stays open.
     if (existing.kind && req.body.kind !== null) await assertStrategy();
     assertMayEditGoalKinds(req, existing.companyId, existing.kind, req.body.kind);
@@ -285,6 +297,7 @@ export function goalRoutes(db: Db) {
     const id = req.params.id as string;
     const existing = await getAccessibleResource(req, res, svc.getById(id), "Goal not found");
     if (!existing) return;
+    await assertGoalWrite(req, existing.companyId);
     assertMayEditGoalKinds(req, existing.companyId, existing.kind);
     const goal = await svc.remove(id);
     if (!goal) {
