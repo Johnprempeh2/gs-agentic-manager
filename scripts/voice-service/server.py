@@ -10,14 +10,18 @@
   GET  /health                                      -> {"ok": true, ...}
 
 Speech to text: faster-whisper (large-v3-turbo by default) on the GPU.
-Text to speech: Kokoro-82M with a British voice, on the GPU.
+Text to speech: Phonon 31M (Gradium, Apache-2.0) with a British voice, on the
+processor, so it needs no graphics card; John chose its voice Tilly for Everest
+(24 Dec 2026). Kokoro-82M voices (names like bf_emma) are still spoken by Kokoro.
 Listens on 127.0.0.1 only; GSAM's server is the only caller.
 
 Settings (environment):
   GSAM_VOICE_HOST / GSAM_VOICE_PORT   default 127.0.0.1 / 8890
   GSAM_VOICE_STT_MODEL                default large-v3-turbo
   GSAM_VOICE_DEVICE                   cuda or cpu (default: cuda, falls back to cpu)
-  GSAM_VOICE_TTS_VOICE                default bf_emma (others: bf_isabella, bm_george, bm_lewis)
+  GSAM_VOICE_TTS_VOICE                default Tilly (Phonon: Tilly, Imogen, Maeve, Hugh, Alfie...;
+                                      Kokoro: bf_emma, bf_isabella, bm_george, bm_lewis)
+  GSAM_VOICE_PHONON_THREADS           processor threads for Phonon, default 4 (faster than all cores)
   GSAM_VOICE_TTS_SPEED                default 1.08 (calls)
   GSAM_VOICE_NOTE_SPEED               default 0.98 (voice notes, listened to later)
   GSAM_VOICE_SERVICE_TOKEN            when set, every request must send "Authorization: Bearer <token>"
@@ -31,6 +35,7 @@ import hmac
 import io
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -44,7 +49,11 @@ HOST = os.environ.get("GSAM_VOICE_HOST", "127.0.0.1")
 PORT = int(os.environ.get("GSAM_VOICE_PORT", "8890"))
 STT_MODEL = os.environ.get("GSAM_VOICE_STT_MODEL", "large-v3-turbo")
 DEVICE = os.environ.get("GSAM_VOICE_DEVICE", "cuda")
-VOICE = os.environ.get("GSAM_VOICE_TTS_VOICE", "bf_emma")
+VOICE = os.environ.get("GSAM_VOICE_TTS_VOICE", "Tilly")
+PHONON_THREADS = int(os.environ.get("GSAM_VOICE_PHONON_THREADS", "4"))
+# Phonon speaks a voice note a touch slower; negative values speak faster.
+PHONON_NOTE_DELTA = float(os.environ.get("GSAM_VOICE_PHONON_NOTE_DELTA", "0.05"))
+PHONON_CALL_DELTA = float(os.environ.get("GSAM_VOICE_PHONON_CALL_DELTA", "0"))
 SPEED = float(os.environ.get("GSAM_VOICE_TTS_SPEED", "1.08"))
 NOTE_SPEED = float(os.environ.get("GSAM_VOICE_NOTE_SPEED", "0.98"))
 # Voice notes in Opus: 64 kb/s keeps the voice clear (32 kb/s made it dull).
@@ -78,7 +87,23 @@ def load_stt():
     return WhisperModel(STT_MODEL, device="cpu", compute_type="int8"), "cpu"
 
 
-def load_tts():
+def is_kokoro_voice(voice: str) -> bool:
+    """Kokoro voices are named like bf_emma (accent, sex, name); anything else is Phonon's."""
+    return re.fullmatch(r"[a-z]{2}_[a-z]+", voice) is not None
+
+
+def load_phonon():
+    try:
+        import ptts
+
+        ptts.set_num_threads(PHONON_THREADS)
+        return ptts.TTS(lang="en")  # downloads Phonon 31M (Apache-2.0) once
+    except Exception as error:  # noqa: BLE001
+        log(f"Phonon text-to-speech unavailable ({error}); Kokoro speaks every voice")
+        return None
+
+
+def load_kokoro():
     from kokoro import KPipeline
 
     device = "cuda" if DEVICE == "cuda" else "cpu"
@@ -90,9 +115,25 @@ def load_tts():
 
 
 stt_model, stt_device = load_stt()
-tts_pipeline, tts_device = load_tts()
+phonon = load_phonon()
+# Kokoro loads on first use when Phonon is there, so a Phonon-only install
+# never pays for it.
+_kokoro: tuple | None = None
 stt_lock = threading.Lock()
 tts_lock = threading.Lock()
+kokoro_lock = threading.Lock()
+
+
+def kokoro():
+    global _kokoro
+    with kokoro_lock:
+        if _kokoro is None:
+            _kokoro = load_kokoro()
+        return _kokoro
+
+
+def engine_for(voice: str) -> str:
+    return "phonon" if phonon is not None and not is_kokoro_voice(voice) else "kokoro"
 
 
 def transcribe(audio: bytes, prompt: str = "") -> tuple[str, list[str]]:
@@ -119,13 +160,25 @@ def transcribe(audio: bytes, prompt: str = "") -> tuple[str, list[str]]:
 
 def synthesize(text: str, voice: str, style: str = "call") -> bytes:
     note = style == "note"
-    with tts_lock:
-        chunks = [np.asarray(result.audio, dtype=np.float32) for result in tts_pipeline(text, voice=voice, speed=NOTE_SPEED if note else SPEED) if result.audio is not None]
-    if note and len(chunks) > 1:
-        chunks = [part for chunk in chunks for part in (chunk, NOTE_PAUSE)][:-1]
-    audio = np.concatenate(chunks) if chunks else np.zeros(1, dtype=np.float32)
+    if engine_for(voice) == "phonon":
+        with tts_lock:
+            audio = np.asarray(
+                phonon.synth(text, voice=voice, conditions={"duration_delta": PHONON_NOTE_DELTA if note else PHONON_CALL_DELTA}),
+                dtype=np.float32,
+            )
+        rate = phonon.sample_rate
+    else:
+        if not is_kokoro_voice(voice):
+            voice = "bf_emma"  # Phonon is not installed: Kokoro's British voice instead
+        pipeline, _device = kokoro()
+        with tts_lock:
+            chunks = [np.asarray(result.audio, dtype=np.float32) for result in pipeline(text, voice=voice, speed=NOTE_SPEED if note else SPEED) if result.audio is not None]
+        if note and len(chunks) > 1:
+            chunks = [part for chunk in chunks for part in (chunk, NOTE_PAUSE)][:-1]
+        audio = np.concatenate(chunks) if chunks else np.zeros(1, dtype=np.float32)
+        rate = SAMPLE_RATE
     buffer = io.BytesIO()
-    sf.write(buffer, audio, SAMPLE_RATE, format="WAV", subtype="PCM_16")
+    sf.write(buffer, audio if audio.size else np.zeros(1, dtype=np.float32), rate, format="WAV", subtype="PCM_16")
     return buffer.getvalue()
 
 
@@ -165,7 +218,8 @@ def voice_note(wav: bytes) -> bytes:
 # Warm both models so the first call is as quick as the rest.
 started = time.time()
 transcribe(synthesize("Ready.", VOICE))
-log(f"ready on {HOST}:{PORT} (speech-to-text {STT_MODEL} on {stt_device}, voice {VOICE} on {tts_device}, warm-up {time.time() - started:.1f}s)")
+tts_device = "cpu" if engine_for(VOICE) == "phonon" else kokoro()[1]
+log(f"ready on {HOST}:{PORT} (speech-to-text {STT_MODEL} on {stt_device}, voice {VOICE} ({engine_for(VOICE)}) on {tts_device}, warm-up {time.time() - started:.1f}s)")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -202,7 +256,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorised():
             return
         if self.path == "/health":
-            self._json(200, {"ok": True, "stt": STT_MODEL, "sttDevice": stt_device, "voice": VOICE, "ttsDevice": tts_device})
+            self._json(200, {"ok": True, "stt": STT_MODEL, "sttDevice": stt_device, "voice": VOICE, "ttsEngine": engine_for(VOICE), "ttsDevice": tts_device})
         else:
             self._json(404, {"error": "not found"})
 

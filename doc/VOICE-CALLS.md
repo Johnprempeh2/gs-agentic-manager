@@ -50,8 +50,8 @@ Free and private: audio never leaves your servers.
 - **On a machine with an NVIDIA graphics card** (for example the Greatstone PC):
   `scripts/voice-service/install.sh`, then `scripts/voice-service/start.sh`.
   It listens on `127.0.0.1:8890`, which is GSAM's default
-  (`GSAM_VOICE_SPEECH_URL`). Whisper large-v3-turbo and Kokoro use about 3 GB of
-  graphics memory. Add `start.sh` to the machine's autostart.
+  (`GSAM_VOICE_SPEECH_URL`). Whisper large-v3-turbo uses about 2 GB of graphics
+  memory; the voice (Phonon) runs on the processor. Add `start.sh` to the machine's autostart.
 - **On a client server without a graphics card**: run the CPU container
   (`scripts/voice-service/Dockerfile`) next to GSAM on a private network. It
   uses Whisper small.en, which is quick on four processor cores.
@@ -71,7 +71,9 @@ is never mixed with agent spend.
 
 ## How Everest sounds
 
-Calls and spoken voice notes (morning briefs, phone replies) share one personality, set in `server/src/services/voice-calls/personality.ts`: a calm, confident chief of staff with a view, who leads with what matters most, gives an honest read and a recommendation, and speaks in short sentences with natural pauses. John chose it on 24 Dec 2026 after hearing three scripted personalities read by the same voice; the voice itself stays Kokoro. Voice notes are rewritten for speech first (`spoken-rewrite.ts`), so the written message is never read out word for word.
+Calls and spoken voice notes (morning briefs, phone replies) share one personality, set in `server/src/services/voice-calls/personality.ts`: a calm, confident chief of staff with a view, who leads with what matters most, gives an honest read and a recommendation, and speaks in short sentences with natural pauses. John chose it on 24 Dec 2026 after hearing three scripted personalities read by the same voice. Voice notes are rewritten for speech first (`spoken-rewrite.ts`), so the written message is never read out word for word.
+
+The voice is **Tilly**, from Phonon 31M (Gradium, Apache-2.0 weights), chosen by John on 24 Dec 2026 over Kokoro's Emma after four rounds of samples (`/mnt/project-files/voice/`). Phonon ranks above Kokoro in public listening tests, varies its pitch more and pauses more naturally, and runs on four processor cores (first audio in about 0.02 s, a 30 second brief in under 3 s), so a client server needs no graphics card for it. Other Phonon voices (Imogen, Maeve, Hugh, Alfie) and the older Kokoro voices (`bf_emma`, `bm_george`...) are in Settings > Organisation > Voice calls. Only the Phonon 31M model may be used: Gradium's larger 40M models are non-commercial. If `ptts` is not installed, the service falls back to Kokoro's Emma.
 
 ## Hearing names and jargon right
 
