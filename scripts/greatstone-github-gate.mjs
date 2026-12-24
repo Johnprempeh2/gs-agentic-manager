@@ -20,6 +20,14 @@
 //
 // GSAM_GITHUB_REPO (default Johnprempeh2/gs-agentic-manager), GSAM_GH_BIN (default gh),
 // GSAM_GITHUB_GATE_POLL_SECONDS (default 30).
+//
+//   node scripts/greatstone-github-gate.mjs <commit sha> --newer-main-run <run number>
+//
+// Fork CI's dedupe job asks this for a main push run (GRE-9810): exit 0 when a
+// newer main push run of Fork CI has not finished yet (it will test this
+// commit's changes together with its own), and the message names its commit;
+// exit 1 when this run is the newest, 3 when GitHub could not be asked. It
+// never makes a commit releasable: a skipped run has no green Tests lanes.
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -118,6 +126,25 @@ export function checkOnce(api, sha) {
   return { state: "pending", message: `GitHub: no full Fork CI run has passed on ${sha.slice(0, 9)} or on a pull request with the same files yet`, names: [] };
 }
 
+/**
+ * Is a newer main push run of Fork CI (a higher run number) still waiting or
+ * running? { state: "superseded" | "newest", message, newer }. The newest such
+ * run is named: it is the one that tests this commit's changes.
+ */
+export function newerMainRunOnce(api, sha, runNumber) {
+  const workflow = WORKFLOW_PATH.split("/").pop();
+  const newer = (api(`repos/{repo}/actions/workflows/${workflow}/runs?branch=main&event=push&per_page=50`)?.workflow_runs ?? [])
+    .filter((r) => r.path === WORKFLOW_PATH && r.event === "push" && r.head_branch === "main" && r.head_sha !== sha)
+    .filter((r) => r.run_number > runNumber && r.status !== "completed")
+    .sort((a, b) => b.run_number - a.run_number)[0];
+  if (!newer) return { state: "newest", message: `GitHub: no newer main push run of Fork CI is waiting; run ${runNumber} tests ${sha.slice(0, 9)} in full`, newer: null };
+  return {
+    state: "superseded",
+    message: `GitHub: a newer main commit, ${newer.head_sha.slice(0, 9)} (run ${newer.run_number}, ${newer.status}, ${newer.html_url ?? newer.id}), will test the changes of ${sha.slice(0, 9)} together with its own, so run ${runNumber} skips the matrix. ${sha.slice(0, 9)} is not releasable from this run; if ${newer.head_sha.slice(0, 9)} fails, re-run this run by hand to test ${sha.slice(0, 9)} on its own.`,
+    newer: newer.head_sha,
+  };
+}
+
 /** Waits up to `waitMs` for a verdict. */
 export async function check(api, sha, { waitMs = 0, pollMs = 30_000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Date.now() } = {}) {
   const deadline = now() + waitMs;
@@ -140,11 +167,23 @@ async function main(argv) {
   const args = [...argv];
   const opt = (name) => { const i = args.indexOf(name); if (i < 0) return null; const v = args[i + 1]; args.splice(i, 2); return v; };
   const waitSeconds = Number(opt("--wait") ?? 0);
+  const newerThan = opt("--newer-main-run");
   const json = args.includes("--json") && args.splice(args.indexOf("--json"), 1);
   const sha = args[0] ?? "";
-  if (!/^[0-9a-f]{40}$/.test(sha) || args.length !== 1) {
-    process.stderr.write("usage: greatstone-github-gate.mjs <full commit sha> [--wait <seconds>] [--json]\n");
+  if (!/^[0-9a-f]{40}$/.test(sha) || args.length !== 1 || (newerThan !== null && !/^\d+$/.test(newerThan))) {
+    process.stderr.write("usage: greatstone-github-gate.mjs <full commit sha> [--wait <seconds>] [--json]\n       greatstone-github-gate.mjs <full commit sha> --newer-main-run <run number> [--json]\n");
     return 64;
+  }
+  if (newerThan !== null) {
+    let result;
+    try {
+      result = newerMainRunOnce(makeApi(), sha, Number(newerThan));
+    } catch (error) {
+      if (!(error instanceof Unreachable)) throw error;
+      result = { state: "unreachable", message: `GitHub could not be asked: ${error.message}`, newer: null };
+    }
+    process.stdout.write(json ? `${JSON.stringify(result)}\n` : `${result.message}\n`);
+    return { superseded: 0, newest: 1, unreachable: 3 }[result.state];
   }
   const result = await check(makeApi(), sha, { waitMs: waitSeconds * 1000, pollMs: Number(process.env.GSAM_GITHUB_GATE_POLL_SECONDS || 30) * 1000 });
   process.stdout.write(json ? `${JSON.stringify(result)}\n` : `${result.message}\n`);

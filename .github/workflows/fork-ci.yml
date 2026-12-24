@@ -45,8 +45,10 @@
 # stopped at the pull request, not at the release gate. The matrix was manual
 # only while the repository was private, to save the allowance. A new push to
 # a pull request cancels its older run (the concurrency group below). The
-# runner's Rust tests stay manual. Every push to main gets the full matrix too
-# (main runs are never cancelled), so each merge is tested on its exact commit.
+# runner's Rust tests stay manual. Every push to main gets a run too (main
+# runs are never cancelled); it skips the matrix when a pull request run
+# already tested its files, or when a newer main push run has not finished
+# (that newer commit tests its changes; see the dedupe job, GRE-9810).
 # On main the matrix runs at most 6 shards at a time (about 36 minutes instead
 # of 18), so merges that land close together leave job slots for pull
 # requests (GRE-3725, see the test job).
@@ -63,7 +65,8 @@ on:
   pull_request:
   workflow_dispatch:
   # The nightly full run on main: the safety net now that a merge whose files a
-  # pull request run already tested skips its own run (the dedupe job).
+  # pull request run already tested, or that a newer main run supersedes,
+  # skips its own run (the dedupe job).
   schedule:
     - cron: "30 2 * * *"
 
@@ -84,8 +87,13 @@ jobs:
   # A push to main whose files a passed pull request run already tested (the
   # release gate's own rule 2, scripts/greatstone-github-gate.mjs) skips the
   # matrix: the same files would run the same tests again, 35 to 49 minutes,
-  # and hold job slots that pull requests need. Anything else runs in full;
-  # if GitHub cannot be asked, it runs in full.
+  # and hold job slots that pull requests need. A push to main whose newer main
+  # push run has not finished yet skips too (GRE-9810): the newest commit tests
+  # every queued change at once, so a burst of merges gets one green result in
+  # about 36 minutes, not one per merge hours later. The summary names that
+  # commit. A re-run by hand (attempt 2 or later) never skips for a newer run:
+  # it is how Keystone finds the bad merge after a red newest run. Anything
+  # else runs in full; if GitHub cannot be asked, it runs in full.
   dedupe:
     name: Already tested
     runs-on: ubuntu-latest
@@ -103,6 +111,10 @@ jobs:
           GSAM_GITHUB_REPO: ${{ github.repository }}
         run: |
           if [ "${{ github.event_name }}" = push ] && node scripts/greatstone-github-gate.mjs "${{ github.sha }}"; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event_name }}" = push ] && [ "${{ github.run_attempt }}" = 1 ] \
+            && newer="$(node scripts/greatstone-github-gate.mjs "${{ github.sha }}" --newer-main-run "${{ github.run_number }}")"; then
+            echo "$newer" | tee -a "$GITHUB_STEP_SUMMARY"
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
