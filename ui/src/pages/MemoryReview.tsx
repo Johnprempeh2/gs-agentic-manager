@@ -308,7 +308,7 @@ function BulkReviewBar({
   });
   const skipped = items.length - confirmable.length;
   return (
-    <div className="space-y-2 border-b border-border bg-muted/40 px-3 py-2" aria-label="Act on picked proposals">
+    <div className="space-y-2 border-b border-border bg-muted/40 px-3 py-2" role="group" aria-label="Act on picked proposals">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-medium">{items.length} picked</span>
         <Button size="sm" onClick={() => run.mutate("confirm")} disabled={run.isPending || confirmable.length === 0}>

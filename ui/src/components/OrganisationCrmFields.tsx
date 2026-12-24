@@ -286,7 +286,7 @@ export function OrganisationCrmInfo({ companyId, organisation }: { companyId: st
         </dl>
       ) : null}
       {organisation.tags.length > 0 ? (
-        <div className="flex flex-wrap gap-1" aria-label="Tags">
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Tags">
           {organisation.tags.map((tag) => <Badge key={tag} variant="outline">{tag}</Badge>)}
         </div>
       ) : null}

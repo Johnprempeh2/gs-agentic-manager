@@ -161,6 +161,19 @@ pill (GRE-7727). `node scripts/check-mobile-bottom-bars.mjs` fails on a
 `fixed`/`sticky` bottom bar without one; real exceptions (the nav, a modal
 sheet) are listed in its `ALLOW` with a reason.
 
+## Labelled spans and divs
+
+ARIA forbids a name on a generic element, so screen readers ignore
+`aria-label` on a plain `<span>` or `<div>` and read the raw content ("@",
+"5") instead (GRE-8285). Give the element a role that carries the label:
+`LabelledMark` (`ui/src/components/ui/labelled-mark.tsx`) for a badge, dot,
+count or icon-only mark (`role="img"`, or `live` for `role="status"`);
+`role="group"` (or `role="region"` for a page section) on a labelled container
+of controls or items; `role="status"` on a loading skeleton with `aria-busy`.
+Or drop the `aria-label` and put the text in a `<span className="sr-only">`
+child. `node scripts/check-aria-label-roles.mjs` fails on any `aria-label` on
+a span or div with no role (GRE-9808).
+
 ## Contextual feedback
 
 Do not show a toast for task or run state already visible on the current screen.

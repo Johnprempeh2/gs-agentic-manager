@@ -823,7 +823,7 @@ function ProjectSkillBrowser({
           </Button>
         </div>
         {workspaces.length > 1 && (
-          <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Project workspace">
+          <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Project workspace">
             {workspaces.map((workspace) => (
               <Button
                 key={workspace.id}

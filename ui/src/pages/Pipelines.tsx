@@ -1589,6 +1589,7 @@ function PipelineBoardColumn({
   return (
     <div
       key={stage.id}
+      role="group"
       aria-label={`${stage.name} column`}
       className={cn(
         "flex min-w-(--sz-260px) max-w-(--sz-320px) shrink-0 flex-col rounded-md border",

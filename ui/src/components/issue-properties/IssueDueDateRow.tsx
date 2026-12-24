@@ -85,7 +85,7 @@ export function IssueDueDateRow({
         {overdue ? <span className="text-xs font-medium text-status-danger">Overdue</span> : null}
       </div>
       {shortcuts.length > 0 ? (
-        <div className="flex flex-wrap gap-1" aria-label="Quick due dates">
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Quick due dates">
           {shortcuts.map((option) => (
             <button
               key={option.label}
