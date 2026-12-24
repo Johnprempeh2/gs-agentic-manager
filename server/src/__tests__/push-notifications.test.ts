@@ -414,6 +414,12 @@ describe("recent notifications", () => {
 });
 
 describe("decision push message", () => {
+  it("names the task without its number (GRE-9703)", () => {
+    const numbered = { ...card("task:a", "GRE-12 Fix the header"), task: { identifier: "GRE-12" } } as DecisionCard;
+    expect(decisionPushMessage([numbered], 1, "GRE").body).toBe("Fix the header");
+    expect(decisionPushMessage([numbered, card("task:b", "Two")], 2, "GRE").body).toBe("Fix the header and 1 more");
+  });
+
   it("summarises several decisions that arrive together", () => {
     expect(decisionPushMessage([card("task:a", "One"), card("task:b", "Two"), card("task:c", "Three")], 5, "GRE")).toEqual({
       title: "3 decisions need you",

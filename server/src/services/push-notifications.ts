@@ -177,17 +177,20 @@ export function assignedTaskPushMessage(fresh: Array<Pick<NeedsMeTask, "id" | "t
 /** One notification per round: the card itself, or a summary when several arrive at once. */
 export function decisionPushMessage(fresh: DecisionCard[], count: number, prefix: string): DecisionPushMessage {
   const first = fresh[0]!;
+  // A card is headed "GRE-12 Fix the header"; on a phone the name is enough (GRE-9703).
+  const number = first.task?.identifier;
+  const name = number && first.title.startsWith(`${number} `) ? first.title.slice(number.length + 1) : first.title;
   const url = `/${prefix}/decisions`;
   if (fresh.length === 1 && first.kind === "outage") {
     // An outage notice, not a decision (GRE-999): the card's text says it all.
     return { title: "GSAM lost the internet", body: first.reason, url, tag: first.id, badge: count };
   }
   if (fresh.length === 1) {
-    return { title: "A decision needs you", body: first.title, url, tag: first.id, badge: count, cardId: first.id };
+    return { title: "A decision needs you", body: name, url, tag: first.id, badge: count, cardId: first.id };
   }
   return {
     title: `${fresh.length} decisions need you`,
-    body: `${first.title} and ${fresh.length - 1} more`,
+    body: `${name} and ${fresh.length - 1} more`,
     url,
     tag: "decisions",
     badge: count,

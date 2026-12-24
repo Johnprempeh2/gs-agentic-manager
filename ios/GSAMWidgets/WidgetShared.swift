@@ -161,7 +161,7 @@ struct WCard: Decodable, Sendable {
 
     let id: String
     var kind: String? = nil
-    let title: String
+    var title: String
     let severity: String
     let recommendation: Recommendation?
     let waiting: Ref?
@@ -232,7 +232,29 @@ extension WCard.Action {
     var isPlainRequest: Bool { type == "request" && (input == nil || input == .null) && id != "cancel_task" }
 }
 
-struct WFeed: Decodable, Sendable { let cards: [WCard] }
+struct WFeed: Decodable, Sendable {
+    private enum CodingKeys: String, CodingKey { case cards }
+    let cards: [WCard]
+
+    init(from decoder: Decoder) throws {
+        cards = try decoder.container(keyedBy: CodingKeys.self).decode([WCard].self, forKey: .cards).map { card in
+            guard case let .object(task) = card.task, case let .string(number) = task["identifier"], case let .string(name) = task["title"] else { return card }
+            var card = card
+            card.title = card.title.namingTask(number: number, title: name)
+            return card
+        }
+    }
+}
+
+extension String {
+    /// The server writes a task as "GRE-12 Fix the header". People know it by
+    /// name (APP-71): the number goes where that task's title follows it, so a
+    /// number someone wrote in their own sentence stays.
+    func namingTask(number: String?, title: String?) -> String {
+        guard let number, let start = title?.prefix(12), !start.isEmpty else { return self }
+        return replacingOccurrences(of: "\(number) \(start)", with: String(start))
+    }
+}
 
 /// Runs a widget button's action, as the app's DecisionsModel.run does: it reads
 /// the card again (it may have been decided elsewhere) and sends its requests in order.

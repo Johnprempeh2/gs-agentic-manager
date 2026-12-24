@@ -464,7 +464,8 @@ extension EnvironmentValues {
     }
 }
 
-/// The Greatstone mark, top left on every tab; it opens Settings.
+/// The Greatstone mark, top left on every tab; it opens Settings. The only
+/// logo on Today (APP-72).
 struct AccountMenu: View {
     @State private var showsSettings = false
 
@@ -472,8 +473,9 @@ struct AccountMenu: View {
         Button {
             showsSettings = true
         } label: {
+            // As wide as the icon buttons beside it, so Today's title stays centred.
             GreatstoneMark(height: 20)
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(minWidth: 26, minHeight: 44)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("Settings and account")

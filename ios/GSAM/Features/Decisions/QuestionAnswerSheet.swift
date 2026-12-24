@@ -553,9 +553,6 @@ struct AnswerContextLabel: View {
         let title = task?.title ?? decision.card.title
         let label = HStack(spacing: 6) {
             Image(systemName: "checklist").font(.caption.weight(.semibold)).foregroundStyle(GS.mutedForeground)
-            if let key = task?.identifier {
-                Text(key).font(GS.font(.footnote, .semibold)).foregroundStyle(GS.primary)
-            }
             Text(title).font(GS.font(.footnote, .medium)).foregroundStyle(GS.mutedForeground).lineLimit(1)
             if task != nil, canOpen {
                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(GS.mutedForeground)
@@ -567,7 +564,7 @@ struct AnswerContextLabel: View {
             if let task, canOpen {
                 Button { link = .task(prefix: decision.company.issuePrefix, id: task.id) } label: { label }
                     .buttonStyle(.plain)
-                    .accessibilityLabel([task.identifier, title].compactMap(\.self).joined(separator: ", "))
+                    .accessibilityLabel(title)
                     .accessibilityHint("Opens the task")
             } else {
                 label.accessibilityElement(children: .combine)

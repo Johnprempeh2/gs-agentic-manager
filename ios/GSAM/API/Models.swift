@@ -42,8 +42,6 @@ struct Company: Decodable, Equatable, Identifiable, Sendable {
     /// The agent new chats, Ask, the widget and Siri go to; nil means the
     /// team's lead. Older servers leave it out.
     var defaultChatAgentId: String? = nil
-    /// The company's own logo, a path on the server.
-    var logoUrl: String? = nil
 }
 
 /// A short reference to a task, an approval or another thing in GSAM.
@@ -234,7 +232,14 @@ struct DecisionAgentRef: Decodable, Equatable, Identifiable, Sendable {
 
 struct DecisionCard: Decodable, Equatable, Identifiable, Sendable {
     struct Why: Decodable, Equatable, Sendable {
-        let text: String
+        struct HeldTask: Decodable, Equatable, Sendable {
+            let identifier: String?
+            let title: String
+        }
+
+        var text: String
+        /// The tasks `text` names.
+        var holdsUp: [HeldTask]? = nil
         let waitingSince: Date?
     }
 
@@ -263,9 +268,9 @@ struct DecisionCard: Decodable, Equatable, Identifiable, Sendable {
     let id: String
     let kind: String
     let task: Subject?
-    let title: String
-    let decision: String
-    let why: Why
+    var title: String
+    var decision: String
+    var why: Why
     let recommendation: Recommendation?
     let questions: [Question]
     let reason: String
@@ -353,6 +358,30 @@ struct DecisionsFeed: Decodable, Equatable, Sendable {
     let count: Int
     let assignableAgents: [DecisionAgentRef]
     let cards: [DecisionCard]
+}
+
+extension DecisionsFeed {
+    private enum CodingKeys: String, CodingKey { case count, assignableAgents, cards }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        count = try values.decode(Int.self, forKey: .count)
+        assignableAgents = try values.decode([DecisionAgentRef].self, forKey: .assignableAgents)
+        cards = try values.decode([DecisionCard].self, forKey: .cards).map(\.withoutTaskNumbers)
+    }
+}
+
+extension DecisionCard {
+    /// The card with its tasks named by title alone (APP-71).
+    var withoutTaskNumbers: DecisionCard {
+        var card = self
+        card.title = title.namingTask(number: task?.identifier, title: task?.title)
+        card.decision = decision.namingTask(number: task?.identifier, title: task?.title)
+        card.why.text = (why.holdsUp ?? []).reduce(why.text.namingTask(number: task?.identifier, title: task?.title)) {
+            $0.namingTask(number: $1.identifier, title: $1.title)
+        }
+        return card
+    }
 }
 
 // MARK: Tasks
