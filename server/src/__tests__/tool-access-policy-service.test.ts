@@ -1806,4 +1806,143 @@ describeEmbeddedPostgres("tool access policy service", () => {
       })).resolves.toMatchObject({ allowed: true, reasonCode: "allow_explicit_grant" });
     });
   });
+
+  // Upstream paperclip ef956e436 (#26992): a low_trust_review agent or run does
+  // not inherit company-wide MCP/app-connector access.
+  describe("low_trust_review company-wide connection access", () => {
+    const lowTrustPolicy = () => ({
+      trustPreset: "low_trust_review",
+      authorizationPolicy: {
+        trustBoundary: { mode: "low_trust_review", projectIds: [], rootIssueId: randomUUID() },
+      },
+    });
+
+    async function companyWideTool(permissions: Record<string, unknown> = {}) {
+      const company = await createCompany(db);
+      const agent = await createAgent(db, company.id, permissions);
+      const { connection, catalogEntry } = await createTool(db, company.id);
+      await db.insert(toolConnectionInstalls).values({
+        companyId: company.id,
+        connectionId: connection.id,
+        targetType: "company",
+        targetId: company.id,
+      });
+      const decide = (runContext?: { heartbeatRunId: string }) => toolAccessPolicyService(db).decide({
+        companyId: company.id,
+        actor: { actorType: "agent", actorId: agent.id, agentId: agent.id },
+        runContext,
+        request: { connectionId: connection.id, catalogEntryId: catalogEntry.id, toolName: "send_email" },
+      });
+      return { company, agent, connection, decide };
+    }
+
+    async function bindAllowProfile(companyId: string, targetType: "company" | "agent" | "project", targetId: string) {
+      const profile = await db.insert(toolProfiles).values({
+        companyId,
+        profileKey: `profile-${randomUUID()}`,
+        name: `Everything ${targetType} ${randomUUID()}`,
+        defaultAction: "allow",
+      }).returning().then((rows) => rows[0]!);
+      await db.insert(toolProfileBindings).values({ companyId, profileId: profile.id, targetType, targetId });
+      return profile;
+    }
+
+    it("denies a company-wide install and company profile to a low_trust_review agent", async () => {
+      const { company, decide } = await companyWideTool(lowTrustPolicy());
+      await bindAllowProfile(company.id, "company", company.id);
+
+      await expect(decide()).resolves.toMatchObject({
+        allowed: false,
+        decision: "deny",
+        reasonCode: "deny_connection_not_installed",
+      });
+    });
+
+    it("keeps company-wide access for a standard agent", async () => {
+      const { company, decide } = await companyWideTool();
+      await bindAllowProfile(company.id, "company", company.id);
+
+      await expect(decide()).resolves.toMatchObject({ allowed: true, reasonCode: "allow_profile" });
+    });
+
+    it("denies a low_trust_review agent with an unscoped tools:use grant or a company-wide allow policy", async () => {
+      const { company, agent, connection, decide } = await companyWideTool(lowTrustPolicy());
+      await db.insert(principalPermissionGrants).values({
+        companyId: company.id,
+        principalType: "agent",
+        principalId: agent.id,
+        permissionKey: "tools:use",
+        scope: null,
+      });
+      await expect(decide()).resolves.toMatchObject({ allowed: false, reasonCode: "deny_connection_not_installed" });
+
+      await db.insert(toolPolicies).values({
+        companyId: company.id,
+        policyType: "allow",
+        name: "Allow everyone",
+        selectors: { connectionId: connection.id },
+        priority: 10,
+      });
+      await expect(decide()).resolves.toMatchObject({ allowed: false, reasonCode: "deny_connection_not_installed" });
+    });
+
+    it("denies a low_trust_review agent a legacy connection with no installs", async () => {
+      const company = await createCompany(db);
+      const agent = await createAgent(db, company.id, lowTrustPolicy());
+      const { connection, catalogEntry } = await createTool(db, company.id);
+      await db.insert(principalPermissionGrants).values({
+        companyId: company.id,
+        principalType: "agent",
+        principalId: agent.id,
+        permissionKey: "tools:use",
+        scope: null,
+      });
+
+      await expect(toolAccessPolicyService(db).decide({
+        companyId: company.id,
+        actor: { actorType: "agent", actorId: agent.id, agentId: agent.id },
+        request: { connectionId: connection.id, catalogEntryId: catalogEntry.id, toolName: "send_email" },
+      })).resolves.toMatchObject({ allowed: false, reasonCode: "deny_connection_not_installed" });
+    });
+
+    it("allows a connection installed and bound for the low_trust_review agent itself", async () => {
+      const { company, agent, connection, decide } = await companyWideTool(lowTrustPolicy());
+      await db.insert(toolConnectionInstalls).values({
+        companyId: company.id,
+        connectionId: connection.id,
+        targetType: "agent",
+        targetId: agent.id,
+      });
+      await bindAllowProfile(company.id, "company", company.id);
+      await expect(decide()).resolves.toMatchObject({ allowed: false, reasonCode: "deny_default" });
+
+      await bindAllowProfile(company.id, "agent", agent.id);
+      await expect(decide()).resolves.toMatchObject({ allowed: true, reasonCode: "allow_profile" });
+    });
+
+    it("denies a standard agent running a low_trust_review run", async () => {
+      const { company, agent, decide } = await companyWideTool();
+      await bindAllowProfile(company.id, "company", company.id);
+      const run = await createRun(db, company.id, agent.id, { executionPolicy: lowTrustPolicy() });
+
+      await expect(decide({ heartbeatRunId: run.id })).resolves.toMatchObject({
+        allowed: false,
+        reasonCode: "deny_connection_not_installed",
+      });
+    });
+
+    it("hides company-wide installs and bindings from a low_trust_review agent's effective profiles", async () => {
+      const lowTrust = await companyWideTool(lowTrustPolicy());
+      await bindAllowProfile(lowTrust.company.id, "company", lowTrust.company.id);
+      const lowTrustView = await toolAccessService(db).getEffectiveProfilesForAgent(lowTrust.company.id, lowTrust.agent.id);
+      expect(lowTrustView.profiles).toEqual([]);
+      expect(lowTrustView.installedConnections).toEqual([]);
+
+      const standard = await companyWideTool();
+      await bindAllowProfile(standard.company.id, "company", standard.company.id);
+      const standardView = await toolAccessService(db).getEffectiveProfilesForAgent(standard.company.id, standard.agent.id);
+      expect(standardView.profiles).toHaveLength(1);
+      expect(standardView.installedConnections.map((row) => row.id)).toEqual([standard.connection.id]);
+    });
+  });
 });
