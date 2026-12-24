@@ -52,6 +52,7 @@ import type {
   CompanySkillFileDetail,
   CompanySkillFileInventoryEntry,
   CompanySkillForkPrecheckResult,
+  CompanyPortabilityFileEntry,
   CompanySkillForkRequest,
   CompanySkillForkResult,
   CompanySkillForkReassignment,
@@ -98,15 +99,18 @@ import type {
   CompanySkillVersionFileInventoryEntry,
   IssueAttachment,
   IssueDocument,
+  SkillPolicyEvaluationResource,
 } from "@greatstone/shared";
 import {
   isUuidLike,
   joinFrontmatterBlock,
   normalizeAgentUrlKey,
+  normalizeSkillPolicySourceLocator,
   parseFrontmatterMarkdown,
   splitFrontmatterBlock,
   stringifyFrontmatter,
 } from "@greatstone/shared";
+import { normalizeSkillPolicySourceType } from "./company-skill-policy.js";
 import { resolvePaperclipInstanceRoot } from "../home-paths.js";
 import { conflict, forbidden, notFound, unprocessable } from "../errors.js";
 import { ghFetch, gitHubApiBase, resolveRawGitHubUrl } from "./github-fetch.js";
@@ -1117,6 +1121,33 @@ function deriveImportedSkillSource(
       sourceKind: "catalog",
     },
   };
+}
+
+/** The skill policy resource for an import source (upstream #27097). */
+export function resolveSkillImportPolicyResource(source: string): SkillPolicyEvaluationResource {
+  const resolvedSource = parseSkillImportSourceInput(source).resolvedSource;
+  return {
+    sourceType: normalizeSkillPolicySourceType(
+      isGitRepoSkillImportSource(resolvedSource) ? "git" : /^https?:\/\//i.test(resolvedSource) ? "external_package" : "workspace",
+    ),
+    sourceLocator: normalizeSkillPolicySourceLocator(resolvedSource),
+  };
+}
+
+/** The skill policy resources for the SKILL.md files in a package (upstream #27097). */
+export function listPackageSkillPolicyResources(
+  companyId: string,
+  files: Record<string, CompanyPortabilityFileEntry>,
+): SkillPolicyEvaluationResource[] {
+  const textFiles: Record<string, string> = {};
+  for (const [filePath, entry] of Object.entries(files)) {
+    if (typeof entry === "string") textFiles[filePath] = entry;
+  }
+  return readInlineSkillImports(companyId, textFiles).map((imported) => ({
+    skillKey: imported.key,
+    sourceType: normalizeSkillPolicySourceType(imported.sourceType),
+    ...(imported.sourceLocator ? { sourceLocator: normalizeSkillPolicySourceLocator(imported.sourceLocator) } : {}),
+  }));
 }
 
 function readInlineSkillImports(companyId: string, files: Record<string, string>): ImportedSkill[] {

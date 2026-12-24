@@ -70,6 +70,8 @@ export type AuthorizationAction =
   | "decision_queue:manage"
   | "decision_queue:read"
   | "decision_triage:manage"
+  | "goal:read"
+  | "goal:manage"
   | "issue:comment"
   | "issue:mutate"
   | "issue:read"
@@ -159,6 +161,8 @@ function permissionForAction(action: AuthorizationAction): PermissionKey | null 
     action === "decision_queue:manage" ||
     action === "decision_queue:read" ||
     action === "decision_triage:manage" ||
+    action === "goal:read" ||
+    action === "goal:manage" ||
     action === "issue:read" ||
     action === "project:read" ||
     action === "runtime:manage" ||
@@ -1139,6 +1143,8 @@ export function authorizationService(db: Db | DbTransaction) {
       input.action === "decision_queue:manage" ||
       input.action === "decision_queue:read" ||
       input.action === "decision_triage:manage" ||
+      input.action === "goal:read" ||
+      input.action === "goal:manage" ||
       input.action === "agent_config:read" ||
       input.action === "agent_config:update" ||
       input.action === "skill_config:update" ||
@@ -1314,6 +1320,8 @@ export function authorizationService(db: Db | DbTransaction) {
       input.action === "decision_queue:manage" ||
       input.action === "decision_queue:read" ||
       input.action === "decision_triage:manage" ||
+      input.action === "goal:read" ||
+      input.action === "goal:manage" ||
       input.action === "agent:read" ||
       input.action === "agent:wake" ||
       input.action === "project:read" ||
@@ -1384,6 +1392,8 @@ export function authorizationService(db: Db | DbTransaction) {
       input.action === "decision_queue:manage" ||
       input.action === "decision_queue:read" ||
       input.action === "decision_triage:manage" ||
+      input.action === "goal:read" ||
+      input.action === "goal:manage" ||
       input.action === "agent:read" ||
       input.action === "agent:wake" ||
       input.action === "project:read" ||
@@ -1853,6 +1863,7 @@ export function authorizationService(db: Db | DbTransaction) {
             input.action === "agent:read" ||
             input.action === "company_scope:read" ||
             input.action === "decision_queue:read" ||
+            input.action === "goal:read" ||
             input.action === "issue:read" ||
             input.action === "project:read"
           ) {
@@ -1867,7 +1878,8 @@ export function authorizationService(db: Db | DbTransaction) {
               input.action === "issue:comment" ||
               input.action === "issue:mutate" ||
               input.action === "decision_queue:manage" ||
-              input.action === "decision_triage:manage"
+              input.action === "decision_triage:manage" ||
+              input.action === "goal:manage"
             ) &&
             membership.membershipRole !== "viewer"
           ) {
@@ -1967,6 +1979,8 @@ export function authorizationService(db: Db | DbTransaction) {
           input.action === "decision_queue:manage" ||
           input.action === "decision_queue:read" ||
           input.action === "decision_triage:manage" ||
+          input.action === "goal:read" ||
+          input.action === "goal:manage" ||
           input.action === "issue:read" ||
           input.action === "project:read" ||
           input.action === "runtime:manage" ||
@@ -1981,7 +1995,8 @@ export function authorizationService(db: Db | DbTransaction) {
             input.action === "runtime:manage" ||
             input.action === "secrets:read" ||
             input.action === "decision_queue:manage" ||
-            input.action === "decision_triage:manage";
+            input.action === "decision_triage:manage" ||
+            input.action === "goal:manage";
           if (membership && (!requiresNonViewer || membership.membershipRole !== "viewer")) {
             return allow({
               action: input.action,
@@ -2296,6 +2311,7 @@ export function authorizationService(db: Db | DbTransaction) {
       input.action === "agent:read" ||
       input.action === "company_scope:read" ||
       input.action === "decision_queue:read" ||
+      input.action === "goal:read" ||
       input.action === "issue:read" ||
       input.action === "project:read" ||
       input.action === "runtime:manage" ||
@@ -2309,7 +2325,11 @@ export function authorizationService(db: Db | DbTransaction) {
       });
     }
 
-    if (input.action === "decision_queue:manage" || input.action === "decision_triage:manage") {
+    if (
+      input.action === "decision_queue:manage" ||
+      input.action === "decision_triage:manage" ||
+      input.action === "goal:manage"
+    ) {
       if (!isSimpleAssignableAgentStatus(actorAgent.status)) {
         return deny({
           action: input.action,
