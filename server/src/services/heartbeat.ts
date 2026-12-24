@@ -441,6 +441,7 @@ import {
   type AuthorizationActor,
 } from "./authorization.js";
 import { createToolGatewayService } from "./tool-gateway.js";
+import { installTargetsAgentSql } from "./tool-access-connection-boundary.js";
 import { toolAccessService } from "./tool-access.js";
 import { visibleIssueCondition } from "./issue-visibility.js";
 import { ISSUE_BLOCKERS_RESOLVED_WAKE_REASON } from "./issue-dependency-wakeups.js";
@@ -5300,6 +5301,8 @@ export async function createManagedMcpRunConfig(input: {
   config: Record<string, unknown>;
   projectId: string | null;
   issueId: string | null;
+  /** A low_trust_review run gets only connections installed for its agent (upstream #26992). */
+  lowTrust?: boolean;
 }): Promise<ManagedMcpGatewayRunConfig | null> {
   if (!adapterSupportsManagedMcpConfig(input.agent.adapterType)) return null;
   if (input.config.managedMcpOnly === false) return null;
@@ -5345,7 +5348,11 @@ export async function createManagedMcpRunConfig(input: {
     .where(
       and(
         eq(toolConnectionInstalls.companyId, input.agent.companyId),
-        sql`((${toolConnectionInstalls.targetType} = 'company' and ${toolConnectionInstalls.targetId} = ${input.agent.companyId}) or (${toolConnectionInstalls.targetType} = 'agent' and ${toolConnectionInstalls.targetId} = ${input.agent.id}))`,
+        installTargetsAgentSql({
+          companyId: input.agent.companyId,
+          agentId: input.agent.id,
+          lowTrust: input.lowTrust === true,
+        }),
       ),
     );
   const [runIdentity] = await input.db
@@ -28106,6 +28113,7 @@ export function heartbeatService(
               config: runtimeConfig,
               projectId: issueRef?.projectId ?? null,
               issueId: issueRef?.id ?? null,
+              lowTrust: trustPreset.kind !== "standard",
             });
             if (managedMcpConfig) {
               adapterContext.paperclipManagedMcp = managedMcpConfig;

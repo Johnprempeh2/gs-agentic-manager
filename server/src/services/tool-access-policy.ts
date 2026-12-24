@@ -22,7 +22,12 @@ import {
   toolProfiles,
   toolRateLimitCounters,
 } from "@greatstone/db";
-import { readConnectionAccessBoundary } from "./tool-access-connection-boundary.js";
+import {
+  isConnectionBlockedForAgent,
+  isProfileBindingAllowedForTrust,
+  readConnectionAccessBoundary,
+} from "./tool-access-connection-boundary.js";
+import { resolveCoreTrustPreset } from "./trust-preset-resolver.js";
 import type {
   ToolAccessDecision,
   ToolAccessDecisionInput,
@@ -74,6 +79,8 @@ type ToolAccessContext = {
   riskLevel: ToolRiskLevel | null;
   argumentsHash: string;
   arguments: unknown;
+  /** The agent, run, issue or project resolves to low_trust_review (or a denied preset). */
+  lowTrust?: boolean;
 };
 
 type RedactionResult = {
@@ -897,6 +904,10 @@ export function toolAccessPolicyService(db: Db) {
     let projectId = input.runContext?.projectId ?? null;
     let routineId = input.runContext?.routineId ?? null;
     const gatewayId = input.runContext?.gatewayId ?? null;
+    let agentPermissions: unknown = null;
+    let runExecutionPolicy: unknown = null;
+    let issueExecutionPolicy: unknown = null;
+    let projectExecutionWorkspacePolicy: unknown = null;
 
     if (input.actor.actorType === "agent") {
       const [agent] = await db.select().from(agents).where(and(eq(agents.id, agentId ?? ""), eq(agents.companyId, input.companyId)));
@@ -904,6 +915,7 @@ export function toolAccessPolicyService(db: Db) {
         return { ok: false, redaction, decision: decision("deny", "deny_missing_agent", "Authenticated agent was not found in the company.", [], [], { redactionPlan: redaction.redactionPlan }) };
       }
       agentId = agent.id;
+      agentPermissions = agent.permissions;
     }
 
     if (heartbeatRunId) {
@@ -913,6 +925,7 @@ export function toolAccessPolicyService(db: Db) {
       }
       agentId = run.agentId;
       const snapshot = isRecord(run.contextSnapshot) ? run.contextSnapshot : {};
+      runExecutionPolicy = snapshot.executionPolicy ?? null;
       const runIssueId = snapshotString(snapshot, "issueId");
       const runProjectId = snapshotString(snapshot, "projectId");
       const runRoutineId = snapshotString(snapshot, "routineId");
@@ -935,12 +948,14 @@ export function toolAccessPolicyService(db: Db) {
         return { ok: false, redaction, decision: decision("deny", "deny_run_context_mismatch", "Project context does not match the issue context.", [], [], { redactionPlan: redaction.redactionPlan }) };
       }
       projectId = projectId ?? issue.projectId;
+      issueExecutionPolicy = issue.executionPolicy;
     }
     if (projectId) {
       const [project] = await db.select().from(projects).where(eq(projects.id, projectId));
       if (!project || project.companyId !== input.companyId) {
         return { ok: false, redaction, decision: decision("deny", "deny_company_boundary", "Project context is outside the company.", [], [], { redactionPlan: redaction.redactionPlan }) };
       }
+      projectExecutionWorkspacePolicy = project.executionWorkspacePolicy;
     }
     if (routineId) {
       const [routine] = await db.select().from(routines).where(eq(routines.id, routineId));
@@ -1022,6 +1037,18 @@ export function toolAccessPolicyService(db: Db) {
         ? "mcp_local_stdio"
         : null);
 
+    // A denied preset fails closed like low_trust_review (upstream #26992).
+    const trustKind = input.actor.actorType === "agent"
+      ? resolveCoreTrustPreset({
+          companyId: input.companyId,
+          agent: { companyId: input.companyId, permissions: agentPermissions },
+          project: projectId ? { companyId: input.companyId, executionWorkspacePolicy: projectExecutionWorkspacePolicy } : null,
+          issue: issueId ? { companyId: input.companyId, executionPolicy: issueExecutionPolicy } : null,
+          run: heartbeatRunId ? { companyId: input.companyId, executionPolicy: runExecutionPolicy } : null,
+        }).kind
+      : "standard";
+    const lowTrust = trustKind === "low_trust_review" || trustKind === "denied";
+
     return {
       ok: true,
       redaction,
@@ -1048,13 +1075,19 @@ export function toolAccessPolicyService(db: Db) {
         riskLevel,
         argumentsHash: redaction.summary.sha256 ?? sha256(input.request.arguments ?? {}),
         arguments: input.request.arguments ?? {},
+        lowTrust,
       },
     };
   }
 
   async function effectiveProfiles(ctx: ToolAccessContext) {
     const bindings = await db.select().from(toolProfileBindings).where(eq(toolProfileBindings.companyId, ctx.companyId));
-    const matchingBindings = bindings.filter((binding) => targetMatches(binding, ctx));
+    // A low-trust agent keeps its own (agent, issue, gateway) bindings for a
+    // connection's tools; shared company, project and routine defaults do not
+    // reach it. Built-in tools with no connection keep their usual bindings.
+    const lowTrustConnection = Boolean(ctx.lowTrust && ctx.connectionId);
+    const matchingBindings = bindings.filter((binding) =>
+      isProfileBindingAllowedForTrust(binding.targetType, lowTrustConnection) && targetMatches(binding, ctx));
     if (matchingBindings.length === 0) return { profiles: [], entries: [] as Array<typeof toolProfileEntries.$inferSelect> };
     const candidateProfileIds = profileIdsInBindingOrder(matchingBindings);
     const candidateProfiles = await db.select().from(toolProfiles).where(and(
@@ -1233,8 +1266,10 @@ export function toolAccessPolicyService(db: Db) {
       ? await readConnectionAccessBoundary(db, { companyId: ctx.companyId, agentId: ctx.agentId, connectionId: ctx.connectionId })
       : null;
     // Only explicit block/allow policies and tool-targeted grants may reach an
-    // install-governed connection from an agent it is not installed for.
-    const blockedByConnectionInstall = Boolean(connectionBoundary?.requiresInstall && !connectionBoundary.installedForAgent);
+    // install-governed connection from an agent it is not installed for. A
+    // low-trust agent needs the connection installed for that agent itself:
+    // no company-wide install, allow policy or grant reaches it.
+    const blockedByConnectionInstall = isConnectionBlockedForAgent(connectionBoundary, ctx.lowTrust);
     const profileState = await effectiveProfiles(ctx);
     const effectiveProfileIds = profileState.profiles.map((profile) => profile.id);
     const permittedByProfile = !blockedByConnectionInstall && profileState.profiles.some((profile) => {
@@ -1349,6 +1384,7 @@ export function toolAccessPolicyService(db: Db) {
         return decision("require_approval", "requires_approval_policy", policy.description ?? "Tool access requires approval.", effectiveProfileIds, [policy.id], { redactionPlan: redaction.redactionPlan, policyExplanation });
       }
       if (policy.policyType === "allow") {
+        if (ctx.lowTrust && blockedByConnectionInstall) continue;
         return decision("allow", "allow_policy", "Tool access allowed by policy.", effectiveProfileIds, [policy.id], { redactionPlan: redaction.redactionPlan, policyExplanation });
       }
     }
@@ -1360,8 +1396,13 @@ export function toolAccessPolicyService(db: Db) {
     // off), and so does any entry that selects this action, connection or
     // application. A grant that names the action, connection or application
     // still applies. Board users keep their operator grants.
+    if (ctx.lowTrust && blockedByConnectionInstall) {
+      return decision("deny", "deny_connection_not_installed",
+        "This connection is not installed for this agent.", effectiveProfileIds, [], { redactionPlan: redaction.redactionPlan });
+    }
     const governedByConnectionProfile = ctx.actorType === "agent" && !!ctx.connectionId && (
-      Boolean(connectionBoundary?.requiresInstall || connectionBoundary?.hasManagedProfile)
+      ctx.lowTrust
+      || Boolean(connectionBoundary?.requiresInstall || connectionBoundary?.hasManagedProfile)
       || profileState.profiles.some((profile) => isConnectionAccessProfile(profile, ctx.connectionId))
       || profileState.entries.some((entry) => entry.connectionId === ctx.connectionId || profileEntryMatches(entry, ctx))
     );
