@@ -5138,6 +5138,26 @@ export function createToolGatewayService(
         },
       });
     }
+    const trustedRuntimeHost =
+      options.trustedLocalStdioRuntimeHost ??
+      process.env.GSAM_TRUSTED_MCP_RUNTIME_HOST ??
+      process.env.GSAM_TOOL_RUNTIME_TRUSTED_HOST ??
+      null;
+    if (
+      options.deploymentMode === "authenticated" &&
+      options.deploymentExposure === "public" &&
+      !trustedRuntimeHost
+    ) {
+      throw new ToolGatewayHttpError(
+        403,
+        "Local stdio MCP connections are not allowed in this deployment",
+        "local_stdio_host_disallowed",
+        {
+          connectionId: input.connection.id,
+          templateId: input.template.templateId,
+        },
+      );
+    }
     if (!input.template.command) {
       throw new ToolGatewayHttpError(
         501,
