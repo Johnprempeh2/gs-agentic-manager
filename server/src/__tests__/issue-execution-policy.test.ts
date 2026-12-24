@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { applyIssueExecutionPolicyTransition, normalizeIssueExecutionPolicy, parseIssueExecutionState } from "../services/issue-execution-policy.ts";
+import {
+  applyIssueExecutionPolicyTransition,
+  buildIssueMonitorTriggeredPatch,
+  normalizeIssueExecutionPolicy,
+  parseIssueExecutionState,
+} from "../services/issue-execution-policy.ts";
 import type { IssueExecutionPolicy, IssueExecutionState } from "@greatstone/shared";
 
 const coderAgentId = "11111111-1111-4111-8111-111111111111";
@@ -2124,6 +2129,131 @@ describe("issue execution policy transitions", () => {
           monitorExplicitlyUpdated: true,
         }),
       ).toThrow("Monitor bounds are already exhausted");
+    });
+
+    describe("attempts count per wait (GRE-9807)", () => {
+      type MonitorIssue = Record<string, unknown> & { executionPolicy: unknown };
+
+      function waitPolicy(serviceName: string, nextCheckAt = "2099-04-11T12:30:00.000Z") {
+        return normalizeIssueExecutionPolicy({
+          stages: [],
+          monitor: { nextCheckAt, kind: "external_service", serviceName, maxAttempts: 3, scheduledBy: "assignee" },
+        })!;
+      }
+
+      function schedule(issue: MonitorIssue, policy: IssueExecutionPolicy): MonitorIssue {
+        const result = applyIssueExecutionPolicyTransition({
+          issue: issue as never,
+          policy,
+          previousPolicy: normalizeIssueExecutionPolicy(issue.executionPolicy),
+          requestedAssigneePatch: {},
+          actor: { agentId: coderAgentId },
+          monitorExplicitlyUpdated: true,
+        });
+        return { ...issue, executionPolicy: policy, ...result.patch };
+      }
+
+      function wake(issue: MonitorIssue): MonitorIssue {
+        return {
+          ...issue,
+          ...buildIssueMonitorTriggeredPatch({
+            issue: issue as never,
+            policy: normalizeIssueExecutionPolicy(issue.executionPolicy),
+            triggeredAt: new Date("2099-04-11T12:31:00.000Z"),
+          }),
+        };
+      }
+
+      function freshIssue(): MonitorIssue {
+        return {
+          status: "in_progress",
+          assigneeAgentId: coderAgentId,
+          assigneeUserId: null,
+          executionPolicy: null,
+          executionState: null,
+          monitorAttemptCount: 0,
+          monitorNextCheckAt: null,
+          monitorLastTriggeredAt: null,
+          monitorNotes: null,
+          monitorScheduledBy: null,
+        };
+      }
+
+      function useAllAttempts(serviceName: string): MonitorIssue {
+        let issue = freshIssue();
+        for (let i = 0; i < 3; i += 1) issue = wake(schedule(issue, waitPolicy(serviceName)));
+        expect(issue.monitorAttemptCount).toBe(3);
+        return issue;
+      }
+
+      it("gives a new wait the full count after an earlier wait used all its attempts", () => {
+        let issue = useAllAttempts("GitHub CI");
+
+        issue = schedule(issue, waitPolicy("PR review"));
+        expect(issue.monitorAttemptCount).toBe(0);
+        expect(parseIssueExecutionState(issue.executionState)?.monitor).toMatchObject({
+          status: "scheduled",
+          serviceName: "PR review",
+          attemptCount: 0,
+        });
+
+        for (let i = 0; i < 2; i += 1) issue = schedule(wake(issue), waitPolicy("PR review"));
+        issue = wake(issue);
+        expect(issue.monitorAttemptCount).toBe(3);
+      });
+
+      it("still stops repeated wakes inside one wait at maxAttempts", () => {
+        const issue = useAllAttempts("GitHub CI");
+
+        expect(() => schedule(issue, waitPolicy("GitHub CI"))).toThrow(
+          "Monitor bounds are already exhausted: this wait's monitor has already woken the task 3 times",
+        );
+      });
+
+      it("keeps the count when a scheduled check is moved inside the same wait", () => {
+        let issue = schedule(wake(schedule(freshIssue(), waitPolicy("GitHub CI"))), waitPolicy("GitHub CI"));
+        issue = schedule(issue, waitPolicy("GitHub CI", "2099-04-12T12:30:00.000Z"));
+
+        expect(parseIssueExecutionState(issue.executionState)?.monitor).toMatchObject({
+          status: "scheduled",
+          nextCheckAt: "2099-04-12T12:30:00.000Z",
+          attemptCount: 1,
+        });
+      });
+
+      it("starts a new count after the last wait was cleared by hand", () => {
+        let issue = freshIssue();
+        for (let i = 0; i < 2; i += 1) issue = wake(schedule(issue, waitPolicy("GitHub CI")));
+        issue = schedule(issue, waitPolicy("GitHub CI"));
+        const cleared = applyIssueExecutionPolicyTransition({
+          issue: issue as never,
+          policy: null,
+          previousPolicy: normalizeIssueExecutionPolicy(issue.executionPolicy),
+          requestedAssigneePatch: {},
+          actor: { agentId: coderAgentId },
+          monitorExplicitlyUpdated: true,
+        });
+        issue = { ...issue, executionPolicy: null, ...cleared.patch };
+        expect(issue.monitorAttemptCount).toBe(2);
+        expect(parseIssueExecutionState(issue.executionState)?.monitor).toMatchObject({ clearReason: "manual" });
+
+        issue = schedule(issue, waitPolicy("GitHub CI"));
+        expect(issue.monitorAttemptCount).toBe(0);
+      });
+
+      it("keeps the count when the last wait was cleared for running out", () => {
+        const issue = useAllAttempts("GitHub CI");
+        const state = parseIssueExecutionState(issue.executionState)!;
+        const exhausted: MonitorIssue = {
+          ...issue,
+          executionState: {
+            ...state,
+            monitor: { ...state.monitor!, status: "cleared", clearReason: "max_attempts_exhausted", clearedAt: "2099-04-11T12:32:00.000Z" },
+          },
+        };
+
+        expect(() => schedule(exhausted, waitPolicy("GitHub CI"))).toThrow("Monitor bounds are already exhausted");
+      });
     });
   });
 });
