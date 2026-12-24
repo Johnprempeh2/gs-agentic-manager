@@ -871,6 +871,14 @@ function defaultProviderConfigStatus(provider: SecretProvider): SecretProviderCo
   return COMING_SOON_SECRET_PROVIDERS.has(provider) ? "coming_soon" : "ready";
 }
 
+const RESERVED_INTERNAL_USER_SECRET_KEY_RE = /^(?:tool_app\.|tool_oauth\.|ai_[0-9a-f]{8}[-_][0-9a-f]{4}[-_][0-9a-f]{4}[-_][0-9a-f]{4}[-_][0-9a-f]{12}$)/i;
+
+export function assertBindableUserSecretKey(key: string) {
+  if (RESERVED_INTERNAL_USER_SECRET_KEY_RE.test(key.trim())) {
+    throw unprocessable(`Reserved internal user secret key cannot be bound: ${key}`);
+  }
+}
+
 function secretResolutionErrorCode(error: unknown): SecretResolutionErrorCode {
   if (isSecretProviderClientError(error)) return "provider_error";
   if (error instanceof HttpError) {
@@ -2027,6 +2035,7 @@ export function secretService(db: Db | DbTransaction) {
         continue;
       }
       if (binding.type === "user_secret_ref") {
+        assertBindableUserSecretKey(binding.key);
         normalized[key] = binding;
         continue;
       }
@@ -5225,6 +5234,7 @@ export function secretService(db: Db | DbTransaction) {
         if (!parsed.success) continue;
         const binding = canonicalizeBinding(parsed.data as EnvBinding);
         if (binding.type === "user_secret_ref") {
+          assertBindableUserSecretKey(binding.key);
           await resolveUserSecretDefinition(companyId, { definitionKey: binding.key }, bindingDb, {
             envKey: key,
             configPath: `${pathPrefix}.${key}`,
@@ -5410,6 +5420,7 @@ export function secretService(db: Db | DbTransaction) {
           manifest.push(secretResolution.manifestEntry);
           secretKeys.add(key);
         } else {
+          assertBindableUserSecretKey(binding.key);
           const secretResolution = await secretService(db).resolveUserSecretValue(
             companyId,
             {
@@ -5822,6 +5833,7 @@ export function secretService(db: Db | DbTransaction) {
               secretKeys.add(key);
             } else {
               if (opts?.skipUserSecrets) continue;
+              assertBindableUserSecretKey(binding.key);
               const secretResolution = await secretService(db).resolveUserSecretValue(
                 companyId,
                 {
@@ -5868,6 +5880,7 @@ export function secretService(db: Db | DbTransaction) {
             delete resolved[key];
             continue;
           }
+          assertBindableUserSecretKey(binding.key);
           const secretResolution = await secretService(db).resolveUserSecretValue(
             companyId,
             {

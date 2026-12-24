@@ -382,9 +382,11 @@ const CLAUDE_TRANSIENT_COMPACTION_ABORT_RE =
 // break the turn and clear the exhausted session.
 export function createClaudeAcpCompactionLoopGuard(): AcpxCompactionLoopGuard {
   let compactionsWithoutProgress = 0;
+  let compactionInFlight = false;
   return {
     observeEvent(event) {
       if (event.type === "tool_call") {
+        compactionInFlight = false;
         compactionsWithoutProgress = 0;
         return null;
       }
@@ -395,6 +397,8 @@ export function createClaudeAcpCompactionLoopGuard(): AcpxCompactionLoopGuard {
       const messageId = typeof rawMessageId === "string" && rawMessageId ? rawMessageId : null;
       const trimmed = event.text.trim();
       if (!messageId && trimmed === "Compacting...") {
+        if (compactionInFlight) return null;
+        compactionInFlight = true;
         compactionsWithoutProgress += 1;
         if (compactionsWithoutProgress >= 2) {
           return {
@@ -406,7 +410,12 @@ export function createClaudeAcpCompactionLoopGuard(): AcpxCompactionLoopGuard {
         }
         return null;
       }
+      if (!messageId && trimmed === "Compacting completed.") {
+        compactionInFlight = false;
+        return null;
+      }
       if (!messageId && trimmed.startsWith("Compacting failed")) {
+        compactionInFlight = false;
         const detail = trimmed.slice("Compacting failed".length).replace(/^[:.]\s*/, "");
         if (CLAUDE_TRANSIENT_COMPACTION_ABORT_RE.test(detail)) {
           compactionsWithoutProgress = Math.max(0, compactionsWithoutProgress - 1);
@@ -419,7 +428,8 @@ export function createClaudeAcpCompactionLoopGuard(): AcpxCompactionLoopGuard {
             + "The session has been reset so the next run continues fresh.",
         };
       }
-      if (trimmed.length > 0 && (messageId !== null || trimmed !== "Compacting completed.")) {
+      if (trimmed.length > 0) {
+        compactionInFlight = false;
         compactionsWithoutProgress = 0;
       }
       return null;

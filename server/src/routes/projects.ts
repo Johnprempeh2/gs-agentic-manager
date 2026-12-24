@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { and, eq, sql } from "drizzle-orm";
 import { activityLog } from "@greatstone/db";
 import { projectToolContext } from "../services/project-tool-context.js";
@@ -45,6 +46,7 @@ import {
   collectProjectWorkspaceCommandPaths,
 } from "./workspace-command-authz.js";
 import { assertCanManageProjectWorkspaceRuntimeServices } from "./workspace-runtime-service-authz.js";
+import { assertStandardTrustForControlPlaneWrite } from "./agent-request-trust.js";
 import { findExistingManagedProjectCheckout, readCheckoutHead } from "../services/managed-project-checkout.js";
 import { previewUpdateService, type PreviewUpdateOutcome } from "../services/preview-update.js";
 import { logger } from "../middleware/logger.js";
@@ -151,6 +153,14 @@ export function projectRoutes(db: Db) {
       throw conflict("Project shortname is ambiguous in this company. Use the project ID.");
     }
     return resolved.project?.id ?? rawId;
+  }
+
+  /**
+   * A low-trust run may read projects in its boundary but never create,
+   * change or delete one, or its workspaces (upstream #27098).
+   */
+  function assertProjectWrite(req: Request, companyId: string) {
+    return assertStandardTrustForControlPlaneWrite(db, req, companyId, "projects");
   }
 
   async function assertProjectReadAllowed(req: Request, res: Response, project: { id: string; companyId: string }) {
@@ -264,6 +274,7 @@ export function projectRoutes(db: Db) {
   router.post("/companies/:companyId/projects", validate(createProjectSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
+    await assertProjectWrite(req, companyId);
     type CreateProjectPayload = Parameters<typeof svc.create>[1] & {
       workspace?: Parameters<typeof svc.createWorkspace>[1];
       repositoryIds?: string[];
@@ -272,6 +283,14 @@ export function projectRoutes(db: Db) {
     const { workspace, repositoryIds, repositoryUrls, idempotencyKey, ...projectData } = req.body as CreateProjectPayload & { idempotencyKey?: string; repositoryUrls?: string[] };
     const runContext = req.actor.type === "agent" && req.actor.source === "agent_jwt" && req.actor.runId
       ? await projectToolContext(db, req.actor, true) : null;
+    if (req.actor.type === "agent") {
+      if (projectData.env !== undefined) {
+        throw forbidden("Agents cannot configure project environment variables");
+      }
+      if (projectData.executionWorkspacePolicy?.authorizationPolicy !== undefined) {
+        throw forbidden("Agents cannot configure project workspace authorization policies");
+      }
+    }
     await assertProjectEnvironmentSelection(
       companyId,
       readProjectPolicyEnvironmentId(projectData.executionWorkspacePolicy),
@@ -356,7 +375,31 @@ export function projectRoutes(db: Db) {
     const id = req.params.id as string;
     const existing = await getAccessibleResource(req, res, svc.getById(id), "Project not found");
     if (!existing) return;
+    await assertProjectWrite(req, existing.companyId);
     const body = { ...req.body };
+    if (req.actor.type === "agent") {
+      if (body.env !== undefined) {
+        throw forbidden("Agents cannot configure project environment variables");
+      }
+      if (body.executionWorkspacePolicy !== undefined) {
+        const nextPolicy =
+          body.executionWorkspacePolicy && typeof body.executionWorkspacePolicy === "object" && !Array.isArray(body.executionWorkspacePolicy)
+            ? (body.executionWorkspacePolicy as unknown as Record<string, unknown>)
+            : null;
+        const existingPolicy =
+          existing.executionWorkspacePolicy && typeof existing.executionWorkspacePolicy === "object" && !Array.isArray(existing.executionWorkspacePolicy)
+            ? (existing.executionWorkspacePolicy as unknown as Record<string, unknown>)
+            : null;
+        const nextAuth = nextPolicy?.authorizationPolicy;
+        const existingAuth = existingPolicy?.authorizationPolicy;
+        const mutatesAuthPolicy = nextAuth !== undefined
+          ? !isDeepStrictEqual(nextAuth, existingAuth)
+          : existingAuth !== undefined && existingAuth !== null;
+        if (mutatesAuthPolicy) {
+          throw forbidden("Agents cannot configure project workspace authorization policies");
+        }
+      }
+    }
     assertNoAgentHostWorkspaceCommandMutation(
       req,
       collectProjectExecutionWorkspaceCommandPaths(body.executionWorkspacePolicy),
@@ -435,6 +478,7 @@ export function projectRoutes(db: Db) {
     const id = req.params.id as string;
     const existing = await getAccessibleResource(req, res, svc.getById(id), "Project not found");
     if (!existing) return;
+    await assertProjectWrite(req, existing.companyId);
     assertNoAgentHostWorkspaceCommandMutation(
       req,
       collectProjectWorkspaceCommandPaths(req.body),
@@ -474,6 +518,7 @@ export function projectRoutes(db: Db) {
       const workspaceId = req.params.workspaceId as string;
       const existing = await getAccessibleResource(req, res, svc.getById(id), "Project not found");
       if (!existing) return;
+      await assertProjectWrite(req, existing.companyId);
       assertNoAgentHostWorkspaceCommandMutation(
         req,
         collectProjectWorkspaceCommandPaths(req.body),
@@ -889,6 +934,7 @@ export function projectRoutes(db: Db) {
     const workspaceId = req.params.workspaceId as string;
     const existing = await getAccessibleResource(req, res, svc.getById(id), "Project not found");
     if (!existing) return;
+    await assertProjectWrite(req, existing.companyId);
     const workspace = await svc.removeWorkspace(id, workspaceId);
     if (!workspace) {
       res.status(404).json({ error: "Project workspace not found" });
@@ -917,6 +963,7 @@ export function projectRoutes(db: Db) {
     const id = req.params.id as string;
     const existing = await getAccessibleResource(req, res, svc.getById(id), "Project not found");
     if (!existing) return;
+    await assertProjectWrite(req, existing.companyId);
     // Hard delete is for the owner and admins; others archive.
     assertOwnerOrAdminForPerson(req, existing.companyId);
     const project = await svc.remove(id);

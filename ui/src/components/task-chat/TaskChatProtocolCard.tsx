@@ -475,6 +475,7 @@ function WorkspaceChangeCard({ item }: { item: TaskChatWorkspaceChangeItem }) {
           {item.files.length > 1 ? (
             <div
               className="flex max-w-full gap-1 overflow-x-auto pb-1"
+              role="group"
               aria-label="Changed files"
             >
               {item.files.map((file) => (

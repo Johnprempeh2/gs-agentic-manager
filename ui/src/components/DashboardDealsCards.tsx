@@ -48,7 +48,7 @@ export function DashboardDealsCards({ companyId }: { companyId: string }) {
   if (!summary) return null;
   const to = dealPipelines.length === 1 ? `/pipelines/${dealPipelines[0]!.id}` : "/pipelines";
   return (
-    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-3 xl:grid-cols-4" aria-label="Pipedrive deals">
+    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-3 xl:grid-cols-4" role="region" aria-label="Pipedrive deals">
       <MetricCard
         icon={Briefcase}
         value={summary.openValue || "0"}

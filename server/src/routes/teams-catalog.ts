@@ -6,20 +6,20 @@ import {
   catalogTeamPreviewSchema,
 } from "@greatstone/shared";
 import { validate } from "../middleware/validate.js";
-import { accessService, agentService, instanceSettingsService } from "../services/index.js";
+import { accessService, instanceSettingsService } from "../services/index.js";
 import {
   catalogTeamMatchesFilter,
   getCatalogTeamOrThrow,
   listCatalogTeams,
   readCatalogTeamFile,
   teamsCatalogService,
+  type CatalogTeamSourcePolicy,
 } from "../services/teams-catalog.js";
 import { conflict, forbidden, notFound } from "../errors.js";
 import { assertAuthenticated, assertCompanyAccess, getActorInfo } from "./authz.js";
 
 export function teamsCatalogRoutes(db: Db) {
   const router = Router();
-  const agents = agentService(db);
   const access = accessService(db);
   const svc = teamsCatalogService(db);
   const instanceSettings = instanceSettingsService(db);
@@ -38,20 +38,39 @@ export function teamsCatalogRoutes(db: Db) {
     return team;
   }
 
-  function canCreateAgents(agent: { permissions: Record<string, unknown> | null | undefined }) {
-    if (!agent.permissions || typeof agent.permissions !== "object") return false;
-    return Boolean((agent.permissions as Record<string, unknown>).canCreateAgents);
-  }
-
   function firstQueryString(value: unknown): string | undefined {
     if (typeof value === "string") return value;
     if (Array.isArray(value) && typeof value[0] === "string") return value[0];
     return undefined;
   }
 
+  // Upstream #27097: the installed list and preview need company scope read, so a
+  // low-trust, skill-test or task-bridge key cannot use them.
+  async function assertCanReadCompanyCatalogScope(req: Request, companyId: string) {
+    assertCompanyAccess(req, companyId);
+    const decision = await access.decide({
+      actor: req.actor,
+      action: "company_scope:read",
+      resource: { type: "company", companyId },
+    });
+    if (!decision.allowed) {
+      throw forbidden(decision.explanation);
+    }
+  }
+
+  function assertActorCanUseSourcePolicy(req: Request, sourcePolicy: CatalogTeamSourcePolicy | null | undefined) {
+    if (
+      req.actor.type === "agent"
+      && (sourcePolicy?.allowExternalSources || sourcePolicy?.allowUnpinnedOptionalSources || sourcePolicy?.allowLocalPathSources)
+    ) {
+      throw forbidden("Agents cannot override catalog team source policy.");
+    }
+  }
+
   // `action` is what the caller wants to do. With add mode `request` (GRE-434),
   // a client board user may only ask; the instance admin (Greatstone operator)
-  // can still install directly (GRE-668). Agents keep their own rule.
+  // can still install directly (GRE-668). Agents need the `agents:create`
+  // access decision (upstream #27097) and may only ask too (GRE-9775).
   async function assertCanInstallCatalogTeam(
     req: Request,
     companyId: string,
@@ -65,27 +84,25 @@ export function teamsCatalogRoutes(db: Db) {
       if (!allowed) {
         throw forbidden("Missing permission: agents:create");
       }
-      if (action === "install" && (await instanceSettings.getGeneral()).teamCatalogAddMode === "request") {
-        throw forbidden("This instance adds catalogue teams on request. Use request instead.");
-      }
+      await assertAddModeAllows(action);
       return;
     }
 
-    if (!req.actor.agentId) {
-      throw forbidden("Agent authentication required");
+    const decision = await access.decide({
+      actor: req.actor,
+      action: "agents:create",
+      resource: { type: "company", companyId },
+    });
+    if (!decision.allowed) {
+      throw forbidden(decision.explanation);
     }
+    await assertAddModeAllows(action);
+  }
 
-    const actorAgent = await agents.getById(req.actor.agentId);
-    if (!actorAgent || actorAgent.companyId !== companyId) {
-      throw forbidden("Agent key cannot access another company");
+  async function assertAddModeAllows(action: "install" | "request") {
+    if (action === "install" && (await instanceSettings.getGeneral()).teamCatalogAddMode === "request") {
+      throw forbidden("This instance adds catalogue teams on request. Use request instead.");
     }
-
-    const allowedByGrant = await access.hasPermission(companyId, "agent", actorAgent.id, "agents:create");
-    if (allowedByGrant || canCreateAgents(actorAgent)) {
-      return;
-    }
-
-    throw forbidden("Missing permission: can create agents");
   }
 
   router.get("/teams/catalog", async (req, res) => {
@@ -115,7 +132,7 @@ export function teamsCatalogRoutes(db: Db) {
 
   router.get("/companies/:companyId/teams/catalog/installed", async (req, res) => {
     const companyId = req.params.companyId as string;
-    assertCompanyAccess(req, companyId);
+    await assertCanReadCompanyCatalogScope(req, companyId);
     res.json(await svc.listInstalledCatalogTeams(companyId));
   });
 
@@ -125,7 +142,8 @@ export function teamsCatalogRoutes(db: Db) {
     async (req, res) => {
       const companyId = req.params.companyId as string;
       const catalogRef = firstQueryString(req.query.ref) ?? (req.params.catalogId as string);
-      assertCompanyAccess(req, companyId);
+      await assertCanReadCompanyCatalogScope(req, companyId);
+      assertActorCanUseSourcePolicy(req, req.body.sourcePolicy);
       await assertCatalogTeamOffered(catalogRef);
       const result = await svc.previewCatalogTeamImport(companyId, catalogRef, {
         ...req.body,
@@ -142,6 +160,7 @@ export function teamsCatalogRoutes(db: Db) {
       const companyId = req.params.companyId as string;
       const catalogRef = firstQueryString(req.query.ref) ?? (req.params.catalogId as string);
       await assertCanInstallCatalogTeam(req, companyId, "install");
+      assertActorCanUseSourcePolicy(req, req.body.sourcePolicy);
       await assertCatalogTeamOffered(catalogRef);
       const result = await svc.installCatalogTeam(companyId, catalogRef, {
         ...req.body,

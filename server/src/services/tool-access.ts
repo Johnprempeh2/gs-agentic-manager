@@ -41,6 +41,7 @@ import {
   companyMemberships,
   companySecretBindings,
   companySecrets,
+  instanceUserRoles,
   principalPermissionGrants,
   userSecretDefinitions,
   heartbeatRuns,
@@ -192,6 +193,7 @@ import {
   notFound,
   unprocessable,
 } from "../errors.js";
+import { loadAgentGrantedCompanySecretIds } from "./agent-secret-bindings.js";
 import { isUniqueViolation } from "../db-errors.js";
 import { assertCompanyTeams, syncGrantTeamAudience } from "./member-teams.js";
 import { logger } from "../middleware/logger.js";
@@ -226,6 +228,8 @@ import type { ConfigureRailwaySsh, RailwaySshSetup } from "@greatstone/shared";
 import { generateRailwaySshKey, RAILWAY_SSH_SECRET_PATH, validateRailwayKnownHosts } from "./railway-ssh.js";
 import { createRailwayClient, discoverRailwayWorkspace, isRailwayConnection, isRailwayEndpoint, isRailwayToolBlocked, normalizeRailwayToolName, RAILWAY_TOOLS, RAILWAY_TOOL_PREFIX, railwayRisk, RailwayError } from "./railway.js";
 import { toolAccessPolicyService } from "./tool-access-policy.js";
+import { installTargetsAgentSql, isProfileBindingAllowedForTrust } from "./tool-access-connection-boundary.js";
+import { resolveCoreTrustPreset } from "./trust-preset-resolver.js";
 import {
   createPipedriveClient,
   PipedriveAuthError,
@@ -4019,6 +4023,17 @@ export function toolAccessService(
     return null;
   }
 
+  // A low_trust_review (or denied) agent or run never inherits company-wide
+  // installs or shared profile bindings (upstream paperclip ef956e436, #26992).
+  function agentResolvesLowTrust(companyId: string, permissions: unknown, runExecutionPolicy?: unknown) {
+    const kind = resolveCoreTrustPreset({
+      companyId,
+      agent: { companyId, permissions },
+      run: runExecutionPolicy === undefined ? null : { companyId, executionPolicy: runExecutionPolicy },
+    }).kind;
+    return kind === "low_trust_review" || kind === "denied";
+  }
+
   async function loadBrokerRunContext(input: {
     companyId: string;
     agentId: string;
@@ -4096,6 +4111,7 @@ export function toolAccessService(
         runSnapshotString(snapshot, "projectId") ??
         runSnapshotString(paperclipIssue, "projectId"),
       routineId: runSnapshotString(snapshot, "routineId"),
+      executionPolicy: snapshot.executionPolicy ?? null,
       responsibleUserId,
     };
   }
@@ -4268,12 +4284,14 @@ export function toolAccessService(
     issueId: string | null;
     projectId: string | null;
     routineId: string | null;
+    lowTrust: boolean;
   }) {
     const bindings = await db
       .select()
       .from(toolProfileBindings)
       .where(eq(toolProfileBindings.companyId, input.companyId));
     const matchingBindings = bindings.filter((binding) => {
+      if (!isProfileBindingAllowedForTrust(binding.targetType, input.lowTrust)) return false;
       if (binding.targetType === "company")
         return binding.targetId === input.companyId;
       if (binding.targetType === "agent")
@@ -5126,12 +5144,13 @@ export function toolAccessService(
     agentId: string | null | undefined,
     label: string,
   ) {
-    if (!agentId) return;
+    if (!agentId) return { lowTrust: false };
     const [row] = await db
-      .select({ id: agents.id })
+      .select({ id: agents.id, permissions: agents.permissions })
       .from(agents)
       .where(and(eq(agents.id, agentId), eq(agents.companyId, companyId)));
     if (!row) throw unprocessable(`${label} must belong to the same company`);
+    return { lowTrust: agentResolvesLowTrust(companyId, row.permissions) };
   }
 
   async function assertOptionalPlugin(pluginId: string | null | undefined) {
@@ -5151,15 +5170,26 @@ export function toolAccessService(
       projectionClass?: string | null;
       projectionAllowlistKey?: string | null;
     }>,
+    options?: {
+      actor?: ActorInfo | null;
+      /** Secrets already on the connection or created by this call. */
+      existingSecretIds?: Iterable<string>;
+    },
   ) {
     if (refs.length === 0) return;
     for (const ref of refs) {
       assertClass3ToolCredentialRefAllowed(ref);
     }
     const secretIds = [...new Set(refs.map((ref) => ref.secretId))];
+    const byId = new Map<string, { id: string; scope: string; ownerUserId: string | null; createdByUserId: string | null }>();
     for (const secretId of secretIds) {
       const [secret] = await db
-        .select({ id: companySecrets.id })
+        .select({
+          id: companySecrets.id,
+          scope: companySecrets.scope,
+          ownerUserId: companySecrets.ownerUserId,
+          createdByUserId: companySecrets.createdByUserId,
+        })
         .from(companySecrets)
         .where(
           and(
@@ -5171,7 +5201,74 @@ export function toolAccessService(
         throw unprocessable(
           "Tool connection credential secrets must belong to the same company",
         );
+      byId.set(secretId, secret);
     }
+
+    // Upstream paperclipai/paperclip#27079: the caller must also hold each
+    // secret it newly binds, not only share its company.
+    const actor = options?.actor ?? null;
+    if (!actor || actor.actorType === "system") return;
+    const existing = new Set(
+      Array.from(options?.existingSecretIds ?? [], (id) => id.trim().toLowerCase()),
+    );
+    const newlyReferenced = secretIds
+      .filter((id) => !existing.has(id.trim().toLowerCase()))
+      .map((id) => byId.get(id)!);
+    if (newlyReferenced.length === 0) return;
+
+    if (actor.actorType === "agent") {
+      const companySecretIds: string[] = [];
+      for (const secret of newlyReferenced) {
+        if (secret.scope === "user") {
+          if (!actor.responsibleUserId || secret.ownerUserId !== actor.responsibleUserId) {
+            throw forbidden("Agents can only bind personal secrets owned by their responsible user");
+          }
+          continue;
+        }
+        companySecretIds.push(secret.id.toLowerCase());
+      }
+      if (companySecretIds.length === 0) return;
+      const granted = actor.actorId
+        ? await loadAgentGrantedCompanySecretIds(db, companyId, actor.actorId, companySecretIds)
+        : new Set<string>();
+      if (companySecretIds.some((id) => !granted.has(id))) {
+        throw forbidden("Agents cannot bind ungranted company secrets to a tool connection");
+      }
+      return;
+    }
+
+    if (actor.actorType !== "user") {
+      throw forbidden("Caller identity is required to bind credential secrets to a tool connection");
+    }
+    const callerUserId = actor.actorId ?? null;
+    for (const secret of newlyReferenced) {
+      if (secret.scope === "user" && (!callerUserId || secret.ownerUserId !== callerUserId)) {
+        throw forbidden("Only the secret owner can bind a user-scoped secret to a tool connection");
+      }
+    }
+    const companyScoped = newlyReferenced.filter((secret) => secret.scope !== "user");
+    if (companyScoped.length === 0 || actor.actorSource === "local_implicit") return;
+    const denial = "Only company admins or the secret creator can bind this company secret to a tool connection";
+    if (!callerUserId) throw forbidden(denial);
+    if (companyScoped.every((secret) => secret.createdByUserId === callerUserId)) return;
+    const [instanceAdmin] = await db
+      .select({ id: instanceUserRoles.id })
+      .from(instanceUserRoles)
+      .where(and(eq(instanceUserRoles.userId, callerUserId), eq(instanceUserRoles.role, "instance_admin")));
+    if (instanceAdmin) return;
+    const memberships = await db
+      .select({ membershipRole: companyMemberships.membershipRole })
+      .from(companyMemberships)
+      .where(
+        and(
+          eq(companyMemberships.companyId, companyId),
+          eq(companyMemberships.principalType, "user"),
+          eq(companyMemberships.principalId, callerUserId),
+          eq(companyMemberships.status, "active"),
+        ),
+      );
+    if (memberships.some((row) => row.membershipRole === "owner" || row.membershipRole === "admin")) return;
+    throw forbidden(denial);
   }
 
   async function assertGoogleSheetsSpreadsheetOwnership(
@@ -5583,7 +5680,7 @@ export function toolAccessService(
     companyId: string,
     agentId: string,
   ): Promise<ToolConnection[]> {
-    await assertOptionalAgent(
+    const { lowTrust } = await assertOptionalAgent(
       companyId,
       agentId,
       "Tool connection install agent",
@@ -5594,7 +5691,7 @@ export function toolAccessService(
       .where(
         and(
           eq(toolConnectionInstalls.companyId, companyId),
-          sql`((${toolConnectionInstalls.targetType} = 'company' and ${toolConnectionInstalls.targetId} = ${companyId}) or (${toolConnectionInstalls.targetType} = 'agent' and ${toolConnectionInstalls.targetId} = ${agentId}))`,
+          installTargetsAgentSql({ companyId, agentId, lowTrust }),
         ),
       );
     if (installRows.length === 0) return [];
@@ -13320,10 +13417,17 @@ export function toolAccessService(
         }
       }
 
-      await assertSecretRefs(companyId, [
-        ...credentialRefs,
-        ...credentialSecretRefs,
-      ]);
+      await assertSecretRefs(
+        companyId,
+        [...credentialRefs, ...credentialSecretRefs],
+        {
+          actor,
+          existingSecretIds: [
+            ...createdSecretIds,
+            ...retainedCredentialSecretRefs.map((ref) => ref.secretId),
+          ],
+        },
+      );
       // Reconnecting an app revives its most recent archived connection instead
       // of inserting a fresh row: keeps the connection id (and its activity
       // history) stable and avoids the unique (company, name) constraint.
@@ -14137,6 +14241,7 @@ export function toolAccessService(
     const connection = await getConnectionRow(connectionId, companyId);
     if (connection.status === "archived")
       throw conflict("Archived app connections cannot be finished");
+    assertLocalStdioCanBeEnabled(connection.transport, true, connection.config);
     if (connection.config.mcpPreserveAccess === true && isRemoteMcpConnectorMethod(connection.config.sourceTemplateKey, connection.config.connectionMethodKey)) {
       const [profile] = await db.select().from(toolProfiles).where(and(
         eq(toolProfiles.companyId, companyId), eq(toolProfiles.profileKey, `app:${connection.id}`),
@@ -17442,6 +17547,7 @@ export function toolAccessService(
       input: CreateToolStdioCommandTemplate,
       actor?: ActorInfo,
     ): Promise<ToolStdioCommandTemplate> => {
+      assertLocalStdioCanBeEnabled("local_stdio", true);
       if (builtInStdioTemplate(input.templateId)) {
         throw conflict(
           "A built-in stdio template already uses this templateId",
@@ -18082,6 +18188,7 @@ export function toolAccessService(
       companyId: string,
       input: CreateToolConnection,
       actor?: ActorInfo,
+      internalOptions?: { trustedSecretIds?: Iterable<string> },
     ): Promise<ToolConnection> => {
       let applicationId = input.applicationId;
       let applicationNamespace = input.applicationName ?? input.name;
@@ -18101,10 +18208,11 @@ export function toolAccessService(
       // Validate company-scoped references before touching a caller-supplied
       // network endpoint. Besides failing fast, this keeps cross-company
       // authorization errors from being masked by DNS or SSRF validation.
-      await assertSecretRefs(companyId, [
-        ...(input.credentialRefs ?? []),
-        ...(input.credentialSecretRefs ?? []),
-      ]);
+      await assertSecretRefs(
+        companyId,
+        [...(input.credentialRefs ?? []), ...(input.credentialSecretRefs ?? [])],
+        { actor, existingSecretIds: internalOptions?.trustedSecretIds },
+      );
       if (transport === "mcp_remote")
         await assertRemoteConnectionEndpointsAllowed(config);
       if (transport === "local_stdio") await stdioTemplateId(companyId, config);
@@ -18628,6 +18736,7 @@ export function toolAccessService(
       await assertSecretRefs(
         connection.companyId,
         input.credentialSecretRefs ?? [],
+        { actor },
       );
       if (input.isDefault) {
         await db
@@ -19067,6 +19176,8 @@ export function toolAccessService(
       input: UpdateToolConnection,
       options?: {
         reauthorize?: () => Promise<void>;
+        /** Caller whose secret access gates newly bound credentials (upstream #27079). */
+        actor?: ActorInfo;
         /** Runs before any write when the update changes an endpoint (GRE-9209). */
         onEndpointChange?: () => Promise<void>;
       },
@@ -19108,10 +19219,20 @@ export function toolAccessService(
       await assertGoogleSheetsSpreadsheetOwnership(existing.companyId, config, {
         excludeConnectionId: existing.id,
       });
-      await assertSecretRefs(existing.companyId, [
-        ...(input.credentialRefs ?? existing.credentialRefs),
-        ...(input.credentialSecretRefs ?? existing.credentialSecretRefs),
-      ]);
+      await assertSecretRefs(
+        existing.companyId,
+        [
+          ...(input.credentialRefs ?? existing.credentialRefs),
+          ...(input.credentialSecretRefs ?? existing.credentialSecretRefs),
+        ],
+        {
+          actor: options?.actor,
+          existingSecretIds: [
+            ...existing.credentialRefs.map((ref) => ref.secretId),
+            ...existing.credentialSecretRefs.map((ref) => ref.secretId),
+          ],
+        },
+      );
       await options?.reauthorize?.();
       const [row] = await db
         .update(toolConnections)
@@ -20174,7 +20295,7 @@ export function toolAccessService(
       companyId: string,
       agentId: string,
     ): Promise<ToolProfileEffectiveSummary> => {
-      await assertOptionalAgent(
+      const { lowTrust } = await assertOptionalAgent(
         companyId,
         agentId,
         "Tool profile effective agent",
@@ -20189,7 +20310,8 @@ export function toolAccessService(
         );
       const matchingBindings = allBindings.filter(
         (binding) =>
-          (binding.targetType === "company" &&
+          (!lowTrust &&
+            binding.targetType === "company" &&
             binding.targetId === companyId) ||
           (binding.targetType === "agent" && binding.targetId === agentId),
       );
@@ -20440,6 +20562,15 @@ export function toolAccessService(
         });
       };
 
+      const [brokerAgent] = await db
+        .select({ permissions: agents.permissions })
+        .from(agents)
+        .where(and(eq(agents.id, input.agentId), eq(agents.companyId, connection.companyId)));
+      const lowTrust = agentResolvesLowTrust(
+        connection.companyId,
+        brokerAgent?.permissions ?? null,
+        runContext.executionPolicy,
+      );
       const [install] = await db
         .select({ id: toolConnectionInstalls.id })
         .from(toolConnectionInstalls)
@@ -20447,7 +20578,7 @@ export function toolAccessService(
           and(
             eq(toolConnectionInstalls.companyId, connection.companyId),
             eq(toolConnectionInstalls.connectionId, connection.id),
-            sql`((${toolConnectionInstalls.targetType} = 'company' and ${toolConnectionInstalls.targetId} = ${connection.companyId}) or (${toolConnectionInstalls.targetType} = 'agent' and ${toolConnectionInstalls.targetId} = ${input.agentId}))`,
+            installTargetsAgentSql({ companyId: connection.companyId, agentId: input.agentId, lowTrust }),
           ),
         )
         .limit(1);
@@ -20834,6 +20965,7 @@ export function toolAccessService(
         issueId: runContext.issueId,
         projectId: runContext.projectId,
         routineId: runContext.routineId,
+        lowTrust,
       });
       if (!hasBrokerGrant) {
         await fail(

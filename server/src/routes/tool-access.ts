@@ -2250,6 +2250,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
       await assertCanTurnOnSharedConnection(req, existing.companyId);
     }
     const connection = await svc.updateConnection(existing.id, req.body, {
+      actor: getActorInfo(req),
       // GRE-9209: pointing a live shared connection at a new server is the
       // same decision as turning it on. A connection this update leaves off
       // needs a manager to turn it on again anyway, so the creator can still

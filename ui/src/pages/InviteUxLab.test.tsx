@@ -7,7 +7,7 @@ import { InviteUxLab } from "./InviteUxLab";
 
 vi.mock("@/components/CompanyPatternIcon", () => ({
   CompanyPatternIcon: ({ companyName }: { companyName: string }) => (
-    <div aria-label={`${companyName} logo`}>{companyName}</div>
+    <div role="img" aria-label={`${companyName} logo`}>{companyName}</div>
   ),
 }));
 

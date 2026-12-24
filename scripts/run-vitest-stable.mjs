@@ -24,6 +24,7 @@ const nonServerProjects = [
   "@greatstone/skills-catalog",
   "@greatstone/db",
   "@greatstone/adapter-utils",
+  "@greatstone/mcp-server",
   "@greatstone/adapter-claude-local",
   "@greatstone/adapter-codex-local",
   "@greatstone/adapter-cursor-cloud",

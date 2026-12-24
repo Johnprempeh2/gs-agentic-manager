@@ -121,14 +121,15 @@ const MONITOR_BOUNDS_EXHAUSTED_MESSAGE = "Monitor bounds are already exhausted";
 /**
  * GRE-7294: the 422 names the fix, so an assignee that is refused can still
  * book the next check instead of ending the run with no wake. maxAttempts
- * counts wakes over the task's life and the new monitor's cap is what is
+ * counts wakes in one wait (GRE-9807) and the new monitor's cap is what is
  * checked, so a higher cap (or none) with the new nextCheckAt is accepted.
  */
 function monitorBoundsExhaustedMessage(reason: IssueExecutionMonitorClearReason, attemptCount: number) {
   if (reason === "max_attempts_exhausted") {
-    return `${MONITOR_BOUNDS_EXHAUSTED_MESSAGE}: this task's monitor has already woken it ${attemptCount} ` +
+    return `${MONITOR_BOUNDS_EXHAUSTED_MESSAGE}: this wait's monitor has already woken the task ${attemptCount} ` +
       `time${attemptCount === 1 ? "" : "s"}, which meets maxAttempts. To book the next check, send the new ` +
-      `nextCheckAt with maxAttempts higher than ${attemptCount}, or leave maxAttempts out for no cap.`;
+      `nextCheckAt with maxAttempts higher than ${attemptCount}, or leave maxAttempts out for no cap. ` +
+      "A check on a different kind or serviceName is a new wait and starts its own count.";
   }
   return `${MONITOR_BOUNDS_EXHAUSTED_MESSAGE}: timeoutAt has passed. To book the next check, send the new ` +
     "nextCheckAt with a later timeoutAt, or leave timeoutAt out for no deadline.";
@@ -356,6 +357,28 @@ function parseMonitorDate(value: string | null | undefined) {
   if (!value) return null;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/**
+ * GRE-9807: maxAttempts bounds one wait, not the task's life. Monitors are
+ * one-shot, so a woken run that re-arms the same check is the same wait and
+ * keeps its count; that is what stops one wait looping forever. A new wait
+ * starts at 0: it watches something else (kind or serviceName differs), or
+ * the last wait ended without running out (done, cancelled, reassigned,
+ * cleared by hand, dispatch skipped). A wait cleared for running out keeps
+ * its count, so clearing on exhaustion cannot reset it. externalRef is stored
+ * redacted, so it cannot tell two waits apart.
+ */
+function monitorStartsNewWait(
+  previous: IssueExecutionMonitorState | null,
+  monitor: IssueExecutionMonitorPolicy,
+) {
+  if (!previous) return false;
+  if (previous.status === "cleared") {
+    return previous.clearReason !== "max_attempts_exhausted" && previous.clearReason !== "timeout_exceeded";
+  }
+  return (previous.kind ?? null) !== (monitor.kind ?? null) ||
+    normalizeMonitorText(previous.serviceName) !== normalizeMonitorText(monitor.serviceName);
 }
 
 function exhaustedMonitorClearReason(input: {
@@ -1197,15 +1220,17 @@ function applyMonitorTransition(input: TransitionInput, stagePatch: Record<strin
         clearedAt: new Date(),
       });
     } else {
+      const newWait = monitorStartsNewWait(currentMonitorState, input.policy.monitor);
+      const attemptCount = newWait ? 0 : currentMonitorState?.attemptCount ?? 0;
       const exhaustedReason = exhaustedMonitorClearReason({
         monitor: input.policy.monitor,
-        attemptCount: currentMonitorState?.attemptCount ?? 0,
+        attemptCount,
         now: new Date(),
       });
       if (exhaustedReason) {
         if (input.monitorExplicitlyUpdated) {
           throw unprocessable(
-            monitorBoundsExhaustedMessage(exhaustedReason, currentMonitorState?.attemptCount ?? 0),
+            monitorBoundsExhaustedMessage(exhaustedReason, attemptCount),
             { clearReason: exhaustedReason },
           );
         }
@@ -1222,7 +1247,11 @@ function applyMonitorTransition(input: TransitionInput, stagePatch: Record<strin
         patch.monitorWakeRequestedAt = null;
         patch.monitorNotes = input.policy.monitor.notes ?? null;
         patch.monitorScheduledBy = input.policy.monitor.scheduledBy;
-        targetMonitorState = buildScheduledMonitorState(currentMonitorState, input.policy.monitor);
+        if (newWait) patch.monitorAttemptCount = 0;
+        targetMonitorState = {
+          ...buildScheduledMonitorState(currentMonitorState, input.policy.monitor),
+          attemptCount,
+        };
       }
     }
   } else if (previousPolicy?.monitor) {

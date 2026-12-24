@@ -910,7 +910,7 @@ export function Browse({ renderAccountDetails = (connection) => connection.conne
       ) : null}
 
       {loading ? (
-        <div className="space-y-3" aria-label="Loading connectors">
+        <div className="space-y-3" role="status" aria-busy="true" aria-label="Loading connectors">
           {Array.from({ length: 6 }).map((_, index) => (
             <Skeleton key={index} className="h-24 w-full rounded-xl" />
           ))}

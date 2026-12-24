@@ -93,6 +93,20 @@ describe("databaseClientOptionsFromEnv", () => {
       connection: { application_name: "paperclip-web" },
     });
   });
+
+  it("sends idle_in_transaction_session_timeout only when the environment sets it", () => {
+    expect(
+      databaseClientOptionsFromEnv({ DATABASE_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS: "60000" }),
+    ).toEqual({ idleInTransactionSessionTimeoutMs: 60_000 });
+    expect(
+      postgresJsOptions({ applicationName: "paperclip", idleInTransactionSessionTimeoutMs: 60_000 }),
+    ).toEqual({
+      connection: { application_name: "paperclip", idle_in_transaction_session_timeout: "60000" },
+    });
+    expect(() =>
+      databaseClientOptionsFromEnv({ DATABASE_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS: "-1" }),
+    ).toThrow(/non-negative integer/);
+  });
 });
 
 describe("resolveDatabaseClientOptions", () => {
