@@ -524,6 +524,7 @@ describe("teams catalog routes", () => {
       source: "session",
       isInstanceAdmin: true,
     };
+    const agentActor = { type: "agent", agentId: "agent-1", companyId, runId: "run-1" };
 
     function installAs(actor: Record<string, unknown>) {
       return createApp(actor).then((app) =>
@@ -573,13 +574,41 @@ describe("teams catalog routes", () => {
       expect(mockTeamsCatalogService.installCatalogTeam).toHaveBeenCalledTimes(1);
     });
 
-    it("keeps the agent rule in request mode", async () => {
+    // GRE-9775: agents may only ask in request mode, like client board users.
+    it("refuses an agent in request mode and installs nothing", async () => {
       setAddMode("request");
 
-      const res = await installAs({ type: "agent", agentId: "agent-1", companyId, runId: "run-1" });
+      const res = await installAs(agentActor);
+
+      expect(res.status, JSON.stringify(res.body)).toBe(403);
+      expect(res.body.error).toMatch(/use request/i);
+      expect(mockTeamsCatalogService.installCatalogTeam).not.toHaveBeenCalled();
+    });
+
+    it("lets an agent install in install mode", async () => {
+      setAddMode("install");
+
+      const res = await installAs(agentActor);
 
       expect(res.status, JSON.stringify(res.body)).toBe(201);
       expect(mockTeamsCatalogService.installCatalogTeam).toHaveBeenCalledTimes(1);
+    });
+
+    it("still lets an agent ask in request mode", async () => {
+      setAddMode("request");
+      mockTeamsCatalogService.requestCatalogTeam.mockResolvedValue({
+        approval: { id: "approval-1", type: "request_board_approval", status: "pending" },
+        created: true,
+      });
+      const app = await createApp(agentActor);
+
+      const res = await request(app)
+        .post(`/api/companies/${companyId}/teams/catalog/product-engineering/request`)
+        .send({});
+
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      expect(mockTeamsCatalogService.requestCatalogTeam).toHaveBeenCalledTimes(1);
+      expect(mockTeamsCatalogService.installCatalogTeam).not.toHaveBeenCalled();
     });
 
     it("still lets a client board user ask in request mode", async () => {
