@@ -26,6 +26,7 @@ packages/google-sheets-mcp-server/src/tools.test.ts  # package with its own vite
 packages/kv-demo-mcp-server/src/http.test.ts  # package with its own vitest config, not a vitest.config.ts project
 packages/kv-demo-mcp-server/src/store.test.ts  # package with its own vitest config, not a vitest.config.ts project
 packages/kv-demo-mcp-server/src/tools.test.ts  # package with its own vitest config, not a vitest.config.ts project
+packages/mcp-server/src/client.test.ts  # package with its own vitest config, not a vitest.config.ts project
 packages/mcp-server/src/tool-hints.test.ts  # package with its own vitest config, not a vitest.config.ts project
 packages/mcp-server/src/tools.test.ts  # package with its own vitest config, not a vitest.config.ts project
 packages/paperclip-eval-kernel/test/kernel.test.mjs  # eval kernel: node --test via check:eval-kernel, not in Fork CI
