@@ -24,8 +24,7 @@ struct FirstRunCard: View {
             }
         }
         .padding(16)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(GS.card))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(GS.primary.opacity(0.35)))
+        .gsClearCard(cornerRadius: 20, stroke: GS.primary.opacity(0.35))
         .animation(reduceMotion ? nil : .snappy, value: model.doneCount)
         .animation(reduceMotion ? nil : .snappy, value: model.phase)
     }

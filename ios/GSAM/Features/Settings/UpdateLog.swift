@@ -61,6 +61,11 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 129...129, date: "2026-12-24", headline: "Today in glass",
+              changes: [
+                  "Today: the cards are clear Liquid Glass, so you can see the wave move behind them.",
+                  "They stay solid if Reduce Transparency or Increase Contrast is on.",
+              ], tags: [.today], tryIt: nil),
         Build(builds: 128...128, date: "2026-12-24", headline: "A cleaner Today",
               changes: [
                   "Decisions go by their name, with no task number in front, in the app and on widgets.",

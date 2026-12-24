@@ -49,7 +49,7 @@ struct BriefingCard: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .gsGlass(cornerRadius: 20)
+        .gsClearCard(cornerRadius: 20)
     }
 
     private var card: some View {
@@ -118,7 +118,7 @@ struct BriefingCard: View {
             }
         }
         .padding(16)
-        .gsGlass(cornerRadius: 22, tint: player.isActive ? GS.primary.opacity(0.08) : nil)
+        .gsClearCard(cornerRadius: 22, tint: player.isActive ? GS.primary.opacity(0.08) : nil)
         .animation(.snappy, value: player.isActive)
     }
 

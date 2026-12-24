@@ -617,8 +617,7 @@ struct WeekEntryCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(GS.card))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(GS.border))
+        .gsClearCard(cornerRadius: 20)
         .accessibilityHint("Plays a recap of your week")
     }
 }
