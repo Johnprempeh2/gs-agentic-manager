@@ -162,10 +162,9 @@ def synthesize(text: str, voice: str, style: str = "call") -> bytes:
     note = style == "note"
     if engine_for(voice) == "phonon":
         with tts_lock:
-            audio = np.asarray(
-                phonon.synth(text, voice=voice, conditions={"duration_delta": PHONON_NOTE_DELTA if note else PHONON_CALL_DELTA}),
-                dtype=np.float32,
-            )
+            # ptts 0.10 takes conditions on the model, not per call.
+            phonon.set_conditions({"duration_delta": PHONON_NOTE_DELTA if note else PHONON_CALL_DELTA})
+            audio = np.asarray(phonon.synth(text, voice=voice), dtype=np.float32)
         rate = phonon.sample_rate
     else:
         if not is_kokoro_voice(voice):
@@ -217,7 +216,15 @@ def voice_note(wav: bytes) -> bytes:
 
 # Warm both models so the first call is as quick as the rest.
 started = time.time()
-transcribe(synthesize("Ready.", VOICE))
+try:
+    transcribe(synthesize("Ready.", VOICE))
+except Exception as error:  # noqa: BLE001
+    # A broken Phonon install must not leave the machine with no voice at all.
+    if engine_for(VOICE) != "phonon":
+        raise
+    log(f"Phonon failed its warm-up ({error}); Kokoro speaks every voice")
+    phonon = None
+    transcribe(synthesize("Ready.", VOICE))
 tts_device = "cpu" if engine_for(VOICE) == "phonon" else kokoro()[1]
 log(f"ready on {HOST}:{PORT} (speech-to-text {STT_MODEL} on {stt_device}, voice {VOICE} ({engine_for(VOICE)}) on {tts_device}, warm-up {time.time() - started:.1f}s)")
 
