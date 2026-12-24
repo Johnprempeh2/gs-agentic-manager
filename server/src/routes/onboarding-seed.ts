@@ -3,7 +3,7 @@ import type { Db } from "@greatstone/db";
 import { applyOnboardingSeedSchema } from "@greatstone/shared";
 import { validate } from "../middleware/index.js";
 import { onboardingSeedService } from "../services/onboarding-seed.js";
-import { assertCompanyAccess, getActorInfo } from "./authz.js";
+import { assertBoard, assertCompanyAccess, getActorInfo } from "./authz.js";
 
 /**
  * Receiver for the onboarding seed Paperclip Cloud collects at signup and
@@ -38,6 +38,8 @@ export function onboardingSeedRoutes(db: Db) {
     validate(applyOnboardingSeedSchema),
     async (req, res) => {
       const companyId = req.params.companyId as string;
+      // Upstream #27056: the seed is for the board, never an agent key.
+      assertBoard(req);
       assertCompanyAccess(req, companyId);
 
       // The audit entry is written inside `apply`'s own transaction, so it
