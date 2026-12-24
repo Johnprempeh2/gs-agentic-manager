@@ -156,6 +156,13 @@ export interface DatabaseClientOptions {
    * `postgres.js`).
    */
   applicationName?: string;
+  /**
+   * Connection-level `idle_in_transaction_session_timeout` in milliseconds,
+   * sent as a startup parameter so abandoned transactions cannot hold locks or
+   * pin pool connections indefinitely. Unset or `0` leaves the PostgreSQL
+   * default (disabled).
+   */
+  idleInTransactionSessionTimeoutMs?: number;
 }
 
 /**
@@ -224,6 +231,13 @@ export function databaseClientOptionsFromEnv(env: NodeJS.ProcessEnv = process.en
   if (maxLifetimeSeconds !== undefined) options.maxLifetimeSeconds = maxLifetimeSeconds;
   const applicationName = envNonEmptyString(env, "DATABASE_APPLICATION_NAME");
   if (applicationName !== undefined) options.applicationName = applicationName;
+  const idleInTransactionSessionTimeoutMs = envNonNegativeInteger(
+    env,
+    "DATABASE_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS",
+  );
+  if (idleInTransactionSessionTimeoutMs !== undefined) {
+    options.idleInTransactionSessionTimeoutMs = idleInTransactionSessionTimeoutMs;
+  }
   return options;
 }
 
@@ -249,9 +263,12 @@ export function postgresJsOptions(options: DatabaseClientOptions): Record<string
   if (options.idleTimeoutSeconds !== undefined) driverOptions.idle_timeout = options.idleTimeoutSeconds;
   if (options.connectTimeoutSeconds !== undefined) driverOptions.connect_timeout = options.connectTimeoutSeconds;
   if (options.maxLifetimeSeconds !== undefined) driverOptions.max_lifetime = options.maxLifetimeSeconds;
-  if (options.applicationName !== undefined) {
-    driverOptions.connection = { application_name: options.applicationName };
+  const connection: Record<string, string> = {};
+  if (options.applicationName !== undefined) connection.application_name = options.applicationName;
+  if (options.idleInTransactionSessionTimeoutMs !== undefined) {
+    connection.idle_in_transaction_session_timeout = String(options.idleInTransactionSessionTimeoutMs);
   }
+  if (Object.keys(connection).length) driverOptions.connection = connection;
   return driverOptions;
 }
 

@@ -280,7 +280,7 @@ export function clientDeliverablePublicRoutes(
     object.stream.pipe(res);
   });
 
-  router.post("/client-deliverable/:token/accept", validate(acceptClientDeliverableSchema), async (req, res) => {
+  router.post("/client-deliverable/:token/accept", validate(acceptClientDeliverableSchema, { allowUnauthenticated: true }), async (req, res) => {
     noStore(res);
     const token = req.params.token as string;
     await svc.accept(token, req.body as AcceptClientDeliverable, {
