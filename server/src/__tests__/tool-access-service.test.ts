@@ -4907,6 +4907,78 @@ describeEmbeddedPostgres("tool access service", () => {
       .expect(403);
   });
 
+  // Upstream paperclipai/paperclip#27076 guards these writes against agents
+  // with delegated tools:manage_connections / tools:manage_profiles. Our fork
+  // has no such delegation: every route stays board-only. If that changes,
+  // port the upstream agent-policy-relaxation guard with it.
+  it("keeps tool policy, profile entry and app finish writes board-only for agents", async () => {
+    const company = await createCompany(db);
+    const [agent] = await db
+      .insert(agents)
+      .values({
+        companyId: company.id,
+        name: `Policy Route Agent ${randomUUID()}`,
+        role: "engineer",
+        adapterType: "process",
+        adapterConfig: {},
+        runtimeConfig: {},
+      })
+      .returning();
+    const service = createTestToolAccessService(db);
+    const profile = await service.createProfile(company.id, {
+      profileKey: `policy-route-profile-${randomUUID()}`,
+      name: "Policy route profile",
+      defaultAction: "deny",
+    });
+    const entry = await service.addProfileEntry(profile.id, {
+      selectorType: "tool_name",
+      effect: "exclude",
+      toolName: "send_email",
+    });
+    const { connection } = await createBrokerConnection(db, company.id);
+    const agentApp = createRouteApp(db, agentJwtActor(company.id, agent!.id, randomUUID()));
+    const policyId = randomUUID();
+
+    await request(agentApp)
+      .post(`/api/companies/${company.id}/tools/policies`)
+      .send({ name: "Agent allow", policyType: "allow", priority: 1, selectors: {} })
+      .expect(403);
+    await request(agentApp)
+      .patch(`/api/companies/${company.id}/tools/policies/${policyId}`)
+      .send({ enabled: false })
+      .expect(403);
+    await request(agentApp)
+      .delete(`/api/companies/${company.id}/tools/policies/${policyId}`)
+      .expect(403);
+    await request(agentApp)
+      .post(`/api/companies/${company.id}/tools/policies/reorder`)
+      .send({ policyIds: [policyId] })
+      .expect(403);
+    await request(agentApp)
+      .post(`/api/companies/${company.id}/tools/profiles`)
+      .send({ profileKey: `agent-${randomUUID()}`, name: "Agent profile", defaultAction: "allow" })
+      .expect(403);
+    await request(agentApp)
+      .patch(`/api/tool-profiles/${profile.id}`)
+      .send({ defaultAction: "allow" })
+      .expect(403);
+    await request(agentApp)
+      .post(`/api/tool-profiles/${profile.id}/entries`)
+      .send({ selectorType: "tool_name", effect: "include", toolName: "send_email" })
+      .expect(403);
+    await request(agentApp)
+      .patch(`/api/tool-profile-entries/${entry.id}`)
+      .send({ effect: "include" })
+      .expect(403);
+    await request(agentApp)
+      .delete(`/api/tool-profile-entries/${entry.id}`)
+      .expect(403);
+    await request(agentApp)
+      .post(`/api/companies/${company.id}/tools/apps/${connection.id}/finish`)
+      .send({ enabledCatalogEntryIds: [], askFirstCatalogEntryIds: [], access: "all_agents" })
+      .expect(403);
+  });
+
   it("returns 404 for cross-company profile routes and missing profiles", async () => {
     const allowedCompany = await createCompany(db);
     const otherCompany = await createCompany(db);
