@@ -3516,12 +3516,26 @@ export function accessRoutes(
       throw notFound("Invite logo not found");
     }
     const object = await storage.getObject(companyId, logoAsset.objectKey);
-    const responseContentType =
+    const rawContentType = (
       logoAsset.contentType ||
       logoHead.contentType ||
       object.contentType ||
-      "application/octet-stream";
-    res.setHeader("Content-Disposition", contentDispositionHeader("inline", logoAsset.originalFilename ?? "company-logo"));
+      "application/octet-stream"
+    ).split(";")[0]!.trim().toLowerCase();
+    const safeInlineLogoTypes = new Set([
+      "image/png",
+      "image/jpeg",
+      "image/jpg",
+      "image/webp",
+      "image/gif",
+      "image/svg+xml",
+    ]);
+    const isSafeInlineLogo = safeInlineLogoTypes.has(rawContentType);
+    const responseContentType = isSafeInlineLogo ? rawContentType : "application/octet-stream";
+    res.setHeader(
+      "Content-Disposition",
+      contentDispositionHeader(isSafeInlineLogo ? "inline" : "attachment", logoAsset.originalFilename ?? "company-logo"),
+    );
     res.setHeader("Content-Type", responseContentType);
     res.setHeader(
       "Content-Length",
@@ -3529,9 +3543,12 @@ export function accessRoutes(
     );
     res.setHeader("Cache-Control", "private, max-age=60");
     res.setHeader("X-Content-Type-Options", "nosniff");
-    if (responseContentType === "image/svg+xml") {
-      res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'");
-    }
+    res.setHeader(
+      "Content-Security-Policy",
+      responseContentType === "image/svg+xml"
+        ? "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'"
+        : "sandbox; default-src 'none'",
+    );
     object.stream.on("error", (err) => {
       next(err);
     });
