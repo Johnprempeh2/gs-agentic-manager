@@ -82,6 +82,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
+import { FilterCountBadge } from "@/components/ui/filter-count-badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Sheet,
@@ -3342,9 +3343,7 @@ function SecretsFiltersPopover({
         >
           <Filter className="h-3.5 w-3.5" />
           {activeFilterCount > 0 ? (
-            <span className="absolute -right-1 -top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-blue-600 text-(length:--text-nano) font-bold text-white">
-              {activeFilterCount}
-            </span>
+            <FilterCountBadge className="-right-1 -top-1">{activeFilterCount}</FilterCountBadge>
           ) : null}
         </Button>
       </PopoverTrigger>
