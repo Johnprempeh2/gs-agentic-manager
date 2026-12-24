@@ -10,7 +10,12 @@
 // Run 51303985410 lost its Mac on attempt 1 and again on attempt 2, so one
 // rerun was not enough.
 //
-// .github/workflows/ios-capacity-rerun.yml calls this when an iOS run ends red.
+// GRE-9825 (register row 928): Release assets runs too. Their Mac jobs use the
+// same pool; on live-2026-12-23.1, 24.1 and 24.2 they lost their Mac and the
+// tag was never published. A tag push is not a push to main, so the limit is 4.
+//
+// .github/workflows/ios-capacity-rerun.yml calls this when an iOS or Release
+// assets run ends red.
 // It waits, then reruns the failed and cancelled jobs, and only when
 //   - the run has had fewer than MAX_ATTEMPTS attempts (attempt 4 stays red),
 //   - every red job's failure annotations are all the "not acquired" message,
