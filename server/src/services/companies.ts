@@ -383,13 +383,25 @@ export function companyService(db: Db) {
 
         if (logoAssetId !== undefined && logoAssetId !== null) {
           const nextLogoAsset = await tx
-            .select({ id: assets.id, companyId: assets.companyId })
+            .select({ id: assets.id, companyId: assets.companyId, contentType: assets.contentType })
             .from(assets)
             .where(eq(assets.id, logoAssetId))
             .then((rows) => rows[0] ?? null);
           if (!nextLogoAsset) throw notFound("Logo asset not found");
           if (nextLogoAsset.companyId !== existing.id) {
             throw unprocessable("Logo asset must belong to the same company");
+          }
+          const normalizedLogoContentType = (nextLogoAsset.contentType || "").split(";")[0]!.trim().toLowerCase();
+          const allowedLogoTypes = new Set([
+            "image/png",
+            "image/jpeg",
+            "image/jpg",
+            "image/webp",
+            "image/gif",
+            "image/svg+xml",
+          ]);
+          if (!allowedLogoTypes.has(normalizedLogoContentType)) {
+            throw unprocessable(`Unsupported logo image content type: ${normalizedLogoContentType || "unknown"}`);
           }
         }
 
