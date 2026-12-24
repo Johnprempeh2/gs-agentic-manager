@@ -228,6 +228,8 @@ import type { ConfigureRailwaySsh, RailwaySshSetup } from "@greatstone/shared";
 import { generateRailwaySshKey, RAILWAY_SSH_SECRET_PATH, validateRailwayKnownHosts } from "./railway-ssh.js";
 import { createRailwayClient, discoverRailwayWorkspace, isRailwayConnection, isRailwayEndpoint, isRailwayToolBlocked, normalizeRailwayToolName, RAILWAY_TOOLS, RAILWAY_TOOL_PREFIX, railwayRisk, RailwayError } from "./railway.js";
 import { toolAccessPolicyService } from "./tool-access-policy.js";
+import { installTargetsAgentSql, isProfileBindingAllowedForTrust } from "./tool-access-connection-boundary.js";
+import { resolveCoreTrustPreset } from "./trust-preset-resolver.js";
 import {
   createPipedriveClient,
   PipedriveAuthError,
@@ -4021,6 +4023,17 @@ export function toolAccessService(
     return null;
   }
 
+  // A low_trust_review (or denied) agent or run never inherits company-wide
+  // installs or shared profile bindings (upstream paperclip ef956e436, #26992).
+  function agentResolvesLowTrust(companyId: string, permissions: unknown, runExecutionPolicy?: unknown) {
+    const kind = resolveCoreTrustPreset({
+      companyId,
+      agent: { companyId, permissions },
+      run: runExecutionPolicy === undefined ? null : { companyId, executionPolicy: runExecutionPolicy },
+    }).kind;
+    return kind === "low_trust_review" || kind === "denied";
+  }
+
   async function loadBrokerRunContext(input: {
     companyId: string;
     agentId: string;
@@ -4098,6 +4111,7 @@ export function toolAccessService(
         runSnapshotString(snapshot, "projectId") ??
         runSnapshotString(paperclipIssue, "projectId"),
       routineId: runSnapshotString(snapshot, "routineId"),
+      executionPolicy: snapshot.executionPolicy ?? null,
       responsibleUserId,
     };
   }
@@ -4270,12 +4284,14 @@ export function toolAccessService(
     issueId: string | null;
     projectId: string | null;
     routineId: string | null;
+    lowTrust: boolean;
   }) {
     const bindings = await db
       .select()
       .from(toolProfileBindings)
       .where(eq(toolProfileBindings.companyId, input.companyId));
     const matchingBindings = bindings.filter((binding) => {
+      if (!isProfileBindingAllowedForTrust(binding.targetType, input.lowTrust)) return false;
       if (binding.targetType === "company")
         return binding.targetId === input.companyId;
       if (binding.targetType === "agent")
@@ -5128,12 +5144,13 @@ export function toolAccessService(
     agentId: string | null | undefined,
     label: string,
   ) {
-    if (!agentId) return;
+    if (!agentId) return { lowTrust: false };
     const [row] = await db
-      .select({ id: agents.id })
+      .select({ id: agents.id, permissions: agents.permissions })
       .from(agents)
       .where(and(eq(agents.id, agentId), eq(agents.companyId, companyId)));
     if (!row) throw unprocessable(`${label} must belong to the same company`);
+    return { lowTrust: agentResolvesLowTrust(companyId, row.permissions) };
   }
 
   async function assertOptionalPlugin(pluginId: string | null | undefined) {
@@ -5663,7 +5680,7 @@ export function toolAccessService(
     companyId: string,
     agentId: string,
   ): Promise<ToolConnection[]> {
-    await assertOptionalAgent(
+    const { lowTrust } = await assertOptionalAgent(
       companyId,
       agentId,
       "Tool connection install agent",
@@ -5674,7 +5691,7 @@ export function toolAccessService(
       .where(
         and(
           eq(toolConnectionInstalls.companyId, companyId),
-          sql`((${toolConnectionInstalls.targetType} = 'company' and ${toolConnectionInstalls.targetId} = ${companyId}) or (${toolConnectionInstalls.targetType} = 'agent' and ${toolConnectionInstalls.targetId} = ${agentId}))`,
+          installTargetsAgentSql({ companyId, agentId, lowTrust }),
         ),
       );
     if (installRows.length === 0) return [];
@@ -20276,7 +20293,7 @@ export function toolAccessService(
       companyId: string,
       agentId: string,
     ): Promise<ToolProfileEffectiveSummary> => {
-      await assertOptionalAgent(
+      const { lowTrust } = await assertOptionalAgent(
         companyId,
         agentId,
         "Tool profile effective agent",
@@ -20291,7 +20308,8 @@ export function toolAccessService(
         );
       const matchingBindings = allBindings.filter(
         (binding) =>
-          (binding.targetType === "company" &&
+          (!lowTrust &&
+            binding.targetType === "company" &&
             binding.targetId === companyId) ||
           (binding.targetType === "agent" && binding.targetId === agentId),
       );
@@ -20542,6 +20560,15 @@ export function toolAccessService(
         });
       };
 
+      const [brokerAgent] = await db
+        .select({ permissions: agents.permissions })
+        .from(agents)
+        .where(and(eq(agents.id, input.agentId), eq(agents.companyId, connection.companyId)));
+      const lowTrust = agentResolvesLowTrust(
+        connection.companyId,
+        brokerAgent?.permissions ?? null,
+        runContext.executionPolicy,
+      );
       const [install] = await db
         .select({ id: toolConnectionInstalls.id })
         .from(toolConnectionInstalls)
@@ -20549,7 +20576,7 @@ export function toolAccessService(
           and(
             eq(toolConnectionInstalls.companyId, connection.companyId),
             eq(toolConnectionInstalls.connectionId, connection.id),
-            sql`((${toolConnectionInstalls.targetType} = 'company' and ${toolConnectionInstalls.targetId} = ${connection.companyId}) or (${toolConnectionInstalls.targetType} = 'agent' and ${toolConnectionInstalls.targetId} = ${input.agentId}))`,
+            installTargetsAgentSql({ companyId: connection.companyId, agentId: input.agentId, lowTrust }),
           ),
         )
         .limit(1);
@@ -20936,6 +20963,7 @@ export function toolAccessService(
         issueId: runContext.issueId,
         projectId: runContext.projectId,
         routineId: runContext.routineId,
+        lowTrust,
       });
       if (!hasBrokerGrant) {
         await fail(
