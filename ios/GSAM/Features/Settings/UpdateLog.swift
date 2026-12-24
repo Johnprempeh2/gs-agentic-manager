@@ -64,7 +64,7 @@ enum UpdateLog {
         Build(builds: 128...128, date: "2026-12-24", headline: "A cleaner Today",
               changes: [
                   "Decisions go by their name, with no task number in front, in the app and on widgets.",
-                  "One logo on Today: the button at the top left is now a person. It still opens Settings.",
+                  "One logo on Today: the button at the top left, which opens Settings. The second one, above the greeting, is gone.",
                   "The Today title sits in the middle, with two buttons on each side.",
               ], tags: [.today, .decisions, .widgets], tryIt: nil),
         Build(builds: 127...127, date: "2026-12-23", headline: "A darker Today, with your logo",

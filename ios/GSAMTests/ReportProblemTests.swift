@@ -121,12 +121,6 @@ import Testing
         #expect(VendorSupport.isOwnInstance(server: other, companyName: "Greatstone International"))
         #expect(!VendorSupport.isOwnInstance(server: other, companyName: "Northwind Logistics"))
         #expect(!VendorSupport.isOwnInstance(server: other, companyName: nil))
-        // Today's logo: the Greatstone mark is for Greatstone alone.
-        func company(_ name: String, _ logo: String? = nil) -> Company { Company(id: name, name: name, issuePrefix: nil, logoUrl: logo) }
-        #expect(TodayLogo.of([company("Greatstone International", "/x")]) == .greatstone)
-        #expect(TodayLogo.of([company("Northwind", "/n")]) == .company(name: "Northwind", path: "/n"))
-        #expect(TodayLogo.of([company("Northwind")]) == nil)
-        #expect(TodayLogo.of([company("Northwind", "/n"), company("Fernway", "/f")]) == nil)
         #expect(!VendorSupport.isOwnInstance(server: URL(string: "https://gsam.tail83d26c.ts.net.evil.example")!, companyName: nil))
     }
 

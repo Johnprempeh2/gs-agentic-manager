@@ -403,7 +403,6 @@ struct TodayView: View {
         let counts = glance
         return VStack(alignment: .leading, spacing: GS.Space.l) {
             VStack(alignment: .leading, spacing: 6) {
-                logo.padding(.bottom, GS.Space.xs)
                 Text(Date(), format: .dateTime.weekday(.wide).day().month(.wide))
                     .font(GS.font(.footnote, .semibold))
                     .textCase(.uppercase)
@@ -430,15 +429,6 @@ struct TodayView: View {
         }
         .padding(.top, 8)
         .animation(reduceMotion ? nil : .snappy, value: counts.map(\.value))
-    }
-
-    @ViewBuilder
-    private var logo: some View {
-        switch TodayLogo.of(session.companies) {
-        case .greatstone: GreatstoneMark(height: 34)
-        case let .company(name, path): Avatar(name: name, imagePath: path, size: 36)
-        case nil: EmptyView()
-        }
     }
 
     /// What waits on John, as numbers to tap. None when GSAM was not reached
@@ -1260,18 +1250,5 @@ struct BudgetBar: View {
         }
         .frame(height: 10)
         .accessibilityRepresentation { ProgressView(value: min(share, 1)) }
-    }
-}
-
-/// The logo over Today's greeting: Greatstone's mark for Greatstone alone,
-/// and any other company's own logo, or none.
-enum TodayLogo: Equatable {
-    case greatstone
-    case company(name: String, path: String)
-
-    static func of(_ companies: [Company]) -> TodayLogo? {
-        if companies.contains(where: { VendorSupport.isOwnCompany($0.name) }) { return .greatstone }
-        guard companies.count == 1, let path = companies[0].logoUrl, !path.isEmpty else { return nil }
-        return .company(name: companies[0].name, path: path)
     }
 }
