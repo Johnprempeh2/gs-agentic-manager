@@ -51,7 +51,7 @@ export function teamsCatalogRoutes(db: Db) {
 
   // `action` is what the caller wants to do. With add mode `request` (GRE-434),
   // a client board user may only ask; the instance admin (Greatstone operator)
-  // can still install directly (GRE-668). Agents keep their own rule.
+  // can still install directly (GRE-668). Agents may only ask too (GRE-9775).
   async function assertCanInstallCatalogTeam(
     req: Request,
     companyId: string,
@@ -65,9 +65,7 @@ export function teamsCatalogRoutes(db: Db) {
       if (!allowed) {
         throw forbidden("Missing permission: agents:create");
       }
-      if (action === "install" && (await instanceSettings.getGeneral()).teamCatalogAddMode === "request") {
-        throw forbidden("This instance adds catalogue teams on request. Use request instead.");
-      }
+      await assertAddModeAllows(action);
       return;
     }
 
@@ -81,11 +79,16 @@ export function teamsCatalogRoutes(db: Db) {
     }
 
     const allowedByGrant = await access.hasPermission(companyId, "agent", actorAgent.id, "agents:create");
-    if (allowedByGrant || canCreateAgents(actorAgent)) {
-      return;
+    if (!allowedByGrant && !canCreateAgents(actorAgent)) {
+      throw forbidden("Missing permission: can create agents");
     }
+    await assertAddModeAllows(action);
+  }
 
-    throw forbidden("Missing permission: can create agents");
+  async function assertAddModeAllows(action: "install" | "request") {
+    if (action === "install" && (await instanceSettings.getGeneral()).teamCatalogAddMode === "request") {
+      throw forbidden("This instance adds catalogue teams on request. Use request instead.");
+    }
   }
 
   router.get("/teams/catalog", async (req, res) => {
