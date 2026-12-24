@@ -49,6 +49,7 @@ describe("rewriteForSpeech", () => {
     expect(result.text).toBe("Quick one: the security sync's merged and the task is done too. Still waiting on Ben for Acme, want me to chase him?");
     const [system, prompt] = run.mock.calls[0] as unknown as [string, string];
     expect(system).toBe(SPOKEN_REWRITE_SYSTEM_PROMPT);
+    expect(system).toContain("calm, confident chief of staff");
     expect(prompt).toContain("<reply>\n## Status");
   });
 
