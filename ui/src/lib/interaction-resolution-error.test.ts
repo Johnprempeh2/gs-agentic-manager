@@ -42,6 +42,8 @@ describe("isInteractionAudienceDenial", () => {
       "interaction_governed_action_denied",
       "interaction_run_attribution_required",
       "interaction_scope_denied",
+      "human_review_required",
+      "formal_approval_forbidden",
     ]) {
       expect(isInteractionAudienceDenial(denial(403, code, "denied"))).toBe(true);
     }
@@ -58,6 +60,26 @@ describe("isInteractionAudienceDenial", () => {
 });
 
 describe("describeInteractionResolutionFailure", () => {
+  it("surfaces 403 formal_approval_forbidden cleanly without inviting retry", () => {
+    const failure = describeInteractionResolutionFailure(
+      denial(403, "formal_approval_forbidden", "You do not have permission to approve this destructive action"),
+      humanOnlyAudience,
+    );
+    expect(failure.kind).toBe("audience_denied");
+    expect(failure.code).toBe("formal_approval_forbidden");
+    expect(failure.message).toContain("You do not have permission to approve this destructive action.");
+    expect(failure.message).not.toMatch(/try again/i);
+  });
+
+  it("treats 409 formal_approval_unavailable as settled without inviting retry", () => {
+    const failure = describeInteractionResolutionFailure(
+      denial(409, "formal_approval_unavailable", "Linked formal approval is no longer approvable"),
+    );
+    expect(failure.kind).toBe("settled");
+    expect(failure.code).toBe("formal_approval_unavailable");
+    expect(failure.message).not.toMatch(/try again/i);
+  });
+
   it("keeps the server denial reason and names who can respond", () => {
     const failure = describeInteractionResolutionFailure(
       denial(403, "interaction_human_only", "This issue-thread interaction is human-only"),

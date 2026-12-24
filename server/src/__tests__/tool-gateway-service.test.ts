@@ -199,6 +199,7 @@ describeEmbeddedPostgres("tool gateway service", () => {
     await db.delete(issues);
     await db.delete(projects);
     await db.delete(agents);
+    await db.delete(companyMemberships);
     await db.delete(companies);
   });
 
@@ -1194,6 +1195,108 @@ describeEmbeddedPostgres("tool gateway service", () => {
     });
     expect(result.status).toBe("completed");
     expect((result.result as { result?: { data?: { target?: string } } }).result?.data?.target).toBe("repo");
+  });
+
+  // Upstream #26770 (adapted): one chat decision also decides the linked formal approval.
+  async function pendingDestructiveAction() {
+    const { company, agent, run } = await createRunFixture(db);
+    await db.insert(toolPolicies).values({
+      companyId: company.id,
+      name: "Review destructive tools",
+      policyType: "require_approval",
+      selectors: { toolName: "fixture:delete_everything" },
+    });
+    const gateway = createTestToolGatewayService(db, { pluginToolDispatcher: fakePluginDispatcher() });
+    const session = await gateway.createSession({ companyId: company.id, agentId: agent.id, runId: run.id });
+    await expect(gateway.executeTool({
+      sessionToken: session.token,
+      tool: "fixture:delete_everything",
+      parameters: { target: "repo" },
+    })).rejects.toMatchObject({ reasonCode: "approval_required" });
+    const [actionRequest] = await db.select().from(toolActionRequests);
+    const member = (principalId: string, membershipRole: string) => db.insert(companyMemberships).values({
+      companyId: company.id, principalType: "user", principalId, status: "active", membershipRole,
+    });
+    const formal = async () => (await db.select().from(approvals).where(eq(approvals.id, actionRequest.approvalId!)))[0];
+    return { company, gateway, actionRequest, member, formal };
+  }
+
+  it("approves a destructive action and its formal approval in one click", async () => {
+    const { company, gateway, actionRequest, member, formal } = await pendingDestructiveAction();
+    await member("owner-user", "owner");
+
+    const approved = await gateway.approveActionRequest({
+      companyId: company.id,
+      actionRequestId: actionRequest.id,
+      actor: { userId: "owner-user" },
+    });
+
+    // One click passes the formal approval gate and starts the run. Plugin
+    // fixtures cannot execute outside their originating run, so the attempt
+    // ends with that fixture limit, not formal_approval_required.
+    expect(approved).toMatchObject({ resolvedByUserId: "owner-user", status: "failed" });
+    const [invocation] = await db.select().from(toolInvocations).where(eq(toolInvocations.id, actionRequest.invocationId));
+    expect(invocation.errorCode).toBe("approved_execution_unsupported");
+    expect(await formal()).toMatchObject({
+      status: "approved",
+      decidedByUserId: "owner-user",
+      decisionNote: "Approved from tool action review",
+    });
+    const logged = await db.select().from(activityLog).where(and(
+      eq(activityLog.entityId, actionRequest.approvalId!),
+      eq(activityLog.action, "approval.approved"),
+    ));
+    expect(logged).toHaveLength(1);
+  });
+
+  it("declining a destructive action rejects its formal approval", async () => {
+    const { company, gateway, actionRequest, member, formal } = await pendingDestructiveAction();
+    await member("admin-user", "admin");
+
+    await gateway.declineActionRequest({
+      companyId: company.id,
+      actionRequestId: actionRequest.id,
+      reason: "Wrong repo",
+      actor: { userId: "admin-user" },
+    });
+
+    expect(await formal()).toMatchObject({ status: "rejected", decidedByUserId: "admin-user", decisionNote: "Wrong repo" });
+  });
+
+  it("refuses a destructive approval from someone who may not decide the formal approval", async () => {
+    const { company, gateway, actionRequest, member, formal } = await pendingDestructiveAction();
+    await member("plain-member", "member");
+
+    for (const actor of [
+      { userId: "plain-member" },
+      { userId: "outsider" },
+      { userId: "owner-elsewhere", canApproveFormalApproval: false },
+    ]) {
+      await expect(gateway.approveActionRequest({ companyId: company.id, actionRequestId: actionRequest.id, actor }))
+        .rejects.toMatchObject({ status: 403, reasonCode: "formal_approval_forbidden" });
+    }
+    await expect(gateway.declineActionRequest({ companyId: company.id, actionRequestId: actionRequest.id, actor: { userId: "plain-member" } }))
+      .rejects.toMatchObject({ status: 403, reasonCode: "formal_approval_forbidden" });
+    await expect(gateway.approveActionRequest({ companyId: company.id, actionRequestId: actionRequest.id, actor: { agentId: "agent", userId: null } }))
+      .rejects.toMatchObject({ status: 403, reasonCode: "human_review_required" });
+    // Background recovery never approves a formal approval by itself.
+    await expect(gateway.approveActionRequest({
+      companyId: company.id, actionRequestId: actionRequest.id, recoveringApprovedReview: true, actor: { userId: "owner-user" },
+    })).rejects.toMatchObject({ status: 409, reasonCode: "formal_approval_required" });
+
+    expect(await formal()).toMatchObject({ status: "pending" });
+    const [unchanged] = await db.select().from(toolActionRequests).where(eq(toolActionRequests.id, actionRequest.id));
+    expect(unchanged.status).toBe("pending");
+  });
+
+  it("never remembers a destructive action as an automatic rule", async () => {
+    const { company, gateway, actionRequest, member, formal } = await pendingDestructiveAction();
+    await member("owner-user", "owner");
+
+    await expect(gateway.approveActionRequest({
+      companyId: company.id, actionRequestId: actionRequest.id, rememberAction: true, actor: { userId: "owner-user" },
+    })).rejects.toThrow("Destructive actions cannot be remembered");
+    expect(await formal()).toMatchObject({ status: "pending" });
   });
 
   it("maps remote MCP elicitation to a durable issue interaction", async () => {

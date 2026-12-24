@@ -333,6 +333,7 @@ import {
   hasCompanyAccess,
   hasCompanyBoardRole,
   privateChatViewerUserId,
+  resolveBoardFormalApprovalAuthority,
 } from "./authz.js";
 import {
   assertNoAgentHostWorkspaceCommandMutation,
@@ -4240,7 +4241,7 @@ export function issueRoutes(
       interactionId?: string;
       actionRequestId: string;
       reason?: string;
-      actor: { agentId?: string | null; userId?: string | null };
+      actor: { agentId?: string | null; userId?: string | null; canApproveFormalApproval?: boolean };
     }) => Promise<unknown>;
     approveToolActionRequest?: (input: {
       rememberAction?: boolean;
@@ -4248,7 +4249,7 @@ export function issueRoutes(
       issueId: string;
       interactionId: string;
       actionRequestId: string;
-      actor: { agentId?: string | null; userId?: string | null };
+      actor: { agentId?: string | null; userId?: string | null; canApproveFormalApproval?: boolean };
     }) => Promise<unknown>;
     approveSecretProposal?: (input: {
       companyId: string;
@@ -19147,6 +19148,7 @@ export function issueRoutes(
           actor: {
             agentId: actor.agentId,
             userId: actor.actorType === "user" ? actor.actorId : null,
+            canApproveFormalApproval: resolveBoardFormalApprovalAuthority(req, issue.companyId),
           },
         });
         await markIssueReadByAnsweringUser(req, issue);
@@ -19276,6 +19278,7 @@ export function issueRoutes(
           actor: {
             agentId: actor.agentId,
             userId: actor.actorType === "user" ? actor.actorId : null,
+            canApproveFormalApproval: resolveBoardFormalApprovalAuthority(req, issue.companyId),
           },
         });
         const approval = readObject(approvalResult);
@@ -19571,6 +19574,7 @@ export function issueRoutes(
           actor: {
             agentId: actor.agentId,
             userId: actor.actorType === "user" ? actor.actorId : null,
+            canApproveFormalApproval: resolveBoardFormalApprovalAuthority(req, issue.companyId),
           },
         });
         await markIssueReadByAnsweringUser(req, issue);

@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import {
+  approvals,
   issues,
   issueThreadInteractions,
   toolActionRequests,
@@ -16,6 +17,73 @@ import {
   publishActivity,
   type ActivityPublication,
 } from "./activity-log.js";
+
+/** Statuses a linked formal approval can still move from (as in approvals.ts). */
+export const RESOLVABLE_FORMAL_APPROVAL_STATUSES: readonly string[] = ["pending", "revision_requested"];
+
+/**
+ * Upstream #26770: a destructive `ask_first` tool has a linked
+ * `request_board_approval` row. The human's chat decision resolves that row in
+ * the caller's transaction, so one click approves (or declines) both. The
+ * caller has already checked that this human may decide the formal approval.
+ */
+export async function resolveLinkedFormalApproval(
+  tx: Pick<Db, "select" | "update">,
+  input: {
+    companyId: string;
+    approvalId: string;
+    decision: "approved" | "rejected";
+    userId: string;
+    actionRequestId: string;
+    issueId: string | null;
+    reason?: string;
+    now: Date;
+  },
+  publications: ActivityPublication[],
+): Promise<"resolved" | "already_resolved" | "missing" | "unavailable"> {
+  const [formalApproval] = await tx
+    .select()
+    .from(approvals)
+    .where(and(eq(approvals.id, input.approvalId), eq(approvals.companyId, input.companyId)))
+    .for("update");
+  if (!formalApproval) return "missing";
+  if (formalApproval.status === input.decision) return "already_resolved";
+  if (!RESOLVABLE_FORMAL_APPROVAL_STATUSES.includes(formalApproval.status)) return "unavailable";
+  const decisionNote = input.decision === "approved"
+    ? "Approved from tool action review"
+    : input.reason?.trim() || "Declined from tool action review";
+  await tx
+    .update(approvals)
+    .set({
+      status: input.decision,
+      decidedByUserId: input.userId,
+      decisionNote,
+      decidedAt: input.now,
+      updatedAt: input.now,
+    })
+    .where(eq(approvals.id, formalApproval.id));
+  await logActivity(
+    tx as unknown as Db,
+    {
+      companyId: input.companyId,
+      actorType: "user",
+      actorId: input.userId,
+      action: input.decision === "approved" ? "approval.approved" : "approval.rejected",
+      entityType: "approval",
+      entityId: formalApproval.id,
+      details: {
+        type: formalApproval.type,
+        requestedByAgentId: formalApproval.requestedByAgentId,
+        actionRequestId: input.actionRequestId,
+        issueId: input.issueId,
+        ...(input.decision === "rejected" ? { reason: input.reason ?? null } : {}),
+        source: "tool_action_review",
+      },
+    },
+    publications,
+  );
+  return "resolved";
+}
 
 /** The shared transaction for both task and Connections review decisions. */
 export async function commitToolActionReview(
@@ -141,6 +209,34 @@ export async function commitToolActionReview(
         throw conflict("This review has already been resolved");
     }
     const now = new Date();
+    if (current.approvalId) {
+      const formal = await resolveLinkedFormalApproval(
+        tx,
+        {
+          companyId: input.companyId,
+          approvalId: current.approvalId,
+          decision: input.decision,
+          userId,
+          actionRequestId: current.id,
+          issueId: issue?.id ?? current.issueId ?? null,
+          reason: input.reason,
+          now,
+        },
+        publications,
+      );
+      // A decline still closes the chat card when the formal row is gone or
+      // already decided; an approval never runs without an approved row.
+      if (input.decision === "approved" && formal === "missing")
+        throw conflict("Tool action request requires formal approval before execution", {
+          code: "formal_approval_required",
+          approvalId: current.approvalId,
+        });
+      if (input.decision === "approved" && formal === "unavailable")
+        throw conflict("Linked formal approval is no longer approvable", {
+          code: "formal_approval_unavailable",
+          approvalId: current.approvalId,
+        });
+    }
     const [updated] = await tx
       .update(toolActionRequests)
       .set({
@@ -156,6 +252,8 @@ export async function commitToolActionReview(
     if (input.rememberAction) {
       if (input.decision !== "approved")
         throw conflict("Only an approval can remember permission");
+      if (current.approvalId)
+        throw conflict("Destructive actions cannot be remembered for automatic approval");
       await toolAccessPolicyService(
         tx as unknown as Db,
       ).createTrustRuleFromActionRequest({

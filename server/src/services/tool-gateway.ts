@@ -45,6 +45,7 @@ import {
   connectionGrants,
   documents,
   heartbeatRuns,
+  instanceUserRoles,
   issueApprovals,
   issueDocuments,
   issueThreadInteractions,
@@ -101,7 +102,7 @@ import type {
   AgentToolDescriptor,
   PluginToolDispatcher,
 } from "./plugin-tool-dispatcher.js";
-import { logActivity, type LogActivityInput } from "./activity-log.js";
+import { logActivity, publishActivity, type ActivityPublication, type LogActivityInput } from "./activity-log.js";
 import { secretService } from "./secrets.js";
 import { railwayCommandBudgetMs, createRailwayClient, isRailwayConnection, isRailwayEndpoint, isRailwayToolBlocked, normalizeRailwayToolName, RAILWAY_API_URL, RAILWAY_TOOL_PREFIX, RailwayError } from "./railway.js";
 import { RAILWAY_SSH_SECRET_PATH, runRailwaySshCommand } from "./railway-ssh.js";
@@ -130,7 +131,7 @@ import {
   remoteUrlCredentialMatchesPublicUrl,
 } from "./remote-url-credentials.js";
 import { toolAccessPolicyService } from "./tool-access-policy.js";
-import { commitToolActionReview } from "./tool-action-review.js";
+import { commitToolActionReview, resolveLinkedFormalApproval, RESOLVABLE_FORMAL_APPROVAL_STATUSES } from "./tool-action-review.js";
 import { issueThreadInteractionService } from "./issue-thread-interactions.js";
 import { evaluateHumanToolReviewResolution } from "./issue-thread-interaction-resolution.js";
 import {
@@ -1597,6 +1598,49 @@ export function createToolGatewayService(
     if (!decision.allowed) {
       throw new ToolGatewayHttpError(decision.status, decision.message, decision.code);
     }
+  }
+
+  /**
+   * Upstream #26770, adapted: who may decide a destructive tool's linked
+   * formal approval from the chat card. The same people as the approvals
+   * queue (`assertMayDecideRouted`): the local board, an instance admin, the
+   * routed approver, or a company owner or admin. Anyone else gets 403.
+   */
+  async function assertHumanMayResolveFormalApproval(input: {
+    companyId: string;
+    approval: { approverUserId: string | null };
+    actor: { agentId?: string | null; userId?: string | null; canApproveFormalApproval?: boolean };
+  }) {
+    if (input.actor.agentId || !input.actor.userId) {
+      throw new ToolGatewayHttpError(403, "Only an authorized human can approve this destructive action", "human_review_required");
+    }
+    const refuse = () => new ToolGatewayHttpError(
+      403,
+      "You do not have permission to approve this destructive action",
+      "formal_approval_forbidden",
+    );
+    if (input.actor.canApproveFormalApproval === true) return;
+    if (input.actor.canApproveFormalApproval === false) throw refuse();
+    const userId = input.actor.userId;
+    if (input.approval.approverUserId === userId) return;
+    const [membership] = await db
+      .select({ role: companyMemberships.membershipRole })
+      .from(companyMemberships)
+      .where(and(
+        eq(companyMemberships.companyId, input.companyId),
+        eq(companyMemberships.principalType, "user"),
+        eq(companyMemberships.principalId, userId),
+        eq(companyMemberships.status, "active"),
+      ))
+      .limit(1);
+    if (membership?.role === "owner" || membership?.role === "admin") return;
+    const [adminRole] = await db
+      .select({ id: instanceUserRoles.id })
+      .from(instanceUserRoles)
+      .where(and(eq(instanceUserRoles.userId, userId), eq(instanceUserRoles.role, "instance_admin")))
+      .limit(1);
+    if (adminRole) return;
+    throw refuse();
   }
 
   async function resolveRunContext(input: {
@@ -9726,7 +9770,7 @@ export function createToolGatewayService(
       issueId?: string;
       interactionId?: string;
       actionRequestId: string;
-      actor: { agentId?: string | null; userId?: string | null };
+      actor: { agentId?: string | null; userId?: string | null; canApproveFormalApproval?: boolean };
     }) {
       if (input.actor.agentId)
         throw new ToolGatewayHttpError(
@@ -9849,7 +9893,7 @@ export function createToolGatewayService(
       }
       if (actionRequest.approvalId) {
         const [formalApproval] = await db
-          .select({ status: approvals.status })
+          .select({ status: approvals.status, approverUserId: approvals.approverUserId })
           .from(approvals)
           .where(
             and(
@@ -9858,13 +9902,53 @@ export function createToolGatewayService(
             ),
           )
           .limit(1);
-        if (!formalApproval || formalApproval.status !== "approved") {
-          throw new ToolGatewayHttpError(
-            409,
-            "Tool action request requires formal board approval before execution",
-            "formal_approval_required",
-            { approvalId: actionRequest.approvalId },
-          );
+        const formalApprovalRequired = () => new ToolGatewayHttpError(
+          409,
+          "Tool action request requires formal board approval before execution",
+          "formal_approval_required",
+          { approvalId: actionRequest.approvalId },
+        );
+        const formalApprovalUnavailable = () => new ToolGatewayHttpError(
+          409,
+          "Linked formal approval is no longer approvable",
+          "formal_approval_unavailable",
+          { approvalId: actionRequest.approvalId },
+        );
+        // Background recovery never approves a formal approval on its own.
+        if (!formalApproval || (formalApproval.status !== "approved" && input.recoveringApprovedReview)) {
+          throw formalApprovalRequired();
+        }
+        if (formalApproval.status !== "approved") {
+          if (!RESOLVABLE_FORMAL_APPROVAL_STATUSES.includes(formalApproval.status)) throw formalApprovalUnavailable();
+          await assertHumanMayResolveFormalApproval({
+            companyId: input.companyId,
+            approval: formalApproval,
+            actor: input.actor,
+          });
+          // A pending review is approved together with its formal approval in
+          // commitToolActionReview. An already-approved review (from before
+          // #26770) gets its formal approval resolved here.
+          if (actionRequest.status === "approved") {
+            const publications: ActivityPublication[] = [];
+            const formal = await db.transaction((tx) =>
+              resolveLinkedFormalApproval(
+                tx,
+                {
+                  companyId: input.companyId,
+                  approvalId: actionRequest.approvalId!,
+                  decision: "approved",
+                  userId: input.actor.userId!,
+                  actionRequestId: actionRequest.id,
+                  issueId: actionRequest.issueId ?? null,
+                  now: new Date(),
+                },
+                publications,
+              ),
+            );
+            for (const publication of publications) publishActivity(publication);
+            if (formal === "missing") throw formalApprovalRequired();
+            if (formal === "unavailable") throw formalApprovalUnavailable();
+          }
         }
       }
       if (actionRequest.status === "approved") {
@@ -10002,7 +10086,7 @@ export function createToolGatewayService(
       interactionId?: string;
       actionRequestId: string;
       reason?: string;
-      actor: { agentId?: string | null; userId?: string | null };
+      actor: { agentId?: string | null; userId?: string | null; canApproveFormalApproval?: boolean };
     }) {
       if (!input.actor.agentId) {
         const [actionRequest] = await db
@@ -10010,7 +10094,25 @@ export function createToolGatewayService(
           .from(toolActionRequests)
           .where(and(eq(toolActionRequests.id, input.actionRequestId), eq(toolActionRequests.companyId, input.companyId)))
           .limit(1);
-        if (actionRequest) await assertHumanMayActOnToolReview(actionRequest, input.actor.userId);
+        if (actionRequest) {
+          await assertHumanMayActOnToolReview(actionRequest, input.actor.userId);
+          // Declining also rejects an open linked formal approval, so it needs
+          // the same authority as approving it.
+          if (actionRequest.approvalId) {
+            const [formalApproval] = await db
+              .select({ status: approvals.status, approverUserId: approvals.approverUserId })
+              .from(approvals)
+              .where(and(eq(approvals.id, actionRequest.approvalId), eq(approvals.companyId, input.companyId)))
+              .limit(1);
+            if (formalApproval && RESOLVABLE_FORMAL_APPROVAL_STATUSES.includes(formalApproval.status)) {
+              await assertHumanMayResolveFormalApproval({
+                companyId: input.companyId,
+                approval: formalApproval,
+                actor: input.actor,
+              });
+            }
+          }
+        }
       }
       const updated = await commitToolActionReview(db, {
         ...input,
