@@ -29,11 +29,18 @@ const BRAIN_OPTIONS: ReadonlyArray<{ value: string; label: string; note: string 
 ];
 
 const VOICES: Record<"local" | "openai", ReadonlyArray<{ value: string; label: string }>> = {
+  // Phonon voices first: livelier, and they need no graphics card. Tilly is
+  // Everest's voice (John, 24 Dec 2026). The bf_/bm_ voices are Kokoro's.
   local: [
-    { value: "bf_emma", label: "Emma (British)" },
-    { value: "bf_isabella", label: "Isabella (British)" },
-    { value: "bm_george", label: "George (British)" },
-    { value: "bm_lewis", label: "Lewis (British)" },
+    { value: "Tilly", label: "Tilly (British)" },
+    { value: "Imogen", label: "Imogen (British)" },
+    { value: "Maeve", label: "Maeve (British)" },
+    { value: "Hugh", label: "Hugh (British)" },
+    { value: "Alfie", label: "Alfie (British)" },
+    { value: "bf_emma", label: "Emma (British, older voice)" },
+    { value: "bf_isabella", label: "Isabella (British, older voice)" },
+    { value: "bm_george", label: "George (British, older voice)" },
+    { value: "bm_lewis", label: "Lewis (British, older voice)" },
   ],
   openai: [
     { value: "marin", label: "Marin" },

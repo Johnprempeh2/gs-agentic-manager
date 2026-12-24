@@ -58,7 +58,7 @@ export const voiceCallSettingsSchema = z.object({
   speech: z.enum(VOICE_CALL_SPEECH_PROVIDERS).optional(),
   // Claude model for the brain: haiku answers fastest, sonnet thinks deeper.
   brainModel: z.string().trim().min(1).max(64).regex(/^[a-z0-9.\-\[\]]+$/i).optional(),
-  // Voice name for the chosen speech provider (local: bf_emma, bm_george...; openai: marin, cedar...).
+  // Voice name for the chosen speech provider (local: Tilly, Imogen, Hugh... or Kokoro's bf_emma, bm_george...; openai: marin, cedar...).
   voice: z.string().trim().min(1).max(64).regex(/^[a-z0-9_\-]+$/i).optional(),
   maxMinutes: z.number().int().min(1).max(120).optional(),
   // After a call the agent goes through it in its chat and acts on it. Absent => on.
