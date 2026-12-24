@@ -150,19 +150,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Pick two iPhone simulators
+      - name: Pick an iPhone simulator
         id: sim
         run: |
-          ids=$(xcrun simctl list devices available --json \
-            | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone [0-9]+"))] | map(.udid) | .[-2:] | join(" ")')
-          set -- $ids
-          if [ $# -lt 1 ]; then
+          udid=$(xcrun simctl list devices available --json \
+            | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone [0-9]+$"))] | last | .udid')
+          if [ -z "$udid" ] || [ "$udid" = "null" ]; then
             echo "No iPhone simulator found" >&2
             xcrun simctl list devices available
             exit 1
           fi
-          echo "light=$1" >> "$GITHUB_OUTPUT"
-          echo "dark=${2:-$1}" >> "$GITHUB_OUTPUT"
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
 
       - name: Build for the simulator
         run: |
@@ -171,39 +169,42 @@ jobs:
           xcodebuild build \
             -project GSAM.xcodeproj \
             -scheme GSAM \
-            -destination "id=${{ steps.sim.outputs.light }}" \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build \
             > build/screens.log 2>&1
           status=$?
           grep -E "error:|\*\* " build/screens.log | tail -100
           exit $status
 
+      # GRE-9756: two simulators booted side by side on one hosted Mac made
+      # every simctl call crawl (30 s to 3 min per screen against a 4 s wait),
+      # and run 51498019773 hit the 30-minute limit one screen from the end.
+      # One simulator, booted and installed once, shoots light then dark.
+      # The step limit leaves time to upload what was taken.
       - name: Take screenshots
+        timeout-minutes: 20
         run: |
           set -euo pipefail
           app=$(find build/Build/Products -path "*iphonesimulator/GSAM.app" -maxdepth 3 | head -1)
           mkdir -p screenshots
-          shoot() {
-            udid=$1; appearance=$2
-            xcrun simctl boot "$udid" 2>/dev/null || true
-            xcrun simctl bootstatus "$udid" -b
-            xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
-            xcrun simctl install "$udid" "$app"
+          udid="${{ steps.sim.outputs.udid }}"
+          stamp() { echo "[$(date -u +%H:%M:%S)] $*"; }
+          stamp "boot"
+          xcrun simctl boot "$udid" 2>/dev/null || true
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
+          stamp "install"
+          xcrun simctl install "$udid" "$app"
+          for appearance in light dark; do
             xcrun simctl ui "$udid" appearance "$appearance"
             for screen in signIn messages chat decisions triage answer tasks agents team blocked empty error; do
+              stamp "$screen-$appearance"
               xcrun simctl launch --terminate-running-process "$udid" com.greatstone.gsam -GSAMDemo "$screen"
               sleep 4
               xcrun simctl io "$udid" screenshot "screenshots/${screen}-${appearance}.png"
             done
-          }
-          light="${{ steps.sim.outputs.light }}"; dark="${{ steps.sim.outputs.dark }}"
-          if [ "$light" = "$dark" ]; then
-            shoot "$light" light; shoot "$dark" dark
-          else
-            shoot "$light" light & a=$!
-            shoot "$dark" dark & b=$!
-            wait $a; wait $b
-          fi
+          done
+          stamp "done"
           ls -l screenshots
 
       - name: Upload screenshots
