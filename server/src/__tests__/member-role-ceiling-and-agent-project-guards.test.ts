@@ -69,6 +69,12 @@ vi.mock("../services/index.js", async (importOriginal) => {
   };
 });
 
+// These agents run at standard trust; low-trust project writes are covered in
+// low-trust-control-plane-routes.test.ts against a real database.
+vi.mock("../routes/agent-request-trust.js", () => ({
+  assertStandardTrustForControlPlaneWrite: vi.fn(async () => undefined),
+}));
+
 const stubDb = {
   select: () => ({
     from: () => ({
