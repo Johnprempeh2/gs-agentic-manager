@@ -60,6 +60,27 @@ import Testing
         #expect(try !card(Self.card("p", actions: [DecisionsTests.approve])).isQuestion)
     }
 
+    /// The server heads a card "GRE-12 Fix the header": the app and the widget name the task alone (APP-71).
+    @Test func decisionsNameTheirTaskWithoutItsNumber() throws {
+        let json = """
+        {"count":1,"assignableAgents":[],"cards":[{"id":"task:1","kind":"question",
+         "task":{"kind":"issue","id":"i1","title":"Ask the vendor (from GRE-9)","identifier":"GRE-12","status":"todo","href":"/GRE/issues/GRE-12"},
+         "title":"GRE-12 Ask the vendor (from GRE-9)","decision":"May I close GRE-12 now?",
+         "why":{"text":"It holds up GRE-13 Launch the site and GRE-14 Tell the client.","waitingSince":null,
+                "holdsUp":[{"identifier":"GRE-13","title":"Launch the site"},{"identifier":"GRE-14","title":"Tell the client"}]},
+         "recommendation":null,"questions":[],"reason":"","waiting":null,"nextStep":"","severity":"low",
+         "activityAt":"2026-12-24T01:00:00.000Z","actions":[],"atDesk":null}]}
+        """
+        let card = try #require(try GSAMClient.decoder.decode(DecisionsFeed.self, from: Data(json.utf8)).cards.first)
+        #expect(card.title == "Ask the vendor (from GRE-9)")
+        #expect(card.why.text == "It holds up Launch the site and Tell the client.")
+        // A number in someone's own sentence is theirs, and the link keeps its number.
+        #expect(card.decision == "May I close GRE-12 now?")
+        #expect(card.task?.identifier == "GRE-12")
+        #expect(try JSONDecoder().decode(WFeed.self, from: Data(json.utf8)).cards.first?.title == card.title)
+        #expect("Pay the invoice".namingTask(number: nil, title: nil) == "Pay the invoice")
+    }
+
     static func feed(_ cards: [String]) -> String { #"{"cards":[\#(cards.joined(separator: ","))]}"# }
 
     @Test func aTapRereadsTheCardAndSendsItsRequestsInOrder() async throws {

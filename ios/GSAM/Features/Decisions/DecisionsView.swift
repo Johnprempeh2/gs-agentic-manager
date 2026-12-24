@@ -656,9 +656,9 @@ struct DecisionCardView: View {
                 DeskCommandActions(id: card.id, title: card.title, command: command)
             }
 
-            if let identifier = card.task?.identifier, card.task?.href != nil {
+            if card.task?.href != nil {
                 Button(action: onOpen) {
-                    Label("Open \(identifier)", systemImage: "arrow.up.right.square")
+                    Label("Open the task", systemImage: "arrow.up.right.square")
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.primary)
                         .frame(minHeight: 44)

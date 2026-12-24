@@ -245,7 +245,7 @@ struct GSPicker<Value: Hashable>: View {
 
 extension View {
     /// The header every tab root shares: the large title (and an optional
-    /// subtitle), the Greatstone mark top left (Settings), at most two
+    /// subtitle), the account button top left (Settings), at most two
     /// trailing toolbar buttons, and at most one control row under the title
     /// (one `GSPicker` or one `SearchField`), pinned while the content
     /// scrolls. Apply it to the root view inside the tab's NavigationStack,

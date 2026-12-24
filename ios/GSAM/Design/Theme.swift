@@ -464,7 +464,8 @@ extension EnvironmentValues {
     }
 }
 
-/// The Greatstone mark, top left on every tab; it opens Settings.
+/// A person, top left on every tab; it opens Settings. Not a logo: Today
+/// shows the company's own over the greeting (APP-72).
 struct AccountMenu: View {
     @State private var showsSettings = false
 
@@ -472,11 +473,8 @@ struct AccountMenu: View {
         Button {
             showsSettings = true
         } label: {
-            GreatstoneMark(height: 20)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
+            Label("Settings and account", systemImage: "person.crop.circle")
         }
-        .accessibilityLabel("Settings and account")
         .sheet(isPresented: $showsSettings) { SettingsView() }
         #if DEBUG
         .onAppear {

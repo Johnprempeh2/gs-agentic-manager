@@ -101,7 +101,6 @@ final class ReviewModel {
 
     var card: DecisionCard? { decision?.card }
     var taskTitle: String? { card?.task?.title ?? deliverable?.issue?.title }
-    var taskIdentifier: String? { card?.task?.identifier ?? deliverable?.issue?.identifier }
     var taskHref: String? {
         if let href = card?.task?.href { return href }
         guard let id = deliverable?.issue?.identifier ?? deliverable?.issue?.id else { return nil }

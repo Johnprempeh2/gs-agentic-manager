@@ -80,7 +80,7 @@ struct ReviewView: View {
         VStack(alignment: .leading, spacing: 6) {
             if let task = model.taskTitle {
                 Button { link = model.taskHref.map { AppLink(href: $0, server: model.session.client.baseURL) } } label: {
-                    Label([model.taskIdentifier, task].compactMap { $0 }.joined(separator: " · "), systemImage: "checkmark.circle")
+                    Label(task, systemImage: "checkmark.circle")
                         .font(GS.font(.footnote, .semibold))
                         .foregroundStyle(GS.primary)
                         .lineLimit(2)
