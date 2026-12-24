@@ -108,8 +108,7 @@ struct GSGroupedCard<Content: View>: View {
                             .frame(maxWidth: .infinity, minHeight: GS.Size.row, alignment: .leading)
                     }
                 }
-                .background(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).fill(GS.card))
-                .overlay(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).strokeBorder(GS.border))
+                .gsClearCard()
             }
         }
     }
