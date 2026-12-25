@@ -193,6 +193,8 @@ import Testing
             #expect(entry.day != nil, "\(entry.label)")
             #expect(!entry.headline.contains("iPhone"), "\(entry.label)")
             #expect(!entry.changes.contains { $0.contains("iPhone") }, "\(entry.label)")
+            // Another company's lead has another name.
+            #expect(!(entry.changes + [entry.headline]).contains { $0.contains("Everest") }, "\(entry.label)")
         }
     }
 
@@ -210,6 +212,6 @@ import Testing
 
     @Test func earlyBuildsReadAsARange() {
         #expect(UpdateLog.all.last?.label == "Builds 1–8")
-        #expect(UpdateLog.all[0].label == "Build 165")
+        #expect(UpdateLog.all[0].label == "Build 166")
     }
 }

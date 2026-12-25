@@ -31,6 +31,7 @@ struct TodayView: View {
     @State private var toast: String?
     /// A GSAM link from a decision, opened as an app screen.
     @State private var link: AppLink?
+    @Namespace private var zoom
     /// The server's summary of the day (due, done, deals, where you left off).
     @State private var day: YourDayModel?
     /// Today's headline from Intelligence, for a company that has it.
@@ -115,6 +116,7 @@ struct TodayView: View {
             }
             .fullScreenCover(isPresented: $week.isPresented) {
                 WeekRecapView(session: session, messages: messages, onSessionEnded: onSessionEnded)
+                    .navigationTransition(.zoom(sourceID: "week", in: zoom))
             }
             .fullScreenCover(item: $search) { request in
                 SearchView(agents: agents, decisions: decisions, messages: messages, tasks: tasks, session: session, onSessionEnded: onSessionEnded,
@@ -246,7 +248,7 @@ struct TodayView: View {
         case .tasks: yourTasks
         case .meetings: MeetingsCard(session: session, agents: agents) { go(.calendar) }
         case .intelligence: if let intelligence { IntelligenceRow(model: intelligence) }
-        case .week: WeekEntryCard { week.isPresented = true }
+        case .week: WeekEntryCard { week.isPresented = true }.matchedTransitionSource(id: "week", in: zoom)
         // The Get started card asks for alerts itself.
         case .alerts: if askAlerts, firstRun?.phase != .steps { alertsPrompt }
         case .unread: unread
