@@ -58,6 +58,12 @@ final class ChatActionsModel {
     }
 
     func receipt(for decision: CompanyDecision) -> Receipt? { receipts[decision.id] }
+    /// The last one decided here, once it is sent and the agent can go on.
+    func isLatestAnswer(_ decision: CompanyDecision) -> Bool {
+        guard decided.last?.id == decision.id, let receipt = receipts[decision.id], !receipt.sending else { return false }
+        return ["answered", "approved"].contains(receipt.verb)
+    }
+
     func isHeld(_ decision: CompanyDecision) -> Bool { decisions.held?.decision.id == decision.id }
 
     /// A card is this chat's when this chat's agent raised it or recommends it,

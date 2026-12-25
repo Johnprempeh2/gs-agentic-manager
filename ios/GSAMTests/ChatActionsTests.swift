@@ -180,10 +180,12 @@ import Testing
         #expect(model.isHeld(decision))
         #expect(model.receipt(for: decision)?.sending == true)
         #expect(model.receipt(for: decision)?.line.hasPrefix("You approved · ") == true)
+        #expect(!model.isLatestAnswer(decision)) // still undoable: no offer of alerts yet
         #expect(model.shown.map(\.id) == [decision.id])
         await model.decisions.flush()?.value
         #expect(posts.count == 1)
         #expect(model.receipt(for: decision)?.sending == false)
+        #expect(model.isLatestAnswer(decision))
         #expect(!model.isHeld(decision))
     }
 

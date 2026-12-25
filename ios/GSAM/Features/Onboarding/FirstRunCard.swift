@@ -150,3 +150,57 @@ struct FirstRunCard: View {
         }
     }
 }
+
+/// Asks for alerts while the phone has not been asked: on Today, and in a
+/// chat right after an answer, when the agent goes off to work.
+struct AlertsPrompt: View {
+    var title = "Know when you're needed"
+    var message = "Approve from the alert, without opening the app."
+    let onAsked: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let text = VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(GS.font(.subheadline, .bold))
+                .foregroundStyle(GS.foreground)
+            Text(message)
+                .font(GS.font(.footnote))
+                .foregroundStyle(GS.mutedForeground)
+        }
+        let icon = Image(systemName: "bell.badge.fill")
+            .font(.title3)
+            .foregroundStyle(GS.primary)
+            .symbolEffect(.wiggle, options: .nonRepeating)
+            .accessibilityHidden(true)
+        let button = Button {
+            Task {
+                _ = await DecisionAlerts.requestPermission()
+                await RemotePush.start()
+                withAnimation { onAsked() }
+                await DecisionAlerts.check()
+            }
+        } label: {
+            Text("Turn on").padding(.horizontal, 16).frame(minHeight: 44)
+        }
+        .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
+        return Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) { icon; text }
+                    button
+                }
+            } else {
+                HStack(spacing: 12) {
+                    icon
+                    text
+                    Spacer(minLength: 4)
+                    button
+                }
+            }
+        }
+        .padding(14)
+        .gsClearCard(cornerRadius: 20)
+        .transition(.opacity.combined(with: .scale(scale: 0.95)))
+    }
+}
