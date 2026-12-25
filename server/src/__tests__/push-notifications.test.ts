@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import os from "node:os";
@@ -305,6 +305,70 @@ describe("notification choices", () => {
     expect(await real().notifyNewDecisions()).toBe(1);
     expect(sent.map((item) => item.message.body)).toEqual(["Agent finished this"]);
     await db.delete(issues);
+  });
+
+  describe("a plan's tasks", () => {
+    const iphone = { endpoint: `apns://production/${"ab".repeat(32)}`, p256dh: "", auth: "" };
+    const real = () => pushNotificationService(db, {
+      keys: () => keys,
+      buildFeed: async () => ({ cards: [], count: 0, assignedTasks: [] }),
+      preferences: async () => prefs,
+      now: () => clock,
+      send: async (target, message) => { sent.push({ target, message }); return sendResult; },
+    });
+    const minutesAgo = (n: number) => new Date(clock.getTime() - n * 60 * 1000);
+    const plan = async (values: Partial<typeof issues.$inferInsert> = {}) =>
+      (await db.insert(issues).values({ companyId, title: "Launch the shop", identifier: `PSH-${randomUUID()}`, status: "in_progress", createdByUserId: "john", ...values }).returning())[0]!;
+    const child = async (parentId: string, status: string, values: Partial<typeof issues.$inferInsert> = {}) =>
+      (await db.insert(issues).values({ companyId, title: "A step", status, parentId, completedAt: status === "done" ? minutesAgo(5) : null, ...values }).returning())[0]!;
+    afterEach(async () => { await db.delete(issues); });
+
+    it("wakes the iPhone app silently at each step, then says once that all of it is done", async () => {
+      await real().subscribe(companyId, "john", iphone);
+      await real().subscribe(companyId, "john", phone(1));
+      const session = await plan();
+      const first = await child(session.id, "done");
+      // One level further down, as when an agent splits its own task.
+      const second = await child(first.id, "in_progress");
+      await child(session.id, "cancelled");
+      expect(await real().notifyNewDecisions()).toBe(0);
+      expect(sent.map((item) => [item.target.endpoint, item.message.wake])).toEqual([[iphone.endpoint, "only"]]);
+      expect(await real().recent(companyId, "john")).toEqual([]);
+      // Nothing moved: nothing sent.
+      await real().notifyNewDecisions();
+      expect(sent).toHaveLength(1);
+
+      sent = [];
+      await db.update(issues).set({ status: "done", completedAt: clock }).where(eq(issues.id, second.id));
+      expect(await real().notifyNewDecisions()).toBe(2);
+      expect(sent.map((item) => item.target.endpoint).sort()).toEqual([iphone.endpoint, phone(1).endpoint].sort());
+      expect(sent[0]!.message).toMatchObject({
+        title: "All 2 tasks are done", body: "Launch the shop", url: `/PSH/issues/${session.identifier}`, tag: `finished:${session.id}`, wake: "also",
+      });
+      expect(await real().notifyNewDecisions()).toBe(0);
+    });
+
+    it("leaves out other people's plans, closed ones, work the user did, an agent's own tasks and old steps", async () => {
+      await real().subscribe(companyId, "john", iphone);
+      await child((await plan({ createdByUserId: "ben" })).id, "done");
+      await child((await plan({ status: "cancelled" })).id, "done");
+      await child((await plan()).id, "done", { assigneeUserId: "john" });
+      await child((await plan({ originKind: "routine_execution" })).id, "done");
+      await child((await plan()).id, "done", { completedAt: minutesAgo(90) });
+      expect(await real().notifyNewDecisions()).toBe(0);
+      expect(sent).toEqual([]);
+    });
+
+    it("says nothing about work already done when alerts are turned on, and only wakes the app when that topic is off", async () => {
+      await child((await plan()).id, "done");
+      await real().subscribe(companyId, "john", iphone);
+      expect(await real().notifyNewDecisions()).toBe(0);
+      expect(sent).toEqual([]);
+      prefs = { ...prefs, finishedWork: false };
+      await child((await plan()).id, "done");
+      expect(await real().notifyNewDecisions()).toBe(0);
+      expect(sent.map((item) => item.message.wake)).toEqual(["only"]);
+    });
   });
 
   it("never sends finished work from before notifications were turned on, nor when switched off", async () => {

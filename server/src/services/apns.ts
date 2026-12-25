@@ -89,6 +89,8 @@ export interface ApnsMessage {
   cardId?: string;
   /** The agent who wrote a chat message, so the phone can show its face and name. */
   sender?: { name: string; agentId: string; avatarUrl?: string };
+  /** `also` wakes the app as well as showing the push; `only` shows nothing. */
+  wake?: "also" | "only";
 }
 
 /** The app's notification categories, which give the long-press actions. */
@@ -105,6 +107,7 @@ const CHAT_TAG = "chat:";
  * `senderAvatarUrl`) as an iMessage-style communication notification.
  */
 export function apnsPayload(message: ApnsMessage) {
+  if (message.wake === "only") return { aps: { "content-available": 1 } };
   const issueId = message.tag.startsWith(CHAT_TAG) ? message.tag.slice(CHAT_TAG.length) : "";
   const decision = Boolean(message.cardId && message.companyId);
   const category = decision ? APNS_CATEGORY_DECISION : issueId ? APNS_CATEGORY_AGENT_MESSAGE : null;
@@ -116,9 +119,9 @@ export function apnsPayload(message: ApnsMessage) {
       ...(message.badge === undefined ? {} : { badge: message.badge }),
       ...(category ? { category } : {}),
       ...(category === APNS_CATEGORY_AGENT_MESSAGE ? { "mutable-content": 1 } : {}),
-      // A decision alert also wakes the iPhone app in the background, so its
-      // Live Activity, widgets and badge catch up at once (iOS build 47).
-      ...(decision ? { "content-available": 1 } : {}),
+      // A decision or a finished plan also wakes the iPhone app in the background,
+      // so its Live Activity, widgets and badge catch up at once (iOS build 47).
+      ...(decision || message.wake ? { "content-available": 1 } : {}),
     },
     url: message.url,
     ...(message.companyId ? { companyId: message.companyId } : {}),
@@ -183,8 +186,9 @@ export function apnsSender(options: { config?: () => ApnsConfig | null; post?: P
     const { status, reason } = await post(target.environment, target.deviceToken, {
       authorization: `bearer ${token.value}`,
       "apns-topic": settings.topic,
-      "apns-push-type": "alert",
-      "apns-priority": "10",
+      // Apple refuses a silent push sent as an alert, or at top priority.
+      "apns-push-type": message.wake === "only" ? "background" : "alert",
+      "apns-priority": message.wake === "only" ? "5" : "10",
       "apns-collapse-id": message.tag.slice(0, 64),
     }, JSON.stringify(apnsPayload(message)));
     if (status === 200) return { ok: true, status };

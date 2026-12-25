@@ -93,6 +93,17 @@ describe("apns", () => {
     expect(apnsDeviceSchema.safeParse({ deviceToken: token }).data).toEqual({ deviceToken: token, environment: "production" });
     expect(apnsDeviceSchema.safeParse({ deviceToken: "not-hex/../" }).success).toBe(false);
   });
+
+  it("wakes the app with a shown push, or silently at the priority Apple allows", async () => {
+    const plan = { ...message, companyId: "c1", tag: "finished:i1" };
+    expect(apnsPayload({ ...plan, wake: "also" }).aps).toMatchObject({ alert: { title: message.title }, "content-available": 1 });
+    expect(apnsPayload({ ...plan, wake: "only" })).toEqual({ aps: { "content-available": 1 } });
+    const headers: Record<string, string>[] = [];
+    const send = apnsSender({ config: () => config, post: async (_env, _device, sent) => { headers.push(sent); return { status: 200 }; } });
+    await send(apnsEndpoint("production", token), { ...plan, wake: "only" });
+    await send(apnsEndpoint("production", token), { ...plan, wake: "also" });
+    expect(headers.map((sent) => [sent["apns-push-type"], sent["apns-priority"]])).toEqual([["background", "5"], ["alert", "10"]]);
+  });
 });
 
 describe("apnsConfigured", () => {
