@@ -148,7 +148,7 @@ struct IntelligenceView: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             if let script = model.script, let companyId = model.company?.id {
-                IntelListenBar(title: "Intelligence, \(IntelligenceModel.dayLabel(day))", script: script) {
+                IntelListenBar(title: "\(BriefingPlayer.newsTitle), \(IntelligenceModel.dayLabel(day))", script: script) {
                     BriefingPlayer.shared.read(script, title: $0, companyId: companyId, client: model.session.client)
                 }
             }
@@ -433,7 +433,7 @@ extension Text {
 }
 
 private extension Label {
-    func intelBody() -> some View { font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground).fixedSize(horizontal: false, vertical: true) }
+    func intelBody() -> some View { labelStyle(CompactLabelStyle(iconWidth: 22)).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground).fixedSize(horizontal: false, vertical: true) }
 }
 
 extension View {
@@ -534,6 +534,8 @@ private struct IntelListenBar: View {
                         Group {
                             if preparing { ProgressView().tint(GS.primaryForeground) } else { Image(systemName: mine && player.phase == .playing ? "pause.fill" : "play.fill") }
                         }
+                        // Sized to its circle, not to the text.
+                        .font(.system(size: 18, weight: .bold))
                         .foregroundStyle(GS.primaryForeground)
                         .frame(width: GS.Size.control, height: GS.Size.control)
                         .background(Circle().fill(GS.primary))

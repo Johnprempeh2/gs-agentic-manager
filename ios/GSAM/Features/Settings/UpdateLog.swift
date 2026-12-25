@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 170...170, date: "2026-12-25", headline: "Keep listening on every tab",
+              changes: ["While your briefing or the news plays, a small player sits above the tab bar on every tab: pause, stop, or tap it to go back to it. It needs iOS 26.1 or later.",
+                        "Choose how fast it reads: 1\u{00D7}, 1.25\u{00D7}, 1.5\u{00D7} or 2\u{00D7}. It remembers.",
+                        "It pauses when your headphones come out, so your day is not read to the room.",
+                        "It no longer talks over a call to an agent, a voice note or dictation, and it carries on after a phone call."],
+              tags: [.today, .voice, .fixes]),
         Build(builds: 169...169, date: "2026-12-25", headline: "Tap an agent's name in its chat",
               changes: ["In a chat with an agent, its face and name open its page: what it is on, its budget, Give work and Pause.",
                         "On an agent's page opened from a chat, its manager and its team now open.",

@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// "Ask Everest…": the lead agent one tap away on every tab, in the glass
-/// strip above the tab bar (iOS 26+). Opens the lead's chat in a sheet.
+/// "Ask Everest…": the lead agent one tap away on Today, above the tab bar.
+/// Opens the lead's chat in a sheet.
 struct AskLeadAccessory: View {
     let messages: ConversationsModel
     let session: Session
@@ -107,20 +107,6 @@ struct AskLeadSheet: View {
 }
 
 extension View {
-    /// The glass strip above the tab bar, on iOS 26 and later.
-    @ViewBuilder
-    func gsBottomAccessory<Accessory: View>(@ViewBuilder _ accessory: () -> Accessory) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            tabViewBottomAccessory { accessory() }
-        } else {
-            self
-        }
-        #else
-        self
-        #endif
-    }
-
     /// Masks what scrolls under the top buttons, for a page whose bar has no title.
     @ViewBuilder
     func gsHardTopEdge() -> some View {

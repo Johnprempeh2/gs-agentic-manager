@@ -243,10 +243,13 @@ struct GSPicker<Value: Hashable>: View {
 // MARK: Screen scaffold
 
 /// The icon right beside its words. In a List, iOS gives a Label a wide icon column.
+/// `iconWidth` lines up the words of labels under each other.
 struct CompactLabelStyle: LabelStyle {
+    var iconWidth: CGFloat?
+
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: GS.Space.xs) {
-            configuration.icon
+            configuration.icon.frame(minWidth: iconWidth)
             configuration.title
         }
     }

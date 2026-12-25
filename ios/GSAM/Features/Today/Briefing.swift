@@ -241,6 +241,7 @@ final class BriefingPlayer: NSObject {
     /// What is playing: the briefing, an agent's answer or a day of Intelligence.
     private(set) var title = BriefingPlayer.briefingTitle
     static let briefingTitle = "Your briefing"
+    static let newsTitle = "Intelligence"
     @ObservationIgnored private var player: AVAudioPlayer?
     @ObservationIgnored private let synthesizer = AVSpeechSynthesizer()
     @ObservationIgnored private var utterance: AVSpeechUtterance?
@@ -251,10 +252,60 @@ final class BriefingPlayer: NSObject {
     /// The iPhone voice's pace, for its clock (it has no duration).
     static let charactersPerSecond = 14.0
 
+    /// How fast it reads, kept on this iPhone. The rate is the iPhone voice's
+    /// own scale, which is not even: these were timed on its en-GB voice.
+    static let speeds: [(speed: Double, rate: Float)] = [(1, 0.5), (1.25, 0.545), (1.5, 0.59), (2, 0.68)]
+    static let speedKey = "gsam.listenSpeed"
+    private(set) var speed = BriefingPlayer.speeds.map(\.speed).first { $0 == UserDefaults.standard.double(forKey: BriefingPlayer.speedKey) } ?? 1
+    /// A phone call paused it, so the end of the call may start it again.
+    @ObservationIgnored private var wasInterrupted = false
+
     override init() {
         super.init()
         synthesizer.delegate = self
         Self.registerRemoteCommands()
+        let center = NotificationCenter.default
+        center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            let began = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue
+            let options = AVAudioSession.InterruptionOptions(rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+            MainActor.assumeIsolated { self?.interrupted(began: began, resumes: options.contains(.shouldResume)) }
+        }
+        center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            guard note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
+            MainActor.assumeIsolated { self?.headphonesRemoved() }
+        }
+    }
+
+    /// A phone call or an alarm took the sound, or gave it back.
+    func interrupted(began: Bool, resumes: Bool = false) {
+        if began {
+            wasInterrupted = phase == .playing
+            pause()
+        } else {
+            if wasInterrupted, resumes { resume() }
+            wasInterrupted = false
+        }
+    }
+
+    /// Your day is not for the room: headphones out or gone, it waits.
+    func headphonesRemoved() {
+        pause()
+        VoiceNotePlayer.pauseCurrent()
+    }
+
+    /// Another sound in GSAM starts: a call, a voice note, the microphone.
+    func giveWay() {
+        phase == .preparing ? stop() : pause()
+    }
+
+    /// The next speed, and back to the first after the last.
+    func nextSpeed() {
+        let index = Self.speeds.firstIndex { $0.speed == speed } ?? 0
+        speed = Self.speeds[(index + 1) % Self.speeds.count].speed
+        UserDefaults.standard.set(speed, forKey: Self.speedKey)
+        guard isActive else { return }
+        if let player { player.rate = Float(speed) } else { speakOnDevice(from: deviceOffset, paused: phase == .paused) }
+        updateNowPlaying()
     }
 
     var isActive: Bool { phase == .playing || phase == .paused }
@@ -402,6 +453,8 @@ final class BriefingPlayer: NSObject {
         activateSession()
         if case let .server(data, _) = voice, let player = try? AVAudioPlayer(data: data) {
             player.delegate = self
+            player.enableRate = true
+            player.rate = Float(speed)
             self.player = player
             onDevice = false
             phase = player.play() ? .playing : .failed("Could not play your briefing.")
@@ -420,6 +473,7 @@ final class BriefingPlayer: NSObject {
         deviceOffset = offset
         let next = AVSpeechUtterance(string: text)
         next.voice = Self.bestVoice
+        next.rate = Self.speeds.first { $0.speed == speed }?.rate ?? AVSpeechUtteranceDefaultSpeechRate
         utterance = next
         synthesizer.stopSpeaking(at: .immediate)
         synthesizer.speak(next)
@@ -445,6 +499,7 @@ final class BriefingPlayer: NSObject {
 
     /// Plays in silent mode, with the screen locked and through AirPods.
     private func activateSession() {
+        VoiceNotePlayer.pauseCurrent()
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
         try? AVAudioSession.sharedInstance().setActive(true)
     }
@@ -457,7 +512,7 @@ final class BriefingPlayer: NSObject {
             MPMediaItemPropertyArtist: lead?.name ?? "GSAM",
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
-            MPNowPlayingInfoPropertyPlaybackRate: phase == .playing ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: phase == .playing ? speed : 0.0,
         ]
         if let artwork { info[MPMediaItemPropertyArtwork] = Self.artwork(artwork) }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
