@@ -21,12 +21,10 @@ struct VoiceCallButton: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
-        // Laid out from the start so the status check runs; shown once it answers.
-        .opacity(status == nil ? 0 : 1)
+        // Grey until the status check answers: hidden, it left an empty glass circle in the bar.
         .disabled(status == nil || conversation.agentId == nil)
-        .accessibilityHidden(status == nil)
         .accessibilityLabel("Call \(conversation.name)")
-        .accessibilityHint(enabled ? "Starts a voice call" : (status?.detail ?? "Calls are off"))
+        .accessibilityHint(enabled ? "Starts a voice call" : (status.map { $0.detail ?? "Calls are off" } ?? "Checking if calls are on"))
         .sensoryFeedback(.warning, trigger: showsReason) { _, new in new }
         .alert("Calls are off", isPresented: $showsReason) {
             Button("OK", role: .cancel) {}

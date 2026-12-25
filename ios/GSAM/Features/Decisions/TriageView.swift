@@ -166,7 +166,7 @@ struct TriageView: View {
                     Image(systemName: "xmark")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(GS.foreground)
-                        .frame(width: 44, height: 44)
+                        .gsIconButton()
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Close")

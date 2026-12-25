@@ -147,7 +147,7 @@ struct DecisionExplainBox: View {
                     Image(systemName: "xmark")
                         .font(GS.font(.footnote, .bold))
                         .foregroundStyle(GS.mutedForeground)
-                        .frame(width: 44, height: 44)
+                        .gsIconButton()
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

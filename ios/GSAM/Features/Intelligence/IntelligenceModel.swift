@@ -362,9 +362,10 @@ final class IntelligenceModel: FreshLoading {
     /// Reads one day (nil: the latest) with the rankings and ideas.
     func open(day: String? = nil) async {
         if case .failed = state { state = .loading }
+        await SavedAnswers.first(if: state == .loading) { await open(day: day) }
         await load()
         guard let company else {
-            if case .loading = state { state = .loaded(false) }
+            if case .loading = state, !SavedAnswers.only { state = .loaded(false) }
             return
         }
         let client = session.client

@@ -227,4 +227,14 @@ import Testing
             #expect(abs(scroll.contentOffset.y - y) < 1, "the list moved by itself at \(y)")
         }
     }
+
+    /// A big title shrinks for a long word, and only as far as it must.
+    @Test @MainActor func aLongWordFitsTheLine() {
+        #expect(GSBigTitle.fitting("Your week at Acme", size: 44, width: 350) == 44)
+        #expect(GSBigTitle.fitting("Your week at\nInternational", size: 80, width: 0) == 80)
+        let size = GSBigTitle.fitting("Your week at\nInternational", size: 80, width: 350)
+        #expect(size < 80)
+        #expect(size > 40)
+        #expect(GSBigTitle.fitting("Your week at\nInternational", size: size, width: 350) == size)
+    }
 }

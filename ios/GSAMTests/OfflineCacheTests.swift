@@ -48,6 +48,101 @@ import Testing
         #expect(!ResponseCache.caches(method: "GET", path: "/api/cli-auth/me"))
         #expect(!ResponseCache.caches(method: "POST", path: "/api/companies/c1/issues"))
         #expect(ResponseCache.caches(method: "GET", path: "/api/companies/c1/decisions-feed"))
+        // A chat's newest page is kept; its polls, older pages and searches are not.
+        #expect(ResponseCache.caches(method: "GET", path: "/api/issues/chat1/comments", query: ["limit": "50"]))
+        #expect(!ResponseCache.caches(method: "GET", path: "/api/issues/chat1/comments", query: ["limit": "50", "after": "m1"]))
+        #expect(!ResponseCache.caches(method: "GET", path: "/api/companies/c1/organisations", query: ["q": "fern"]))
+    }
+
+    /// A list this login may no longer see does not come back from its saved copy.
+    @Test func aRefusalForgetsTheSavedAnswer() async throws {
+        transport.on("GET /api/companies/c1/attention", .init(body: Fixtures.attention), .init(status: 403, body: "{}"), Self.offline)
+
+        _ = try await client.attention(companyId: "c1")
+        _ = try await SavedAnswers.read { try await client.attention(companyId: "c1") }
+        await #expect(throws: GSAMError.forbidden) { try await client.attention(companyId: "c1") }
+
+        await #expect(throws: CancellationError.self) { try await SavedAnswers.read { try await client.attention(companyId: "c1") } }
+        await #expect(throws: GSAMError.cannotReach) { try await client.attention(companyId: "c1") }
+    }
+
+    /// The first load of a list shows the last visit's answer, then the server's.
+    @Test func aListOpensOnItsSavedAnswerThenUpdates() async throws {
+        let agent = #"[{"id":"a1","name":"Ada","role":"ceo","status":"idle"}]"#
+        let companies = [try GSAMClient.decoder.decode([Company].self, from: Data(Fixtures.companies.utf8))[0]]
+        let account = try GSAMClient.decoder.decode(Account.self, from: Data(Fixtures.account.utf8))
+        transport.on("GET /api/companies/c1/agents", json: agent)
+        transport.on("GET /api/companies/c1/issues", json: "[]")
+        await AgentsModel(session: Session(client: client, account: account, companies: companies)).loadIfStale()
+
+        let (hold, release) = AsyncStream.makeStream(of: Void.self)
+        let slow = FakeTransport()
+        slow.on("GET /api/companies/c1/agents", .init(body: agent.replacingOccurrences(of: "Ada", with: "Noah"), hold: hold))
+        slow.on("GET /api/companies/c1/issues", json: "[]")
+        let next = GSAMClient(baseURL: Fixtures.baseURL, token: "board-token", transport: slow, cache: cache)
+        let model = AgentsModel(session: Session(client: next, account: account, companies: companies))
+
+        let load = Task { await model.loadIfStale() }
+        while slow.sent.filter({ $0.url?.path().hasSuffix("/agents") == true }).isEmpty { await Task.yield() }
+        #expect(model.rowNames == ["Ada"])
+        release.finish()
+        await load.value
+        #expect(model.rowNames == ["Noah"])
+
+        // Still fresh: neither the saved copy nor the server is read again.
+        let asked = slow.sent.count
+        await model.loadIfStale()
+        #expect(slow.sent.count == asked)
+        #expect(model.rowNames == ["Noah"])
+    }
+
+    /// A chat opens on the last visit's messages, and one sent meanwhile stays when the server's land.
+    @Test func aChatOpensOnItsSavedMessages() async throws {
+        func said(_ id: String, _ minute: Int) -> String {
+            SiriAskTests.comment(id: id, author: "agent", body: id, at: "2026-12-25T10:0\(minute):00.000Z")
+        }
+        func chat(_ transport: FakeTransport) -> ChatModel {
+            let old = TaskThreadsTests.session(transport)
+            let client = GSAMClient(baseURL: Fixtures.baseURL, token: "board-token", transport: transport, cache: cache)
+            return ChatModel(conversation: ChatActionsTests.conversation(), session: Session(client: client, account: old.account, companies: old.companies), outbox: .fresh)
+        }
+        transport.on("GET /api/issues/chat1/comments", json: "[\(said("m1", 1))]")
+        await chat(transport).loadLatest()
+
+        let (hold, release) = AsyncStream.makeStream(of: Void.self)
+        let slow = FakeTransport()
+        slow.on("GET /api/issues/chat1/comments", .init(body: "[\(said("m2", 2)),\(said("m1", 1))]", hold: hold))
+        slow.on("POST /api/issues/chat1/comments", json: "{}", status: 500)
+        let model = chat(slow)
+        let load = Task { await model.loadLatest() }
+        while model.messages.isEmpty { await Task.yield() }
+        #expect(model.messages.map(\.id) == ["m1"])
+        #expect(model.isLoading)
+
+        await model.post("Hello")
+        release.finish()
+        await load.value
+        #expect(model.messages.map(\.body) == ["m1", "m2", "Hello"])
+        #expect(!model.isLoading)
+
+        // No signal: the saved messages, not an error page.
+        let away = FakeTransport()
+        away.on("GET /api/issues/chat1/comments", Self.offline)
+        let offline = chat(away)
+        await offline.loadLatest()
+        #expect(offline.messages.map(\.id) == ["m1", "m2"])
+        #expect(offline.loadError == nil)
+    }
+
+    /// With nothing saved, a read from the saved copies asks nobody and changes nothing.
+    @Test func readingOnlySavedAnswersSendsNothing() async {
+        await #expect(throws: CancellationError.self) {
+            try await SavedAnswers.read { try await client.agents(companyId: "c1") }
+        }
+        await #expect(throws: CancellationError.self) {
+            try await SavedAnswers.read { try await client.setTaskStatus(id: "t1", status: "done") }
+        }
+        #expect(transport.sent.isEmpty)
     }
 
     @Test func changesOfflineStillFail() async throws {
@@ -73,5 +168,12 @@ import Testing
 
         await store.signOut()
         #expect(cache.answer(for: companiesURL) == nil)
+    }
+}
+
+private extension AgentsModel {
+    var rowNames: [String] {
+        guard case let .loaded(rows) = state else { return [] }
+        return rows.map(\.agent.name)
     }
 }

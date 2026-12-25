@@ -8,6 +8,7 @@ import Observation
 final class BlockedModel: FreshLoading {
     /// When the last load landed, so a screen coming back skips a fresh one.
     @ObservationIgnored var freshness = Freshness()
+    var opensFromSaved: Bool { true }
     private(set) var total = 0
     private(set) var oldest: Date?
     /// Every blocked task, longest wait first.
@@ -42,6 +43,8 @@ final class BlockedModel: FreshLoading {
             freshness.mark()
         } catch GSAMError.signedOut {
             onSessionEnded()
+        } catch is CancellationError {
+            return
         } catch {
             // Today still shows the rest; the Tasks tab shows the error.
             freshness.forget()

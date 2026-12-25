@@ -586,7 +586,7 @@ struct DecisionCardView: View {
                 Image(systemName: "chevron.down")
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(GS.foreground)
-                    .frame(width: GS.Size.control, height: GS.Size.control)
+                    .gsIconButton()
                     .background(Circle().fill(GS.muted).padding(GS.Space.xs))
                     .contentShape(Circle())
             }

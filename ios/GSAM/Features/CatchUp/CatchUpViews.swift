@@ -81,7 +81,7 @@ struct ChatCatchUpCard: View {
                     Image(systemName: "xmark")
                         .font(GS.font(.footnote, .bold))
                         .foregroundStyle(GS.mutedForeground)
-                        .frame(width: 44, height: 44)
+                        .gsIconButton()
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -211,7 +211,7 @@ struct InboxCatchUp: View {
                 Image(systemName: "xmark")
                     .font(GS.font(.footnote, .bold))
                     .foregroundStyle(GS.mutedForeground)
-                    .frame(width: 44, height: 44)
+                    .gsIconButton()
             }
             .buttonStyle(.borderless)
             .accessibilityLabel("Dismiss summary")

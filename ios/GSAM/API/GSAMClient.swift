@@ -244,6 +244,8 @@ struct GSAMClient: Sendable {
 
     func agents(companyId: String) async throws -> [Agent] {
         if let fresh = agentsStore.fresh(companyId) { return fresh }
+        // A saved list is not fresh, so it stays out of the store.
+        if SavedAnswers.only { return try await send("GET", "/api/companies/\(companyId)/agents") }
         let agents: [Agent]
         do {
             agents = try await send("GET", "/api/companies/\(companyId)/agents", isSaved: { [agentsStore] in agentsStore.fresh(companyId) != nil },
@@ -439,10 +441,15 @@ struct GSAMClient: Sendable {
     ) async throws -> Response {
         var request = try makeRequest(method, path, query: query, body: body, rawBody: rawBody, contentType: contentType)
         request.timeoutInterval = timeout
+        let cache = ResponseCache.caches(method: method, path: path, query: query) ? cache : nil
+        if SavedAnswers.only {
+            guard let url = request.url, let saved = cache?.answer(for: url),
+                  let value = try? Self.decode(Response.self, from: saved.data) else { throw CancellationError() }
+            return value
+        }
         // A write may change an agent (pause, rename, a new lead): ask afresh.
         if method != "GET" { agentsStore.clear() }
         defer { if method != "GET" { agentsStore.clear() } }
-        let cache = ResponseCache.caches(method: method, path: path) ? cache : nil
         let data: Data
         let response: URLResponse
         do {
@@ -468,6 +475,7 @@ struct GSAMClient: Sendable {
         }
         guard let http = response as? HTTPURLResponse else { throw GSAMError.unreadableResponse }
         if self.cache != nil { await OfflineStatus.shared.reachedServer() }
+        if [403, 404].contains(http.statusCode), let url = request.url { cache?.forget(url) }
         try Self.check(http, data: data)
         let value = try Self.decode(Response.self, from: data)
         if let url = request.url { cache?.store(data, for: url) }

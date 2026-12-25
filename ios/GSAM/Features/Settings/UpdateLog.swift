@@ -61,6 +61,22 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 163...163, date: "2026-12-25", headline: "Easier to read at large text sizes",
+              changes: ["With large text, your week no longer splits words across two lines, and its numbers stack so they fit.",
+                        "Buttons grow with your text size until they fill their circle, then stop.",
+                        "With large text, the bar above a session slides sideways, so the project's name and every button can be read.",
+                        "The call button in a chat is grey while GSAM checks if calls are on. It used to be an empty circle."],
+              tags: [.accessibility, .chat, .fixes]),
+        Build(builds: 162...162, date: "2026-12-25", headline: "Chats open at once too",
+              changes: [
+                  "A chat you have opened before shows its messages straight away, even with no signal, then adds the new ones.",
+                  "Projects, clients, deals, goals, deliverables, Intelligence and the calendar open the same way.",
+              ], tags: [.speed, .chat, .workspace]),
+        Build(builds: 161...161, date: "2026-12-25", headline: "Opens at once",
+              changes: [
+                  "GSAM opens straight away with what you saw last time, then updates it. Today says Updating until it is done.",
+                  "Today no longer says all is quiet before it knows.",
+              ], tags: [.speed, .today, .chat, .decisions]),
         Build(builds: 160...160, date: "2026-12-25", headline: "An alert never costs you your words",
               changes: [
                   "If you tap an alert while a page holds words you have not sent, GSAM asks before it leaves that page. If you stay, nothing opens behind it.",

@@ -331,7 +331,7 @@ struct MeetingsCard: View {
                         .accessibilityHint("Sends what was agreed to \(leadName)")
                     Button { withAnimation { model.putAway(meeting) } } label: {
                         Image(systemName: "xmark").font(GS.font(.footnote, .semibold)).foregroundStyle(GS.mutedForeground)
-                            .frame(width: GS.Size.control, height: GS.Size.control).contentShape(Rectangle())
+                            .gsIconButton().contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Nothing to write up")

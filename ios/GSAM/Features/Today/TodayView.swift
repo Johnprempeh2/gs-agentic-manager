@@ -45,6 +45,8 @@ struct TodayView: View {
     @State private var showsNewProject = false
     /// John's open focus sessions ("Pick up where you left off"); made on first load, not in init.
     @State private var pickUp: PickUpModel?
+    /// Until the first load lands, what shows is from the last visit.
+    @State private var updating = true
     /// New focus session, open with what is typed in it first (the demo's goal).
     @State private var newSession: TypedRequest?
     /// "Your team today" open; read here, written only by its tap.
@@ -274,7 +276,9 @@ struct TodayView: View {
 
     /// The agents' side of the day in one line, opened in place on a tap.
     private var teamRow: some View {
-        let summary = TeamToday.summary(working: agents.workingCount, moved: TeamToday.movedToday(inbox), blocked: blocked.total)
+        var known = true
+        if case .loading = agents.state { known = false }
+        let summary = !known ? "Checking who is working" : TeamToday.summary(working: agents.workingCount, moved: TeamToday.movedToday(inbox), blocked: blocked.total)
         return Button {
             withAnimation(reduceMotion ? nil : .snappy) { teamOpen = TeamToday.toggle(teamOpen) }
         } label: {
@@ -318,6 +322,7 @@ struct TodayView: View {
         self.plan = plan
         async let j: Void = load(plan)
         _ = await (a, b, c, d, e, f, g, h, i, j)
+        updating = false
         if case let .loaded(rows) = agents.state {
             LiveActivityController.sync(rows: rows, decisions: decisions.count)
         }
@@ -423,6 +428,8 @@ struct TodayView: View {
         if case .failed = decisions.state {
             return "Could not reach GSAM, so this may be out of date. Pull down to try again."
         }
+        // The first visit, with nothing saved: zero means not known yet.
+        if case .loading = decisions.state { return "Checking in with your agents." }
         let sessions = pickUp?.all.filter { !$0.session.isDone }.count ?? 0
         return TodayBrief.sentence(decisions: decisions.count, working: agents.workingCount, blocked: blocked.total,
                                    unread: messages.unreadCount, sessions: sessions, hasAgents: !agents.noneYet)
@@ -432,7 +439,7 @@ struct TodayView: View {
         let counts = glance
         return VStack(alignment: .leading, spacing: GS.Space.l) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(Date(), format: .dateTime.weekday(.wide).day().month(.wide))
+                Text(Date().formatted(.dateTime.weekday(.wide).day().month(.wide)) + (updating ? " · Updating" : ""))
                     .font(GS.font(.footnote, .semibold))
                     .textCase(.uppercase)
                     .kerning(1.2)
