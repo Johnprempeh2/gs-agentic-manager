@@ -397,6 +397,10 @@ enum WSContactLink {
         return URL(string: "tel:\(digits)")
     }
 
+    static func text(_ number: String?) -> URL? {
+        phone(number).flatMap { URL(string: $0.absoluteString.replacingOccurrences(of: "tel:", with: "sms:")) }
+    }
+
     static func email(_ address: String?) -> URL? {
         guard let address = address?.trimmingCharacters(in: .whitespaces), address.contains("@") else { return nil }
         return URL(string: "mailto:\(address)")
@@ -610,7 +614,7 @@ struct WSClientDetailView: View {
                             .foregroundStyle(GS.mutedForeground)
                     }
                     ForEach(contacts) { contact in
-                        WSContactRow(contact: contact)
+                        WSContactRow(contact: contact, company: org.name)
                         Divider().overlay(GS.border)
                     }
                     Button { addsContact = true } label: {
@@ -697,19 +701,35 @@ private struct WSActionLink: View {
 
 private struct WSContactRow: View {
     let contact: WSContact
+    let company: String
+    @State private var saves = false
 
     var body: some View {
         HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(contact.name)
-                    .font(GS.font(.subheadline, .semibold))
-                    .foregroundStyle(GS.foreground)
-                if let role = contact.role, !role.isEmpty {
-                    Text(role).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
+            Menu {
+                Button("Save to your contacts", systemImage: "person.crop.circle.badge.plus") { saves = true }
+                if let url = WSContactLink.text(contact.phone) {
+                    Link(destination: url) { Label("Send a text", systemImage: "message") }
                 }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Text(contact.name)
+                            .font(GS.font(.subheadline, .semibold))
+                            .foregroundStyle(GS.foreground)
+                        Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(GS.mutedForeground)
+                            .accessibilityHidden(true)
+                    }
+                    if let role = contact.role, !role.isEmpty {
+                        Text(role).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: GS.Size.control, alignment: .leading)
+                .contentShape(Rectangle())
+                .accessibilityElement(children: .combine)
             }
-            .accessibilityElement(children: .combine)
-            Spacer(minLength: 0)
+            .buttonStyle(.plain)
             if let url = WSContactLink.phone(contact.phone) {
                 iconLink(url, symbol: "phone.fill", label: "Call \(contact.name)")
             }
@@ -717,6 +737,7 @@ private struct WSContactRow: View {
                 iconLink(url, symbol: "envelope.fill", label: "Email \(contact.name)")
             }
         }
+        .sheet(isPresented: $saves) { SaveContactView(card: contact.card(company: company)).ignoresSafeArea() }
     }
 
     private func iconLink(_ url: URL, symbol: String, label: String) -> some View {
