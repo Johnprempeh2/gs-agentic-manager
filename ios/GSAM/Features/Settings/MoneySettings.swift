@@ -465,6 +465,7 @@ struct BillingSettingsView: View {
                         }
                     }
                     OpenPlanRequests(tickets: loaded.1)
+                    if billing.account != nil, let company = context.company { PlanWorkSection(client: client, company: company) }
                     if let usage = billing.usage, let used = usage.usedPercent { allowance(usage, used: used) }
                     if let account = billing.account, let modules = account.modules, !modules.isEmpty {
                         SettingsSection("What you have") {
@@ -570,6 +571,68 @@ struct BillingSettingsView: View {
     static func day(_ text: String) -> String {
         guard let date = try? Date(String(text.prefix(10)), strategy: .iso8601.year().month().day()) else { return text }
         return date.formatted(Date.FormatStyle(timeZone: .gmt).day().month(.abbreviated).year())
+    }
+}
+
+/// What the agents finished lately, beside what the plan costs.
+struct PlanWork: Equatable {
+    static let days = 30
+    let finished: Int
+    /// The server sends 500 tasks at most, so there may be more.
+    let isAtLeast: Bool
+    let agents: Int
+    let busiest: String?
+
+    /// Nil when no agent finished anything.
+    init?(tasks: [TaskItem], agents: [Agent], now: Date) {
+        let start = Self.start(now)
+        let byAgent = Dictionary(grouping: tasks.filter { $0.status == "done" && ($0.completedAt ?? $0.updatedAt) >= start && $0.assigneeAgentId != nil },
+                                 by: { $0.assigneeAgentId ?? "" }).mapValues { Set($0.map(\.id)).count }
+        guard !byAgent.isEmpty else { return nil }
+        finished = byAgent.values.reduce(0, +)
+        isAtLeast = tasks.count >= 500
+        self.agents = byAgent.count
+        let named = agents.compactMap { agent in byAgent[agent.id].map { (name: agent.name, count: $0) } }
+        busiest = named.max { ($0.count, $1.name) < ($1.count, $0.name) }.map { "\($0.name), \(WeekRecap.count($0.count, "task"))" }
+    }
+
+    static func start(_ now: Date) -> Date { now.addingTimeInterval(-Double(days) * 86_400) }
+}
+
+/// Loads on its own, so a long list never holds the plan up. Nothing finished, nothing shown.
+private struct PlanWorkSection: View {
+    let client: GSAMClient
+    let company: Company
+    @State private var work: PlanWork?
+    @State private var isLoading = true
+    @State private var failed = false
+
+    var body: some View {
+        SettingsSection("What your agents did in the last \(PlanWork.days) days") {
+            if let work {
+                SettingsFact(title: "Tasks finished", value: work.isAtLeast ? "\(work.finished) or more" : work.finished.formatted())
+                SettingsFact(title: "Agents that did the work", value: work.agents.formatted())
+                if let busiest = work.busiest { SettingsFact(title: "Busiest", value: busiest) }
+            } else if isLoading {
+                HStack(spacing: GS.Space.m) {
+                    ProgressView()
+                    Text("Counting finished work").foregroundStyle(GS.mutedForeground)
+                }
+                .accessibilityElement(children: .combine)
+            } else if failed {
+                Text("Finished work did not load. Open this page again to retry.").foregroundStyle(GS.mutedForeground)
+            }
+        }
+        .task(id: company.id) {
+            isLoading = true
+            let now = Date.now
+            async let tasks = client.doneTasks(companyId: company.id, since: PlanWork.start(now))
+            async let agents = client.agents(companyId: company.id)
+            let found = try? await (tasks, agents)
+            guard !Task.isCancelled else { return }
+            work = found.flatMap { PlanWork(tasks: $0.0, agents: $0.1, now: now) }
+            (failed, isLoading) = (found == nil, false)
+        }
     }
 }
 
