@@ -3056,8 +3056,8 @@ function OnboardingWizardInner({
                       ) : null}
 
                       {shouldSuggestUnsetAnthropicApiKey && (
-                        <div className="rounded-md border border-amber-300/60 bg-amber-50/40 px-2.5 py-2 space-y-2">
-                          <p className="text-(length:--text-micro) text-amber-900/90 leading-relaxed">
+                        <div className="rounded-md border border-status-warning/40 bg-status-warning/10 px-2.5 py-2 space-y-2">
+                          <p className="text-(length:--text-micro) text-status-warning-foreground leading-relaxed">
                             Claude could not start because an older Anthropic
                             key (<span className="font-mono">ANTHROPIC_API_KEY</span>)
                             is saved here. Remove it and test again.

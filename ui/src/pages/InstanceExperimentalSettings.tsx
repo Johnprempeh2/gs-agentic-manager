@@ -309,7 +309,7 @@ export function InstanceExperimentalSettings() {
         className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3"
       >
         <div className="flex items-start gap-3">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-status-warning" />
           <div className="space-y-1 text-sm">
             <p className="font-medium text-foreground">Experimental features may break at any time.</p>
             <p className="text-muted-foreground">
@@ -509,7 +509,7 @@ export function InstanceExperimentalSettings() {
 
                 {worktreeRunExecutionState.kind === "fail_closed" ? (
                   <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-sm">
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-status-warning" />
                     <div className="space-y-0.5">
                       <p className="font-medium text-foreground">Execution is suppressed (effectively off).</p>
                       <p className="text-muted-foreground">

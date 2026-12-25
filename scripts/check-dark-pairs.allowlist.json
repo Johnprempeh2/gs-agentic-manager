@@ -16,5 +16,35 @@
     "class": "text-slate-600",
     "count": 1,
     "reason": "Status pill that sets its own light background (bg-slate-50), so the text sits on the same surface in both themes. Confirmed as a real exception in GRE-9902."
+  },
+  {
+    "file": "ui/src/plugins/bridge-init.ts",
+    "class": "text-emerald-700",
+    "count": 1,
+    "reason": "Plugin status pill (ok) that sets its own light background (bg-emerald-50), so the text sits on the same surface in both themes. Same exception as text-slate-600 above (GRE-9902); widened step in GRE-9954."
+  },
+  {
+    "file": "ui/src/plugins/bridge-init.ts",
+    "class": "text-amber-800",
+    "count": 1,
+    "reason": "Plugin status pill (warning) that sets its own light background (bg-amber-50), so the text sits on the same surface in both themes. Same exception as text-slate-600 above (GRE-9902); widened step in GRE-9954."
+  },
+  {
+    "file": "ui/src/plugins/bridge-init.ts",
+    "class": "text-red-700",
+    "count": 1,
+    "reason": "Plugin status pill (error) that sets its own light background (bg-red-50), so the text sits on the same surface in both themes. Same exception as text-slate-600 above (GRE-9902); widened step in GRE-9954."
+  },
+  {
+    "file": "ui/src/plugins/bridge-init.ts",
+    "class": "text-slate-700",
+    "count": 1,
+    "reason": "Plugin status pill (info) that sets its own light background (bg-slate-50), so the text sits on the same surface in both themes. Same exception as text-slate-600 above (GRE-9902); widened step in GRE-9954."
+  },
+  {
+    "file": "ui/src/pages/tools/profiles/ProfileDetail.tsx",
+    "class": "text-amber-900/80",
+    "count": 1,
+    "reason": "Line inside the new-tools banner, which sets its own solid light background (bg-amber-50 text-amber-950), so the text sits on the same surface in both themes (GRE-9954)."
   }
 ]
