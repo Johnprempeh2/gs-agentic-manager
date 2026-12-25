@@ -54,6 +54,50 @@ import WidgetKit
         #expect(model.openIdeas.map(\.id) == ["i1"])
     }
 
+    @Test func topicsKeepTheirKeysAndTheServersLimits() {
+        #expect(IntelTopic.key(for: "Investment banking", taken: []) == "investment_banking")
+        #expect(IntelTopic.key(for: "Café & bars!", taken: ["cafe_bars", "cafe_bars_2"]) == "cafe_bars_3")
+        #expect(IntelTopic.key(for: "日本", taken: []) == "topic")
+        #expect(IntelTopic.key(for: String(repeating: "a", count: 60), taken: []).count == 34)
+        #expect(IntelTopic.list(" Reuters \n\nReuters\nFT, the paper", longest: 200) == ["Reuters", "FT, the paper"])
+        #expect(IntelTopic.list("IPO, M&A,,IPO", commas: true, longest: 3) == ["IPO", "M&A"])
+
+        var topics = IntelTopics()
+        for _ in 0 ..< 2 { topics.add(" Competitors ") }
+        #expect(topics.topics.map(\.label) == ["Competitors"])
+        #expect(!topics.spare.contains { $0.label == "Competitors" })
+        topics.add("Venues")
+        topics.moveToTop("venues")
+        #expect(topics.topics.map(\.key) == ["venues", "competitors"])
+        #expect(topics.problem == nil)
+        topics.topics[0].label = "competitors "
+        #expect(topics.problem != nil)
+        for number in 0 ..< 20 { topics.add("Topic \(number)") }
+        #expect(topics.topics.count == IntelTopics.most)
+    }
+
+    @Test func savingTopicsSendsTheWholeListAndKeepsTheHeadings() async throws {
+        transport.on("PUT /api/companies/c1/intelligence/settings", json: "{}")
+        transport.on("/companies/c1/intelligence/settings", json: #"{"companyId":"c1","configured":true,"topics":[{"key":"markets","label":"Markets","covers":"Prices","sources":["Reuters"],"keywords":["FTSE"],"leaderboard":true,"scoreLabel":"Index"}],"sectionTitles":{"trends":"Moves"},"updatedAt":null}"#)
+        transport.on("/intelligence/reports/", json: "{}", status: 404)
+        transport.on("/intelligence/reports", json: list)
+        transport.on("/api/cli-auth/me", json: #"{"memberships":[{"companyId":"c1","membershipRole":"admin","status":"active"}]}"#)
+        let model = IntelligenceModel(session: session())
+        await model.open()
+        #expect(model.canManage)
+        var topics = try #require(model.topics)
+        topics.add("Venues")
+        try await model.save(topics)
+        #expect(model.topics?.topics.map(\.key) == ["markets", "venues"])
+        let sent = try #require(transport.sent.last { $0.httpMethod == "PUT" }?.httpBody)
+        let body = try #require(try JSONSerialization.jsonObject(with: sent) as? [String: Any])
+        #expect(Set(body.keys) == ["topics", "sectionTitles"])
+        #expect(body["sectionTitles"] as? [String: String] == ["trends": "Moves"])
+        let rows = try #require(body["topics"] as? [[String: Any]])
+        #expect(rows[0]["scoreLabel"] as? String == "Index")
+        #expect(Set(rows[1].keys) == ["key", "label", "covers", "sources", "keywords", "leaderboard"])
+    }
+
     @Test func anIdeaBecomesATaskOrIsPutAway() async {
         transport.on("/recommendations/i1/task", json: #"{"id":"i1","title":"A","status":"accepted","issueId":"x","issueIdentifier":"GRE-9"}"#, status: 201)
         transport.on("PATCH /api/intelligence/recommendations/i2", json: #"{"error":"Nope"}"#, status: 422)
