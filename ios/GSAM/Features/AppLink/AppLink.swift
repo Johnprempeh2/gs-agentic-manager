@@ -30,7 +30,23 @@ enum AppLink: Hashable, Identifiable {
     private static let sections: Set<String> = [
         "dashboard", "issues", "tasks", "projects", "goals", "pipelines", "organisations", "clients",
         "agents", "decisions", "approvals", "inbox", "messages", "chats", "deliverables", "notifications",
-        "billing", "costs", "settings",
+        "billing", "costs", "settings", "apps", "budgets", "calendar", "company", "desk", "intelligence", "morning",
+        "routines", "today", "weekly-report",
+    ]
+
+    /// Web pages whose place in the app is a tab or a Settings page, by how their path starts; the longest start first.
+    private static let places: [(start: String, link: AppLink)] = [
+        ("apps/mailboxes", .settings("mailboxes")), ("apps/access", .settings("agentAccess")), ("apps/browse", .settings("addConnector")),
+        ("apps/connect", .settings("addConnector")), ("apps", .settings("connectors")),
+        // What the Desk's plan, budget and join request cards open.
+        ("billing", .settings("billing")), ("costs", .settings("budgets")), ("budgets", .settings("budgets")), ("settings/access", .settings("members")),
+        ("company/settings/access", .settings("members")), ("company/settings/members", .settings("members")),
+        ("company/settings/invites", .settings("invites")), ("company/settings/secrets", .settings("secrets")),
+        ("company/settings/integrations", .settings("integrations")), ("company/settings/pipelines-access", .settings("pipelineAccess")),
+        ("company/settings/get-help", .settings("support")), ("company/settings/instance/environments", .settings("environments")),
+        ("notifications", .settings("notifications")), ("routines", .settings("routines")),
+        ("today", .tab("today")), ("dashboard", .tab("today")), ("desk", .tab("decisions")), ("calendar", .tab("calendar")),
+        ("intelligence", .tab("intelligence")), ("weekly-report", .tab("week")),
     ]
 
     /// Reads `href`. A full URL on another server than `server` stays on the web.
@@ -51,7 +67,9 @@ enum AppLink: Hashable, Identifiable {
             self = .deliverable(prefix: prefix, id: workProduct!, taskId: task)
         case ("deliverables", nil) where opened?.isEmpty == false:
             self = .deliverable(prefix: prefix, id: opened!)
-        case (nil, _), ("dashboard", _): self = .tab("today")
+        case (nil, _): self = .tab("today")
+        // The morning summary is the briefing; the evening's (`?window=day`) is Today.
+        case ("morning", _): self = .tab(components.queryItems?.contains { $0.name == "window" } == true ? "today" : "briefing")
         case ("issues", nil), ("tasks", nil): self = .tab("tasks")
         case let ("issues", id?): self = .task(prefix: prefix, id: id)
         case let ("projects", id?): self = .project(prefix: prefix, id: id)
@@ -65,13 +83,12 @@ enum AppLink: Hashable, Identifiable {
         case let ("approvals", id?): self = .approval(id)
         case ("decisions", _), ("approvals", _): self = .tab("decisions")
         case ("inbox", _): self = .tab("inbox")
+        case let ("chats", agent?): self = .tab("agent/\(agent.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")")
         case ("messages", _), ("chats", _): self = .tab("messages")
-        case ("notifications", _): self = .settings("notifications")
-        // What the Desk's plan, budget and join request cards open.
-        case ("billing", _): self = .settings("billing")
-        case ("costs", _): self = .settings("budgets")
-        case ("settings", "access"): self = .settings("members")
-        default: self = .web(href)
+        case ("projects", nil): self = .tab("projects")
+        default:
+            let path = parts.joined(separator: "/") + "/"
+            self = Self.places.first { path.hasPrefix($0.start + "/") }?.link ?? .web(href)
         }
     }
 

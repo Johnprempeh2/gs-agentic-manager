@@ -61,6 +61,11 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 152...152, date: "2026-12-25", headline: "Every link goes to its own screen",
+              changes: [
+                  "The morning alert plays your briefing, and the weekly report opens Your week. Alerts about your plan, a budget, a join request, an approval or a connector open that page. They all opened Today before.",
+                  "Links in messages to connectors, mailboxes, routines, invites, your calendar or a chat open in the app, not the website.",
+              ], tags: [.alerts, .chat]),
         Build(builds: 151...151, date: "2026-12-25", headline: "Alerts that open the right place",
               changes: [
                   "Turn on \u{201C}Remind me when a meeting ends\u{201D} in Settings, Appearance, or on a write-up. The alert asks what was agreed, and you can answer in the alert itself.",
