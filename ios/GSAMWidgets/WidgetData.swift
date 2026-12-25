@@ -14,7 +14,7 @@ struct NeedsYou: Sendable {
     var signedIn: Bool
     var failed: Bool
 
-    static let preview = NeedsYou(count: 2, top: nil, topCompanyId: nil, signedIn: true, failed: false)
+    static let preview = NeedsYou(count: 2, top: .sample, topCompanyId: nil, signedIn: true, failed: false)
 }
 
 /// One agent, what it is on, and its gem (downscaled PNG bytes).

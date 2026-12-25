@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import WidgetKit
 @testable import GSAM
 
 /// The widgets' rules (GSAMWidgets/WidgetShared.swift, also built into the app)
@@ -26,6 +27,20 @@ import Testing
 
     func cards(_ json: [String]) throws -> [WCard] {
         try JSONDecoder().decode([WCard].self, from: Data("[\(json.joined(separator: ","))]".utf8))
+    }
+
+    @Test func theGalleryShowsTheButtonsItPromises() throws {
+        let sample = try #require(WCard.sample)
+        #expect(sample.widgetOneTap?.label == "Approve")
+        #expect(sample.widgetNotNow?.label == "Not now")
+        #expect(!sample.opensReview && !sample.isQuestion)
+    }
+
+    @Test func aWidgetSaysWhereItIs() {
+        #expect(WidgetsSettingsView.places([.systemSmall, .systemMedium]) == "On your Home Screen")
+        #expect(WidgetsSettingsView.places([.accessoryInline]) == "On your Lock Screen")
+        #expect(WidgetsSettingsView.places([.systemLarge, .accessoryCircular]) == "On your Home and Lock Screens")
+        #expect(WidgetsSettingsView.places([]) == nil)
     }
 
     @Test func deepLinksRoundTrip() {
