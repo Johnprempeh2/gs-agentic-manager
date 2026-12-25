@@ -246,10 +246,13 @@ struct SettingsView: View {
         }
     }
 
+    /// The You rows that `youRows` draws in its own way or place; every other row follows them.
+    static let placedRows: Set<String> = ["profile", "personalKeys", "notifications", "appearance", "shake", "whatsnew"]
+
     /// You: the quick switches stay right here, as before.
     @ViewBuilder
     private func youRows(_ rows: [SettingsItem]) -> some View {
-        ForEach(rows.filter { ["profile", "notifications"].contains($0.id) }) { row($0) }
+        ForEach(rows.filter { ["profile", "personalKeys", "notifications"].contains($0.id) }) { row($0) }
         alertsRow
         HStack {
             SettingsLabel(title: "Appearance", symbol: "circle.lefthalf.filled")
@@ -265,7 +268,7 @@ struct SettingsView: View {
         Toggle(isOn: $shakeToReport) {
             SettingsLabel(title: "Shake to report", symbol: "iphone.gen3.radiowaves.left.and.right")
         }
-        ForEach(rows.filter { ["report", "tour"].contains($0.id) }) { row($0) }
+        ForEach(rows.filter { !Self.placedRows.contains($0.id) }) { row($0) }
         WhatsNewSettingsRow { dismiss() }
     }
 
@@ -389,6 +392,7 @@ struct SettingsView: View {
         case .profile: ProfileSettingsView(context: context)
         case .notifications: NotificationSettingsView()
         case .appearance: AppearanceSettingsView()
+        case .anotherDevice: AnotherDeviceView(context: context)
         case .problems: ProblemsSettingsView()
         case .whatsNew: WhatsNewList { dismiss() }
         case .company: CompanySettingsView(context: context)

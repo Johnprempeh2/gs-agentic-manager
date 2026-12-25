@@ -81,7 +81,9 @@ final class SessionStore {
     nonisolated static func serverURL(from address: String) -> Result<URL, SignInError> {
         let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return .failure(.missingAddress) }
-        guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), url.host != nil else {
+        guard !text.contains(where: \.isWhitespace) else { return .failure(.invalidAddress) }
+        // People type "gsam.example.ts.net:3100", as a browser lets them.
+        guard let url = URL(string: text.contains("://") ? text : "https://" + text), let scheme = url.scheme?.lowercased(), url.host != nil else {
             return .failure(.invalidAddress)
         }
         guard scheme == "https" else { return .failure(.insecureAddress) }
@@ -161,6 +163,8 @@ final class SessionStore {
 
     private func saveAccount(_ account: Account) {
         defaults.set(try? JSONEncoder().encode(account), forKey: Self.savedAccountKey)
+        // They have their GSAM now.
+        defaults.removeObject(forKey: GSAMEnquiry.askedKey)
     }
 
     private func savedAccount() -> Account? {

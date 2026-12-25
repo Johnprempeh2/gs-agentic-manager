@@ -123,9 +123,12 @@ struct LookAroundView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Text("Sample").font(GS.font(.caption, .bold)).foregroundStyle(GS.mutedForeground)
-                        .accessibilityLabel("This company is a sample")
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 0) {
+                        Text(LookAround.company).font(GS.font(.headline, .semibold)).foregroundStyle(GS.foreground)
+                        Text("Sample company").font(GS.font(.caption)).foregroundStyle(GS.mutedForeground)
+                    }
+                    .accessibilityElement(children: .combine)
                 }
             }
         }
