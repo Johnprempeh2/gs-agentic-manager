@@ -46,6 +46,11 @@ final class ChatModel {
         conversation.muted = chat.muted
     }
 
+    /// The session's tasks changed: its chat shows the cards of the new ones too.
+    func scopeChanged(_ ids: Set<String>) {
+        if conversation.scopeTaskIds != ids { conversation.scopeTaskIds = ids }
+    }
+
     private(set) var messages: [Message] = []
     private(set) var isLoading = true
     /// The last page was full, so there may be older messages (Find in chat loads them).

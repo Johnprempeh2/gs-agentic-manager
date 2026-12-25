@@ -197,6 +197,7 @@ struct AppLinkView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(GS.background)
         .task { await load() }
     }

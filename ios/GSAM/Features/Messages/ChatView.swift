@@ -50,7 +50,167 @@ struct ChatView: View {
     @State private var startsPoll = false
     @Environment(\.dismiss) private var dismiss
 
+    // In three parts: as one expression it is too long for a slower Mac to type-check.
     var body: some View {
+        screen
+        .task {
+            #if DEBUG
+            if let draft = DemoMode.chatDraft { DemoMode.chatDraft = nil; model.draft = draft }
+            #endif
+            if listensOnAppear {
+                dictate()
+            } else if focusesOnAppear {
+                // After the sheet settles, or the focus is dropped.
+                try? await Task.sleep(for: .milliseconds(350))
+                composerFocused = true
+            }
+            #if DEBUG
+            if let text = DemoMode.chatSteerSend {
+                DemoMode.chatSteerSend = nil
+                for _ in 0 ..< 100 where !replyIsLive { try? await Task.sleep(for: .milliseconds(200)) }
+                try? await Task.sleep(for: .seconds(1))
+                model.draft = text
+                send(asNewMessage: false)
+            }
+            if let term = DemoMode.chatFind {
+                DemoMode.chatFind = nil
+                while model.isLoading { try? await Task.sleep(for: .milliseconds(100)) }
+                // The thread's cards land first, so the scroll is not pushed.
+                try? await Task.sleep(for: .seconds(2))
+                openFind()
+                find?.search(term)
+                for _ in 0 ..< DemoChatFind.steps(DemoMode.fromLaunchArguments()?.screen) { find?.next() }
+                findFocused = false
+            }
+            #endif
+        }
+        .onDisappear { dictation.stop() }
+        // Typing takes over from the voice.
+        .onChange(of: composerFocused) { _, focused in if focused { dictation.stop() } }
+        .toolbar(.hidden, for: .tabBar)
+        .sensoryFeedback(.success, trigger: sentCount)
+        // Links in messages (and the task card) open in the app, not Safari;
+        // the presenter outside keeps the system handler for what is left.
+        .environment(\.openURL, OpenURLAction { url in
+            guard let target = AppLink(opening: url, server: model.session.client.baseURL) else { return .systemAction }
+            link = target
+            return .handled
+        })
+        .appLink($link, session: model.session, onSessionEnded: model.onSessionEnded)
+        .chatActions(actions) { link = $0 }
+        .task { await model.run() }
+        .task {
+            guard hasDetails, let id = model.conversation.issueId else { return }
+            let fresh = ChatSocial(client: model.session.client, chatId: id)
+            social = fresh
+            await fresh.run()
+        }
+        .task {
+            let cards = ChatActionsModel(session: model.session, conversation: model.conversation, onSessionEnded: model.onSessionEnded)
+            actions = cards
+            await cards.run()
+        }
+        // Only while John's message waits for a reply; a reply or closing the chat stops it.
+        .task(id: awaitingReply?.id) {
+            guard let pending = awaitingReply, let issueId = model.conversation.issueId else { return }
+            await replyStatus.watch(client: model.session.client, issueId: issueId, sentAt: pending.createdAt) {
+                awaitingReply?.id == pending.id
+            }
+        }
+        // Once per change of status, not on every step or minute.
+        .onChange(of: replyStatus.status.kind) {
+            if let text = replyStatus.status.announcement { AccessibilityNotification.Announcement(text).post() }
+        }
+        // A new message often comes with a new card.
+        .onChange(of: model.messages.last?.id) { Task { await actions?.refresh() } }
+        .onChange(of: model.conversation.scopeTaskIds) { actions?.conversation.scopeTaskIds = model.conversation.scopeTaskIds }
+    }
+
+    /// The thread with its bars, sheets and alerts.
+    private var screen: some View {
+        thread
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if findOpen, let find {
+                ChatFindBar(find: find, focused: $findFocused) { closeFind() }
+                    .gsTransition(.move(edge: .top).combined(with: .opacity))
+            } else if let social {
+                ChatPinBar(pins: social.pins) { show($0) }
+            }
+        }
+        .sheet(isPresented: $startsPoll) {
+            NewPollView { question, options, multiple in
+                try await social?.startPoll(question: question, options: options, multiple: multiple)
+                await model.loadNewer()
+            }
+        }
+        .alert("That did not work", isPresented: Binding(get: { social?.error != nil }, set: { if !$0 { social?.error = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(social?.error ?? "")
+        }
+        .onChange(of: model.messages.count) { find?.refresh() }
+        .overlay(alignment: .bottom) {
+            ZStack {
+                if unseenReply {
+                    newReplyPill { jumpToLatest() }
+                        .padding(.bottom, 8)
+                        .gsTransition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(reduceMotion ? nil : .snappy, value: unseenReply)
+        }
+        .safeAreaInset(edge: .bottom) { composer }
+        .chatCatchUp(model)
+        .navigationTitle(model.conversation.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                // The agent's gem (or a person's initials) beside the name, so you always see who you are talking to.
+                // On a narrow phone, with Find, Call and Catch me up beside it, a short name that
+                // would truncate drops the gem instead; a long name truncates either way.
+                if hasDetails {
+                    Button { showsDetails = true } label: { headerBar.contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Shows who is here, and mute")
+                } else {
+                    headerBar
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { openFind() } label: {
+                    Image(systemName: "magnifyingglass").frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("Find in chat")
+            }
+            if model.conversation.kind == .agent, !isTask, !model.conversation.isFocus {
+                ToolbarItem(placement: .topBarTrailing) {
+                    VoiceCallButton(session: model.session, conversation: model.conversation)
+                }
+            }
+        }
+        .sheet(isPresented: $showsDetails) {
+            if let id = model.conversation.issueId {
+                ChatDetailsView(
+                    model: ChatDetailsModel(client: model.session.client, chatId: id, companyId: model.conversation.company.id, me: model.session.account.userId),
+                    title: model.conversation.name, onChange: { model.membersChanged($0) }, onLeft: { dismiss() }
+                )
+            }
+        }
+        .sensoryFeedback(.warning, trigger: recorder.error) { _, new in new != nil }
+        .alert("Voice note", isPresented: Binding(get: { recorder.error != nil }, set: { if !$0 { recorder.error = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(recorder.error ?? "")
+        }
+        .sensoryFeedback(.warning, trigger: dictation.error) { _, new in new != nil }
+        .alert("Dictation", isPresented: Binding(get: { dictation.error != nil }, set: { if !$0 { dictation.error = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(dictation.error ?? "")
+        }
+    }
+
+    private var thread: some View {
         ScrollViewReader { proxy in
         ScrollView {
             LazyVStack(spacing: 0) {
@@ -140,155 +300,6 @@ struct ChatView: View {
             }
         }
         }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if findOpen, let find {
-                ChatFindBar(find: find, focused: $findFocused) { closeFind() }
-                    .gsTransition(.move(edge: .top).combined(with: .opacity))
-            } else if let social {
-                ChatPinBar(pins: social.pins) { show($0) }
-            }
-        }
-        .sheet(isPresented: $startsPoll) {
-            NewPollView { question, options, multiple in
-                try await social?.startPoll(question: question, options: options, multiple: multiple)
-                await model.loadNewer()
-            }
-        }
-        .alert("That did not work", isPresented: Binding(get: { social?.error != nil }, set: { if !$0 { social?.error = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(social?.error ?? "")
-        }
-        .onChange(of: model.messages.count) { find?.refresh() }
-        .overlay(alignment: .bottom) {
-            ZStack {
-                if unseenReply {
-                    newReplyPill { jumpToLatest() }
-                        .padding(.bottom, 8)
-                        .gsTransition(.move(edge: .bottom).combined(with: .opacity))
-                }
-            }
-            .animation(reduceMotion ? nil : .snappy, value: unseenReply)
-        }
-        .safeAreaInset(edge: .bottom) { composer }
-        .chatCatchUp(model)
-        .navigationTitle(model.conversation.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                // The agent's gem (or a person's initials) beside the name, so you always see who you are talking to.
-                // On a narrow phone, with Find, Call and Catch me up beside it, a short name that
-                // would truncate drops the gem instead; a long name truncates either way.
-                if hasDetails {
-                    Button { showsDetails = true } label: { headerBar.contentShape(Rectangle()) }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("Shows who is here, and mute")
-                } else {
-                    headerBar
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { openFind() } label: {
-                    Image(systemName: "magnifyingglass").frame(minWidth: 44, minHeight: 44)
-                }
-                .accessibilityLabel("Find in chat")
-            }
-            if model.conversation.kind == .agent, !isTask, !model.conversation.isFocus {
-                ToolbarItem(placement: .topBarTrailing) {
-                    VoiceCallButton(session: model.session, conversation: model.conversation)
-                }
-            }
-        }
-        .sheet(isPresented: $showsDetails) {
-            if let id = model.conversation.issueId {
-                ChatDetailsView(
-                    model: ChatDetailsModel(client: model.session.client, chatId: id, companyId: model.conversation.company.id, me: model.session.account.userId),
-                    title: model.conversation.name, onChange: { model.membersChanged($0) }, onLeft: { dismiss() }
-                )
-            }
-        }
-        .sensoryFeedback(.warning, trigger: recorder.error) { _, new in new != nil }
-        .alert("Voice note", isPresented: Binding(get: { recorder.error != nil }, set: { if !$0 { recorder.error = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(recorder.error ?? "")
-        }
-        .sensoryFeedback(.warning, trigger: dictation.error) { _, new in new != nil }
-        .alert("Dictation", isPresented: Binding(get: { dictation.error != nil }, set: { if !$0 { dictation.error = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(dictation.error ?? "")
-        }
-        .task {
-            #if DEBUG
-            if let draft = DemoMode.chatDraft { DemoMode.chatDraft = nil; model.draft = draft }
-            #endif
-            if listensOnAppear {
-                dictate()
-            } else if focusesOnAppear {
-                // After the sheet settles, or the focus is dropped.
-                try? await Task.sleep(for: .milliseconds(350))
-                composerFocused = true
-            }
-            #if DEBUG
-            if let text = DemoMode.chatSteerSend {
-                DemoMode.chatSteerSend = nil
-                for _ in 0 ..< 100 where !replyIsLive { try? await Task.sleep(for: .milliseconds(200)) }
-                try? await Task.sleep(for: .seconds(1))
-                model.draft = text
-                send(asNewMessage: false)
-            }
-            if let term = DemoMode.chatFind {
-                DemoMode.chatFind = nil
-                while model.isLoading { try? await Task.sleep(for: .milliseconds(100)) }
-                // The thread's cards land first, so the scroll is not pushed.
-                try? await Task.sleep(for: .seconds(2))
-                openFind()
-                find?.search(term)
-                for _ in 0 ..< DemoChatFind.steps(DemoMode.fromLaunchArguments()?.screen) { find?.next() }
-                findFocused = false
-            }
-            #endif
-        }
-        .onDisappear { dictation.stop() }
-        // Typing takes over from the voice.
-        .onChange(of: composerFocused) { _, focused in if focused { dictation.stop() } }
-        .toolbar(.hidden, for: .tabBar)
-        .sensoryFeedback(.success, trigger: sentCount)
-        // Links in messages (and the task card) open in the app, not Safari;
-        // the presenter outside keeps the system handler for what is left.
-        .environment(\.openURL, OpenURLAction { url in
-            guard let target = AppLink(opening: url, server: model.session.client.baseURL) else { return .systemAction }
-            link = target
-            return .handled
-        })
-        .appLink($link, session: model.session, onSessionEnded: model.onSessionEnded)
-        .chatActions(actions) { link = $0 }
-        .task { await model.run() }
-        .task {
-            guard hasDetails, let id = model.conversation.issueId else { return }
-            let fresh = ChatSocial(client: model.session.client, chatId: id)
-            social = fresh
-            await fresh.run()
-        }
-        .task {
-            let cards = ChatActionsModel(session: model.session, conversation: model.conversation, onSessionEnded: model.onSessionEnded)
-            actions = cards
-            await cards.run()
-        }
-        // Only while John's message waits for a reply; a reply or closing the chat stops it.
-        .task(id: awaitingReply?.id) {
-            guard let pending = awaitingReply, let issueId = model.conversation.issueId else { return }
-            await replyStatus.watch(client: model.session.client, issueId: issueId, sentAt: pending.createdAt) {
-                awaitingReply?.id == pending.id
-            }
-        }
-        // Once per change of status, not on every step or minute.
-        .onChange(of: replyStatus.status.kind) {
-            if let text = replyStatus.status.announcement { AccessibilityNotification.Announcement(text).post() }
-        }
-        // A new message often comes with a new card.
-        .onChange(of: model.messages.last?.id) { Task { await actions?.refresh() } }
     }
 
     /// Approvals and questions raised between two messages, in time order.
@@ -539,7 +550,7 @@ struct ChatView: View {
 
     private var showsQuickReplies: Bool {
         model.conversation.kind == .agent && model.draft.isEmpty && model.pending.isEmpty
-            && (model.messages.last.map { !$0.fromMe } ?? false)
+            && (model.messages.last.map { !$0.fromMe && actions?.answers(messageAt: $0.createdAt) != true } ?? false)
     }
 
     /// The website's composer: a floating card over the page, not a system bar.

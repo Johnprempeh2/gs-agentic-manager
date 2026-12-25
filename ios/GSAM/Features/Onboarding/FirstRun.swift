@@ -13,9 +13,9 @@ enum FirstRunStep: String, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
-    var title: String {
+    func title(liveAgents: Int) -> String {
         switch self {
-        case .lead: "Choose your lead agent"
+        case .lead: liveAgents == 0 ? "Hire your first agent" : "Choose your lead agent"
         case .connector: "Connect an app"
         case .project: "Start a project"
         case .alerts: "Turn on decision alerts"
@@ -26,7 +26,7 @@ enum FirstRunStep: String, CaseIterable, Identifiable, Sendable {
     /// with a lead, that agent helps to plan the first project.
     func detail(liveAgents: Int, lead: String? = nil) -> String {
         switch self {
-        case .lead: liveAgents == 0 ? "Hire your first agent. It leads the team." : "The agent that plans the work and answers first."
+        case .lead: liveAgents == 0 ? "It leads the team, plans the work and answers first." : "The agent that plans the work and answers first."
         case .connector: "Email, calendar or files, so agents can do real work."
         case .project: lead.map { "\($0) asks what you need, then suggests a plan and a team." } ?? "Give your agents a goal to work towards."
         case .alerts: "Hear when an agent needs a yes or an answer."

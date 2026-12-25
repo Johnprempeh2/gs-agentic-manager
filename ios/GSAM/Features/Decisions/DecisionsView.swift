@@ -509,38 +509,7 @@ struct DecisionCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: GS.Space.m) {
-            // The tile: one meta line, the title, one line of what is asked; one tap to open.
-            Button(action: onToggle) {
-                VStack(alignment: .leading, spacing: GS.Space.xs) {
-                    header
-                    Text(card.title)
-                        .font(GS.font(size: 16, .semibold, relativeTo: .headline))
-                        .foregroundStyle(GS.foreground)
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(isExpanded || isLarge ? nil : 2)
-                    Text(card.decision)
-                        .font(GS.font(size: 14, isExpanded ? .medium : .regular, relativeTo: .subheadline))
-                        .foregroundStyle(isExpanded ? GS.foreground : GS.mutedForeground)
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(isExpanded || isLarge ? nil : 1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            // Severity is a colour stripe: say it, with who asks and how long it has waited.
-            .accessibilityLabel(card.spokenSummary(company: showsCompany ? decision.company.name : nil) + (project.map { ", \($0.name)" } ?? ""))
-            .accessibilityValue(card.decision)
-            .accessibilityInputLabels([card.title, card.kindLabel])
-            .accessibilityHint(isExpanded ? "Hides the details" : "Shows the details and actions")
-            .accessibilityActions {
-                if card.atDesk == nil, let primary = card.primaryAction {
-                    Button(primary.label) { onAction(primary) }
-                }
-                if let notNow = card.notNowAction {
-                    Button(notNow.label) { onAction(notNow) }
-                }
-            }
+            tile
 
             // What the agent attached: screenshots, documents, pages (APP-21).
             let files = card.previewAttachments
@@ -551,22 +520,7 @@ struct DecisionCardView: View {
             if isExpanded {
                 details
             } else if showsDetailsButton {
-                // One tap decides or snoozes; the rest is behind Details.
-                row {
-                    if let primary = card.primaryAction { compactPrimaryButton(primary) }
-                    if let notNow = card.notNowAction { plainButton(notNow) }
-                    if !isLarge { Spacer(minLength: 0) }
-                    Button(action: onToggle) {
-                        Image(systemName: "chevron.down")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(GS.foreground)
-                            .frame(width: GS.Size.control, height: GS.Size.control)
-                            .background(Circle().fill(GS.muted).padding(GS.Space.xs))
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Details")
-                }
+                quickActions
             }
         }
         .padding(.leading, GS.Space.l + GS.Size.accent)
@@ -585,6 +539,60 @@ struct DecisionCardView: View {
         }
         .opacity(isWorking ? 0.6 : 1)
         .accessibilityElement(children: .contain)
+    }
+
+    /// The tile: one meta line, the title, one line of what is asked; one tap to open.
+    private var tile: some View {
+        Button(action: onToggle) {
+            VStack(alignment: .leading, spacing: GS.Space.xs) {
+                header
+                Text(card.title)
+                    .font(GS.font(size: 16, .semibold, relativeTo: .headline))
+                    .foregroundStyle(GS.foreground)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(isExpanded || isLarge ? nil : 2)
+                Text(card.decision)
+                    .font(GS.font(size: 14, isExpanded ? .medium : .regular, relativeTo: .subheadline))
+                    .foregroundStyle(isExpanded ? GS.foreground : GS.mutedForeground)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(isExpanded || isLarge ? nil : 1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // Severity is a colour stripe: say it, with who asks and how long it has waited.
+        .accessibilityLabel(card.spokenSummary(company: showsCompany ? decision.company.name : nil) + (project.map { ", \($0.name)" } ?? ""))
+        .accessibilityValue(card.decision)
+        .accessibilityInputLabels([card.title, card.kindLabel])
+        .accessibilityHint(isExpanded ? "Hides the details" : "Shows the details and actions")
+        .accessibilityActions {
+            if card.atDesk == nil, let primary = card.primaryAction {
+                Button(primary.label) { onAction(primary) }
+            }
+            if let notNow = card.notNowAction {
+                Button(notNow.label) { onAction(notNow) }
+            }
+        }
+    }
+
+    /// One tap decides or snoozes; the rest is behind Details.
+    private var quickActions: some View {
+        row {
+            if let primary = card.primaryAction { compactPrimaryButton(primary) }
+            if let notNow = card.notNowAction { plainButton(notNow) }
+            if !isLarge { Spacer(minLength: 0) }
+            Button(action: onToggle) {
+                Image(systemName: "chevron.down")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(GS.foreground)
+                    .frame(width: GS.Size.control, height: GS.Size.control)
+                    .background(Circle().fill(GS.muted).padding(GS.Space.xs))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Details")
+        }
     }
 
     /// One meta line: the project's dot and name, how long it has waited,

@@ -373,8 +373,9 @@ struct TodayView: View {
     }
 
     private func leadName(_ task: TaskItem) -> String {
-        guard case let .loaded(rows) = agents.state, let id = task.assigneeAgentId else { return "The lead" }
-        return rows.first { $0.agent.id == id }?.agent.name ?? "The lead"
+        let unknown = task.parentId == nil ? "The lead" : "An agent"
+        guard case let .loaded(rows) = agents.state, let id = task.assigneeAgentId else { return unknown }
+        return rows.first { $0.agent.id == id }?.agent.name ?? unknown
     }
 
     /// A session opens inside Projects, on its project (HomeView switches tabs).
@@ -527,7 +528,7 @@ struct TodayView: View {
                 VStack(alignment: .leading, spacing: GS.Space.s) {
                     HStack(spacing: GS.Space.s) {
                         Circle().fill(GS.live).frame(width: GS.Space.s, height: GS.Space.s)
-                        Text("\(leadName(row.session.task)) is working")
+                        Text("\(leadName(row.session.workingTask ?? row.session.task)) is working")
                             .font(GS.font(.caption, .bold))
                             .foregroundStyle(GS.live)
                         Spacer(minLength: GS.Space.xs)
@@ -543,6 +544,15 @@ struct TodayView: View {
                             .foregroundStyle(GS.mutedForeground)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
+                    }
+                    if let progress = row.session.progress {
+                        HStack(spacing: GS.Space.s) {
+                            ProjectProgressBar(fraction: Double(progress.done) / Double(progress.total))
+                            Text(progress.count)
+                                .font(GS.font(.caption, .semibold))
+                                .foregroundStyle(GS.mutedForeground)
+                                .fixedSize()
+                        }
                     }
                     Label("Open session", systemImage: "arrow.right")
                         .labelStyle(.titleAndIcon)

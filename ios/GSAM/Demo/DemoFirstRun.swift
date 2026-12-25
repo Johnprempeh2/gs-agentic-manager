@@ -12,8 +12,9 @@ enum DemoFirstRun {
         screen == .newcompany || screen == .newcompanydone || UserDefaults.standard.string(forKey: "GSAMBlank") != nil
     }
 
-    static func response(screen: DemoMode.Screen, path: String, method: String) -> Data? {
-        body(done: screen == .newcompanydone || UserDefaults.standard.string(forKey: "GSAMBlank") == "lead", path: path, method: method).map { Data($0.utf8) }
+    static func response(screen: DemoMode.Screen, path: String, method: String, query: String) -> Data? {
+        if query.contains("descendantOf") { return Data((approved ? work : "[]").utf8) }
+        return body(done: screen == .newcompanydone || UserDefaults.standard.string(forKey: "GSAMBlank") == "lead", path: path, method: method).map { Data($0.utf8) }
     }
 
     /// A sample hire lasts until the app closes.
@@ -44,6 +45,14 @@ enum DemoFirstRun {
       {"id":"interview","label":"Interview me and propose a plan and an agent team to execute it.","description":"A few questions about what you're building, then a short plan and the team to carry it out, for you to approve."},
       {"id":"task","label":"I have a task in mind","description":"Describe it and I'll propose how to get it done.","freeText":true}]}]}}]
     """
+    /// The tasks Atlas makes from the approved plan.
+    static var work: String {
+        func task(_ number: Int, _ title: String, _ agent: String, _ status: String, running: Bool = false) -> String {
+            #"{"id":"nwt\#(number)","companyId":"c1","identifier":"NWL-\#(number)","title":"\#(title)","description":null,"status":"\#(status)","priority":"medium","assigneeAgentId":"\#(agent)","assigneeUserId":null,"executionRunId":\#(running ? "\"r1\"" : "null"),"updatedAt":"\#(now)","projectId":"np0","parentId":"nwt1"}"#
+        }
+        return "[" + [task(2, "Read last month's delivery queries", "nw1", "done"), task(3, "Write replies for the five common ones", "nw2", "in_progress", running: true),
+                      task(4, "Answer new queries within the hour", "nw2", "todo")].joined(separator: ",") + "]"
+    }
     private static var planFeed: String {
         feed.replacingOccurrences(of: "nwq1", with: "nwq2").replacingOccurrences(of: "ask_user_questions", with: "request_checkbox_confirmation")
             .replacingOccurrences(of: "What would you like to do?", with: "Approve this plan and start the described work.")
@@ -68,7 +77,7 @@ enum DemoFirstRun {
         if method == "POST", path == "/api/issues/nwt1/interactions/nwq2/accept" { approved = true; return "{}" }
         guard method == "GET" else { return nil }
         switch path {
-        case "/api/companies/c1/issues" where begun: return "[\(task)]"
+        case "/api/companies/c1/issues" where begun: return approved ? "[\(task),\(work.dropFirst())" : "[\(task)]"
         case "/api/companies/c1/decisions-feed" where begun && !approved: return answered ? planFeed : feed
         case "/api/issues/nwt1/documents/plan": return plan
         case "/api/issues/nwt1", "/api/issues/NWL-1": return task
@@ -80,7 +89,8 @@ enum DemoFirstRun {
         case "/api/companies/c1":
             return #"{"id":"c1","name":"Northwind Logistics","issuePrefix":"NWL","status":"active"}"#
         case "/api/companies/c1/agents":
-            return done || hired ? #"[{"id":"nw1","name":"Atlas","title":"Lead agent","role":"ceo","status":"idle","reportsTo":null}]"# : "[]"
+            return approved ? #"[{"id":"nw1","name":"Atlas","title":"Lead agent","role":"ceo","status":"idle","reportsTo":null},{"id":"nw2","name":"Juno","title":"Customer updates","role":"general","status":"running","reportsTo":"nw1"}]"#
+                : done || hired ? #"[{"id":"nw1","name":"Atlas","title":"Lead agent","role":"ceo","status":"idle","reportsTo":null}]"# : "[]"
         case "/api/companies/c1/projects":
             return begun ? #"[{"id":"np0","name":"Onboarding","status":"in_progress","taskCount":1,"doneTaskCount":0}]"# : done ? #"[{"id":"np1","name":"Customer onboarding","description":"Welcome pack and first calls.","status":"planned","taskCount":0,"doneTaskCount":0}]"# : "[]"
         case "/api/companies/c1/approvals":

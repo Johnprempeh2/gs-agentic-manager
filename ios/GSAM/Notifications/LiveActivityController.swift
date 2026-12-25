@@ -13,7 +13,7 @@ enum LiveActivityController {
     /// Past this, the activity shows "Updated 10:42" rather than a stale picture.
     static let staleAfter: TimeInterval = 10 * 60
     /// How long "All done" stays on the Lock Screen.
-    static let doneLingers: TimeInterval = 15 * 60
+    nonisolated static let doneLingers: TimeInterval = 15 * 60
     static let maxWorkers = 3
     static let maxTaskLength = 60
 
@@ -24,7 +24,7 @@ enum LiveActivityController {
     /// What `sync` does with the activity.
     enum Step: Equatable { case none, start, update, endNow, endDone }
 
-    static func state(rows: [AgentRow], decisions: Int, previous: [String: Date] = [:], now: Date = Date())
+    static func state(rows: [AgentRow], decisions: Int, plan: FollowedPlan? = nil, previous: [String: Date] = [:], now: Date = Date())
         -> AgentActivityAttributes.ContentState {
         let working = rows.filter(\.agent.isWorking)
         let workers = working.map { row -> AgentActivityAttributes.Worker in
@@ -34,9 +34,11 @@ enum LiveActivityController {
                          since: since, fill: tint.darkFill, ink: tint.darkInk)
         }
         .sorted { ($0.since, $0.name) < ($1.since, $1.name) }
-        return .init(workers: Array(workers.prefix(maxWorkers)), working: working.count, decisions: decisions,
+        let plan = plan.flatMap { $0.isShown(now) ? $0 : nil }
+        // The plan takes one worker's place: the Lock Screen gives 160 points in all.
+        return .init(workers: Array(workers.prefix(plan == nil ? maxWorkers : maxWorkers - 1)), working: working.count, decisions: decisions,
                      lead: rows.first(where: \.isLead).map { String($0.agent.name.prefix(1)).uppercased() },
-                     updatedAt: now)
+                     updatedAt: now, plan: plan.map { .init(title: short($0.title), done: $0.done, total: $0.total, href: $0.href) })
     }
 
     static func step(_ state: AgentActivityAttributes.ContentState, enabled: Bool, authorized: Bool, hasActivity: Bool) -> Step {
@@ -53,7 +55,7 @@ enum LiveActivityController {
     static func sync(rows: [AgentRow], decisions: Int, now: Date = Date()) -> Task<Void, Never> {
         let activities = Activity<AgentActivityAttributes>.activities
         let previous = Dictionary((activities.first?.content.state.workers ?? []).map { ($0.id, $0.since) }, uniquingKeysWith: min)
-        let state = state(rows: rows, decisions: decisions, previous: previous, now: now)
+        let state = state(rows: rows, decisions: decisions, plan: FollowedPlan.current(), previous: previous, now: now)
         let content = ActivityContent(state: state, staleDate: staleDate(now))
         let step = step(state, enabled: enabled, authorized: ActivityAuthorizationInfo().areActivitiesEnabled,
                         hasActivity: !activities.isEmpty)
