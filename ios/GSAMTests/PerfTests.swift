@@ -76,6 +76,21 @@ import Testing
         #expect(client.inFlight.waiters(url) == 0)
     }
 
+    /// The rest of that gap: a caller that looked before the answer was saved
+    /// and asks after it stopped being shared does not ask the server.
+    @Test func aCallerThatLookedTooEarlyUsesTheSavedAnswer() async throws {
+        fake.on("GET /api/companies/c1/agents", json: "[]")
+        let client = client(fake)
+        let request = try client.makeRequest("GET", "/api/companies/c1/agents")
+        await #expect(throws: InFlightGETs.AlreadySaved.self) {
+            try await client.inFlight.send(request, via: fake, isSaved: { true })
+        }
+        #expect(fake.sent.isEmpty)
+        #expect(client.inFlight.waiters(agentsURL("c1")) == 0)
+        _ = try await client.inFlight.send(request, via: fake, isSaved: { false })
+        #expect(fake.sent.count == 1)
+    }
+
     @Test func aRefusedAgentsListIsNotSaved() async throws {
         fake.on("GET /api/companies/c1/agents", json: "{}", status: 500)
         let client = client(fake)

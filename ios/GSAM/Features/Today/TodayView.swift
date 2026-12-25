@@ -119,6 +119,8 @@ struct TodayView: View {
             .fullScreenCover(item: $search) { request in
                 SearchView(agents: agents, decisions: decisions, messages: messages, tasks: tasks, session: session, onSessionEnded: onSessionEnded,
                            query: request.text, sessions: pickUp?.all ?? [])
+                    // Search covers Today, so it needs its own "Ask <lead>" sheet.
+                    .askAboutHost(session: session, onSessionEnded: onSessionEnded)
             }
             .fullScreenCover(isPresented: $showsTeamLive) {
                 TeamLiveView(agents: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: onSessionEnded)
