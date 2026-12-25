@@ -61,6 +61,11 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 150...150, date: "2026-12-25", headline: "Meetings that turn into tasks",
+              changes: [
+                  "For three hours after a meeting with other people, Today offers to write it up. Type or dictate what was agreed, and ask your lead agent to make the follow-up tasks.",
+                  "Open a finished meeting in Calendar to write it up later.",
+              ], tags: [.today], tryIt: .today),
         Build(builds: 149...149, date: "2026-12-25", headline: "Know who is calling",
               changes: [
                   "On a client\u{2019}s page, tap a person\u{2019}s name to save them to your own contacts, so their name shows when they ring.",

@@ -497,6 +497,8 @@ struct DemoTransport: HTTPTransport {
         } else if path.hasSuffix("/agents") {
             // In the chat, Everest is at work, so the header names its task.
             body = screen == .chat || screen == .chatsteer ? Self.agents.replacingOccurrences(of: #""role":"ceo","status":"idle""#, with: #""role":"ceo","status":"running""#) : Self.agents
+        } else if path.contains("/chats/"), request.httpMethod == "POST" {
+            body = #"{"id":"chat1"}"#
         } else if path.hasSuffix("/chats") {
             body = blank ? "[]" : Self.agentChats
         } else if path.hasSuffix("/team-chats") {

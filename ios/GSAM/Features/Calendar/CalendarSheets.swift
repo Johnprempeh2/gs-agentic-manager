@@ -112,7 +112,11 @@ struct CalendarEntrySheet: View {
             }
             .sheet(isPresented: $prepping) {
                 if let meeting = entry.meeting {
-                    PrepSheet(text: meeting.prepMessage(), lead: leadName) { text in await send(text) }
+                    if meeting.end <= .now {
+                        PrepSheet(writeUp: meeting, lead: leadName) { text in await send(text) }
+                    } else {
+                        PrepSheet(text: meeting.prepMessage(), lead: leadName) { text in await send(text) }
+                    }
                 }
             }
         }
@@ -159,7 +163,8 @@ struct CalendarEntrySheet: View {
                 .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
             }
             Button { prepping = true } label: {
-                Label("Ask \(leadName) to prep me", systemImage: "sparkles").frame(maxWidth: .infinity, minHeight: 44)
+                Label(meeting.end <= .now ? "Write it up" : "Ask \(leadName) to prep me", systemImage: "sparkles")
+                    .frame(maxWidth: .infinity, minHeight: 44)
             }
             .buttonStyle(.bordered)
             .tint(GS.primary)
