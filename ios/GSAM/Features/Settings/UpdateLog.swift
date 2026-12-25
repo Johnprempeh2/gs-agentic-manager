@@ -61,6 +61,11 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 164...164, date: "2026-12-25", headline: "Your first agent knows what you asked for",
+              changes: ["If you asked for GSAM from this phone, your first agent can start from your enquiry. One tap fills in what you asked for, to check before you send it.",
+                        "While you wait for your GSAM, see what you asked for and three things to get ready.",
+                        "Ask about a plan and GSAM now tells you what happens to your plan. It used to tell you to sign in, which you already had."],
+              tags: [.today, .decisions, .settings, .fixes]),
         Build(builds: 163...163, date: "2026-12-25", headline: "Easier to read at large text sizes",
               changes: ["With large text, your week no longer splits words across two lines, and its numbers stack so they fit.",
                         "Buttons grow with your text size until they fill their circle, then stop.",

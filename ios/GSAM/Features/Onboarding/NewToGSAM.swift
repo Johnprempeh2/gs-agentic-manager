@@ -58,6 +58,8 @@ struct GSAMEnquiry: Codable, Equatable {
     static let askedKey = "gsam.enquiryAt"
     /// An enquiry someone new began and has not sent, so a phone call does not cost them their answers.
     static let draftKey = "gsam.enquiryDraft"
+    /// What they asked for, kept on this phone until their first agent has heard it.
+    static let sentKey = "gsam.enquirySent"
     static let privacy = URL(string: "https://greatstoneint.com/privacy")!
 
     var purpose = Purpose.newOffice
@@ -83,6 +85,33 @@ struct GSAMEnquiry: Codable, Equatable {
         if started, let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.draftKey) } else { defaults.removeObject(forKey: Self.draftKey) }
     }
 
+    static func sent(in defaults: UserDefaults = .standard) -> GSAMEnquiry? {
+        defaults.data(forKey: sentKey).flatMap { try? JSONDecoder().decode(GSAMEnquiry.self, from: $0) }
+    }
+
+    /// Off to Greatstone: remembered for the sign-in screen and their first agent, and no longer a draft.
+    func handOver(in defaults: UserDefaults = .standard) {
+        guard purpose == .newOffice else { return }
+        defaults.set(Date.now.timeIntervalSince1970, forKey: Self.askedKey)
+        defaults.set(try? JSONEncoder().encode(self), forKey: Self.sentKey)
+        defaults.removeObject(forKey: Self.draftKey)
+    }
+
+    private var picked: [String] { Area.allCases.filter(areas.contains).map(\.rawValue) }
+
+    /// For their first agent: the work, not who they are, which it knows. Nil when they only left a name.
+    var brief: String? {
+        var parts: [String] = []
+        if !picked.isEmpty { parts.append("We want help with:\n" + picked.map { "- \($0)" }.joined(separator: "\n")) }
+        if !Self.trim(note).isEmpty { parts.append(Self.trim(note)) }
+        guard !parts.isEmpty else { return nil }
+        if !size.isEmpty { parts.append("Team size: \(size)") }
+        return parts.joined(separator: "\n\n")
+    }
+
+    /// "Sales and CRM, Booking", or their own words.
+    var gist: String { picked.isEmpty ? Self.trim(note) : picked.joined(separator: ", ") }
+
     var subject: String {
         purpose == .newOffice ? "GSAM for \(Self.trim(company))" : "GSAM plan for \(Self.trim(company))"
     }
@@ -92,7 +121,6 @@ struct GSAMEnquiry: Codable, Equatable {
         var lines = [purpose == .newOffice ? "I would like GSAM set up for my company." : "I would like to talk about a GSAM plan for my company.", "",
                      "Name: \(Self.trim(name))", "Company: \(Self.trim(company))"]
         if !size.isEmpty { lines.append("Team size: \(size)") }
-        let picked = Area.allCases.filter(areas.contains).map(\.rawValue)
         if !picked.isEmpty { lines += ["", "Work to hand over:"] + picked.map { "- \($0)" } }
         if !Self.trim(note).isEmpty { lines += ["", Self.trim(note)] }
         return (lines + ["", "Sent from the GSAM iPhone app."]).joined(separator: "\n")
@@ -118,6 +146,7 @@ struct NewToGSAMView: View {
     @State private var web: WebPage?
     @State private var handedOver: Bool
     @State private var asksToLeave = false
+    @State private var sent = GSAMEnquiry.sent()
     /// The form before anyone touched it.
     private let blank: GSAMEnquiry
     @Environment(\.dismiss) private var dismiss
@@ -173,8 +202,8 @@ struct NewToGSAMView: View {
         .sensoryFeedback(.success, trigger: handedOver) { _, new in new }
         .onChange(of: handedOver) { _, new in
             guard new, enquiry.purpose == .newOffice else { return }
-            UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: GSAMEnquiry.askedKey)
-            blank.keep()
+            enquiry.handOver()
+            sent = enquiry
         }
     }
 
@@ -211,7 +240,9 @@ struct NewToGSAMView: View {
                 .sensoryFeedback(.selection, trigger: enquiry.areas)
             }
 
-            if enquiry.purpose == .newOffice, !enquiry.areas.isEmpty { team }
+            if enquiry.purpose == .newOffice, !enquiry.areas.isEmpty {
+                team(enquiry.areas, title: "The team you could have", note: "An example of a first week. You agree the real team with Greatstone.")
+            }
 
             SettingsSection("About you") {
                 SettingsField(title: "Your name", text: $enquiry.name).textContentType(.name)
@@ -245,16 +276,16 @@ struct NewToGSAMView: View {
     }
 
     /// Grows as they pick: what each agent would do first, and where it stops to ask.
-    private var team: some View {
+    private func team(_ areas: Set<GSAMEnquiry.Area>, title: String, note: String) -> some View {
         SettingsSection {
             member("sparkles", "Lead agent", "Shares out the work, checks it and answers your questions", "when something needs a person")
-            ForEach(GSAMEnquiry.Area.allCases.filter(enquiry.areas.contains)) { area in
+            ForEach(GSAMEnquiry.Area.allCases.filter(areas.contains)) { area in
                 member(area.symbol, area.agent.role, area.agent.firstWeek, area.agent.asks)
             }
         } header: {
-            Text("The team you could have")
+            Text(title)
         } footer: {
-            Text("An example of a first week. You agree the real team with Greatstone.")
+            Text(note)
         }
         .transition(.opacity)
     }
@@ -318,10 +349,26 @@ struct NewToGSAMView: View {
                     .font(GS.font(.body)).foregroundStyle(GS.mutedForeground)
             }
             .padding(.horizontal, GS.Space.s)
-            SettingsSection {
-                promise("phone", "A free first talk", "Which work keeps coming back, and whether GSAM fits.")
-                promise("hammer", "Your GSAM is set up", "Your agents, your connections, your approval points.")
-                promise("person.badge.key", "You sign in here", "Greatstone sends your address. Type it on the first screen.")
+            if enquiry.purpose == .plan {
+                SettingsSection {
+                    promise("phone", "You talk it through", "What your company uses, and what it needs next.")
+                    promise("doc.text", "You agree a plan", "Nothing changes until you say yes.")
+                    promise("creditcard", "Your plan shows here", "In Settings, under Plan and billing.")
+                }
+            } else {
+                SettingsSection {
+                    promise("phone", "A free first talk", "Which work keeps coming back, and whether GSAM fits.")
+                    promise("hammer", "Your GSAM is set up", "Your agents, your connections, your approval points.")
+                    promise("person.badge.key", "You sign in here", "Greatstone sends your address. Type it on the first screen.")
+                }
+                SettingsSection("While you wait") {
+                    promise("list.bullet", "List the work that repeats", "Whatever comes back every week is a good first job.")
+                    promise("key", "Find your logins", "Email, calendar and files: what your agents work with.")
+                    promise("checkmark.seal", "Choose who says yes", "The person who approves, and what needs their yes.")
+                }
+                if let sent, !sent.areas.isEmpty {
+                    team(sent.areas, title: "What you asked for", note: "An example of a first week. Your first agent can start from this once you sign in on this phone.")
+                }
             }
             Button("Ask again") { handedOver = false }
                 .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary)
