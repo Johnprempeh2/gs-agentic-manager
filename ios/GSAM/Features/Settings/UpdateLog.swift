@@ -61,6 +61,11 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 148...148, date: "2026-12-25", headline: "See the work behind your plan",
+              changes: [
+                  "On Plan and billing, tap Tasks finished to see what each agent finished in the last 30 days.",
+                  "Share a short summary with whoever approves the bill. It has the counts and leaves out the task names.",
+              ], tags: [.settings]),
         Build(builds: 147...147, date: "2026-12-25", headline: "Ready for your next client call",
               changes: [
                   "A client\u{2019}s page can ask your lead agent to catch you up before you speak to them: open deals, what was last agreed and a good next step. You check the message before it goes.",

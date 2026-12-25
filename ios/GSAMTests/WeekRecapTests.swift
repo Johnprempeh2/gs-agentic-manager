@@ -45,8 +45,16 @@ import Testing
         ]
         let work = try #require(PlanWork(tasks: tasks, agents: team, now: now))
         #expect(work.finished == 4)
-        #expect(work.agents == 3)
-        #expect(work.busiest == "Mica, 2 tasks")
+        #expect(work.agents.map(\.name) == ["Mica", "An agent since removed", "Everest"])
+        #expect(work.agents.first?.tasks.map(\.id) == ["t3", "t2"])
+        #expect(work.summary(company: "Acme") == """
+        Acme: what our GSAM agents did in the last 30 days
+
+        Tasks finished: 4
+        - Mica: 2
+        - An agent since removed: 1
+        - Everest: 1
+        """)
         #expect(!work.isAtLeast)
         #expect(PlanWork(tasks: [task("person", agent: nil)], agents: team, now: now) == nil)
         let many = (0 ..< 500).map { task("m\($0)") }
