@@ -140,9 +140,13 @@ final class FakeRhythmCenter: RhythmNotificationCenter, @unchecked Sendable {
 }
 
 @Suite struct AskAboutTests {
-    @Test func referencesNameTheItem() {
+    @Test func referencesNameTheItem() throws {
         #expect(AskAbout.reference(.task, title: "Draft the January client newsletter", id: "GRE-4231")
             == "About GRE-4231 \"Draft the January client newsletter\": ")
+        #expect(AskAbout.client(WSLink(
+            company: Company(id: "c1", name: "Acme", issuePrefix: nil),
+            item: try JSONDecoder().decode(WSOrganisation.self, from: Data(#"{"id":"o9","name":"Northwind","status":"client"}"#.utf8))
+        )).draft.hasPrefix("Catch me up on the client \"Northwind\" before I speak to them"))
         #expect(AskAbout.reference(.task, title: "Tidy the inbox") == "About the task \"Tidy the inbox\": ")
         #expect(AskAbout.reference(.deliverable, title: "Q1 deck", id: "GRE-12") == "About the deliverable \"Q1 deck\" (GRE-12): ")
         #expect(AskAbout.reference(.deliverable, title: "Q1 deck") == "About the deliverable \"Q1 deck\": ")

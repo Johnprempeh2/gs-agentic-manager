@@ -61,6 +61,11 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 147...147, date: "2026-12-25", headline: "Ready for your next client call",
+              changes: [
+                  "A client\u{2019}s page can ask your lead agent to catch you up before you speak to them: open deals, what was last agreed and a good next step. You check the message before it goes.",
+                  "A client\u{2019}s page has \u{201C}Add a contact\u{201D}: scan a business card or type the details.",
+              ], tags: [.workspace]),
         Build(builds: 146...146, date: "2026-12-25", headline: "Scan a business card",
               changes: [
                   "Clients, then +, can read a business card: take a photo and GSAM fills in the company, the person, their job title, email and phone for you to check.",
