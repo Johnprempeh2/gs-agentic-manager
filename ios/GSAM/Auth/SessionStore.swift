@@ -314,7 +314,7 @@ final class SessionStore {
         cache?.clear()
         outbox?.clear()
         RecentSearches(defaults: defaults).clear()
-        for key in [DecisionAlerts.seenKey, DailyRhythm.countsKey, SavedStory.key, RemotePush.deliveringKey, ChatPins.leadUnpinnedKey] {
+        for key in [DecisionAlerts.seenKey, DailyRhythm.countsKey, SavedStory.key, FollowedRank.key, RemotePush.deliveringKey, ChatPins.leadUnpinnedKey] {
             defaults.removeObject(forKey: key)
         }
         let alerts = UNUserNotificationCenter.current()

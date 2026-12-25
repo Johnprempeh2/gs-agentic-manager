@@ -51,6 +51,8 @@ import WidgetKit
     }
 
     @Test func aSecondCompanyCanBePicked() async {
+        // The pick outlives the app, so one from an earlier run goes first.
+        UserDefaults.standard.removeObject(forKey: IntelligenceModel.companyKey)
         defer { UserDefaults.standard.removeObject(forKey: IntelligenceModel.companyKey) }
         transport.on("/companies/c1/intelligence/reports/", .init(body: #"{"reportDate":"2026-12-24","headline":"One","sections":{}}"#))
         transport.on("/companies/c2/intelligence/reports/", .init(body: #"{"reportDate":"2026-12-24","headline":"Two","sections":{}}"#))
@@ -85,6 +87,35 @@ import WidgetKit
         #expect(model.trends[0].url == nil)
         #expect(model.boards.isEmpty)
         #expect(model.openIdeas.map(\.id) == ["i1"])
+    }
+
+    @Test func aNameOnARankingShowsItsScoresOverTime() async throws {
+        transport.on("/intelligence/boards/history", json: #"{"history":[{"board":"b","points":[{"snapshotDate":"2026-12-22","scores":{"north star":90}},{"snapshotDate":"2026-12-23","scores":{"north star":null}},{"snapshotDate":"2026-12-24","scores":{"north star":94.5,"other":1}}]}]}"#)
+        transport.on("/intelligence/boards", json: #"{"boards":[{"board":"b","label":"Assistants","comparedTo":"2026-12-17","entries":[{"name":"North Star","rank":1,"score":94.5,"movement":{"rankDelta":2}},{"name":"Fresh","rank":2,"movement":{"isNew":true}}]}]}"#)
+        transport.on("/intelligence/reports/", json: #"{"reportDate":"2026-12-24","sections":{}}"#)
+        transport.on("/intelligence/reports", json: list)
+        let model = IntelligenceModel(session: session())
+        await model.open()
+        let ranks = model.boards.flatMap(\.ranks)
+        let star = try #require(ranks.first)
+        #expect(star.change == "Up 2 since \(try #require(WSDay.label("2026-12-17")))")
+        #expect(ranks.last?.change == "New on this ranking")
+        #expect(model.scores(of: star) == nil)
+        #expect(await model.loadHistory())
+        // A day without a score is a gap, not a zero.
+        #expect(model.scores(of: star)?.map(\.score) == [90, 94.5])
+        #expect(model.scores(of: ranks[1]) == [])
+    }
+
+    @Test func aNameIsFollowedForItsCompany() throws {
+        let rank = { (name: String, place: Int) in IntelRank(board: "b", label: "B", scoreLabel: nil, comparedTo: nil, entry: .init(name: name, rank: place)) }
+        var data = FollowedRank.toggle(rank("Star", 3), companyId: "c1", in: Data())
+        // Another place on another day is the same name.
+        #expect(FollowedRank.has(rank("star", 1), companyId: "c1", in: data))
+        #expect(!FollowedRank.has(rank("Star", 3), companyId: "c2", in: data))
+        #expect(!FollowedRank.has(rank("Star", 3), companyId: nil, in: data))
+        data = FollowedRank.toggle(rank("Star", 1), companyId: "c1", in: data)
+        #expect(!FollowedRank.has(rank("Star", 3), companyId: "c1", in: data))
     }
 
     @Test func topicsKeepTheirKeysAndTheServersLimits() {

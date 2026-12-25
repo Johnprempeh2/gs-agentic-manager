@@ -18,6 +18,7 @@ struct IntelligenceView: View {
     @State private var dismissed: IntelIdea?
     @AppStorage(IntelligenceModel.readKey) private var read = ""
     @AppStorage(SavedStory.key) private var savedData = Data()
+    @AppStorage(FollowedRank.key) private var followedData = Data()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
@@ -69,6 +70,7 @@ struct IntelligenceView: View {
         .navigationDestination(for: IntelStory.self) { story in
             IntelStoryView(story: story, companyId: model.company?.id ?? "")
         }
+        .navigationDestination(for: IntelRank.self) { IntelRankView(rank: $0, model: model) }
         .sheet(item: $page) { SafariView(url: $0.url).ignoresSafeArea() }
         .sheet(isPresented: $choosing) { IntelTopicsView(model: model) }
         .appLink($link, session: model.session, onSessionEnded: {}, push: true)
@@ -113,7 +115,7 @@ struct IntelligenceView: View {
         switch chips.contains(where: { $0.id == part }) ? Part(rawValue: part) ?? .forYou : .forYou {
         case .forYou: forYou
         case .news: news
-        case .rankings: ForEach(model.boards) { IntelBoardCard(board: $0) { open($0) } }
+        case .rankings: ForEach(model.boards) { IntelBoardCard(board: $0) }
         case .tools: tools
         case .ideas: ideas
         case .saved: ForEach(saved, id: \.self) { storyLink($0) }
@@ -159,6 +161,8 @@ struct IntelligenceView: View {
         if let lead = model.stories.first {
             section("Top story") { storyLink(lead, large: true) }
         }
+        // The rankings are always the latest, so they stay off earlier days.
+        if model.day == nil { following }
         if !model.trends.isEmpty {
             section("Worth knowing") { ForEach(model.trends) { storyLink($0) } }
         }
@@ -170,6 +174,15 @@ struct IntelligenceView: View {
         }
         if model.pulse == nil, model.briefing == nil {
             nothingYet
+        }
+    }
+
+    /// The names followed on the rankings, wherever they stand today.
+    @ViewBuilder
+    private var following: some View {
+        let ranks = model.boards.flatMap(\.ranks).filter { FollowedRank.has($0, companyId: model.company?.id, in: followedData) }
+        if !ranks.isEmpty {
+            section("You follow") { GSGroupedCard { ForEach(ranks) { IntelRankRow(rank: $0, detail: $0.label) } } }
         }
     }
 
@@ -408,7 +421,7 @@ struct IntelligenceView: View {
 
 // MARK: - Cards
 
-private extension Text {
+extension Text {
     func intelBody() -> some View { font(GS.font(.subheadline)).foregroundStyle(GS.foreground).fixedSize(horizontal: false, vertical: true) }
 }
 
@@ -416,7 +429,7 @@ private extension Label {
     func intelBody() -> some View { font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground).fixedSize(horizontal: false, vertical: true) }
 }
 
-private extension View {
+extension View {
     func intelCard(tint: Color? = nil) -> some View {
         padding(GS.Space.l).frame(maxWidth: .infinity, alignment: .leading).gsGlass(cornerRadius: GS.Radius.card, tint: tint)
     }
@@ -561,52 +574,17 @@ private struct IntelListenBar: View {
 
 private struct IntelBoardCard: View {
     let board: IntelBoard
-    let open: (String?) -> Void
     @State private var all = false
 
     var body: some View {
-        let entries = board.entries ?? []
+        let ranks = board.ranks
         VStack(alignment: .leading, spacing: GS.Space.m) {
-            GSSectionHeader(board.label, actionTitle: entries.count > 5 ? (all ? "Show fewer" : "Show all \(entries.count)") : nil) {
+            GSSectionHeader(board.label, actionTitle: ranks.count > 5 ? (all ? "Show fewer" : "Show all \(ranks.count)") : nil) {
                 withAnimation(.snappy) { all.toggle() }
             }
             GSGroupedCard {
-                ForEach(all ? entries : Array(entries.prefix(5))) { entry in
-                    Button { open(entry.url) } label: {
-                        HStack(spacing: GS.Space.m) {
-                            Text("\(entry.rank)").font(GS.font(.headline, .bold)).monospacedDigit().foregroundStyle(GS.primary).frame(minWidth: 24)
-                            IntelLogo(domain: entry.domain, url: entry.url)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(entry.name).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
-                                if let maker = entry.maker { Text(maker).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground) }
-                            }
-                            Spacer(minLength: 0)
-                            VStack(alignment: .trailing, spacing: 2) {
-                                if let score = entry.score { Text(score.formatted(.number.precision(.fractionLength(0 ... 1)))).font(GS.font(.subheadline, .bold)).monospacedDigit().foregroundStyle(GS.foreground) }
-                                movement(entry.movement)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    // Without a source it is a plain row, not a greyed-out one.
-                    .allowsHitTesting(IntelligenceModel.web(entry.url) != nil)
-                    .accessibilityElement(children: .combine)
-                }
+                ForEach(all ? ranks : Array(ranks.prefix(5))) { IntelRankRow(rank: $0, detail: $0.entry.maker) }
             }
-        }
-    }
-
-    @ViewBuilder
-    private func movement(_ move: IntelBoard.Movement?) -> some View {
-        if move?.isNew == true {
-            Text("New").font(GS.font(.caption, .semibold)).foregroundStyle(GS.primary)
-        } else if let delta = move?.rankDelta, delta != 0 {
-            Label("\(abs(delta))", systemImage: delta > 0 ? "arrow.up" : "arrow.down")
-                .labelStyle(.titleAndIcon)
-                .font(GS.font(.caption, .semibold)).monospacedDigit()
-                .foregroundStyle(delta > 0 ? GS.primary : GS.destructive)
-                .accessibilityLabel(delta > 0 ? "Up \(delta)" : "Down \(-delta)")
         }
     }
 }
