@@ -19,15 +19,29 @@ import Testing
 
     @Test func sectionsPutJohnsWorkFirst() {
         #expect(TodaySection.order == [
-            .header, .firstRun, .hero, .decideNext, .pickUp, .briefing, .team, .tasks, .meetings, .intelligence, .week, .alerts,
+            .header, .firstRun, .hero, .decideNext, .plan, .pickUp, .briefing, .team, .tasks, .meetings, .intelligence, .week, .alerts,
             .unread, .workspace, .spend,
         ])
+    }
+
+    @Test func planNoticeSaysOnlyWhatTheDeskDoesNot() throws {
+        let now = Date(timeIntervalSince1970: 1_798_156_800) // 25 December 2026
+        func notice(_ json: String) throws -> PlanNotice? { PlanNotice.of(try JSONDecoder().decode(BillingView.self, from: Data(json.utf8)), now: now) }
+        #expect(try notice(#"{"account":null,"status":null,"invoices":[]}"#) == nil)
+        #expect(try notice(#"{"status":{"state":"active","renewsOn":"2027-01-01"},"invoices":[{"status":"paid"}],"usage":{"usedPercent":120}}"#) == nil)
+        #expect(try notice(#"{"status":{"state":"cancel_pending","accessEndsOn":"2027-03-31"}}"#) == nil)
+        #expect(try notice(#"{"status":{"state":"cancel_pending","accessEndsOn":"2027-01-10"}}"#)?.title == "Your plan ends on 10 Jan 2027")
+        #expect(try notice(#"{"status":{"state":"ended","accessEndsOn":"2026-12-01"},"invoices":[{"status":"overdue"}]}"#)?.title == "Your plan has ended")
+        let one = try notice(#"{"status":{"state":"active"},"invoices":[{"reference":"A-1","amountCents":120000,"currency":"GBP","status":"overdue"}]}"#)
+        #expect(one?.title == "An invoice is overdue")
+        #expect(one?.detail.hasPrefix("A-1 · ") == true)
+        #expect(try notice(#"{"invoices":[{"reference":"A-1","status":"overdue"},{"reference":"A-2","status":"overdue"}]}"#)?.detail == "A-1, A-2")
     }
 
     /// Team, tasks and meetings share one card when they sit together, in any order.
     @Test func groupedRowsShareOneCardWhenAdjacent() {
         #expect(TodaySection.blocks(TodaySection.order) == [
-            [.header], [.firstRun], [.hero], [.decideNext], [.pickUp], [.briefing], [.team, .tasks, .meetings, .intelligence],
+            [.header], [.firstRun], [.hero], [.decideNext], [.plan], [.pickUp], [.briefing], [.team, .tasks, .meetings, .intelligence],
             [.week], [.alerts], [.unread], [.workspace], [.spend],
         ])
         #expect(TodaySection.blocks([.meetings, .hero, .tasks, .team]) == [[.meetings], [.hero], [.tasks, .team]])
