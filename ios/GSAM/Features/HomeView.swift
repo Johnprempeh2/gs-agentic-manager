@@ -29,6 +29,16 @@ struct HomeView: View {
             case .projects: "folder"
             }
         }
+
+        var link: DeepLink {
+            switch self {
+            case .today: .today
+            case .messages: .messages
+            case .needsYou: .decisions
+            case .calendar: .calendar
+            case .projects: .projects
+            }
+        }
     }
 
     /// Where a link lands: a tab and, in Projects, a segment (and Tasks' segment).
@@ -46,7 +56,8 @@ struct HomeView: View {
         case .inbox: Route(tab: .projects, projects: .myTasks, tasks: .updates)
         case .projects, .project: Route(tab: .projects, projects: .projects)
         case .decisions, .decision: Route(tab: .needsYou)
-        case .messages, .agent, .chat: Route(tab: .messages)
+        case .messages, .newMessage, .agent, .chat: Route(tab: .messages)
+        case .search: Route(tab: current)
         case .today, .briefing, .intelligence, .week: Route(tab: .today)
         case .calendar: Route(tab: .calendar)
         case let .open(href): href.contains("/projects/") ? Route(tab: .projects, projects: .projects) : Route(tab: current)
@@ -68,6 +79,7 @@ struct HomeView: View {
     @State private var inbox: InboxModel
     /// A GSAM screen asked for from outside (a notification, a widget).
     @State private var link: AppLink?
+    @State private var searches = false
     /// Tabs opened so far. The others stay empty until first opened, so
     /// launch builds only the tab on screen, not Calendar and Projects too.
     @State private var opened: Set<Tab> = []
@@ -140,6 +152,7 @@ struct HomeView: View {
             if let link = Spotlight.link(from: activity) { NotificationRouter.shared.openFromOutside(link) }
         }
         .appLink($link, session: session, onSessionEnded: { store.sessionEnded() })
+        .fullScreenCover(isPresented: $searches) { search }
         // Back from the background: what was decided or said elsewhere shows at once.
         .onChange(of: phase) { _, new in if new == .active { Task { await refresh() } } }
         .task(id: phase) { if phase == .active { await MeetingReminder.sync() } }
@@ -159,6 +172,12 @@ struct HomeView: View {
             webURL: session.client.webURL(for: session.companies.first?.issuePrefix.map { "/\($0)/dashboard" } ?? "/"),
             signOut: { Task { await store.signOut() } }
         ))
+    }
+
+    private var search: some View {
+        SearchView(agents: agents, decisions: decisions, messages: messages, tasks: tasks, session: session,
+                   onSessionEnded: { store.sessionEnded() })
+            .askAboutHost(session: session, onSessionEnded: { store.sessionEnded() })
     }
 
     private func openPendingLink() {
@@ -229,6 +248,10 @@ struct HomeView: View {
             WeekRecapLauncher.shared.isPresented = true
         case .newTask:
             tasks.opensNewTask = true
+        case .newMessage:
+            messages.opensNewMessage = true
+        case .search:
+            searches = true
         case let .decision(id):
             NotificationRouter.shared.openCardId = id
         case let .project(id):

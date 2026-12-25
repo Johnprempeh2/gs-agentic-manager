@@ -27,6 +27,15 @@ import Testing
         #expect(HomeView.route(DeepLink(url: URL(string: "gsam://calendar")!), from: .today) == .init(tab: .calendar))
         #expect(DeepLink.calendar.url.absoluteString == "gsam://calendar")
         #expect(DeepLink(url: DeepLink.projects.url) == .projects)
+        #expect(HomeView.route(.newMessage, from: .today) == .init(tab: .messages))
+    }
+
+    /// Command 1 to 5 land on the tab they name, and Search stays over the page that is open.
+    @Test func keyboardShortcutsLandOnTheirTabs() {
+        for tab in HomeView.Tab.allCases {
+            #expect(HomeView.route(tab.link, from: .today).tab == tab)
+            #expect(HomeView.route(.search, from: tab) == .init(tab: tab))
+        }
     }
 }
 

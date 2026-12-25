@@ -22,6 +22,8 @@ struct GSAMApp: App {
         startTab = .today
     }
 
+    private var isSignedIn: Bool { if case .signedIn = store.state { true } else { false } }
+
     var body: some Scene {
         WindowGroup {
             Group {
@@ -50,6 +52,7 @@ struct GSAMApp: App {
                 // The lock and the app switcher cover, in a window above every sheet.
                 .appLock()
         }
+        .commands { KeyboardCommands(isSignedIn: isSignedIn) }
     }
 }
 

@@ -37,6 +37,7 @@ struct CreateSheet<Fields: View>: View {
                         ProgressView()
                     } else {
                         Button("Create") { Task { await onCreate() } }
+                            .keyboardShortcut(.return)
                             .disabled(problem != nil)
                             .accessibilityHint(problem ?? "")
                     }

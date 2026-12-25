@@ -162,7 +162,7 @@ struct EventKitCalendar: CalendarSource {
             DeviceCalendar(
                 id: calendar.calendarIdentifier,
                 title: calendar.title,
-                account: calendar.source?.title ?? "On My iPhone",
+                account: calendar.source?.title ?? "On My \(UIDevice.current.model)",
                 rgb: DeviceCalendar.rgb(calendar.cgColor),
                 allowsEdits: calendar.allowsContentModifications
             )

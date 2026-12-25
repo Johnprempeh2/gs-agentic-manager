@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import GSAM
 
 @MainActor
@@ -246,7 +247,7 @@ import Testing
 
         #expect(model.receipt(for: decision) == nil)
         #expect(model.decisions.held == nil)
-        #expect(model.decisions.actionError == "Unlock your iPhone to decide.")
+        #expect(model.decisions.actionError == "Unlock your \(UIDevice.current.model) to decide.")
     }
 
     @Test func cardPicturesBecomeAttachments() throws {

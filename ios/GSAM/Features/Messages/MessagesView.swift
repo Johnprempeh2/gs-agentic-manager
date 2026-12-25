@@ -44,6 +44,9 @@ struct MessagesView: View {
                 }
         }
         .onChange(of: model.pendingAgentId) { Task { await openPendingChat() } }
+        .onChange(of: model.opensNewMessage, initial: true) { _, opens in
+            if opens { model.opensNewMessage = false; showingNewMessage = true }
+        }
         .alert("Pin not saved", isPresented: Binding(get: { model.pinError != nil }, set: { if !$0 { model.pinError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {

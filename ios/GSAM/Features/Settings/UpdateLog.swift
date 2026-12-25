@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 173...173, date: "2026-12-25", headline: "Keyboard shortcuts",
+              changes: ["With a keyboard: Command 1 to 5 change tab, Command N starts a task, Shift Command N a message, and Command K searches from any page.",
+                        "In a chat, Command Return sends and Command F finds. In a form, Escape cancels and Command Return creates.",
+                        "On iPad they are listed in the menu bar at the top, and when you hold Command. Settings there opens GSAM's own.",
+                        "On iPad, the window's buttons no longer cover Close in Team view and in One at a time, the start of the search bar, or the top of Your week."],
+              tags: [.accessibility, .speed, .fixes]),
         Build(builds: 172...172, date: "2026-12-25", headline: "Today's green light, on more pages",
               changes: ["Clients, goals, deliverables, pipelines, deals and projects now have the green light Today has.",
                         "A project, a goal, a client or an agent no longer shows its name twice. The bar shows it once you scroll past it.",

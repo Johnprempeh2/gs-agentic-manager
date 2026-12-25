@@ -104,7 +104,7 @@ final class ChatActionsModel {
 
     private func refuseLocked() -> Bool {
         guard !canSend else { return false }
-        decisions.actionError = "Unlock your iPhone to decide."
+        decisions.actionError = "Unlock your \(UIDevice.current.model) to decide."
         return true
     }
 

@@ -54,7 +54,7 @@ struct CalendarPermissionCard: View {
     private var message: String {
         switch permission {
         case .notAsked:
-            "iCloud, Google, Outlook and any account on this iPhone, beside your own GSAM tasks. Your calendar stays on this device."
+            "iCloud, Google, Outlook and any account on this \(UIDevice.current.model), beside your own GSAM tasks. Your calendar stays on this device."
         case .writeOnly:
             "To show your events, open Settings › Apps › GSAM › Calendars and choose Full Access."
         case .denied, .granted:
@@ -259,7 +259,7 @@ struct CalendarsSheet: View {
     var body: some View {
         NavigationStack {
             SettingsScroll {
-                Text("Calendars from any app you add to your iPhone show here — iCloud, Google, Outlook and more.")
+                Text("Calendars from any app you add to your \(UIDevice.current.model) show here: iCloud, Google, Outlook and more.")
                     .font(GS.font(.footnote))
                     .foregroundStyle(GS.mutedForeground)
                     .padding(.horizontal, 8)
@@ -304,7 +304,7 @@ struct CalendarsSheet: View {
                 if model.permission == .granted, !model.calendars.isEmpty {
                     SettingsSection("New events") {
                         SettingsPicker("Add new events to", selection: $model.newEventCalendarId) {
-                            Text("iPhone default").tag(String?.none)
+                            Text("\(UIDevice.current.model) default").tag(String?.none)
                             ForEach(model.calendars.filter(\.allowsEdits)) { calendar in
                                 Text("\(calendar.title) (\(calendar.account))").tag(Optional(calendar.id))
                             }
@@ -331,7 +331,7 @@ struct CalendarsSheet: View {
                                     .background(Capsule().fill(GS.limeWash))
                                     .foregroundStyle(GS.primary)
                             }
-                            Text("When it's ready: only the next 7 days of busy and free times, with titles, go to your lead. Nothing leaves this iPhone now.")
+                            Text("When it's ready: only the next 7 days of busy and free times, with titles, go to your lead. Nothing leaves this \(UIDevice.current.model) now.")
                                 .font(GS.font(.caption))
                                 .foregroundStyle(GS.mutedForeground)
                         }

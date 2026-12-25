@@ -181,6 +181,7 @@ struct TriageView: View {
                 Spacer()
                 Color.clear.frame(width: 44, height: 44)
             }
+            .gsClearsWindowButtons()
             ProgressView(value: Double(min(index, deck.count)), total: Double(max(deck.count, 1)))
                 .tint(GS.primary)
                 .accessibilityHidden(true)
