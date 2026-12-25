@@ -59,7 +59,7 @@ struct BriefingCard: View {
                     // At the largest sizes the words need the face's room.
                     if !typeSize.isAccessibilitySize { face(at: context.date) }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("YOUR BRIEFING")
+                        Text((player.isActive ? player.title : BriefingPlayer.briefingTitle).uppercased())
                             .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                             .font(GS.font(.caption2, .bold))
                             .kerning(1.1)
@@ -131,9 +131,12 @@ struct BriefingCard: View {
         }
     }
 
+    /// The player also reads Intelligence and agents' answers.
+    private var reading: String { player.title == BriefingPlayer.briefingTitle ? "Reading your day" : "Reading" }
+
     private var subtitle: String {
         switch player.phase {
-        case .playing: return "Reading your day · \(VoiceNoteRow.clock(player.elapsed))"
+        case .playing: return "\(reading) · \(VoiceNoteRow.clock(player.elapsed))"
         case .paused: return "Paused · \(VoiceNoteRow.clock(player.elapsed))"
         default: break
         }
@@ -143,7 +146,7 @@ struct BriefingCard: View {
 
     private var subtitleLabel: String {
         switch player.phase {
-        case .playing: "Reading your day"
+        case .playing: reading
         case .paused: "Paused"
         default: subtitle
         }
@@ -197,7 +200,7 @@ struct BriefingCard: View {
     }
 }
 
-private struct ProgressBar: View {
+struct ProgressBar: View {
     let value: Double
 
     var body: some View {

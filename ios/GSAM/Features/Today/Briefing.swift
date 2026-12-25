@@ -231,7 +231,9 @@ final class BriefingPlayer: NSObject {
     private(set) var onDevice = false
 
     @ObservationIgnored private var script = ""
-    @ObservationIgnored private var title = "Your briefing"
+    /// What is playing: the briefing, an agent's answer or a day of Intelligence.
+    private(set) var title = BriefingPlayer.briefingTitle
+    static let briefingTitle = "Your briefing"
     @ObservationIgnored private var player: AVAudioPlayer?
     @ObservationIgnored private let synthesizer = AVSpeechSynthesizer()
     @ObservationIgnored private var utterance: AVSpeechUtterance?
@@ -284,6 +286,7 @@ final class BriefingPlayer: NSObject {
         case .preparing, .playing: return
         default: break
         }
+        title = Self.briefingTitle
         phase = .preparing
         job = Task {
             do {
@@ -291,7 +294,6 @@ final class BriefingPlayer: NSObject {
                 let script = BriefingScript.build(source.facts, hour: Calendar.current.component(.hour, from: Date()))
                 let voice = await BriefingVoice.choose(client: client, companyId: source.companyId, text: script)
                 guard !Task.isCancelled else { return }
-                title = "Your briefing"
                 lead = source.lead
                 artwork = nil
                 if let path = source.lead?.avatarPath { artwork = await AvatarCache.shared.image(path: path, client: client) }
@@ -318,6 +320,21 @@ final class BriefingPlayer: NSObject {
         artwork = nil
         play(text, voice: .server(data, truncated: false))
         return phase == .playing
+    }
+
+    /// Reads any text aloud under its own title, in the agents' voice when
+    /// the server has one. Starts over whatever was playing.
+    func read(_ text: String, title: String, companyId: String, client: GSAMClient) {
+        stop()
+        self.title = title
+        lead = nil
+        artwork = nil
+        phase = .preparing
+        job = Task {
+            let voice = await BriefingVoice.choose(client: client, companyId: companyId, text: text, timeout: 60)
+            guard !Task.isCancelled else { return }
+            play(text, voice: voice)
+        }
     }
 
     func toggle(client: GSAMClient) {

@@ -317,6 +317,41 @@ final class IntelligenceModel: FreshLoading {
         }
     }
 
+    /// The day on screen, as it is read aloud; nil when there is nothing to read.
+    var script: String? {
+        Self.script(headline: pulse?.headline ?? briefing?.headline, stories: stories, trends: trends, quickWin: pulse?.sections.quickWin)
+    }
+
+    /// About two minutes of speech; the server reads up to 4000 characters.
+    nonisolated static let maxSpoken = 1800
+
+    nonisolated static func script(headline: String?, stories: [IntelStory], trends: [IntelStory], quickWin: IntelReport.QuickWin?) -> String? {
+        /// One spoken sentence: no web addresses, and it ends.
+        func say(_ text: String?) -> String? {
+            guard let text = text?.replacing(/https?:\/\/\S+/, with: "").replacing(/\s+/, with: " ").trimmingCharacters(in: .whitespaces),
+                  let last = text.last else { return nil }
+            return ".!?".contains(last) ? text : text + "."
+        }
+        func tell(_ story: IntelStory) -> String? {
+            say(story.title).map { ([story.rumoured ? "Not confirmed." : nil, $0, say(story.summary)]).compactMap(\.self).joined(separator: " ") }
+        }
+        // Whole items only: one that does not fit is left out, with all after it.
+        var body: [String] = []
+        if let lead = stories.first.flatMap(tell) { body.append("The top story. " + lead) }
+        body += stories.dropFirst().prefix(3).compactMap(tell)
+        body += trends.prefix(2).compactMap(tell)
+        let win = quickWin.flatMap { win in say(win.title).map { "Today's quick win. " + [$0, say(win.action)].compactMap(\.self).joined(separator: " ") } }
+        guard !body.isEmpty || win != nil else { return nil }
+        let opening = say(headline) ?? "Here is the news in your field."
+        let closing = [win, "That is all."].compactMap(\.self).joined(separator: " ")
+        var spoken = opening
+        for item in body {
+            guard spoken.count + item.count + closing.count + 2 <= maxSpoken else { break }
+            spoken += " " + item
+        }
+        return spoken + " " + closing
+    }
+
     func dismiss(_ idea: IntelIdea) async { await act(on: idea) { try await $0.setIntelIdea(id: idea.id, status: "dismissed") } }
     func restore(_ idea: IntelIdea) async { await act(on: idea) { try await $0.setIntelIdea(id: idea.id, status: "new") } }
 

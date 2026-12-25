@@ -70,6 +70,19 @@ import Testing
         #expect(model.problem != nil)
     }
 
+    @Test func theDayIsReadAloudInWholeSentences() throws {
+        let story = { (title: String, verdict: String?) in IntelStory(IntelReport.News(headline: title, verdict: verdict), index: 0) }
+        let win = IntelReport.QuickWin(title: "Try it", action: "See https://example.com/x now")
+        let script = try #require(IntelligenceModel.script(headline: "GPT-6 is here", stories: [story("Is it fast?", "Yes")], trends: [], quickWin: win))
+        // Model names stay (the briefing's cleaner would drop "GPT-6"), web addresses go.
+        #expect(script == "GPT-6 is here. The top story. Is it fast? Yes. Today's quick win. Try it. See now. That is all.")
+        #expect(IntelligenceModel.script(headline: "H", stories: [], trends: [], quickWin: nil) == nil)
+        let long = String(repeating: "word ", count: 120)
+        let capped = try #require(IntelligenceModel.script(headline: "H", stories: (0 ..< 4).map { story("S\($0)", long) }, trends: [], quickWin: win))
+        #expect(capped.count <= IntelligenceModel.maxSpoken)
+        #expect(capped.hasSuffix("That is all."))
+    }
+
     @Test func onlyRealHttpsAddressesOpen() {
         #expect(IntelligenceModel.web("https://example.com/x") != nil)
         for bad in ["http://example.com", "javascript:alert(1)", "file:///etc/passwd", "https://", ""] {

@@ -116,6 +116,11 @@ struct IntelligenceView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
+            if let script = model.script, let companyId = model.company?.id {
+                IntelListenBar(title: "Intelligence, \(IntelligenceModel.dayLabel(day))", script: script) {
+                    BriefingPlayer.shared.read(script, title: $0, companyId: companyId, client: model.session.client)
+                }
+            }
         }
         if let win = sections?.quickWin { quickWin(win) }
         if let lead = model.stories.first {
@@ -401,6 +406,71 @@ struct IntelStoryCard: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// "Listen": the day read aloud, with the sentence being read. The same
+/// player as the briefing, so it carries on with the phone locked.
+private struct IntelListenBar: View {
+    let title: String
+    let script: String
+    let start: (String) -> Void
+    private let player = BriefingPlayer.shared
+
+    private var mine: Bool { player.title == title }
+    private var active: Bool { mine && player.isActive }
+    private var preparing: Bool { mine && player.phase == .preparing }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.25, paused: !(mine && player.phase == .playing))) { _ in
+            VStack(alignment: .leading, spacing: GS.Space.s) {
+                HStack(spacing: GS.Space.m) {
+                    Button(action: tap) {
+                        Group {
+                            if preparing { ProgressView().tint(GS.primaryForeground) } else { Image(systemName: mine && player.phase == .playing ? "pause.fill" : "play.fill") }
+                        }
+                        .foregroundStyle(GS.primaryForeground)
+                        .frame(width: GS.Size.control, height: GS.Size.control)
+                        .background(Circle().fill(GS.primary))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(preparing)
+                    .accessibilityLabel(mine && player.phase == .playing ? "Pause" : active ? "Carry on" : "Listen, about \(minutes)")
+                    VStack(alignment: .leading, spacing: GS.Space.xs) {
+                        Text(active ? player.caption ?? title : preparing ? "Getting it ready…" : "Listen · about \(minutes)")
+                            .font(GS.font(.subheadline, .semibold))
+                            .foregroundStyle(GS.foreground)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if active { ProgressBar(value: player.progress).accessibilityHidden(true) }
+                        if mine, case let .failed(message) = player.phase {
+                            Text(message).font(GS.font(.footnote)).foregroundStyle(GS.destructive)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    if active {
+                        Button { player.stop() } label: { Image(systemName: "xmark").font(GS.font(.footnote, .bold)).foregroundStyle(GS.mutedForeground).frame(width: GS.Size.control, height: GS.Size.control) }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Stop")
+                    }
+                }
+            }
+        }
+        .padding(GS.Space.s)
+        .gsGlass(cornerRadius: GS.Radius.card)
+        #if DEBUG
+        // `-GSAMIntelListen YES` starts it, for screenshots.
+        .task { if UserDefaults.standard.bool(forKey: "GSAMIntelListen") { start(title) } }
+        #endif
+    }
+
+    private var minutes: String {
+        let minutes = max(1, Int((Double(script.count) / BriefingPlayer.charactersPerSecond / 60).rounded()))
+        return minutes == 1 ? "a minute" : "\(minutes) minutes"
+    }
+
+    private func tap() {
+        guard active else { start(title); return }
+        player.phase == .playing ? player.pause() : player.resume()
     }
 }
 
