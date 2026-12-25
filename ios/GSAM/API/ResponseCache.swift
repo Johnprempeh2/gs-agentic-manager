@@ -3,7 +3,7 @@ import Foundation
 import Observation
 
 /// The last good answer for each main list (Today, Decisions, Inbox, Messages,
-/// Tasks), kept as files in Caches so the app still shows them when the server
+/// Tasks, the workspace) and each chat's newest messages, kept as files in Caches so the app still shows them when the server
 /// cannot be reached, and at once when a screen first opens (`SavedAnswers`).
 /// Never used for 401/403/404. Cleared on sign-out.
 final class ResponseCache: Sendable {
@@ -17,15 +17,19 @@ final class ResponseCache: Sendable {
         directory: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "gsam-responses")
     )
 
-    /// The list reads the main screens make. Not sign-in, chats' messages or
-    /// anything polled every few seconds.
-    static func caches(method: String, path: String) -> Bool {
-        guard method == "GET", !path.contains("/cli-auth/") else { return false }
+    /// The reads that fill a screen. Not sign-in, a search, a later page or
+    /// anything polled every few seconds (a chat asks for what came `after`).
+    static func caches(method: String, path: String, query: [String: String] = [:]) -> Bool {
+        guard method == "GET", !path.contains("/cli-auth/"),
+              ["after", "before", "cursor", "offset", "q", "search"].allSatisfy({ (query[$0] ?? "").isEmpty }) else { return false }
         // The chat order: without it, a saved chat list would jump once the server answers.
         if path == "/api/companies" || path == "/api/sidebar-preferences/me/layout" { return true }
+        if path.hasPrefix("/api/issues/") { return path.hasSuffix("/comments") || path.hasSuffix("/attachments") }
+        if path.hasPrefix("/api/pipelines/") { return true }
         guard path.hasPrefix("/api/companies/") else { return false }
-        let suffixes = ["/attention", "/blocked-work", "/morning-summary", "/decisions-feed", "/issues", "/agents", "/chats", "/team-chats", "/projects", "/resource-memberships/me"]
-        return suffixes.contains { path.hasSuffix($0) }
+        let suffixes = ["/attention", "/blocked-work", "/morning-summary", "/decisions-feed", "/issues", "/agents", "/chats", "/team-chats", "/projects",
+                        "/resource-memberships/me", "/pipelines", "/goals", "/deliverables", "/organisations", "/calendar"]
+        return path.contains("/intelligence/") || suffixes.contains { path.hasSuffix($0) }
     }
 
     func store(_ data: Data, for url: URL) {
@@ -64,6 +68,13 @@ enum SavedAnswers {
 
     static func read<Value>(_ work: () async throws -> Value) async rethrows -> Value {
         try await $only.withValue(true) { try await work() }
+    }
+
+    /// The first line of a screen's `load()`: with nothing on screen yet, the
+    /// same load from the saved copies.
+    @MainActor
+    static func first(if empty: Bool, _ load: () async -> Void) async {
+        if empty, !only { await read(load) }
     }
 }
 

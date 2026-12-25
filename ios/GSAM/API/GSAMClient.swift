@@ -441,7 +441,7 @@ struct GSAMClient: Sendable {
     ) async throws -> Response {
         var request = try makeRequest(method, path, query: query, body: body, rawBody: rawBody, contentType: contentType)
         request.timeoutInterval = timeout
-        let cache = ResponseCache.caches(method: method, path: path) ? cache : nil
+        let cache = ResponseCache.caches(method: method, path: path, query: query) ? cache : nil
         if SavedAnswers.only {
             guard let url = request.url, let saved = cache?.answer(for: url),
                   let value = try? Self.decode(Response.self, from: saved.data) else { throw CancellationError() }

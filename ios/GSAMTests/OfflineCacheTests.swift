@@ -48,6 +48,10 @@ import Testing
         #expect(!ResponseCache.caches(method: "GET", path: "/api/cli-auth/me"))
         #expect(!ResponseCache.caches(method: "POST", path: "/api/companies/c1/issues"))
         #expect(ResponseCache.caches(method: "GET", path: "/api/companies/c1/decisions-feed"))
+        // A chat's newest page is kept; its polls, older pages and searches are not.
+        #expect(ResponseCache.caches(method: "GET", path: "/api/issues/chat1/comments", query: ["limit": "50"]))
+        #expect(!ResponseCache.caches(method: "GET", path: "/api/issues/chat1/comments", query: ["limit": "50", "after": "m1"]))
+        #expect(!ResponseCache.caches(method: "GET", path: "/api/companies/c1/organisations", query: ["q": "fern"]))
     }
 
     /// A list this login may no longer see does not come back from its saved copy.
@@ -90,6 +94,44 @@ import Testing
         await model.loadIfStale()
         #expect(slow.sent.count == asked)
         #expect(model.rowNames == ["Noah"])
+    }
+
+    /// A chat opens on the last visit's messages, and one sent meanwhile stays when the server's land.
+    @Test func aChatOpensOnItsSavedMessages() async throws {
+        func said(_ id: String, _ minute: Int) -> String {
+            SiriAskTests.comment(id: id, author: "agent", body: id, at: "2026-12-25T10:0\(minute):00.000Z")
+        }
+        func chat(_ transport: FakeTransport) -> ChatModel {
+            let old = TaskThreadsTests.session(transport)
+            let client = GSAMClient(baseURL: Fixtures.baseURL, token: "board-token", transport: transport, cache: cache)
+            return ChatModel(conversation: ChatActionsTests.conversation(), session: Session(client: client, account: old.account, companies: old.companies), outbox: .fresh)
+        }
+        transport.on("GET /api/issues/chat1/comments", json: "[\(said("m1", 1))]")
+        await chat(transport).loadLatest()
+
+        let (hold, release) = AsyncStream.makeStream(of: Void.self)
+        let slow = FakeTransport()
+        slow.on("GET /api/issues/chat1/comments", .init(body: "[\(said("m2", 2)),\(said("m1", 1))]", hold: hold))
+        slow.on("POST /api/issues/chat1/comments", json: "{}", status: 500)
+        let model = chat(slow)
+        let load = Task { await model.loadLatest() }
+        while model.messages.isEmpty { await Task.yield() }
+        #expect(model.messages.map(\.id) == ["m1"])
+        #expect(model.isLoading)
+
+        await model.post("Hello")
+        release.finish()
+        await load.value
+        #expect(model.messages.map(\.body) == ["m1", "m2", "Hello"])
+        #expect(!model.isLoading)
+
+        // No signal: the saved messages, not an error page.
+        let away = FakeTransport()
+        away.on("GET /api/issues/chat1/comments", Self.offline)
+        let offline = chat(away)
+        await offline.loadLatest()
+        #expect(offline.messages.map(\.id) == ["m1", "m2"])
+        #expect(offline.loadError == nil)
     }
 
     /// With nothing saved, a read from the saved copies asks nobody and changes nothing.

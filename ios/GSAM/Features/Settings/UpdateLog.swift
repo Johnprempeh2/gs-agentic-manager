@@ -61,6 +61,11 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 162...162, date: "2026-12-25", headline: "Chats open at once too",
+              changes: [
+                  "A chat you have opened before shows its messages straight away, even with no signal, then adds the new ones.",
+                  "Projects, clients, deals, goals, deliverables, Intelligence and the calendar open the same way.",
+              ], tags: [.speed, .chat, .workspace]),
         Build(builds: 161...161, date: "2026-12-25", headline: "Opens at once",
               changes: [
                   "GSAM opens straight away with what you saw last time, then updates it. Today says Updating until it is done.",

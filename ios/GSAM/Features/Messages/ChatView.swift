@@ -217,7 +217,7 @@ struct ChatView: View {
                 if let header {
                     header.padding(.bottom, 10)
                 }
-                if model.isLoading {
+                if model.isLoading, model.messages.isEmpty {
                     ProgressView().padding(.top, 40)
                 } else if let error = model.loadError, model.messages.isEmpty {
                     ContentUnavailableView {
