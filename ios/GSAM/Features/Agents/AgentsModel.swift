@@ -49,6 +49,11 @@ final class AgentsModel: FreshLoading {
         freshness = Freshness(now: session.client.now)
     }
 
+    /// Loaded, and nobody is there: a brand-new company.
+    var noneYet: Bool {
+        if case let .loaded(rows) = state { rows.isEmpty } else { false }
+    }
+
     var workingCount: Int {
         guard case let .loaded(rows) = state else { return 0 }
         return rows.filter { $0.agent.isWorking }.count

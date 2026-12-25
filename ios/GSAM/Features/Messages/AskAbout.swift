@@ -114,10 +114,8 @@ struct AskLeadButton: View {
                 if let (lead, company) = presenter.lead(companyId: item.companyId), company.id == item.companyId {
                     Button("Ask \(lead.name)") { presenter.ask(item) }
                 } else {
-                    let hire = FirstRun.messagesAction(hasAgents: presenter.messages.agents.contains { $0.company.id == item.companyId && !$0.agents.isEmpty }) == .hireAgent
-                    Button(hire ? "Hire an agent" : "Choose a lead") {
-                        NotificationRouter.shared.openFromOutside(.open(hire ? "gsam://settings/hire" : "gsam://settings/lead"))
-                    }
+                    let hasAgents = presenter.messages.agents.contains { $0.company.id == item.companyId && !$0.agents.isEmpty }
+                    Button(hasAgents ? "Choose a lead" : "Hire an agent") { FirstRun.openLeadStep(hasAgents: hasAgents) }
                 }
             }
             .buttonStyle(GSPrimaryButtonStyle())

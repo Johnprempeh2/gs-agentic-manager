@@ -367,6 +367,7 @@ private struct AgentSetupForm: View {
                 SettingsActionButton(title: "Let this agent go", runner: runner, role: .destructive, question: "Let \(agent.name) go?",
                                      message: "It stops at once and cannot be brought back. Its past work stays.", sensitive: true) {
                     try await client.terminateAgent(id: agent.id)
+                    NotificationRouter.shared.teamChanged += 1
                     dismiss()
                 }
             } footer: {
