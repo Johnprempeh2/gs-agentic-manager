@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 137...137, date: "2026-12-25", headline: "Choose what Intelligence follows",
+              changes: [
+                  "Intelligence, Topics: pick from ready-made topics or add your own. Put the ones that matter most first.",
+                  "Say what to look for, where to look and which words to search for.",
+                  "No reports yet? Choose your topics, then ask your lead to write one every morning. The message is written for you.",
+              ], tags: [.workspace], tryIt: .intelligence),
         Build(builds: 136...136, date: "2026-12-25", headline: "Change your plan by picking parts",
               changes: [
                   "Plan and billing, Change my plan: pick the parts to add or take away, and read what Greatstone will get before you send it.",

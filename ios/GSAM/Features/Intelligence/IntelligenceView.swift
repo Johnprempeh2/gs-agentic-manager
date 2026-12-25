@@ -11,6 +11,7 @@ struct IntelligenceView: View {
     @State private var part = Part.forYou.rawValue
     @State private var page: WebPage?
     @State private var link: AppLink?
+    @State private var choosing = false
     /// The idea just put away, for Undo.
     @State private var dismissed: IntelIdea?
     @AppStorage(IntelligenceModel.readKey) private var read = ""
@@ -36,7 +37,7 @@ struct IntelligenceView: View {
             case .loaded(false):
                 GSEmptyState(title: "Intelligence is off", symbol: "power.circle", message: "This company does not have Intelligence.")
             case .loaded:
-                WSChips(chips: chips, selection: $part).padding(.horizontal, -GS.Space.margin)
+                if chips.count > 1 { WSChips(chips: chips, selection: $part).padding(.horizontal, -GS.Space.margin) }
                 content
             }
         }
@@ -47,6 +48,11 @@ struct IntelligenceView: View {
             if let latest = model.latest { read = latest }
         }
         .toolbar {
+            if model.topics != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Topics", systemImage: "slider.horizontal.3") { choosing = true }
+                }
+            }
             if model.days.count > 1 {
                 ToolbarItem(placement: .topBarTrailing) { days }
             }
@@ -55,6 +61,7 @@ struct IntelligenceView: View {
             IntelStoryView(story: story, companyId: model.company?.id ?? "")
         }
         .sheet(item: $page) { SafariView(url: $0.url).ignoresSafeArea() }
+        .sheet(isPresented: $choosing) { IntelTopicsView(model: model) }
         .appLink($link, session: model.session, onSessionEnded: {}, push: true)
         .alert("Not done", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
             Button("OK", role: .cancel) {}
@@ -141,8 +148,26 @@ struct IntelligenceView: View {
             section("The week in review") { Text(review).intelBody().intelCard() }
         }
         if model.pulse == nil, model.briefing == nil {
+            nothingYet
+        }
+    }
+
+    /// The two steps to a first report: choose topics, then ask for it.
+    @ViewBuilder
+    private var nothingYet: some View {
+        if let topics = model.topics, !topics.topics.isEmpty, let companyId = model.company?.id {
             GSEmptyState(title: "Nothing to read yet", symbol: "newspaper",
-                         message: "Your agents have not published a report. Ask your lead to start a daily one.")
+                         message: "Your topics are ready. Ask your lead to write a report on them every morning.") {
+                IntelAskButton(item: .init(companyId: companyId, draft: topics.request))
+            }
+        } else if model.topics != nil, model.canManage {
+            GSEmptyState(title: "Choose what to follow", symbol: "newspaper",
+                         message: "Pick a few topics, such as your industry or your competitors. Your agents read up on them and write you a report.") {
+                Button("Choose topics") { choosing = true }.buttonStyle(GSPrimaryButtonStyle())
+            }
+        } else {
+            GSEmptyState(title: "Nothing to read yet", symbol: "newspaper",
+                         message: "Your agents have not published a report. An owner or admin can choose what they follow.")
         }
     }
 
