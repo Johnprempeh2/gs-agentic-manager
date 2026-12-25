@@ -242,6 +242,16 @@ struct GSPicker<Value: Hashable>: View {
 
 // MARK: Screen scaffold
 
+/// The icon right beside its words. In a List, iOS gives a Label a wide icon column.
+struct CompactLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: GS.Space.xs) {
+            configuration.icon
+            configuration.title
+        }
+    }
+}
+
 extension View {
     /// The header every tab root shares: the large title (and an optional
     /// subtitle), the Greatstone mark top left (Settings), at most two
@@ -272,6 +282,19 @@ extension View {
     /// inside any bottom `safeAreaInset`, so the fade sits above the bar.
     /// `page` is the colour behind the content, when it is not the usual one.
     func gsScrollEdgeFade(page: Color = GS.background) -> some View { modifier(ScrollEdgeFade(page: page)) }
+
+    /// The page colour with a green light at the top, from the very top of the
+    /// screen: a glow that starts under the bar shows a hard line there.
+    func gsTopGlow(height: CGFloat) -> some View {
+        background {
+            GS.background.overlay(alignment: .top) {
+                AuroraBackground()
+                    .frame(height: height)
+                    .mask(LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .center, endPoint: .bottom))
+            }
+            .ignoresSafeArea()
+        }
+    }
 }
 
 /// The scroll view's bottom safe area is exactly what sits over it (the

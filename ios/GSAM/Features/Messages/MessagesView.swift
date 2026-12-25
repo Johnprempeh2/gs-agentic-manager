@@ -120,7 +120,7 @@ struct MessagesView: View {
                 // An empty list has its own buttons.
                 if model.search.isEmpty, !searchFocused, !isEmpty { newMessageButton }
             }
-            .appLink($link, session: session, onSessionEnded: onSessionEnded, push: true)
+            .appLink($link, session: session, onSessionEnded: onSessionEnded)
             .sheet(isPresented: $showingNewMessage) {
                 NewMessageSheet(model: model) { conversation in
                     showingNewMessage = false

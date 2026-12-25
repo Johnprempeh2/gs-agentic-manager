@@ -41,6 +41,7 @@ struct RunWatchView: View {
         .gsReadableWidth()
         // A short run sits under the header, not at the foot of the screen.
         .defaultScrollAnchor(.top, for: .alignment)
+        .gsScrollEdgeFade()
         .onScrollPhaseChange { _, phase in
             userScrolling = phase == .interacting || phase == .decelerating
         }
@@ -76,12 +77,7 @@ struct RunWatchView: View {
         }
         .animation(.smooth(duration: 0.3), value: follow.following)
         .gsBottomBar { footer }
-        .background(alignment: .top) {
-            AuroraBackground()
-                .frame(height: 300)
-                .mask(LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .center, endPoint: .bottom))
-        }
-        .background(GS.background)
+        .gsTopGlow(height: 400)
         .navigationTitle("Watch it work")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)

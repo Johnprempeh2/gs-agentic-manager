@@ -61,7 +61,7 @@ struct TodayView: View {
         #if DEBUG
         let _ = LaunchProbe.todayBody()
         #endif
-        NavigationStack(path: $path) {
+        GSStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: GS.Space.section) {
                     ForEach(TodaySection.blocks(TodaySection.order), id: \.self) { block in

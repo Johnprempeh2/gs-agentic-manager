@@ -60,7 +60,7 @@ struct TeamLiveView: View {
     var body: some View {
         let links = TeamLive.links(rows.map(\.agent), chats: chats)
         let nodes = TeamLive.nodes(rows, waiting: waiting, links: links)
-        NavigationStack(path: $path) {
+        GSStack(path: $path) {
             ZStack {
                 TeamLiveBackground()
                 if showsList {

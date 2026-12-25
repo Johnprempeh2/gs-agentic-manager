@@ -61,7 +61,7 @@ struct SearchView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        GSStack(path: $path) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if trimmed.isEmpty { emptyQuery } else { results }

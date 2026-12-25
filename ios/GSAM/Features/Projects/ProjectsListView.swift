@@ -4,7 +4,8 @@ import SwiftUI
 /// and a task. One type, so these never clash with the destinations of the
 /// stack that holds the list.
 enum ProjectRoute: Hashable {
-    case project(WSLink<WSProject>)
+    /// `opening`: a session in it that a link opened.
+    case project(WSLink<WSProject>, opening: SessionLink? = nil)
     case map(TaskMapSource)
     case task(TaskRow)
     case session(FocusRoute)
@@ -47,17 +48,18 @@ struct ProjectsListView: View {
     /// Side by side (iPad): a row selects its project for the detail column
     /// instead of pushing it. Nil on a phone.
     var selection: Binding<ProjectRoute?>? = nil
+    /// Opens a project from code (a link, a new one) on the navigator's own path.
+    let open: (ProjectRoute) -> Void
     @State private var model: ProjectsListModel
     @State private var tasks: TasksModel
-    /// A project a link (the Projects widget) opened.
-    @State private var linked: Linked?
     @State private var showsNewProject = false
     @FocusState private var searchFocused: Bool
 
-    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}, selection: Binding<ProjectRoute?>? = nil) {
+    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}, selection: Binding<ProjectRoute?>? = nil, open: @escaping (ProjectRoute) -> Void) {
         self.session = session
         self.onSessionEnded = onSessionEnded
         self.selection = selection
+        self.open = open
         _model = State(initialValue: ProjectsListModel(session: session, onSessionEnded: onSessionEnded))
         _tasks = State(initialValue: TasksModel(session: session, onSessionEnded: onSessionEnded))
     }
@@ -85,13 +87,10 @@ struct ProjectsListView: View {
         } message: {
             Text(model.actionError ?? "")
         }
-        .navigationDestination(item: $linked) {
-            ProjectView(link: $0.project, session: session, onSessionEnded: onSessionEnded, opening: $0.session).id($0)
-        }
         .sheet(isPresented: $showsNewProject) {
             NewProjectSheet(session: session) { created in
                 showsNewProject = false
-                linked = Linked(project: created)
+                open(.project(created))
                 Task { await model.load() }
             }
         }
@@ -127,18 +126,11 @@ struct ProjectsListView: View {
         }
     }
 
-    /// A project a link opened, and the session in it to open; another session is another page.
-    private struct Linked: Hashable {
-        var project: WSLink<WSProject>
-        var session: SessionLink?
-    }
-
     private func openLinked() async {
         if let (project, session) = await model.takeLinkedSession() {
-            linked = Linked(project: project, session: session)
+            open(.project(project, opening: session))
         } else if let link = model.takeLinkedProject() {
-            // Side by side, a linked project opens in the detail column.
-            if let selection { selection.wrappedValue = .project(link) } else { linked = Linked(project: link) }
+            open(.project(link))
         }
     }
 
@@ -351,7 +343,7 @@ struct ProjectRoutes: ViewModifier {
     func body(content: Content) -> some View {
         content.navigationDestination(for: ProjectRoute.self) { route in
             switch route {
-            case let .project(link): ProjectView(link: link, session: session, onSessionEnded: onSessionEnded)
+            case let .project(link, opening): ProjectView(link: link, session: session, onSessionEnded: onSessionEnded, opening: opening)
             case let .map(source): TaskTreeView(source: source, session: session, onSessionEnded: onSessionEnded)
             case let .task(row): TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
             case let .session(route): FocusSessionView(route: route, session: session, onSessionEnded: onSessionEnded)
@@ -392,12 +384,12 @@ struct ProjectsNavigator: View {
                     titled(ProjectsListView(session: session, onSessionEnded: onSessionEnded, selection: Binding(
                         get: { path.first },
                         set: { path = $0.map { [$0] } ?? [] }
-                    )))
+                    ), open: { path = [$0] }))
                 } detail: {
                     NavigationStack(path: Binding(get: { Array(path.dropFirst()) }, set: { path = Array(path.prefix(1)) + $0 })) {
                         Group {
-                            if case let .project(link) = path.first {
-                                ProjectView(link: link, session: session, onSessionEnded: onSessionEnded).id(link.item.id)
+                            if case let .project(link, opening) = path.first {
+                                ProjectView(link: link, session: session, onSessionEnded: onSessionEnded, opening: opening).id(path.first)
                             } else {
                                 GSEmptyState(title: "Pick a project", symbol: "folder", message: "Choose a project on the left to see its tasks and its map.")
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -409,7 +401,7 @@ struct ProjectsNavigator: View {
                 }
             } else {
                 NavigationStack(path: $path) {
-                    titled(ProjectsListView(session: session, onSessionEnded: onSessionEnded))
+                    titled(ProjectsListView(session: session, onSessionEnded: onSessionEnded, open: { path.append($0) }))
                 }
             }
         }

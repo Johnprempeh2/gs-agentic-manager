@@ -98,7 +98,7 @@ import UIKit
             _ = MeetingsCard(session: session, agents: agents)
             _ = ProjectsHome(segment: .constant(.projects), tasksSection: .constant(.tasks), tasksToken: 0, tasks: tasks, inbox: inbox,
                              session: session, onSessionEnded: {})
-            _ = ProjectsListView(session: session)
+            _ = ProjectsListView(session: session, open: { _ in })
             _ = CalendarTab(session: session, agents: agents)
             _ = MessagesView(model: messages, session: session, onSessionEnded: {})
             _ = DecisionsView(model: decisions, session: session, tasks: tasks)
