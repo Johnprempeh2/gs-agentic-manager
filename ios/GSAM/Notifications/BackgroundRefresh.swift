@@ -66,6 +66,7 @@ enum BackgroundRefresh {
         let outcome = await work.value
         timer.cancel()
         await apply(outcome)
+        await MeetingReminder.sync()
         return outcome
     }
 

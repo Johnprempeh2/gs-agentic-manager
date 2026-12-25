@@ -1,3 +1,4 @@
+import Contacts
 import Foundation
 import Testing
 @testable import GSAM
@@ -276,5 +277,25 @@ import Testing
     private func boardModel() throws -> PipelineBoardModel {
         let pipeline = try GSAMClient.decoder.decode(WSPipeline.self, from: Data(Self.pipeline.utf8))
         return PipelineBoardModel(pipeline: pipeline, session: session)
+    }
+}
+
+@Suite struct ContactCardTests {
+    @Test func theCardHasWhatContactsNeeds() {
+        let contact = WSContact(id: "1", name: "Sarah Okafor", role: "Head of Partnerships", email: "sarah@example.com", phone: "+44 20 7946 0011")
+        let card = contact.card(company: "Meridian")
+        #expect([card.givenName, card.familyName] == ["Sarah", "Okafor"])
+        #expect([card.organizationName, card.jobTitle] == ["Meridian", "Head of Partnerships"])
+        #expect(card.phoneNumbers.map(\.value.stringValue) == ["+44 20 7946 0011"])
+        #expect(card.emailAddresses.map { $0.value as String } == ["sarah@example.com"])
+        #expect(WSContactLink.text(contact.phone)?.absoluteString == "sms:+442079460011")
+        #expect(WSContactLink.text("ask reception") == nil)
+    }
+
+    /// A single name still gives a card with that name on it.
+    @Test func oneNameIsKept() {
+        let contact = WSContact(id: "2", name: "Reception", role: nil, email: nil, phone: nil)
+        let card = contact.card(company: "Meridian")
+        #expect((card.givenName + card.familyName) == "Reception")
     }
 }
