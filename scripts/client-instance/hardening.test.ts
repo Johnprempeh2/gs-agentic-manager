@@ -27,6 +27,18 @@ test("the server's own headers pass, and a missing one fails by name", () => {
   assert.match(lines.join("\n"), /X-Powered-By/);
 });
 
+test("frame-ancestors may be 'self' (pages) or 'none' (JSON API answers), nothing wider", () => {
+  const withCsp = (csp: string) =>
+    new Headers({ "x-content-type-options": "nosniff", "x-frame-options": "SAMEORIGIN", "content-security-policy": csp });
+  assert.deepEqual(failed(securityHeaderChecks(withCsp("default-src 'none'; frame-ancestors 'none'"), "loopback")), []);
+  assert.deepEqual(failed(securityHeaderChecks(withCsp("frame-ancestors 'self'; object-src 'none'"), "loopback")), []);
+  for (const csp of ["default-src 'none'", "frame-ancestors 'self' https://evil.example", "frame-ancestors *", "frame-ancestors"]) {
+    assert.deepEqual(failed(securityHeaderChecks(withCsp(csp), "loopback")), [
+      "loopback: Content-Security-Policy has frame-ancestors 'self' or 'none'",
+    ]);
+  }
+});
+
 test("HSTS needs at least 30 days", () => {
   assert.equal(hstsCheck(new Headers({ "strict-transport-security": "max-age=15552000" }), "public").ok, true);
   assert.equal(hstsCheck(new Headers({ "strict-transport-security": "max-age=60" }), "public").ok, false);
