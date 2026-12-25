@@ -576,24 +576,39 @@ struct BillingSettingsView: View {
 
 /// What the agents finished lately, beside what the plan costs.
 struct PlanWork: Equatable {
+    struct Agent: Equatable, Identifiable {
+        let id: String
+        let name: String
+        /// Newest first.
+        let tasks: [TaskItem]
+    }
+
     static let days = 30
-    let finished: Int
+    /// The agents that finished something, busiest first.
+    let agents: [Agent]
     /// The server sends 500 tasks at most, so there may be more.
     let isAtLeast: Bool
-    let agents: Int
-    let busiest: String?
 
     /// Nil when no agent finished anything.
-    init?(tasks: [TaskItem], agents: [Agent], now: Date) {
+    init?(tasks: [TaskItem], agents: [GSAM.Agent], now: Date) {
         let start = Self.start(now)
-        let byAgent = Dictionary(grouping: tasks.filter { $0.status == "done" && ($0.completedAt ?? $0.updatedAt) >= start && $0.assigneeAgentId != nil },
-                                 by: { $0.assigneeAgentId ?? "" }).mapValues { Set($0.map(\.id)).count }
-        guard !byAgent.isEmpty else { return nil }
-        finished = byAgent.values.reduce(0, +)
+        var seen = Set<String>()
+        let done = tasks.filter { $0.status == "done" && $0.finishedAt >= start && $0.assigneeAgentId != nil && seen.insert($0.id).inserted }
+        guard !done.isEmpty else { return nil }
+        let names = Dictionary(agents.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        self.agents = Dictionary(grouping: done, by: { $0.assigneeAgentId ?? "" })
+            .map { id, tasks in Agent(id: id, name: names[id] ?? "An agent since removed", tasks: tasks.sorted { $0.finishedAt > $1.finishedAt }) }
+            .sorted { ($0.tasks.count, $1.name) > ($1.tasks.count, $0.name) }
         isAtLeast = tasks.count >= 500
-        self.agents = byAgent.count
-        let named = agents.compactMap { agent in byAgent[agent.id].map { (name: agent.name, count: $0) } }
-        busiest = named.max { ($0.count, $1.name) < ($1.count, $0.name) }.map { "\($0.name), \(WeekRecap.count($0.count, "task"))" }
+    }
+
+    var finished: Int { agents.reduce(0) { $0 + $1.tasks.count } }
+    var total: String { isAtLeast ? "\(finished) or more" : finished.formatted() }
+
+    /// Counts only: a task's title can name a client.
+    func summary(company: String) -> String {
+        (["\(company): what our GSAM agents did in the last \(Self.days) days", "", "Tasks finished: \(total)"]
+            + agents.map { "- \($0.name): \($0.tasks.count)" }).joined(separator: "\n")
     }
 
     static func start(_ now: Date) -> Date { now.addingTimeInterval(-Double(days) * 86_400) }
@@ -606,13 +621,17 @@ private struct PlanWorkSection: View {
     @State private var work: PlanWork?
     @State private var isLoading = true
     @State private var failed = false
+    @State private var showsTasks = false
 
     var body: some View {
         SettingsSection("What your agents did in the last \(PlanWork.days) days") {
             if let work {
-                SettingsFact(title: "Tasks finished", value: work.isAtLeast ? "\(work.finished) or more" : work.finished.formatted())
-                SettingsFact(title: "Agents that did the work", value: work.agents.formatted())
-                if let busiest = work.busiest { SettingsFact(title: "Busiest", value: busiest) }
+                Button { showsTasks = true } label: {
+                    SettingsChevron { SettingsFact(title: "Tasks finished", value: work.total) }.frame(minHeight: GS.Size.control).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                SettingsFact(title: "Agents that did the work", value: work.agents.count.formatted())
+                if let first = work.agents.first { SettingsFact(title: "Busiest", value: "\(first.name), \(WeekRecap.count(first.tasks.count, "task"))") }
             } else if isLoading {
                 HStack(spacing: GS.Space.m) {
                     ProgressView()
@@ -623,6 +642,9 @@ private struct PlanWorkSection: View {
                 Text("Finished work did not load. Open this page again to retry.").foregroundStyle(GS.mutedForeground)
             }
         }
+        .navigationDestination(isPresented: $showsTasks) {
+            if let work { PlanWorkView(work: work, company: company.name) }
+        }
         .task(id: company.id) {
             isLoading = true
             let now = Date.now
@@ -632,6 +654,38 @@ private struct PlanWorkSection: View {
             guard !Task.isCancelled else { return }
             work = found.flatMap { PlanWork(tasks: $0.0, agents: $0.1, now: now) }
             (failed, isLoading) = (found == nil, false)
+        }
+    }
+}
+
+/// The finished tasks, by agent, and a summary to share with whoever approves the bill.
+private struct PlanWorkView: View {
+    let work: PlanWork
+    let company: String
+    /// Enough to see what an agent does; the count says the rest.
+    private static let shown = 20
+
+    var body: some View {
+        SettingsScroll {
+            ForEach(work.agents) { agent in
+                SettingsSection {
+                    ForEach(agent.tasks.prefix(Self.shown)) { task in
+                        SettingsFact(title: task.title, detail: task.finishedAt.formatted(.dateTime.weekday(.wide).day().month()))
+                    }
+                    if agent.tasks.count > Self.shown {
+                        Text("And \(agent.tasks.count - Self.shown) more").font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
+                    }
+                } header: {
+                    Text("\(agent.name) · \(WeekRecap.count(agent.tasks.count, "task"))")
+                }
+            }
+        }
+        .navigationTitle("Finished work")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                ShareLink(item: work.summary(company: company)) { Label("Share a summary", systemImage: "square.and.arrow.up") }
+            }
         }
     }
 }

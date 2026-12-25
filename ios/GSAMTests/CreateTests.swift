@@ -80,7 +80,13 @@ import UIKit
     @Test func aContactGoesOnItsClient() async throws {
         transport.on("POST /api/companies/c1/organisations/o9/contacts", json: #"{"id":"ct1","name":"Ada Brook","role":null,"email":"ada@northwind.com","phone":null}"#, status: 201)
 
-        let contact = try await client.createContact(companyId: "c1", organisationId: "o9", name: "Ada Brook", role: nil, email: "ada@northwind.com", phone: nil)
+        var card = BusinessCard(lines: ["Ada Brook", "ada@northwind.com"])
+        #expect(card.website == "northwind.com")
+        card = card.person
+        #expect(card.website.isEmpty)
+        let org = try JSONDecoder().decode(WSOrganisation.self, from: Data(#"{"id":"o9","name":"Northwind","status":"client"}"#.utf8))
+        let company = Company(id: "c1", name: "Acme", issuePrefix: nil)
+        let contact = try await client.createContact(card, at: WSLink(company: company, item: org))
 
         #expect(contact.id == "ct1")
         let request = try #require(transport.sent.first)

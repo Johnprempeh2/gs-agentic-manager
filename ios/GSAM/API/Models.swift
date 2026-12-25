@@ -414,4 +414,5 @@ struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
     var originKind: String? = nil
 
     var activityAt: Date { lastActivityAt ?? updatedAt }
+    var finishedAt: Date { completedAt ?? updatedAt }
 }

@@ -244,13 +244,7 @@ struct NewClientSheet: View {
                 .pickerStyle(.segmented)
                 .sensoryFeedback(.selection, trigger: status)
             }
-            SettingsSection("Contact (optional)") {
-                TextField("Name", text: $contact.name).textContentType(.name)
-                TextField("Job title", text: $contact.role).textContentType(.jobTitle)
-                TextField("Email", text: $contact.email)
-                    .keyboardType(.emailAddress).textContentType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
-                TextField("Phone", text: $contact.phone).keyboardType(.phonePad).textContentType(.telephoneNumber)
-            }
+            SettingsSection("Contact (optional)") { ContactFields(contact: $contact) }
             CreateCompanyPicker(session: session, companyId: $companyId)
         }
         // Closed after the client was made without its contact: show the client.
@@ -261,8 +255,7 @@ struct NewClientSheet: View {
     private func fill(_ card: BusinessCard) {
         if !card.company.isEmpty { name = card.company }
         if !card.website.isEmpty { website = card.website }
-        contact = card
-        (contact.company, contact.website) = ("", "")
+        contact = card.person
         if card.company.isEmpty { focused = true }
     }
 
@@ -277,12 +270,9 @@ struct NewClientSheet: View {
             }
         }
         guard let link = made else { return }
-        if let person = CreateCheck.optional(contact.name) {
+        if CreateCheck.optional(contact.name) != nil {
             let saved = await attempt($saving, $failure) {
-                try await session.client.createContact(
-                    companyId: link.company.id, organisationId: link.item.id, name: person,
-                    role: CreateCheck.optional(contact.role), email: CreateCheck.optional(contact.email), phone: CreateCheck.optional(contact.phone)
-                )
+                try await session.client.createContact(contact, at: link)
             }
             guard saved != nil else {
                 failure = "The client was added, but not its contact. \(failure ?? "") Tap Create to try the contact again."
@@ -291,6 +281,45 @@ struct NewClientSheet: View {
         }
         made = nil
         onCreated(link)
+    }
+}
+
+// MARK: Contact
+
+private struct ContactFields: View {
+    @Binding var contact: BusinessCard
+
+    var body: some View {
+        TextField("Name", text: $contact.name).textContentType(.name)
+        TextField("Job title", text: $contact.role).textContentType(.jobTitle)
+        TextField("Email", text: $contact.email)
+            .keyboardType(.emailAddress).textContentType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+        TextField("Phone", text: $contact.phone).keyboardType(.phonePad).textContentType(.telephoneNumber)
+    }
+}
+
+/// Someone new at a client you already have.
+struct NewContactSheet: View {
+    let link: WSLink<WSOrganisation>
+    let session: Session
+    let onCreated: () -> Void
+    @State private var contact = BusinessCard()
+    @State private var saving = false
+    @State private var failure: String?
+
+    private var problem: String? { CreateCheck.problem([("the contact's name", contact.name)]) }
+
+    var body: some View {
+        CreateSheet(title: "New contact", problem: problem, failure: failure, saving: saving) {
+            if await attempt($saving, $failure, { try await session.client.createContact(contact, at: link) }) != nil { onCreated() }
+        } fields: {
+            SettingsSection { ScanCardButton { contact = $0.person } }
+            SettingsSection {
+                ContactFields(contact: $contact)
+            } header: {
+                Text(link.item.name)
+            } footer: { MissingHint(problem: problem) }
+        }
     }
 }
 

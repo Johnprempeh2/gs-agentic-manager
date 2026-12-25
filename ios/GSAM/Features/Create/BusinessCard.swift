@@ -13,6 +13,13 @@ struct BusinessCard: Equatable, Sendable {
 
     var isEmpty: Bool { self == BusinessCard() }
 
+    /// Without the company's own details.
+    var person: BusinessCard {
+        var card = self
+        (card.company, card.website) = ("", "")
+        return card
+    }
+
     static func read(_ photo: Data) async throws -> BusinessCard {
         var request = RecognizeTextRequest()
         request.recognitionLevel = .accurate

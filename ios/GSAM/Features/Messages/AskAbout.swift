@@ -37,6 +37,11 @@ enum AskAbout {
         Item(companyId: decision.company.id, draft: reference(.decision, title: decision.card.title, id: decision.card.task?.identifier))
     }
 
+    /// Before a call or a meeting. The name is in quotes, as every reference is.
+    static func client(_ link: WSLink<WSOrganisation>) -> Item {
+        Item(companyId: link.company.id, draft: "Catch me up on the client \"\(link.item.name)\" before I speak to them: open deals, what was last agreed, what we owe them, and a good next step.")
+    }
+
     struct Item: Equatable { let companyId: String; let draft: String }
 }
 
