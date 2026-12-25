@@ -17,6 +17,9 @@
 // report is older than `reportMaxAgeHours[group]` in the budget file, or has no
 // readable `measuredAt` (GRE-837), so a skipped collect step cannot pass on an
 // old file.
+// A report file that is not there is marked MISSING and fails its row (GRE-9917):
+// CI runs this check even when a measuring step failed, so the reports that were
+// written are still judged and the absent one is named, never passed.
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -103,7 +106,7 @@ export function formatMeasured(r) {
 }
 
 export function formatRow(r) {
-  const result = r.watch ? "PASS (watch)" : r.loose ? "PASS (LOOSE)" : r.status === NOT_ENOUGH_DATA ? "NOT ENOUGH DATA" : r.status.toUpperCase();
+  const result = r.missing ? "MISSING" : r.watch ? "PASS (watch)" : r.loose ? "PASS (LOOSE)" : r.status === NOT_ENOUGH_DATA ? "NOT ENOUGH DATA" : r.status.toUpperCase();
   return `| ${r.id} | ${r.number} | ${r.value ?? "n/a"} | ${r.baseline ?? "-"} | ${formatRatio(r.ratio)} | ${r.limit} | ${r.samples ?? "-"} | ${result}: ${r.reason} | ${formatMeasured(r)} |`;
 }
 
@@ -146,7 +149,7 @@ export function checkBudgets(config, { group, inputs = {}, root = process.cwd(),
     const report = reports.get(file);
     results.push(report
       ? withAge(evaluateBudget(budget, report), measuredInfo(report.measuredAt, config.reportMaxAgeHours?.[budget.group], now))
-      : { id: budget.id, number: budget.number, value: null, samples: null, limit: budget.max ?? budget.min, baseline: budget.baseline ?? null, ratio: null, status: "fail", reason: `missing input ${file}`, measuredAt: null, ageMs: null, stale: false });
+      : { id: budget.id, number: budget.number, value: null, samples: null, limit: budget.max ?? budget.min, baseline: budget.baseline ?? null, ratio: null, status: "fail", missing: true, reason: `missing input ${file}`, measuredAt: null, ageMs: null, stale: false });
   }
   const omitted = checkOmitted(config, now);
   return { ok: results.length > 0 && omitted.length === 0 && results.every((result) => result.status === "pass" || result.status === NOT_ENOUGH_DATA), results, omitted };
@@ -166,6 +169,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (loose.length) console.log(`LOOSE: ${loose.join(", ")} measured well inside the baseline; re-baseline each row and tighten its limit (see README, Loose mark).`);
   const thin = results.filter((r) => r.status === NOT_ENOUGH_DATA).map((r) => `${r.id} (sample ${r.samples})`);
   if (thin.length) console.log(`NOT ENOUGH DATA: ${thin.join(", ")} not judged this run; the row does not fail the group (see README, Not enough data).`);
+  const missing = results.filter((r) => r.missing).map((r) => r.id);
+  if (missing.length) console.log(`MISSING: ${missing.join(", ")} has no report; its measuring step failed or did not run. The row fails the group; the other rows are still judged.`);
   if (results.some((r) => r.stale)) console.log("STALE: at least one report is too old or undated; collect it again, then rerun this check.");
   for (const entry of omitted) console.log(entry.message);
   if (!ok) console.error(results.length ? "Metric budget check FAILED." : "No budgets selected.");
