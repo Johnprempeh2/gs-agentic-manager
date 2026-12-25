@@ -640,6 +640,57 @@ test("preview_check passes when the preview runs the commit and answers", async 
   });
 });
 
+// verify_live_commit: Flint's live check that the full live commit starts with
+// the short commit in the release note (row 908, GRE-9885).
+async function verifyLiveCommit(liveUrl, short) {
+  const root = mkdtempSync(join(tmpdir(), "gs-live-commit-"));
+  try {
+    const { stdout } = await promisify(execFile)("bash", ["-c", `source "${scriptsDir}/greatstone-common.sh"; verify_live_commit "$@"`, "_", ...(short === undefined ? [] : [short])], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, GSAM_ROOT: root, GSAM_LIVE_URL: liveUrl, GSAM_LIVE_BOARD_KEY_FILE: join(root, "no-key") },
+    });
+    return { code: 0, out: stdout };
+  } catch (error) {
+    return { code: error.code, out: error.stdout };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+const fullCommit = "2fbef63a7f1c0d4e5b6a79881234567890abcdef";
+
+test("verify_live_commit passes when the live commit starts with the short commit", async (t) => {
+  const server = await fakePreviewHealth(fullCommit);
+  t.after(() => server.close());
+  const { code, out } = await verifyLiveCommit(`http://127.0.0.1:${server.address().port}`, "2fbef63a7f");
+  assert.equal(code, 0, out);
+  assert.equal(out, `live commit ${fullCommit} starts with 2fbef63a7f: pass\n`);
+});
+
+test("verify_live_commit fails with both commits when live runs another commit", async (t) => {
+  const server = await fakePreviewHealth(fullCommit);
+  t.after(() => server.close());
+  const { code, out } = await verifyLiveCommit(`http://127.0.0.1:${server.address().port}`, "74b9914");
+  assert.equal(code, 1);
+  assert.equal(out, `live commit ${fullCommit} does not start with 74b9914: fail\n`);
+  // The short commit must be the start, not anywhere in the full one.
+  assert.equal((await verifyLiveCommit(`http://127.0.0.1:${server.address().port}`, "f63a7f1c")).code, 1);
+});
+
+test("verify_live_commit fails when live does not answer", async () => {
+  const { code, out } = await verifyLiveCommit("http://127.0.0.1:9", "2fbef63");
+  assert.equal(code, 1);
+  assert.equal(out, "live commit <no answer on http://127.0.0.1:9/api/health> does not start with 2fbef63: fail\n");
+});
+
+test("verify_live_commit rejects an empty or under-7-character short commit before reading live", async () => {
+  for (const short of [undefined, "", "2fbef6"]) {
+    const { code, out } = await verifyLiveCommit("http://127.0.0.1:9", short);
+    assert.equal(code, 1, `short=${short}`);
+    assert.match(out, /^verify_live_commit: the short commit '.*' has under 7 characters/);
+  }
+});
+
 test("script runs from the preview code folder, never from live, and removes its copy", () => {
   withFakePreview({}, (root) => {
     const scripts = join(root, "preview", "code", "scripts");

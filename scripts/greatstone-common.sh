@@ -389,6 +389,21 @@ preview_check() {
   say "the preview runs $2 ($1) and answers on $PREVIEW_URL"
 }
 
+# verify_live_commit <short>
+# Flint's live check (row 908): passes when the full commit live reports on
+# /api/health starts with <short>, the short commit in the release note. Fails
+# with both values otherwise, and for a short commit under 7 characters, which
+# could match more than one commit. Read-only.
+verify_live_commit() {
+  local short="${1:-}" full
+  [ "${#short}" -ge 7 ] || { say "verify_live_commit: the short commit '$short' has under 7 characters; give the one in the release note."; return 1; }
+  full="$(health_commit "$LIVE_URL")"
+  case "$full" in
+    "$short"*) say "live commit $full starts with $short: pass" ;;
+    *) say "live commit ${full:-<no answer on $LIVE_URL/api/health>} does not start with $short: fail"; return 1 ;;
+  esac
+}
+
 # The files whose change alters the live database when a release starts: the
 # migrations (SQL and meta journal and snapshots), the schema and the rest of
 # packages/db (how migrations apply, the embedded PostgreSQL and its version),
