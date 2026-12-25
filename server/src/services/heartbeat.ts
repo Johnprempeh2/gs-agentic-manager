@@ -6413,6 +6413,21 @@ export class RunStoppedDuringWorkspaceSetup extends Error {
   }
 }
 
+// The run's own task gained an unresolved blocker after the wake was queued,
+// so the harness checkout refused it. Nothing broke: the wake is stale, and
+// the blocker's resolution wakes the task again. Setup ends the run cancelled,
+// not failed, so it does not count as a failed run (GRE-9908).
+export const STALE_BLOCKED_WAKE_ERROR_CODE = "wake_stale_blocked";
+
+export class StaleBlockedWakeError extends Error {
+  readonly code = STALE_BLOCKED_WAKE_ERROR_CODE;
+
+  constructor() {
+    super("Issue is blocked by unresolved blockers");
+    this.name = "StaleBlockedWakeError";
+  }
+}
+
 export async function provisionExecutionWorkspaceForFreshnessDecision<
   T extends { warnings?: string[] },
 >(input: {
@@ -7415,6 +7430,16 @@ function isCheckoutConflictError(error: unknown): boolean {
     error instanceof HttpError &&
     error.status === 409 &&
     error.message === "Issue checkout conflict"
+  );
+}
+
+export function isCheckoutBlockedByUnresolvedBlockersError(
+  error: unknown,
+): boolean {
+  return (
+    error instanceof HttpError &&
+    error.status === 422 &&
+    error.message === "Issue is blocked by unresolved blockers"
   );
 }
 
@@ -23798,6 +23823,8 @@ export function heartbeatService(
           );
           context[GSAM_HARNESS_CHECKOUT_KEY] = true;
         } catch (error) {
+          if (isCheckoutBlockedByUnresolvedBlockersError(error))
+            throw new StaleBlockedWakeError();
           if (!isCheckoutConflictError(error)) throw error;
           const staleness = await runDispatch.cancelStaleQueuedRun({
             runId: run.id,
@@ -23836,6 +23863,10 @@ export function heartbeatService(
           );
           context[GSAM_HARNESS_CHECKOUT_KEY] = true;
         } catch (error) {
+          // The readiness read above can be stale: a blocker added since then
+          // makes the checkout refuse.
+          if (isCheckoutBlockedByUnresolvedBlockersError(error))
+            throw new StaleBlockedWakeError();
           if (!isCheckoutConflictError(error)) throw error;
           context[GSAM_HARNESS_CHECKOUT_KEY] = false;
         }
@@ -28938,6 +28969,15 @@ export function heartbeatService(
         await cancelRunInternal(run.id, outerErr.code, {
           errorCode: outerErr.code,
           eventMessage: "stale execution continuation cancelled before dispatch",
+          suppressImmediateRecovery: true,
+        });
+      } else if (outerErr instanceof StaleBlockedWakeError) {
+        // The task is waiting on its blockers again; their resolution is the
+        // wake path. Cancel instead of failing so health counts stay true.
+        await cancelRunInternal(run.id, outerErr.code, {
+          errorCode: outerErr.code,
+          eventMessage:
+            "task was blocked again before the run started; stale wake cancelled",
           suppressImmediateRecovery: true,
         });
       } else if (isWorkspaceBusyDeferral(outerErr)) {
