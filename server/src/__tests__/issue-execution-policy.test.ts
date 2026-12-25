@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   applyIssueExecutionPolicyTransition,
+  buildIssueMonitorClearedPatch,
   buildIssueMonitorTriggeredPatch,
+  DEFAULT_MONITOR_MAX_ATTEMPTS,
+  DEFAULT_MONITOR_WINDOW_MS,
   normalizeIssueExecutionPolicy,
   parseIssueExecutionState,
 } from "../services/issue-execution-policy.ts";
+import { prepareIssueMonitorUpdate, summarizeIssueMonitor } from "../services/issue-monitors.ts";
 import type { IssueExecutionPolicy, IssueExecutionState } from "@greatstone/shared";
 
 const coderAgentId = "11111111-1111-4111-8111-111111111111";
@@ -2253,6 +2257,125 @@ describe("issue execution policy transitions", () => {
         };
 
         expect(() => schedule(exhausted, waitPolicy("GitHub CI"))).toThrow("Monitor bounds are already exhausted");
+      });
+    });
+
+    describe("default bound for a monitor set with no bound (GRE-9910)", () => {
+      type MonitorIssue = Record<string, unknown> & { executionPolicy: unknown };
+      const now = new Date("2099-01-01T00:00:00.000Z");
+      const sixWeeksOn = new Date(now.getTime() + DEFAULT_MONITOR_WINDOW_MS).toISOString();
+      const actor = { type: "agent", agentId: coderAgentId, companyId: "company", source: "agent_jwt" } as const;
+
+      function freshIssue(): MonitorIssue {
+        return {
+          status: "in_progress",
+          assigneeAgentId: coderAgentId,
+          assigneeUserId: null,
+          executionPolicy: null,
+          executionState: null,
+          monitorAttemptCount: 0,
+          monitorNextCheckAt: null,
+          monitorLastTriggeredAt: null,
+          monitorNotes: null,
+          monitorScheduledBy: null,
+        };
+      }
+
+      function set(issue: MonitorIssue, monitor: Record<string, unknown>, at = now): MonitorIssue {
+        const patch = prepareIssueMonitorUpdate(
+          issue as never,
+          { kind: null, serviceName: null, externalRef: null, timeoutAt: null, maxAttempts: null, recoveryPolicy: null, notes: "Watch for the reply", ...monitor } as never,
+          actor,
+          at,
+        );
+        return { ...issue, ...patch };
+      }
+
+      function wake(issue: MonitorIssue): MonitorIssue {
+        return {
+          ...issue,
+          ...buildIssueMonitorTriggeredPatch({
+            issue: issue as never,
+            policy: normalizeIssueExecutionPolicy(issue.executionPolicy),
+            triggeredAt: new Date(String((normalizeIssueExecutionPolicy(issue.executionPolicy)?.monitor)?.nextCheckAt)),
+          }),
+        };
+      }
+
+      function weekly(week: number) {
+        return new Date(now.getTime() + week * 7 * 24 * 60 * 60 * 1000).toISOString();
+      }
+
+      it("adds 8 checks or 6 weeks and the reply names it", () => {
+        const issue = set(freshIssue(), { nextCheckAt: weekly(1) });
+        const policy = normalizeIssueExecutionPolicy(issue.executionPolicy);
+
+        expect(policy?.monitor).toMatchObject({
+          maxAttempts: DEFAULT_MONITOR_MAX_ATTEMPTS,
+          timeoutAt: sixWeeksOn,
+          defaultBound: true,
+        });
+        expect(DEFAULT_MONITOR_MAX_ATTEMPTS).toBe(8);
+        const reply = summarizeIssueMonitor(issue as never, policy);
+        expect(reply).toMatchObject({ maxAttempts: 8, timeoutAt: sixWeeksOn, defaultBound: true });
+        expect(reply.boundNotice).toContain("default bound: 8 checks or until " + sixWeeksOn);
+        expect(reply.boundNotice).toContain("your manager");
+      });
+
+      it("keeps the first deadline when the same wait is re-armed", () => {
+        let issue = set(freshIssue(), { nextCheckAt: weekly(1) });
+        issue = set(wake(issue), { nextCheckAt: weekly(2) }, new Date(weekly(1)));
+
+        expect(normalizeIssueExecutionPolicy(issue.executionPolicy)?.monitor).toMatchObject({
+          timeoutAt: sixWeeksOn,
+          defaultBound: true,
+        });
+        expect(issue.monitorAttemptCount).toBe(1);
+      });
+
+      it("accepts the re-arm that reaches the bound, so the due check can hand off", () => {
+        let issue = set(freshIssue(), { nextCheckAt: weekly(1) });
+        for (let week = 1; week <= 8; week += 1) {
+          issue = set(wake(issue), { nextCheckAt: weekly(week + 1) }, new Date(weekly(week)));
+        }
+        expect(issue.monitorAttemptCount).toBe(8);
+        expect(issue.monitorNextCheckAt).toEqual(new Date(weekly(9)));
+      });
+
+      it("refuses an unbounded re-arm once the wait was cleared at its default bound", () => {
+        let issue = set(freshIssue(), { nextCheckAt: weekly(1) });
+        for (let week = 1; week <= 8; week += 1) {
+          issue = set(wake(issue), { nextCheckAt: weekly(week + 1) }, new Date(weekly(week)));
+        }
+        issue = {
+          ...issue,
+          ...buildIssueMonitorClearedPatch({
+            issue: issue as never,
+            policy: normalizeIssueExecutionPolicy(issue.executionPolicy),
+            clearReason: "max_attempts_exhausted",
+          }),
+        };
+
+        expect(() => set(issue, { nextCheckAt: weekly(10) }, new Date(weekly(9)))).toThrow(
+          "this wait reached the default bound (8 checks or 6 weeks) and was handed to the manager",
+        );
+        // An explicit bound is the way to keep waiting.
+        expect(() => set(issue, { nextCheckAt: weekly(10), maxAttempts: 12 }, new Date(weekly(9)))).not.toThrow();
+      });
+
+      it("leaves an explicitly bounded monitor unchanged", () => {
+        const issue = set(freshIssue(), { nextCheckAt: weekly(1), maxAttempts: 3 });
+        const policy = normalizeIssueExecutionPolicy(issue.executionPolicy);
+
+        expect(policy?.monitor).toMatchObject({ maxAttempts: 3, timeoutAt: null });
+        expect(policy?.monitor).not.toHaveProperty("defaultBound");
+        expect(summarizeIssueMonitor(issue as never, policy)).toMatchObject({ defaultBound: false, boundNotice: null });
+      });
+
+      it("gives a first check booked past 6 weeks its run", () => {
+        const issue = set(freshIssue(), { nextCheckAt: weekly(10) });
+
+        expect(normalizeIssueExecutionPolicy(issue.executionPolicy)?.monitor?.timeoutAt).toBe(weekly(10));
       });
     });
   });

@@ -69,7 +69,8 @@ describe("monitor reschedule after maxAttempts is used up (GRE-7294)", () => {
     const message = (error as Error).message;
     expect(message).toContain("Monitor bounds are already exhausted");
     expect(message).toContain("maxAttempts higher than 1");
-    expect(message).toContain("leave maxAttempts out for no cap");
+    // GRE-9910: leaving maxAttempts out no longer means no cap.
+    expect(message).not.toContain("no cap");
   });
 
   it("accepts a higher cap and schedules the next check", () => {
@@ -83,13 +84,14 @@ describe("monitor reschedule after maxAttempts is used up (GRE-7294)", () => {
     });
   });
 
-  it("accepts a reschedule with no cap", () => {
+  it("gives a reschedule with no cap the default bound (GRE-9910)", () => {
     const { patch } = reschedule(wokenOnce(), {});
     expect(patch.monitorNextCheckAt).toEqual(new Date("2099-12-27T09:00:00.000Z"));
     expect((patch.executionState as { monitor: unknown }).monitor).toMatchObject({
       status: "scheduled",
       attemptCount: 1,
-      maxAttempts: null,
+      maxAttempts: 8,
+      defaultBound: true,
     });
   });
 });

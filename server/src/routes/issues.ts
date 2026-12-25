@@ -415,6 +415,7 @@ import {
 } from "../services/company-search-rate-limit.js";
 import {
   applyIssueExecutionPolicyTransition,
+  describeDefaultMonitorBound,
   normalizeIssueExecutionPolicy,
   parseIssueExecutionState,
   redactIssueMonitorExternalRef,
@@ -17791,7 +17792,14 @@ export function issueRoutes(
           logger.warn({ err, issueId: issue.id }, "failed to list open subtasks after closing a parent");
         }
       }
-      const warning = openChildren.length > 0 ? { openChildren } : {};
+      // GRE-9910: a monitor set without a bound gets the default; say so.
+      const monitorNotice = req.body.executionPolicy !== undefined
+        ? describeDefaultMonitorBound(normalizeIssueExecutionPolicy(issue.executionPolicy ?? null)?.monitor)
+        : null;
+      const warning = {
+        ...(openChildren.length > 0 ? { openChildren } : {}),
+        ...(monitorNotice ? { monitorNotice } : {}),
+      };
       if (prefersMinimalIssueUpdateResponse(req)) {
         res.setHeader("Preference-Applied", "return=minimal");
         res.json({

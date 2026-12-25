@@ -436,6 +436,8 @@ export const issueExecutionMonitorPolicySchema = z.object({
     .optional()
     .nullable()
     .default(null),
+  /** Set by the server when it supplied the bound (GRE-9910); not an input. */
+  defaultBound: z.boolean().optional(),
 });
 
 export const issueExecutionPolicySchema = z.object({
@@ -497,6 +499,7 @@ export const issueExecutionMonitorStateSchema = z.object({
     .nullable()
     .optional()
     .default(null),
+  defaultBound: z.boolean().optional(),
   clearedAt: z.string().datetime().nullable(),
   clearReason: z.enum(ISSUE_EXECUTION_MONITOR_CLEAR_REASONS).nullable(),
 });
