@@ -4,8 +4,8 @@ import Observation
 
 /// The last good answer for each main list (Today, Decisions, Inbox, Messages,
 /// Tasks), kept as files in Caches so the app still shows them when the server
-/// cannot be reached. Only used for a network error, never for 401/403/404.
-/// Cleared on sign-out.
+/// cannot be reached, and at once when a screen first opens (`SavedAnswers`).
+/// Never used for 401/403/404. Cleared on sign-out.
 final class ResponseCache: Sendable {
     let directory: URL
 
@@ -21,9 +21,10 @@ final class ResponseCache: Sendable {
     /// anything polled every few seconds.
     static func caches(method: String, path: String) -> Bool {
         guard method == "GET", !path.contains("/cli-auth/") else { return false }
-        if path == "/api/companies" { return true }
+        // The chat order: without it, a saved chat list would jump once the server answers.
+        if path == "/api/companies" || path == "/api/sidebar-preferences/me/layout" { return true }
         guard path.hasPrefix("/api/companies/") else { return false }
-        let suffixes = ["/attention", "/blocked-work", "/morning-summary", "/decisions-feed", "/issues", "/agents", "/chats", "/team-chats"]
+        let suffixes = ["/attention", "/blocked-work", "/morning-summary", "/decisions-feed", "/issues", "/agents", "/chats", "/team-chats", "/projects", "/resource-memberships/me"]
         return suffixes.contains { path.hasSuffix($0) }
     }
 
@@ -41,6 +42,11 @@ final class ResponseCache: Sendable {
         return (data, savedAt)
     }
 
+    /// The server no longer gives this answer to this login: the saved copy goes too.
+    func forget(_ url: URL) {
+        try? FileManager.default.removeItem(at: file(for: url))
+    }
+
     func clear() {
         try? FileManager.default.removeItem(at: directory)
     }
@@ -48,6 +54,16 @@ final class ResponseCache: Sendable {
     private func file(for url: URL) -> URL {
         let name = SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
         return directory.appending(path: name)
+    }
+}
+
+/// Reads from the saved copies only: nothing is sent, and what was never saved
+/// throws `CancellationError`, which leaves a screen as it was.
+enum SavedAnswers {
+    @TaskLocal static var only = false
+
+    static func read<Value>(_ work: () async throws -> Value) async rethrows -> Value {
+        try await $only.withValue(true) { try await work() }
     }
 }
 

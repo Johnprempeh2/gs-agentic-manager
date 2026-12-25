@@ -61,6 +61,11 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 161...161, date: "2026-12-25", headline: "Opens at once",
+              changes: [
+                  "GSAM opens straight away with what you saw last time, then updates it. Today says Updating until it is done.",
+                  "Today no longer says all is quiet before it knows.",
+              ], tags: [.speed, .today, .chat, .decisions]),
         Build(builds: 160...160, date: "2026-12-25", headline: "An alert never costs you your words",
               changes: [
                   "If you tap an alert while a page holds words you have not sent, GSAM asks before it leaves that page. If you stay, nothing opens behind it.",

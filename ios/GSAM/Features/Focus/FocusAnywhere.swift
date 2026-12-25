@@ -56,6 +56,7 @@ final class PickUpModel: FreshLoading {
     }
 
     @ObservationIgnored var freshness = Freshness()
+    var opensFromSaved: Bool { true }
     /// Every open session in a live project, newest first; Search looks through these.
     private(set) var all: [Row] = []
     private(set) var loaded = false
@@ -115,6 +116,7 @@ final class PickUpModel: FreshLoading {
             onSessionEnded()
             return
         } catch {}
+        if SavedAnswers.only, found.isEmpty { return }
         var rows = Self.ordered(found)
         let top = Self.pickUp(rows)
         async let comments = ProjectFocus.latestComments(top.map(\.id), client: client)
@@ -127,7 +129,8 @@ final class PickUpModel: FreshLoading {
             return row
         }
         all = Self.ordered(rows)
-        for row in shown where row.session.progress != nil {
+        // The Lock Screen never goes back to a saved count.
+        for row in shown where row.session.progress != nil && !SavedAnswers.only {
             FollowedPlan.note(row.session.task, progress: row.session.progress, prefix: row.project.company.issuePrefix, opened: false)
         }
         loaded = true

@@ -51,6 +51,32 @@ import Testing
         #expect(store.isOfflineSession)
     }
 
+    /// The second visit opens Home before the server has said a word.
+    @Test func homeOpensOnTheSavedVisitWhileTheSignInIsChecked() async throws {
+        await startOnline()
+        let (hold, release) = AsyncStream.makeStream(of: Void.self)
+        let slow = FakeTransport()
+        slow.on("GET /api/cli-auth/me", .init(body: Fixtures.account, hold: hold))
+        slow.on("GET /api/companies", json: #"[{"id":"c9","name":"New Co","issuePrefix":"NEW"}]"#)
+        let store = makeStore(slow)
+
+        let start = Task { await store.restore() }
+        while store.state == .restoring { await Task.yield() }
+
+        guard case let .signedIn(saved) = store.state else { Issue.record("Expected signed in, got \(store.state)"); return }
+        #expect(saved.companies.map(\.id) == ["c1", "c2"])
+        #expect(store.isOfflineSession)
+
+        release.finish()
+        await start.value
+
+        // The server's own list takes over, and Home starts again for it.
+        guard case let .signedIn(fresh) = store.state else { Issue.record("Expected signed in, got \(store.state)"); return }
+        #expect(fresh.companies.map(\.id) == ["c9"])
+        #expect(fresh.homeID != saved.homeID)
+        #expect(!store.isOfflineSession)
+    }
+
     @Test func aColdStartOfflineWithNoSavedAccountShowsTheError() async throws {
         let store = makeStore(offlineTransport())
 
