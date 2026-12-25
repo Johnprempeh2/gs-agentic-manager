@@ -61,6 +61,11 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 160...160, date: "2026-12-25", headline: "An alert never costs you your words",
+              changes: [
+                  "If you tap an alert while a page holds words you have not sent, GSAM asks before it leaves that page. If you stay, nothing opens behind it.",
+                  "In the sample company, pick the agents you would want. They are filled in when you ask for your own GSAM.",
+              ], tags: [.alerts, .fixes]),
         Build(builds: 159...159, date: "2026-12-25", headline: "Your plan on the Lock Screen",
               changes: [
                   "The Lock Screen and Dynamic Island show how far your plan is, beside who is working.",

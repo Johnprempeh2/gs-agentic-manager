@@ -269,8 +269,7 @@ private struct HireForm: View {
             let task = try await client.firstConversation(companyId: company, leadId: agent)
             NotificationRouter.shared.teamChanged += 1
             guard let task else { NotificationRouter.shared.openFromOutside(.agent(agent)); return }
-            OpenSheets.close()
-            NotificationRouter.shared.openSession = SessionLink(task: task)
+            OpenSheets.close { NotificationRouter.shared.openSession = SessionLink(task: task) }
         } catch {
             startError = "Could not start: \(error.localizedDescription)"
         }
