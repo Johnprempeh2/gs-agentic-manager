@@ -61,6 +61,22 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 143...143, date: "2026-12-25", headline: "Meet the team you could have",
+              changes: [
+                  "New to GSAM? Pick the work you want off your hands, and see the agents that would do it: what each one does in its first week, and when it stops to ask you.",
+                  "Fixed: on a slow day, opening the app could ask your server for the same list of agents twice.",
+              ], tags: [.workspace, .speed]),
+        Build(builds: 142...142, date: "2026-12-25", headline: "Search finds the news",
+              changes: [
+                  "Search now looks in Intelligence too: names on the rankings, today's stories, the ones you saved and past headlines.",
+                  "Tap one to open it without leaving Search, and ask your lead about it from there.",
+              ], tags: [.workspace], tryIt: .intelligence),
+        Build(builds: 141...141, date: "2026-12-25", headline: "Follow a name on the rankings",
+              changes: [
+                  "Intelligence, Rankings: tap a name to see its score over time and what your agents say about it. Touch the line to read a day.",
+                  "Follow a name and it shows on For you, with its place today and how far it moved.",
+                  "Ask your lead about it from the same page.",
+              ], tags: [.workspace], tryIt: .intelligence),
         Build(builds: 140...140, date: "2026-12-25", headline: "Catch up on the news",
               changes: [
                   "Been away? Intelligence lists the days you missed by headline. Tap one to read it, then go back to the latest.",

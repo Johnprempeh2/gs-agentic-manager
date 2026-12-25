@@ -92,8 +92,8 @@ struct IntelReport: Decodable, Equatable, Sendable {
 }
 
 struct IntelBoard: Decodable, Equatable, Identifiable, Sendable {
-    struct Movement: Decodable, Equatable, Sendable { var rankDelta: Int?; var isNew: Bool? }
-    struct Entry: Decodable, Equatable, Identifiable, Sendable {
+    struct Movement: Decodable, Hashable, Sendable { var rankDelta: Int?; var isNew: Bool? }
+    struct Entry: Decodable, Hashable, Identifiable, Sendable {
         let name: String
         let rank: Int
         var score: Double?
@@ -107,6 +107,8 @@ struct IntelBoard: Decodable, Equatable, Identifiable, Sendable {
     let board: String
     let label: String
     var scoreLabel: String?
+    /// The day the movement is measured from.
+    var comparedTo: String?
     var entries: [Entry]?
     var id: String { board }
 }
@@ -235,6 +237,12 @@ extension GSAMClient {
         return body.boards ?? []
     }
 
+    func intelBoardHistory(companyId: String) async throws -> [IntelBoardHistory] {
+        struct Body: Decodable { var history: [IntelBoardHistory]? }
+        let body: Body = try await send("GET", intelligence(companyId) + "/boards/history", query: ["limit": "90"])
+        return body.history ?? []
+    }
+
     func intelIdeas(companyId: String) async throws -> [IntelIdea] {
         struct Body: Decodable { var recommendations: [IntelIdea]? }
         let body: Body = try await send("GET", intelligence(companyId) + "/recommendations")
@@ -273,6 +281,8 @@ final class IntelligenceModel: FreshLoading {
     private(set) var pulse: IntelReport?
     private(set) var briefing: IntelReport?
     private(set) var boards: [IntelBoard] = []
+    /// The rankings' scores by day; nil until a name is opened.
+    private(set) var history: [IntelBoardHistory]?
     private(set) var ideas: [IntelIdea] = []
     /// What the company follows; nil until read.
     private(set) var topics: IntelTopics?
@@ -336,7 +346,7 @@ final class IntelligenceModel: FreshLoading {
         guard id != company?.id, choices.contains(where: { $0.id == id }) else { return }
         UserDefaults.standard.set(id, forKey: Self.companyKey)
         (pulse, briefing, topics, day) = (nil, nil, nil, nil)
-        (boards, ideas, canManage, state) = ([], [], false, .loading)
+        (boards, history, ideas, canManage, state) = ([], nil, [], false, .loading)
         await open()
     }
 
@@ -372,7 +382,7 @@ final class IntelligenceModel: FreshLoading {
             // Another company was picked while this one loaded.
             guard company.id == self.company?.id else { return }
             (self.pulse, self.briefing) = read
-            if let boards = rest.0 { self.boards = boards }
+            if let boards = rest.0, boards != self.boards { (self.boards, history) = (boards, nil) }
             if let ideas = rest.1 { self.ideas = ideas }
             if let topics = rest.2 { self.topics = topics }
             if let access = rest.3 { canManage = access.canManageCompany(company.id) }
@@ -385,6 +395,21 @@ final class IntelligenceModel: FreshLoading {
         } catch {
             if pulse == nil, briefing == nil { state = .failed(message: error.localizedDescription) } else { problem = error.localizedDescription }
         }
+    }
+
+    /// Reads the rankings' scores by day, once. False when they did not load.
+    func loadHistory() async -> Bool {
+        guard history == nil, let company else { return true }
+        let read = try? await session.client.intelBoardHistory(companyId: company.id)
+        // Another company was picked while this one loaded.
+        guard company.id == self.company?.id else { return true }
+        history = read
+        return read != nil || Task.isCancelled
+    }
+
+    /// One name's scores, oldest first; nil until they are read.
+    func scores(of rank: IntelRank) -> [IntelScore]? {
+        history.map { all in all.first { $0.board == rank.board }?.scores(of: rank.entry.name) ?? [] }
     }
 
     /// The day on screen, as it is read aloud; nil when there is nothing to read.

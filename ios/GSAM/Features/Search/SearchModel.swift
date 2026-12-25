@@ -44,7 +44,7 @@ extension GSAMClient {
 /// One row in Search, from the server or from what the app already loaded.
 struct SearchHit: Identifiable, Equatable {
     enum Kind: Int, CaseIterable, Comparable {
-        case decision, session, chat, agent, task, project, deliverable, file, client, other
+        case decision, session, chat, agent, task, project, deliverable, file, client, intelligence, other
 
         var title: String {
             switch self {
@@ -57,6 +57,7 @@ struct SearchHit: Identifiable, Equatable {
             case .deliverable: "Deliverables"
             case .file: "Files"
             case .client: "Clients"
+            case .intelligence: "Intelligence"
             case .other: "More"
             }
         }
@@ -72,6 +73,7 @@ struct SearchHit: Identifiable, Equatable {
             case .deliverable: "doc.richtext"
             case .file: "paperclip"
             case .client: "building.2"
+            case .intelligence: "newspaper"
             case .other: "magnifyingglass"
             }
         }
@@ -89,6 +91,8 @@ struct SearchHit: Identifiable, Equatable {
         case deepLink(DeepLink)
         /// A focus session, inside Projects on its project.
         case session(SessionLink)
+        /// A ranking, a story or a day of Intelligence, opened in place.
+        case intelligence(IntelFind)
     }
 
     /// The same thing found twice (by the phone and the server) shares this.

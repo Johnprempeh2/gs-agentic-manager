@@ -26,6 +26,26 @@ struct GSAMEnquiry: Equatable {
             case .software: "chevron.left.forwardslash.chevron.right"
             }
         }
+
+        /// The agent that would do it: an example, so roles and no names.
+        var agent: Agent {
+            switch self {
+            case .crm: Agent(role: "Sales agent", firstWeek: "Follows up the quotes nobody has answered", asks: "before an email goes out")
+            case .marketing: Agent(role: "Marketing agent", firstWeek: "Plans a month of posts in your voice", asks: "before anything is posted")
+            case .website: Agent(role: "Website agent", firstWeek: "Finds the broken links and slow pages", asks: "before a page changes")
+            case .booking: Agent(role: "Bookings agent", firstWeek: "Reads the bookings inbox and suggests times", asks: "before a booking is confirmed")
+            case .strategy: Agent(role: "Reporting agent", firstWeek: "Writes a one-page report every Friday", asks: "before a report is shared")
+            case .knowledge: Agent(role: "Knowledge agent", firstWeek: "Reads your files and answers questions about them", asks: "when two files disagree")
+            case .software: Agent(role: "Software agent", firstWeek: "Fixes small faults and tests each one", asks: "before anything goes live")
+            }
+        }
+    }
+
+    struct Agent: Equatable {
+        let role: String
+        let firstWeek: String
+        /// Finishes "Asks you ".
+        let asks: String
     }
 
     /// The website form's own choices.
@@ -89,6 +109,7 @@ struct NewToGSAMView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(purpose: GSAMEnquiry.Purpose = .newOffice, company: String = "", name: String = "", asked: Bool = false) {
         _handedOver = State(initialValue: asked)
@@ -98,6 +119,7 @@ struct NewToGSAMView: View {
     var body: some View {
         NavigationStack {
             Group { if handedOver { thanks } else { form } }
+                .gsHardTopEdge()
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -158,6 +180,8 @@ struct NewToGSAMView: View {
                 .sensoryFeedback(.selection, trigger: enquiry.areas)
             }
 
+            if enquiry.purpose == .newOffice, !enquiry.areas.isEmpty { team }
+
             SettingsSection("About you") {
                 SettingsField(title: "Your name", text: $enquiry.name).textContentType(.name)
                 SettingsField(title: "Company", text: $enquiry.company).textContentType(.organizationName)
@@ -189,10 +213,43 @@ struct NewToGSAMView: View {
         SettingsLabel(title: title, symbol: symbol, subtitle: detail).accessibilityElement(children: .combine)
     }
 
+    /// Grows as they pick: what each agent would do first, and where it stops to ask.
+    private var team: some View {
+        SettingsSection {
+            member("sparkles", "Lead agent", "Shares out the work, checks it and answers your questions", "when something needs a person")
+            ForEach(GSAMEnquiry.Area.allCases.filter(enquiry.areas.contains)) { area in
+                member(area.symbol, area.agent.role, area.agent.firstWeek, area.agent.asks)
+            }
+        } header: {
+            Text("The team you could have")
+        } footer: {
+            Text("An example of a first week. You agree the real team with Greatstone.")
+        }
+        .transition(.opacity)
+    }
+
+    private func member(_ symbol: String, _ role: String, _ does: String, _ asks: String) -> some View {
+        HStack(alignment: .top, spacing: GS.Space.m) {
+            Image(systemName: symbol)
+                .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary)
+                .frame(width: 40, height: 40).background(Circle().fill(GS.limeWash)).accessibilityHidden(true)
+                .settingsPicture(width: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(role).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
+                Text(does).font(GS.font(.subheadline)).foregroundStyle(GS.foreground)
+                Label("Asks you \(asks)", systemImage: "checkmark.seal")
+                    .font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     private func areaButton(_ area: GSAMEnquiry.Area) -> some View {
         let picked = enquiry.areas.contains(area)
         return Button {
-            if picked { enquiry.areas.remove(area) } else { enquiry.areas.insert(area) }
+            withAnimation(reduceMotion ? nil : .smooth) {
+                if picked { enquiry.areas.remove(area) } else { enquiry.areas.insert(area) }
+            }
         } label: {
             HStack(spacing: GS.Space.s) {
                 Image(systemName: picked ? "checkmark" : area.symbol).font(GS.font(.footnote, .semibold)).frame(width: 20)
