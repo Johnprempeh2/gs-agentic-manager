@@ -198,6 +198,42 @@ import WidgetKit
         #expect(BillingView.Account.Module(key: "software_development").title == "Software development")
     }
 
+    @Test func aPlanChangeSaysWhatWasPicked() {
+        var change = PlanChange()
+        #expect(change.summary.isEmpty)
+        let owned = ["crm", "website_analytics"]
+        // Only what is not on the plan, and only add-ons whose base is.
+        #expect(change.offered(owned: owned).contains(.writeBack))
+        #expect(!change.offered(owned: owned).contains(.crm))
+        #expect(!change.offered(owned: owned).contains(.board))
+        change.toggleAdd(.strategy)
+        #expect(change.offered(owned: owned).contains(.board))
+        change.toggleAdd(.board)
+        change.toggleAdd(.strategy)
+        #expect(change.add.isEmpty, "Board cannot stay without Strategy")
+        change.toggleAdd(.marketing)
+        change.toggleAdd(.booking)
+        change.remove = ["website_analytics"]
+        change.note = "  From March "
+        #expect(change.summary == "Add: Booking, Marketing\nTake away: Website analytics\nFrom March")
+        change.note = String(repeating: "a", count: 5000)
+        #expect(change.summary.count == SupportDraft.summaryMax)
+    }
+
+    @Test func theRenewalReminderComesTwoWeeksBefore() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let now = try Date("2026-12-25T10:00:00Z", strategy: .iso8601)
+        #expect(RenewalReminder.date(renewsOn: "2027-09-01", now: now, calendar: calendar) == (try Date("2027-08-18T09:00:00Z", strategy: .iso8601)))
+        // Too close, not renewing, or not a date: nothing to set.
+        #expect(RenewalReminder.date(renewsOn: "2027-01-05", now: now, calendar: calendar) == nil)
+        #expect(RenewalReminder.date(renewsOn: nil, now: now, calendar: calendar) == nil)
+        #expect(RenewalReminder.date(renewsOn: "soon", now: now, calendar: calendar) == nil)
+        let request = try #require(RenewalReminder.request(renewsOn: "2027-09-01", now: now, calendar: calendar))
+        #expect(request.content.body.contains(BillingSettingsView.day("2027-09-01")))
+        #expect(SettingsView.path(forSection: "billing") == [.billing])
+    }
+
     @Test func cancellingAsksTheServerOnce() async throws {
         let transport = FakeTransport()
         transport.on("POST /api/instance/billing-account/cancel", json: "{}")
