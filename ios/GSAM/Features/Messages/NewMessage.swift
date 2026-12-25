@@ -51,16 +51,19 @@ struct NewMessageSheet: View {
                             }
                         }
                     }
-                    SettingsSection(header(entry, "Agents")) {
-                        ForEach(filtered(entry.agents)) { agent in
-                            Button {
-                                onPick(model.conversation(for: agent, in: entry.company))
-                            } label: {
-                                AgentPickRow(agent: agent)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .contentShape(Rectangle())
+                    let agents = filtered(entry.agents)
+                    if !agents.isEmpty {
+                        SettingsSection(header(entry, "Agents")) {
+                            ForEach(agents) { agent in
+                                Button {
+                                    onPick(model.conversation(for: agent, in: entry.company))
+                                } label: {
+                                    AgentPickRow(agent: agent)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }

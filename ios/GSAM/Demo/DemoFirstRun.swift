@@ -16,7 +16,14 @@ enum DemoFirstRun {
         body(done: screen == .newcompanydone || UserDefaults.standard.string(forKey: "GSAMBlank") == "lead", path: path, method: method).map { Data($0.utf8) }
     }
 
+    /// A sample hire lasts until the app closes.
+    nonisolated(unsafe) private static var hired = false
+
     private static func body(done: Bool, path: String, method: String) -> String? {
+        if method == "POST", path == "/api/companies/c1/agent-hires" {
+            hired = true
+            return #"{"agent":{"id":"nw1","name":"Atlas","status":"idle"},"approval":null}"#
+        }
         guard method == "GET" else { return nil }
         switch path {
         case "/api/companies":
@@ -24,7 +31,7 @@ enum DemoFirstRun {
         case "/api/companies/c1":
             return #"{"id":"c1","name":"Northwind Logistics","issuePrefix":"NWL","status":"active"}"#
         case "/api/companies/c1/agents":
-            return done ? #"[{"id":"nw1","name":"Atlas","title":"Lead agent","role":"ceo","status":"idle","reportsTo":null}]"# : "[]"
+            return done || hired ? #"[{"id":"nw1","name":"Atlas","title":"Lead agent","role":"ceo","status":"idle","reportsTo":null}]"# : "[]"
         case "/api/companies/c1/projects":
             return done ? #"[{"id":"np1","name":"Customer onboarding","description":"Welcome pack and first calls.","status":"planned","taskCount":0,"doneTaskCount":0}]"# : "[]"
         case "/api/companies/c1/approvals":

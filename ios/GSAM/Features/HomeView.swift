@@ -119,6 +119,13 @@ struct HomeView: View {
         }
         .onChange(of: decisions.count) { WidgetBridge.refresh() }
         .onChange(of: NotificationRouter.shared.decided) { Task { await decisions.load() } }
+        .onChange(of: NotificationRouter.shared.teamChanged) {
+            Task {
+                async let a: Void = agents.load()
+                async let m: Void = messages.load()
+                _ = await (a, m)
+            }
+        }
         .task { WidgetBridge.publish(server: session.client.baseURL, token: session.client.token) }
         .task { await Spotlight.indexProjects(session) }
         // A link or quick action, including one that came in while signing in (RootView takes the URLs).

@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 154...154, date: "2026-12-25", headline: "Today makes sense from the first minute",
+              changes: [
+                  "Before a company has an agent, Today and the bar at the bottom lead to hiring one. The briefing appears once there is somebody to write it.",
+                  "Today and Messages show a new agent as soon as you hire it.",
+                  "An empty Messages has one clear button, and a second one when there are people to write to.",
+              ], tags: [.today, .chat, .team, .fixes]),
         Build(builds: 153...153, date: "2026-12-25", headline: "No dead ends in a new company",
               changes: [
                   "Clients, goals, projects, pipelines, deliverables and the team view each have a button for the next step while they are empty.",

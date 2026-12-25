@@ -232,6 +232,7 @@ private struct HireForm: View {
                 SettingsSaveRow(editor: editor, title: "Hire", valid: editor.draft.ready, needsEdit: false) { draft in
                     guard let company = context.companyId else { return }
                     hired = try await client.hireAgent(companyId: company, draft, team: loaded.team)
+                    NotificationRouter.shared.teamChanged += 1
                 }
             } footer: {
                 Text("Hiring first checks that the AI account answers, which can take a minute. Personal means the account of whoever gives it work. It starts with no monthly limit and wakes only when it has work. Set a limit in Budgets.")

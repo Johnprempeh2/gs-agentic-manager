@@ -32,7 +32,8 @@ struct MessagesView: View {
                 }
                 .overlay(alignment: .bottomTrailing) {
                     // Out of the way while searching, so it never covers results over the keyboard.
-                    if model.search.isEmpty, !searchFocused { newMessageButton }
+                    // An empty list has its own buttons.
+                    if model.search.isEmpty, !searchFocused, !isEmpty { newMessageButton }
                 }
                 .appLink($link, session: session, onSessionEnded: onSessionEnded, push: true)
                 .sheet(isPresented: $showingNewMessage) {
@@ -67,6 +68,10 @@ struct MessagesView: View {
             }
             #endif
         }
+    }
+
+    private var isEmpty: Bool {
+        if case let .loaded(rows) = model.state { rows.isEmpty } else { false }
     }
 
     /// Any agent to message, in any company.
@@ -180,7 +185,14 @@ struct MessagesView: View {
                             link = action.link(prefix: session.companies.first?.issuePrefix)
                         }
                         .buttonStyle(GSPrimaryButtonStyle())
+                        if model.people.contains(where: { !$0.people.isEmpty }) {
+                            Button("Message a person") { showingNewMessage = true }
+                                .font(GS.font(.body, .semibold))
+                                .foregroundStyle(GS.primary)
+                                .frame(minHeight: GS.Size.control)
+                        }
                     }
+                    .task { await model.loadPeople() }
                 } else {
                     GSEmptyState(
                         title: "No results for \u{201C}\(model.search)\u{201D}",

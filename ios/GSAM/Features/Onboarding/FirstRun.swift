@@ -147,6 +147,11 @@ enum FirstRun {
         hasAgents ? .chooseLead : .hireAgent
     }
 
+    /// Opens that page from any screen, closing a sheet that is in the way.
+    @MainActor static func openLeadStep(hasAgents: Bool) {
+        NotificationRouter.shared.openFromOutside(.open(messagesAction(hasAgents: hasAgents) == .hireAgent ? "gsam://settings/hire" : "gsam://settings/lead"))
+    }
+
     /// The empty Decisions screen's button: alerts, while they are off.
     static func decisionsAction(alertsOn: Bool) -> FirstRunAction? {
         alertsOn ? nil : .turnOnAlerts
