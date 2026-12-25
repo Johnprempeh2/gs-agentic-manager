@@ -47,7 +47,7 @@ struct HomeView: View {
         case .projects, .project: Route(tab: .projects, projects: .projects)
         case .decisions, .decision: Route(tab: .needsYou)
         case .messages, .agent, .chat: Route(tab: .messages)
-        case .today, .briefing, .week: Route(tab: .today)
+        case .today, .briefing, .intelligence, .week: Route(tab: .today)
         case .calendar: Route(tab: .calendar)
         case let .open(href): href.contains("/projects/") ? Route(tab: .projects, projects: .projects) : Route(tab: current)
         }
@@ -210,6 +210,8 @@ struct HomeView: View {
         switch deepLink {
         case .briefing:
             BriefingPlayer.shared.start(client: session.client)
+        case .intelligence:
+            NotificationRouter.shared.opensIntelligence = true
         case .week:
             WeekRecapLauncher.shared.isPresented = true
         case .newTask:

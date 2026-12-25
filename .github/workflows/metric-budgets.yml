@@ -5,7 +5,8 @@ name: Metric budgets
 #   the full set (pnpm test:metrics) on every PR in its guard job (GRE-7243).
 # - ui-budgets: measures S2 (issue detail + board p95) and task-chat main-thread
 #   load, plus runtime skill preparation (part of S1), then fails the build if a
-#   CI budget in budgets.json is broken.
+#   CI budget in budgets.json is broken. It also runs the busy-task issue payload
+#   budget (GRE-9594), which fails in its own step.
 # R1, R2 and S1 need a real instance's run history, so their budgets are enforced
 # by the weekly routine (`pnpm metrics:collect && pnpm metrics:budgets --group weekly`).
 
@@ -57,6 +58,10 @@ jobs:
           # ~1 min at n=20 unthrottled; the throttled profile ran 27+ min without finishing, so it is measured on demand.
           GSAM_ISSUE_PERF_PROFILES: unthrottled
         run: pnpm perf:issue-detail
+      - name: Busy task issue payload budget (20 KiB)
+        # GRE-9864: GET /api/issues/:id on a task with 50 related tasks each way.
+        # The spec itself fails over budget; byte size has no run-to-run noise.
+        run: pnpm perf:issue-detail:payload
       - name: Measure task-chat main-thread load
         env:
           # The 4-vCPU runner reads 49-77% on the reprojected case (GRE-9263), so the
@@ -78,5 +83,6 @@ jobs:
             test-results/issue-detail-perf/baseline.md
             test-results/issue-detail-perf/baseline.json
             test-results/issue-detail-perf/metrics.json
+            test-results/issue-detail-perf/payload/payload.json
             test-results/task-chat-perf/
             test-results/skill-prep/

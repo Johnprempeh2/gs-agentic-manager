@@ -98,6 +98,8 @@ fields on the issue read. It sits just above the 20,000-byte budget in the mocke
 (`issue-related-work-paging-routes.test.ts`). `GSAM_ISSUE_PERF_BUSY_RELATED`
 changes the seed size (minimum 21) and `GSAM_ISSUE_PERF_BUSY_PAYLOAD_BUDGET_BYTES`
 the budget. The run writes `test-results/issue-detail-perf/payload/payload.json`.
+The weekly `metric-budgets.yml` `ui-budgets` job runs it after the S2 step and
+uploads `payload.json` in the `metric-budgets` artifact (GRE-9864).
 
 ## Task layout stability
 

@@ -76,6 +76,7 @@ import Testing
         cache.store(Data("{}".utf8), for: Fixtures.baseURL)
         RecentSearches(defaults: defaults).add("payroll")
         defaults.set(["card1"], forKey: DecisionAlerts.seenKey)
+        defaults.set(Data("[]".utf8), forKey: SavedStory.key)
         DailyRhythm.save(.init(decisions: 3, at: .now), defaults: defaults)
         WidgetBridge.publishProjects(.sample)
         #expect(ProjectsSnapshot.read() == .sample)
@@ -89,6 +90,7 @@ import Testing
         #expect(RecentSearches(defaults: defaults).items.isEmpty)
         #expect(defaults.object(forKey: DecisionAlerts.seenKey) == nil)
         #expect(defaults.object(forKey: DailyRhythm.countsKey) == nil)
+        #expect(defaults.object(forKey: SavedStory.key) == nil)
         #expect(WidgetCredential.read() == nil)
         #expect(ProjectsSnapshot.read() == nil)
     }

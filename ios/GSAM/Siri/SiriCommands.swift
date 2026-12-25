@@ -146,6 +146,15 @@ struct SiriCommands: Sendable {
         return answer
     }
 
+    // MARK: "What's the news in GSAM"
+
+    /// The day's headline from each company that has Intelligence.
+    func news() async throws -> String {
+        let client = client
+        let headlines = try await forEachCompany { await client.latestHeadline(companyId: $0.id) }.compactMap(\.result).compactMap(IntelligenceModel.say)
+        return headlines.isEmpty ? "There is no news from your agents today." : "In the news: \(headlines.joined(separator: " "))"
+    }
+
     // MARK: "Approve the top decision in GSAM"
 
     /// What Siri says instead of approving a review card: it needs looking at.

@@ -10,11 +10,16 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { register } from "node:module";
 import { fileURLToPath } from "node:url";
 import { buildSkillPrepReport } from "./skill-prep-metrics.mjs";
 import { companies, companySkills, createDb, startEmbeddedPostgresTestDatabase } from "../packages/db/src/index.js";
-import { removeRuntimeSkillCache } from "../server/src/services/runtime-skill-cache.js";
-import { companySkillService } from "../server/src/services/company-skills.js";
+
+// GitHub reads go through guardedRemoteHttpFetch, which does not use globalThis.fetch;
+// route it to the stub below before the server modules load, so no real network is used.
+register("./skill-prep-github-stub-hooks.mjs", import.meta.url);
+const { removeRuntimeSkillCache } = await import("../server/src/services/runtime-skill-cache.js");
+const { companySkillService } = await import("../server/src/services/company-skills.js");
 
 const child = process.argv.includes("--warm-child");
 // Company skills added on top of the bundled ones: 33 remote (28 github, 5 skills_sh), 1 url, 21 catalog, 44 local.
@@ -24,7 +29,9 @@ const slowMs = child ? Number(process.env.SKILL_BENCH_SLOW_MS ?? 0) : slowArg ? 
 assert.ok(Number.isFinite(slowMs) && slowMs >= 0, `--slow needs a number of ms, got ${slowArg}`);
 const outIndex = process.argv.indexOf("--out");
 const outFile = outIndex > 0 ? path.resolve(process.argv[outIndex + 1]) : fileURLToPath(new URL("../test-results/skill-prep/metrics.json", import.meta.url));
-const home = child ? process.env.GSAM_HOME! : await fs.mkdtemp(path.join(os.tmpdir(), "skill-preparation-benchmark-"));
+// The child takes its home from SKILL_BENCH_HOME: in a dev worktree the server config
+// rewrites an inherited GSAM_HOME on import (GSAM_IN_WORKTREE), which would split the cache.
+const home = child ? process.env.SKILL_BENCH_HOME! : await fs.mkdtemp(path.join(os.tmpdir(), "skill-preparation-benchmark-"));
 process.env.GSAM_HOME = home;
 process.env.GSAM_INSTANCE_ID = "default";
 const database = child ? null : await startEmbeddedPostgresTestDatabase("skill-preparation-benchmark-");
@@ -103,7 +110,7 @@ try {
     for (let index = 0; index < 9; index++) samples.push(await measure(`warm-${index + 1}`, expectedEntries));
     const childOutput = await new Promise<string>((resolve, reject) => {
       const proc = spawn(process.execPath, ["--import", fileURLToPath(new URL("../server/node_modules/tsx/dist/loader.mjs", import.meta.url)), fileURLToPath(import.meta.url), "--warm-child"], {
-        env: { ...process.env, SKILL_BENCH_DATABASE_URL: database!.connectionString, SKILL_BENCH_COMPANY_ID: companyId, SKILL_BENCH_EXPECTED_ENTRIES: String(expectedEntries), SKILL_BENCH_SLOW_MS: String(slowMs) },
+        env: { ...process.env, SKILL_BENCH_HOME: home, SKILL_BENCH_DATABASE_URL: database!.connectionString, SKILL_BENCH_COMPANY_ID: companyId, SKILL_BENCH_EXPECTED_ENTRIES: String(expectedEntries), SKILL_BENCH_SLOW_MS: String(slowMs) },
         stdio: ["ignore", "pipe", "inherit"],
       });
       let output = "";

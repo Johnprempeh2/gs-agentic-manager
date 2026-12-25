@@ -122,6 +122,11 @@ struct TodayView: View {
             .fullScreenCover(isPresented: $showsTeamLive) {
                 TeamLiveView(agents: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: onSessionEnded)
             }
+            .onChange(of: NotificationRouter.shared.opensIntelligence, initial: true) { _, opens in
+                guard opens else { return }
+                NotificationRouter.shared.opensIntelligence = false
+                path = NavigationPath([TodayRoute.workspace(.intelligence)])
+            }
             .navigationDestination(for: TodayRoute.self) { route in
                 switch route {
                 case .agents:
