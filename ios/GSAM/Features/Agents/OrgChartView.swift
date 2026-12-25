@@ -103,7 +103,7 @@ struct OrgChartView: View {
                     OrgChartRow(row: row, depth: node.depth, manager: row.agent.reportsTo.flatMap { names[$0] })
                 }
                 .gsHidesDisclosure()
-                .listRowBackground(GS.background)
+                .listRowBackground(Color.clear)
                 .listRowSeparatorTint(GS.border)
                 .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
             }
@@ -146,7 +146,7 @@ struct OrgChartView: View {
             .contentShape(Rectangle())
         }
         .disabled(changing != nil)
-        .listRowBackground(GS.background)
+        .listRowBackground(Color.clear)
         .listRowSeparatorTint(GS.border)
         .accessibilityLabel("Lead agent, \(lead?.agent.name ?? "none")")
         .accessibilityHint("New chats, Ask, the widget and Siri go to the lead")

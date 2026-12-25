@@ -389,7 +389,7 @@ private struct GSScreen<Trailing: View, Controls: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         controlRow(content)
-            .background(GS.background)
+            .gsTopGlow(height: 420)
             .navigationTitle(title)
             // With a pinned row under it, the title keeps one size on the
             // bar's own row. A large title that collapses changes the row's

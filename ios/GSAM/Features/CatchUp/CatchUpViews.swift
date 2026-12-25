@@ -159,7 +159,7 @@ struct InboxCatchUp: View {
             Section {
                 content
                     .listRowSeparator(.hidden)
-                    .listRowBackground(GS.background)
+                    .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             }
             .animation(reduceMotion ? nil : .snappy, value: catchUp.phase)

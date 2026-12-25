@@ -122,11 +122,11 @@ struct TasksView: View {
                         .tint(GS.primary)
                     }
                 }
-                .listRowBackground(GS.background)
+                .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
             }
             Color.clear.frame(height: buttonClearance)
-                .listRowBackground(GS.background)
+                .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
         }
         .listStyle(.plain)

@@ -61,6 +61,10 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 174...174, date: "2026-12-25", headline: "Every tab has the green light",
+              changes: ["Messages, Desk, Calendar and Projects now have the green light at the top that Today has.",
+                        "So do Agents, Blocked and a project's deliverables."],
+              tags: [.today, .chat, .decisions, .tasks]),
         Build(builds: 173...173, date: "2026-12-25", headline: "Keyboard shortcuts",
               changes: ["With a keyboard: Command 1 to 5 change tab, Command N starts a task, Shift Command N a message, and Command K searches from any page.",
                         "In a chat, Command Return sends and Command F finds. In a form, Escape cancels and Command Return creates.",

@@ -110,7 +110,7 @@ struct MessagesView: View {
             }
             // Room so the last row clears the New message button.
             Color.clear.frame(height: buttonClearance)
-                .listRowBackground(GS.background)
+                .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
         }
         .listStyle(.plain)
@@ -147,7 +147,7 @@ struct MessagesView: View {
             if model.canTogglePin(conversation) { pinButton(conversation) }
         }
         .gsTransition(.move(edge: .top).combined(with: .opacity))
-        .listRowBackground(GS.background)
+        .listRowBackground(Color.clear)
         .listRowInsets(EdgeInsets(top: GS.Space.s, leading: GS.Space.margin, bottom: GS.Space.s, trailing: GS.Space.margin))
     }
 
