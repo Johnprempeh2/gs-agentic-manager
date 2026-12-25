@@ -2,7 +2,8 @@
 import Foundation
 
 /// A made-up day of Intelligence. `intelligence` opens it; add
-/// `-GSAMIntelPart News|Rankings|Tools|Ideas` for a part.
+/// `-GSAMIntelPart News|Rankings|Tools|Ideas` for a part, or `-GSAMIntelNew YES`
+/// for a company that has not chosen its topics.
 enum DemoIntelligence {
     static func body(path: String, query: String, method: String) -> String? {
         if method != "GET", path.hasPrefix("/api/intelligence/recommendations/") {
@@ -12,7 +13,13 @@ enum DemoIntelligence {
                 : #"{"id":"\#(id)","title":"Add a weekly client digest","status":"dismissed"}"#
         }
         let day = { (back: Double) in WSDayStamp.string(Date.now.addingTimeInterval(-back * 86400)) }
+        let new = UserDefaults.standard.bool(forKey: "GSAMIntelNew")
         switch path {
+        case "/api/companies/c1/intelligence/settings":
+            return new ? #"{"configured":false,"topics":[],"sectionTitles":{}}"# : topics
+        case "/api/companies/c1/intelligence/reports" where new: return #"{"reports":[]}"#
+        case "/api/companies/c1/intelligence/boards" where new: return #"{"boards":[]}"#
+        case "/api/companies/c1/intelligence/recommendations" where new: return #"{"recommendations":[]}"#
         case "/api/companies/c1/intelligence/reports":
             return #"{"reports":[\#((0 ..< 5).map { #"{"reportDate":"\#(day(Double($0)))","kind":"daily_pulse","status":"published","headline":"Small teams win back a day a week with shared agents"}"# }.joined(separator: ","))]}"#
         case let p where p.hasPrefix("/api/companies/c1/intelligence/reports/"):
@@ -23,6 +30,8 @@ enum DemoIntelligence {
         default: return nil
         }
     }
+
+    private static let topics = #"{"configured":true,"topics":[{"key":"ai_and_automation","label":"AI and automation","covers":"AI tools and agents worth using at work, and what has changed since yesterday.","sources":["Example Weekly"],"keywords":["AI agent"],"leaderboard":true,"scoreLabel":"Score"},{"key":"competitors","label":"Competitors","covers":"What our competitors launch, charge and say, and what it means for us.","sources":[],"keywords":[],"leaderboard":false}],"sectionTitles":{}}"#
 
     private static let pulse = """
     {"quickWin":{"title":"Turn one weekly report into a template","action":"Take the report you write every Monday, mark the parts that change, and hand it to an agent.","timeNeeded":"20 minutes","outcome":"One report less to write each week.","url":"https://example.com/template"},

@@ -269,6 +269,9 @@ final class IntelligenceModel: FreshLoading {
     private(set) var briefing: IntelReport?
     private(set) var boards: [IntelBoard] = []
     private(set) var ideas: [IntelIdea] = []
+    /// What the company follows; nil until read.
+    private(set) var topics: IntelTopics?
+    private(set) var canManage = false
     /// The day on screen; nil is the latest.
     private(set) var day: String?
     private(set) var busy: Set<String> = []
@@ -332,10 +335,14 @@ final class IntelligenceModel: FreshLoading {
             // The day's reading matters most: rankings or ideas that fail leave the rest up.
             async let boards = try? client.intelBoards(companyId: company.id)
             async let ideas = try? client.intelIdeas(companyId: company.id)
+            async let topics = try? client.intelTopics(companyId: company.id)
+            async let access = try? client.settingsAccess()
             let read = try await (pulse, briefing)
             (self.pulse, self.briefing) = read
             if let boards = await boards { self.boards = boards }
             if let ideas = await ideas { self.ideas = ideas }
+            if let topics = await topics { self.topics = topics }
+            if let access = await access { canManage = access.canManageCompany(company.id) }
             self.day = day
             state = .loaded(true)
         } catch GSAMError.signedOut {
@@ -380,6 +387,13 @@ final class IntelligenceModel: FreshLoading {
             spoken += " " + item
         }
         return spoken + " " + closing
+    }
+
+    /// Owners and admins; the server checks again.
+    func save(_ new: IntelTopics) async throws {
+        guard let company else { return }
+        try await session.client.saveIntelTopics(companyId: company.id, new)
+        topics = IntelTopics(configured: true, topics: new.topics, sectionTitles: new.sectionTitles)
     }
 
     func dismiss(_ idea: IntelIdea) async { await act(on: idea) { try await $0.setIntelIdea(id: idea.id, status: "dismissed") } }

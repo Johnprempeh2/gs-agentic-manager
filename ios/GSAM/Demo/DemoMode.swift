@@ -415,6 +415,10 @@ struct DemoTransport: HTTPTransport {
         if let data = DemoChatSteer.response(screen: screen, path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
+        // A company that has not chosen its topics has no reports.
+        if UserDefaults.standard.bool(forKey: "GSAMIntelNew"), path.contains("/intelligence/reports/") {
+            return (Data("{}".utf8), HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!)
+        }
         if let (data, status) = DemoVoiceLong.response(screen: screen, path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }
