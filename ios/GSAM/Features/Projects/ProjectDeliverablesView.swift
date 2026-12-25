@@ -25,7 +25,7 @@ struct ProjectDeliverablesView: View {
                 Text(summary)
                     .font(GS.font(.footnote))
                     .foregroundStyle(GS.mutedForeground)
-                    .listRowBackground(GS.background)
+                    .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             }
@@ -34,18 +34,18 @@ struct ProjectDeliverablesView: View {
                     .buttonStyle(.plain)
                     .disabled(!item.item.canOpen)
                     .contextMenu { AskAboutButton(AskAbout.deliverable(item)) }
-                    .listRowBackground(GS.background)
+                    .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
             }
             DeliverablesMoreRow(feed: feed)
-                .listRowBackground(GS.background)
+                .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
         }
         .gsScrollEdgeFade()
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(GS.background)
+        .gsTopGlow(height: 420)
         .overlay {
             WSListOverlay(
                 feed: feed, noun: "deliverables", isEmpty: feed.all.isEmpty, isFiltered: !feed.search.isEmpty,

@@ -76,7 +76,6 @@ struct ProjectsListView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .gsScrollEdgeFade()
-        .background(GS.background)
         .animation(.snappy, value: model.visible.map(\.id))
         .animation(.snappy, value: model.pinned.map(\.id))
         .overlay { overlay }

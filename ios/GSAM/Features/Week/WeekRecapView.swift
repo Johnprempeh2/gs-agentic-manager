@@ -88,6 +88,7 @@ struct WeekRecapView: View {
                     closeButton
                 }
             }
+            .gsClearsWindowButtons()
             .padding(.horizontal, 16)
             .padding(.top, 8)
 

@@ -177,6 +177,7 @@ struct TeamLiveView: View {
             .gsGlass(cornerRadius: 22, interactive: true)
             .accessibilityLabel(showsList ? "Show as map" : "Show as list")
         }
+        .gsClearsWindowButtons()
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .animation(.smooth, value: TeamLive.summary(nodes))

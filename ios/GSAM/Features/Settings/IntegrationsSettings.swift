@@ -139,7 +139,7 @@ private struct IntegrationSections: View {
         } header: {
             Text("Deadlines in your calendar")
         } footer: {
-            Text("Shows task and goal dates in Apple, Google or Outlook Calendar. In iPhone's Calendar: Calendars, Add Calendar, Add Subscription Calendar. Anyone with the address can see your deadlines.")
+            Text("Shows task and goal dates in Apple, Google or Outlook Calendar. In the \(UIDevice.current.model)'s Calendar: Calendars, Add Calendar, Add Subscription Calendar. Anyone with the address can see your deadlines.")
         }
         .settingsErrors(runner)
 

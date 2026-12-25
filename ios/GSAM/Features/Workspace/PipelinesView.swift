@@ -123,7 +123,7 @@ private struct WSNeedsYouRow: View {
         var parts = [item.reason]
         if let stage = item.deal.stage?.name { parts.insert(stage, at: 0) }
         if showsPipeline { parts.insert(item.pipeline.item.name, at: 0) }
-        if let entered = item.deal.stageEnteredAt { parts.append("since \(entered.formatted(.relative(presentation: .named)))") }
+        if let entered = item.deal.stageEnteredAt { parts.append("moved \(entered.formatted(.relative(presentation: .named)))") }
         return parts.joined(separator: " · ")
     }
 }
@@ -273,7 +273,7 @@ struct WSPipelineBoardView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay { stateOverlay }
-        .background(GS.background)
+        .gsTopGlow(height: 420)
         .navigationTitle(model.pipeline.name)
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.load() }
@@ -503,13 +503,13 @@ struct WSDealCard: View {
                 .accessibilityLabel("Value \(amount.value.formatted())")
             }
             if let entered = deal.stageEnteredAt {
-                let since = entered.formatted(.relative(presentation: .named))
+                let moved = entered.formatted(.relative(presentation: .named))
                 if deal.isStale() {
-                    Label("Stale · here since \(since)", systemImage: "clock.badge.exclamationmark")
+                    Label("Stale · moved here \(moved)", systemImage: "clock.badge.exclamationmark")
                         .font(GS.font(.caption, .semibold))
                         .foregroundStyle(GS.status("todo"))
                 } else {
-                    Label("Here since \(since)", systemImage: "clock")
+                    Label("Moved here \(moved)", systemImage: "clock")
                         .font(GS.font(.caption, .medium))
                         .foregroundStyle(GS.mutedForeground)
                 }

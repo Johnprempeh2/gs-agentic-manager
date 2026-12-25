@@ -790,7 +790,7 @@ private struct TaskMapOutline<Header: View>: View {
         List {
             header
                 .listRowInsets(EdgeInsets())
-                .listRowBackground(GS.background)
+                .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             ForEach(rows, id: \.id) { row in
             if let node = map.nodes[row.id] {
@@ -831,7 +831,7 @@ private struct TaskMapOutline<Header: View>: View {
                                        onPath: path.contains(row.id), pinned: pinned))
                     + (row.depth > 0 ? ", level \(row.depth)" : ""))
                 .accessibilityRemoveTraits(isProject ? .isButton : [])
-                .listRowBackground(GS.background)
+                .listRowBackground(Color.clear)
             }
             }
         }

@@ -54,7 +54,7 @@ import Testing
         #expect(DeepLink(url: URL(string: "gsam://new-task")!) == .newTask)
         #expect(DeepLink(url: URL(string: "gsam://decision/card-1")!) == .decision("card-1"))
         #expect(DeepLink(url: URL(string: "gsam://decision")!) == .decisions)
-        for link in [DeepLink.briefing, .newTask, .decision("c 1")] {
+        for link in [DeepLink.briefing, .newTask, .newMessage, .search, .decision("c 1")] {
             #expect(DeepLink(url: link.url) == link)
         }
     }

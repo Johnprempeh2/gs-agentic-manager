@@ -17,6 +17,9 @@ import UIKit
         #expect(CreateCheck.problem([("a title", "Deal"), ("a client", "")]) == "Add a client.")
         #expect(CreateCheck.problem([("a title", "Deal"), ("a client", "o1")]) == nil)
         #expect(CreateCheck.optional("  ") == nil)
+        // Leaving a New sheet asks only when words would be lost.
+        #expect(!CancelButton.typed("", " \n"))
+        #expect(CancelButton.typed("", "Book the venue"))
         #expect(CreateCheck.optional(" Notes ") == "Notes")
     }
 

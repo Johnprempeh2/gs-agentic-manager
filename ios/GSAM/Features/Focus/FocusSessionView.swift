@@ -275,7 +275,7 @@ struct FocusDeliverablesSheet: View {
                                  message: "Files, documents and drafts the lead makes for this session show here.")
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
-                        .listRowBackground(GS.background)
+                        .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                 }
                 ForEach(model.deliverables) { entry in

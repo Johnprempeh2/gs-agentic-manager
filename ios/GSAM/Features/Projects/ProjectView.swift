@@ -246,7 +246,7 @@ struct ProjectView: View {
     var body: some View {
         ScrollViewReader { proxy in
         List {
-            header.listRowBackground(GS.background).listRowSeparator(.hidden)
+            header.listRowBackground(Color.clear).listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: GS.Space.s, leading: GS.Space.margin, bottom: GS.Space.xs, trailing: GS.Space.margin))
             sessionsSection
             newSessionSection
@@ -278,8 +278,8 @@ struct ProjectView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .gsScrollEdgeFade()
-        .background(GS.background)
-        .navigationTitle(project.name)
+        .gsTopGlow(height: 420)
+        .gsTitleAfterScroll(project.name, past: 60)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.load() }
         .task {
@@ -383,7 +383,7 @@ struct ProjectView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
-                .listRowBackground(GS.background)
+                .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             case .loaded:
                 if model.sessions.isEmpty {
@@ -433,7 +433,7 @@ struct ProjectView: View {
                 .disabled(!canStart)
                 .accessibilityLabel("Start session")
             }
-            .listRowBackground(GS.background)
+            .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 10, trailing: 16))
             .onSubmit { start() }
@@ -498,7 +498,7 @@ struct ProjectView: View {
                             .buttonStyle(.plain)
                             .disabled(!item.item.canOpen)
                             .contextMenu { AskAboutButton(AskAbout.deliverable(item)) }
-                            .listRowBackground(GS.background)
+                            .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
                             .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
                             .gsTransition(.opacity)
@@ -543,7 +543,7 @@ struct ProjectView: View {
             Section {
                 ForEach(actions.shown) { decision in
                     ChatDecisionCardView(decision: decision, model: actions)
-                        .listRowBackground(GS.background)
+                        .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                 }
@@ -593,7 +593,7 @@ struct ProjectView: View {
             if showsBackground {
                 NavigationLink(value: ProjectRoute.map(.project(link))) { mapButton }
                     .gsHidesDisclosure()
-                    .listRowBackground(GS.background).listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 12, trailing: 16))
                 backgroundTasks
             }

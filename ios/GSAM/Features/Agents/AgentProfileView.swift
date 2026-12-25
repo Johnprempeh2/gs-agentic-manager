@@ -56,7 +56,7 @@ struct AgentDetailView: View {
         .gsReadableWidth()
         .gsScrollEdgeFade()
         .gsTopGlow(height: 480)
-        .navigationTitle(row.agent.name)
+        .gsTitleAfterScroll(row.agent.name, past: 200)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar { pauseButton(row) }

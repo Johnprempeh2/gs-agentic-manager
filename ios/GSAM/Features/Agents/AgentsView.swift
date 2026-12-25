@@ -22,7 +22,7 @@ struct AgentsView: View {
         if embedded {
             content
                 .gsReadableWidth()
-                .background(GS.background)
+                .gsTopGlow(height: 420)
                 .navigationTitle("Agents")
                 .navigationBarTitleDisplayMode(.large)
                 .toolbar { chartToggle }
@@ -36,7 +36,7 @@ struct AgentsView: View {
         NavigationStack {
             content
                 .gsReadableWidth()
-                .background(GS.background)
+                .gsTopGlow(height: 420)
                 .navigationTitle("Agents")
                 .navigationBarTitleDisplayMode(.large)
                 .toolbar {
@@ -133,7 +133,7 @@ struct AgentsView: View {
                     }
                     .gsHidesDisclosure()
                     .listRowSeparator(row.id == rows.last?.id ? .hidden : .visible, edges: .bottom)
-                    .listRowBackground(GS.background)
+                    .listRowBackground(Color.clear)
                     .listRowSeparatorTint(GS.border)
                     .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
                 }

@@ -28,6 +28,20 @@ extension View {
         modifier(ClearCard(shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous), tint: tint, stroke: stroke, interactive: interactive))
     }
 
+    /// Keeps a bar a page draws itself clear of the window buttons on iPad.
+    @ViewBuilder
+    func gsClearsWindowButtons() -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            containerCornerOffset(.leading, sizeToFit: true)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
     /// The tab bar shrinks while reading, and grows back on scroll up.
     @ViewBuilder
     func gsMinimizesTabBar() -> some View {

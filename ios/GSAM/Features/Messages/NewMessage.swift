@@ -188,6 +188,7 @@ struct NewGroupView: View {
                 }
             }
         }
+        .interactiveDismissDisabled(CancelButton.typed(title) || !people.isEmpty || !chosenAgents.isEmpty)
         .alert("Could not make the group", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {

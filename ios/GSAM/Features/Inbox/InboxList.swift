@@ -17,7 +17,6 @@ struct InboxList: View {
 
     var body: some View {
         content
-            .background(GS.background)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     if model.unreadCount > 0 {
@@ -64,7 +63,7 @@ struct InboxList: View {
                         })
                         .gsHidesDisclosure()
                         .listRowSeparator(.hidden)
-                        .listRowBackground(GS.background)
+                        .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 16))
                         .swipeActions(edge: .leading, allowsFullSwipe: true) {
                             let unread = row.task.isUnreadForMe == true

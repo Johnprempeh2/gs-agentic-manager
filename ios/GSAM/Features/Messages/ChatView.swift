@@ -8,6 +8,8 @@ struct ChatView: View {
     /// Shown above the messages (a task's card when this is a task's comments).
     var header: AnyView? = nil
     var composerPrompt: String? = nil
+    /// In the bar instead of the name, when the header already says it (a task's number).
+    var barTitle: String? = nil
     /// Kept for callers; every chat's mic now dictates.
     var dictates = false
     /// Starts dictating as soon as the chat shows (a long press on the Ask bar).
@@ -182,6 +184,7 @@ struct ChatView: View {
                     Image(systemName: "magnifyingglass").frame(minWidth: 44, minHeight: 44)
                 }
                 .accessibilityLabel("Find in chat")
+                .keyboardShortcut("f")
             }
             if model.conversation.kind == .agent, !isTask, !model.conversation.isFocus {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -469,7 +472,7 @@ struct ChatView: View {
 
     private var headerTitle: some View {
         VStack(alignment: .leading, spacing: 1) {
-            opensAgent(Text(model.conversation.name).font(GS.font(.headline, .bold)).lineLimit(1))
+            opensAgent(Text(barTitle ?? model.conversation.name).font(GS.font(.headline, .bold)).lineLimit(1))
             if let task = headerTask {
                 // What it is on: tap to open the task.
                 Button { link = .task(prefix: task.company.issuePrefix, id: task.task.id) } label: {
@@ -690,6 +693,7 @@ struct ChatView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Send")
+            .keyboardShortcut(.return)
             .accessibilityHint(replyIsLive ? (ChatSteer.batches(model.conversation) ? "\(agentName) answers it with the current reply" : "Adds it to \(agentName)'s current reply") : "")
             // The website's choice: hold Send to keep it for a reply of its own.
             .contextMenu {
