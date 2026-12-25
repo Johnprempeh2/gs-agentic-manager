@@ -91,13 +91,6 @@ struct IntelReport: Decodable, Equatable, Sendable {
     let sections: Sections
 }
 
-struct IntelReportSummary: Decodable, Equatable, Sendable {
-    let reportDate: String
-    let kind: String
-    var status: String?
-    var headline: String?
-}
-
 struct IntelBoard: Decodable, Equatable, Identifiable, Sendable {
     struct Movement: Decodable, Equatable, Sendable { var rankDelta: Int?; var isNew: Bool? }
     struct Entry: Decodable, Equatable, Identifiable, Sendable {
@@ -227,7 +220,7 @@ extension GSAMClient {
     /// Today's or yesterday's headline; nil without Intelligence, or when it is older.
     func latestHeadline(companyId: String, now: Date = .now) async -> String? {
         guard let reports = try? await intelReports(companyId: companyId, limit: 6) else { return nil }
-        return IntelligenceModel.headline(reports, since: YourDayModel.isoDay(now.addingTimeInterval(-86400)))
+        return IntelReportSummary.headline(reports, since: IntelReportSummary.yesterday(now))
     }
 
     /// Nil when there is no report of this kind that day.
@@ -307,7 +300,7 @@ final class IntelligenceModel: FreshLoading {
                     let reports = try await session.client.intelReports(companyId: company.id, limit: 60).filter { $0.status != "draft" }
                     self.company = company
                     days = Array(Set(reports.map(\.reportDate))).sorted(by: >)
-                    headline = Self.headline(reports)
+                    headline = IntelReportSummary.headline(reports)
                     freshness.mark()
                     return
                 } catch let error as GSAMError where error.isFeatureOff { continue }
@@ -360,14 +353,6 @@ final class IntelligenceModel: FreshLoading {
 
     /// About two minutes of speech; the server reads up to 4000 characters.
     nonisolated static let maxSpoken = 1800
-
-    /// The newest day's headline, the pulse's first; nil when that day is before `day`.
-    nonisolated static func headline(_ reports: [IntelReportSummary], since day: String = "") -> String? {
-        let live = reports.filter { $0.status != "draft" }
-        guard let latest = live.map(\.reportDate).max(), latest >= day else { return nil }
-        let today = live.filter { $0.reportDate == latest && $0.headline != nil }
-        return (today.first { $0.kind == "daily_pulse" } ?? today.first)?.headline
-    }
 
     /// One spoken sentence: no web addresses, and it ends.
     nonisolated static func say(_ text: String?) -> String? {

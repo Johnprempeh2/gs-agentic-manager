@@ -1,5 +1,7 @@
 import Foundation
+import SwiftUI
 import Testing
+import WidgetKit
 @testable import GSAM
 
 @MainActor
@@ -107,11 +109,54 @@ import Testing
             IntelReportSummary(reportDate: "2026-12-24", kind: "daily_pulse", status: "published", headline: "Pulse"),
             IntelReportSummary(reportDate: "2026-12-23", kind: "daily_pulse", status: "published", headline: "Old"),
         ]
-        #expect(IntelligenceModel.headline(reports) == "Pulse")
-        #expect(IntelligenceModel.headline(reports, since: "2026-12-24") == "Pulse")
-        #expect(IntelligenceModel.headline(reports, since: "2026-12-25") == nil)
+        #expect(IntelReportSummary.headline(reports) == "Pulse")
+        #expect(IntelReportSummary.headline(reports, since: "2026-12-24") == "Pulse")
+        #expect(IntelReportSummary.headline(reports, since: "2026-12-25") == nil)
         // The briefing keeps a model's name; its task-ID cleaner would drop it.
         #expect(BriefingScript.build(.init(news: "GPT-6 is here"), hour: 8).contains("In the news: GPT-6 is here."))
+    }
+
+    @Test func theNewsLinkOpensIntelligence() {
+        #expect(DeepLink(url: DeepLink.intelligence.url) == .intelligence)
+        #expect(HomeView.route(.intelligence, from: .messages).tab == .today)
+        #expect(IntelReportSummary.yesterday(ISO8601DateFormatter().date(from: "2027-01-01T12:00:00Z")!) == "2026-12-31")
+    }
+
+    @Test func siriSaysTheHeadlineAndPassesOverACompanyWithoutNews() async throws {
+        let transport = FakeTransport()
+        let today = YourDayModel.isoDay(.now)
+        transport.on("GET /api/companies/c1/intelligence/reports", json: "{}", status: 403)
+        transport.on("GET /api/companies/c2/intelligence/reports", json: #"{"reports":[{"reportDate":"\#(today)","kind":"daily_pulse","headline":"GPT-6 is here"}]}"#)
+        transport.on("GET /api/companies", json: #"[{"id":"c1","name":"One"},{"id":"c2","name":"Two"}]"#)
+        let siri = SiriCommands(client: GSAMClient(baseURL: Fixtures.baseURL, token: "t", transport: transport))
+        #expect(try await siri.news() == "In the news: GPT-6 is here.")
+    }
+
+    /// Every size, light and dark; saved as PNGs when GSAM_WIDGET_RENDER_DIR is set.
+    @MainActor @Test func theNewsWidgetRendersEverySize() throws {
+        let folder = ProcessInfo.processInfo.environment["GSAM_WIDGET_RENDER_DIR"].map { URL(fileURLWithPath: $0) }
+        let long = NewsEntry.State.news("A long headline about a new model that costs half as much, reads whole contracts and is on sale today")
+        let shots: [(String, WidgetFamily, CGSize, NewsEntry.State)] = [
+            ("small", .systemSmall, CGSize(width: 170, height: 170), NewsEntry.sample.state),
+            ("small-long", .systemSmall, CGSize(width: 170, height: 170), long),
+            ("small-none", .systemSmall, CGSize(width: 170, height: 170), .none),
+            ("medium", .systemMedium, CGSize(width: 364, height: 170), long),
+            ("rectangular", .accessoryRectangular, CGSize(width: 172, height: 76), long),
+        ]
+        for scheme in [ColorScheme.light, .dark] {
+            for (name, family, size, state) in shots {
+                let accessory = family == .accessoryRectangular
+                let view = NewsWidgetView(entry: NewsEntry(date: .now, state: state), family: family)
+                    .padding(accessory ? 0 : 16)
+                    .frame(width: size.width, height: size.height)
+                    .background { if accessory { Color(white: scheme == .dark ? 0.12 : 0.55) } else { WidgetBackground() } }
+                    .environment(\.colorScheme, scheme)
+                let renderer = ImageRenderer(content: view)
+                renderer.scale = 2
+                let png = try #require(renderer.uiImage?.pngData())
+                if let folder { try png.write(to: folder.appending(path: "news-\(name)-\(scheme == .dark ? "dark" : "light").png")) }
+            }
+        }
     }
 
     @Test func onlyRealHttpsAddressesOpen() {

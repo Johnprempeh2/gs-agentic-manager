@@ -61,6 +61,11 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 134...134, date: "2026-12-25", headline: "News on your Home Screen",
+              changes: [
+                  "New News widget: the day's headline on your Home Screen or Lock Screen. Tap it to open Intelligence.",
+                  "Ask Siri \"What's the news in GSAM\" to hear the headline.",
+              ], tags: [.widgets, .siri], tryIt: nil),
         Build(builds: 133...133, date: "2026-12-25", headline: "Save stories for later",
               changes: [
                   "Intelligence: save a story with the bookmark, or hold its card. Your saved stories have their own tab, on this phone only.",
