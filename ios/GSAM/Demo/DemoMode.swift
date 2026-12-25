@@ -42,7 +42,7 @@ import UserNotifications
 /// `projectdeliverables` scrolls Innovation Day to its Deliverables; `projectdeliverablesall` opens their See all list.
 /// `taskmapwide` is the task map of a project with 25 top tasks, one with 30 sub-tasks.
 /// `focusproject` is Innovation Day led by three focus sessions (add `-GSAMFocusNew "…"` to type in New session, `-GSAMFocusBackground` to open the background tasks);
-/// `focussession` opens the opening-deck session with its thread and two deliverables.
+/// `focussession` opens the opening-deck session with its thread, three tasks and two deliverables (`-GSAMWorkDone YES`: all three done).
 /// Add `-GSAMTodayClear YES` to Today (or `focustoday`) for no decisions: its hero is then the briefing (or the running session).
 /// `calendar` opens the Calendar tab on sample calendars (work, personal, Google) and GSAM due dates; no EventKit.
 /// Add `-GSAMCalendarMode day|threeDay|week|month|list` for the view, `-GSAMCalendarSheet` for the Calendars sheet,

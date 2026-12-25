@@ -77,7 +77,7 @@ enum DemoFirstRun {
         if method == "POST", path == "/api/issues/nwt1/interactions/nwq2/accept" { approved = true; return "{}" }
         guard method == "GET" else { return nil }
         switch path {
-        case "/api/companies/c1/issues" where begun: return "[\(task)]"
+        case "/api/companies/c1/issues" where begun: return approved ? "[\(task),\(work.dropFirst())" : "[\(task)]"
         case "/api/companies/c1/decisions-feed" where begun && !approved: return answered ? planFeed : feed
         case "/api/issues/nwt1/documents/plan": return plan
         case "/api/issues/nwt1", "/api/issues/NWL-1": return task

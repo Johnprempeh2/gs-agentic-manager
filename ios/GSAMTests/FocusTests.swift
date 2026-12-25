@@ -188,6 +188,14 @@ import Testing
         #expect(some?.now.hasPrefix("Next: ") == true)
         #expect(line([Self.task("a", status: "todo"), Self.task("b", status: "blocked")])?.now.hasSuffix("is blocked") == true)
         #expect(line([Self.task("a", status: "done")])?.isAllDone == true)
+
+        // The session counts as being worked on while one of its tasks is.
+        let on = line([Self.task("a", status: "in_progress", running: true)])
+        #expect(on?.now.hasPrefix("Everest is on ") == true)
+        var row = FocusSession(task: Self.tasks([Self.task("s1", by: "u1")])[0])
+        #expect(!row.isWorking)
+        row.progress = on
+        #expect(row.workingTask?.id == "a")
     }
 
     @Test func tasksMadeWhileASessionIsOpenJoinIt() async {

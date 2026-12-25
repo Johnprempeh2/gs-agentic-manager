@@ -34,8 +34,11 @@ struct FocusSessionView: View {
             }
             .onChange(of: model.scope) { chat.scopeChanged(model.scope) }
             .sheet(isPresented: $showsWork) {
-                SessionWorkSheet(model: model, session: session, onSessionEnded: onSessionEnded)
-                    .presentationDetents([.medium, .large])
+                SessionWorkSheet(model: model, session: session, onSessionEnded: onSessionEnded) {
+                    showsWork = false
+                    showsDeliverables = true
+                }
+                .presentationDetents([.medium, .large])
             }
             .sheet(isPresented: $showsDeliverables) {
                 FocusDeliverablesSheet(model: model, company: route.project.company, names: route.names,
@@ -49,6 +52,7 @@ struct FocusSessionView: View {
                 }
             }
             .sensoryFeedback(.success, trigger: model.broughtIn)
+            .sensoryFeedback(.success, trigger: model.progress?.isAllDone) { old, new in old == false && new == true }
             .alert("Something went wrong", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {
@@ -187,17 +191,48 @@ private struct SessionWorkSheet: View {
     let model: FocusSessionModel
     let session: Session
     let onSessionEnded: @MainActor () -> Void
+    let showDeliverables: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var link: AppLink?
 
+    /// Everything is done: what it made, and closing the session.
+    private func finished(_ progress: SessionProgress) -> some View {
+        VStack(alignment: .leading, spacing: GS.Space.m) {
+            HStack(spacing: GS.Space.s) {
+                Image(systemName: "checkmark.seal.fill").foregroundStyle(GS.primary).accessibilityHidden(true)
+                Text(progress.total == 1 ? "The task is done" : "All \(progress.total) tasks are done").foregroundStyle(GS.foreground)
+            }
+            .font(GS.font(.headline, .bold))
+            if !model.deliverables.isEmpty {
+                Button(action: showDeliverables) { Text("See what they made").frame(maxWidth: .infinity) }
+                    .buttonStyle(GSPrimaryButtonStyle())
+            }
+            Button {
+                Task { await model.setDone(true) }
+                dismiss()
+            } label: {
+                Text("Mark the session done")
+                    .font(GS.font(.subheadline, .semibold))
+                    .foregroundStyle(GS.primary)
+                    .frame(maxWidth: .infinity, minHeight: GS.Size.control)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.vertical, GS.Space.s)
+    }
+
     var body: some View {
         NavigationStack {
-            List(model.workRows) { row in
-                Button { link = .task(prefix: row.company.issuePrefix, id: row.id) } label: {
-                    TaskRowView(row: row).contentShape(Rectangle())
+            List {
+                if let progress = model.progress, progress.isAllDone, !model.isDone { finished(progress).wsRow() }
+                ForEach(model.workRows) { row in
+                    Button { link = .task(prefix: row.company.issuePrefix, id: row.id) } label: {
+                        TaskRowView(row: row).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .wsRow()
                 }
-                .buttonStyle(.plain)
-                .wsRow()
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)

@@ -136,6 +136,8 @@ import Testing
         #expect(model.shown[0].project.item.name == "Innovation Day")
         #expect(model.shown[0].session.isWorking)
         #expect(model.shown[0].session.preview == "Draft v2 attached")
+        // How far its tasks have come; the others have none.
+        #expect(model.shown.map(\.session.progress?.count) == ["0 of 1 done", nil, nil])
         let list = try #require(transport.sent.first { $0.url?.path() == "/api/companies/c1/issues" })
         let asked = query(list)
         #expect(asked["touchedByUserId"] == "me")

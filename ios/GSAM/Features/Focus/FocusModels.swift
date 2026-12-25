@@ -15,11 +15,14 @@ struct FocusSession: Equatable, Identifiable, Sendable {
     var lastMessageFromMe = false
     var lastMessageAt: Date? = nil
     var deliverables = 0
+    /// How far the tasks it set off have come; nil when it has none.
+    var progress: SessionProgress? = nil
 
     var id: String { task.id }
     var isUnread: Bool { task.isUnreadForMe ?? false }
-    /// The lead's run on it is live.
-    var isWorking: Bool { task.executionRunId != nil }
+    /// The session, or one of its tasks, that an agent is on right now.
+    var workingTask: TaskItem? { task.executionRunId != nil ? task : progress?.working }
+    var isWorking: Bool { workingTask != nil }
     var isDone: Bool { task.isFinished }
     var activityAt: Date { max(lastMessageAt ?? .distantPast, task.activityAt) }
 
@@ -229,17 +232,20 @@ extension GSAMClient {
 }
 
 /// How far the tasks a session set off have come, in one line.
-struct SessionProgress: Equatable {
+struct SessionProgress: Equatable, Sendable {
     let done: Int
     let total: Int
     let now: String
+    /// The first of them an agent is on.
+    let working: TaskItem?
 
-    init?(_ tasks: [TaskItem], names: (String) -> String?) {
+    init?(_ tasks: [TaskItem], names: (String) -> String? = { _ in nil }) {
         let live = tasks.filter { $0.status != "cancelled" }
         guard !live.isEmpty else { return nil }
         total = live.count
         done = live.count { $0.status == "done" }
-        if let task = live.first(where: { $0.executionRunId != nil && !$0.isFinished }) {
+        working = live.first { $0.executionRunId != nil && !$0.isFinished }
+        if let task = working {
             now = "\(task.assigneeAgentId.flatMap(names) ?? "An agent") is on “\(task.title)”"
         } else if let task = live.first(where: { $0.status == "blocked" }) {
             now = "“\(task.title)” is blocked"

@@ -20,6 +20,7 @@ enum DemoFocus {
     /// The tasks the opening-deck session set off; the other sessions have none.
     static func work(query: String) -> String {
         guard query.contains("descendantOf=s1&") || query.hasSuffix("descendantOf=s1") else { return "[]" }
+        let finished = UserDefaults.standard.bool(forKey: "GSAMWorkDone")
         func task(_ id: String, _ key: String, _ title: String, _ agent: String, status: String, running: Bool = false) -> String {
             session(id, key, title, status: status, age: 600, unread: false, running: running)
                 .replacingOccurrences(of: #""parentId":null"#, with: #""parentId":"s1""#)
@@ -28,8 +29,8 @@ enum DemoFocus {
         }
         return "[" + [
             task("s1a", "GRE-323", "Pull the two case studies", "ag1", status: "done"),
-            task("s1b", "GRE-324", "Polish the case study slides", "ag2", status: "in_progress", running: true),
-            task("s1c", "GRE-325", "Export the final deck", "ag1", status: "todo"),
+            task("s1b", "GRE-324", "Polish the case study slides", "ag2", status: finished ? "done" : "in_progress", running: !finished),
+            task("s1c", "GRE-325", "Export the final deck", "ag1", status: finished ? "done" : "todo"),
         ].joined(separator: ",") + "]"
     }
 
