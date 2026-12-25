@@ -170,9 +170,10 @@ struct DemoMode {
         return DemoMode(screen: screen)
     }
 
-    /// Tasks is not a tab: these screens open it over Today.
+    /// Tasks is not a tab: these screens open it over Today. `-GSAMLink gsam://…` opens any screen over the sample, such as a new company's empty Clients.
     var link: DeepLink? {
-        switch screen {
+        if let url = UserDefaults.standard.string(forKey: "GSAMLink").flatMap(URL.init(string:)) { return DeepLink(url: url) }
+        return switch screen {
         case .blocked, .tasks, .board, .taskdetail, .taskedit: .tasks
         case .newTask: .newTask
         case .inbox: .inbox

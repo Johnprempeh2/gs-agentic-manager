@@ -9,6 +9,9 @@ struct HireDraft: Equatable {
     var account: AIBinding?
     var model = ""
 
+    /// The first agent leads the company; one that has left does not count.
+    static func isFirst(in team: [Agent]) -> Bool { team.allSatisfy { $0.status == "terminated" } }
+
     var ready: Bool { !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && account != nil }
 }
 
@@ -129,8 +132,7 @@ extension GSAMClient {
         runtime["aiConnection"] = account.json
         var fields: [String: JSONValue] = [
             "name": .string(draft.name.trimmingCharacters(in: .whitespacesAndNewlines)),
-            // The first agent leads the company.
-            "role": .string(team.isEmpty ? "ceo" : "general"),
+            "role": .string(HireDraft.isFirst(in: team) ? "ceo" : "general"),
             "adapterType": .string(harness),
             "adapterConfig": .object(AgentHarness.newConfig(harness, model: draft.model)),
             "defaultEnvironmentId": place.hire.map(JSONValue.string) ?? .null,
@@ -182,13 +184,26 @@ private struct HireForm: View {
         _editor = State(initialValue: SettingsEditor(HireDraft(account: loaded.choices.first?.binding)))
     }
 
+    private var isFirst: Bool { HireDraft.isFirst(in: loaded.team) }
     private var harness: String { editor.draft.account.flatMap { AgentHarness.byProvider[$0.provider] } ?? "claude_local" }
 
     var body: some View {
         if let hired {
+            let name = hired.agent.name
+            GSEmptyState(
+                title: hired.waits ? "\(name) is waiting for approval" : "\(name) is hired",
+                symbol: hired.waits ? "hourglass" : "person.crop.circle.badge.checkmark",
+                message: hired.waits ? "Your company checks new hires. It is on the Desk."
+                    : isFirst ? "\(name) leads your team. Say hello and give it a first job." : "Say hello, or write its instructions first."
+            ) {
+                Button(hired.waits ? "Open the Desk" : "Say hello to \(name)") {
+                    NotificationRouter.shared.openFromOutside(hired.waits ? .decisions : .agent(hired.agent.id))
+                }
+                .buttonStyle(GSPrimaryButtonStyle())
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, GS.Space.xl)
             SettingsSection {
-                SettingsFact(title: hired.waits ? "\(hired.agent.name) is waiting for approval" : "\(hired.agent.name) is hired",
-                             detail: hired.waits ? "Your company checks new hires. It is in Decisions." : "Give it a task, or write its instructions first.")
                 SettingsLink(value: .agentInstructions(hired.agent.id)) { SettingsLabel(title: "Write its instructions", symbol: "doc.text") }
                 SettingsLink(value: .agentSetup(hired.agent.id)) { SettingsLabel(title: "Its setup", symbol: "slider.horizontal.3") }
             }
@@ -198,9 +213,15 @@ private struct HireForm: View {
                 SettingsLink(value: .connectors) { SettingsLabel(title: "Connect an AI account", symbol: "app.connected.to.app.below.fill") }
             }
         } else {
+            if isFirst {
+                SettingsSection {
+                    SettingsLabel(title: "Your first agent leads the team", symbol: "star.circle",
+                                  subtitle: "It plans the work, hires the others with you and asks before big steps.")
+                }
+            }
             SettingsSection {
                 SettingsField(title: "Name", text: $editor.draft.name, prompt: "Mica")
-                SettingsField(title: "Job title", text: $editor.draft.title, prompt: "Optional, such as Researcher")
+                SettingsField(title: "Job title", text: $editor.draft.title, prompt: isFirst ? "Optional, such as Chief of staff" : "Optional, such as Researcher")
                 SettingsPicker("AI account", selection: $editor.draft.account) {
                     ForEach(loaded.choices, id: \.binding) { Text($0.label).tag(Optional($0.binding)) }
                 }

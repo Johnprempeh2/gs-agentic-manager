@@ -102,6 +102,39 @@ struct AskAboutButton: View {
     }
 }
 
+/// An empty screen's way on: the lead's chat with the words written, or,
+/// before there is a lead, the page that gets one. Nothing is sent.
+struct AskLeadButton: View {
+    let item: AskAbout.Item
+    @Environment(AskAboutPresenter.self) private var presenter: AskAboutPresenter?
+
+    var body: some View {
+        if let presenter, case .loaded = presenter.messages.state {
+            Group {
+                if let (lead, company) = presenter.lead(companyId: item.companyId), company.id == item.companyId {
+                    Button("Ask \(lead.name)") { presenter.ask(item) }
+                } else {
+                    let hire = FirstRun.messagesAction(hasAgents: presenter.messages.agents.contains { $0.company.id == item.companyId && !$0.agents.isEmpty }) == .hireAgent
+                    Button(hire ? "Hire an agent" : "Choose a lead") {
+                        NotificationRouter.shared.openFromOutside(.open(hire ? "gsam://settings/hire" : "gsam://settings/lead"))
+                    }
+                }
+            }
+            .buttonStyle(GSPrimaryButtonStyle())
+        }
+    }
+}
+
+extension AskAbout.Item {
+    @MainActor static func pipeline(_ session: Session) -> Self {
+        .init(companyId: session.companies.first?.id ?? "", draft: "Please set up a pipeline to track our deals. Our stages are: ")
+    }
+
+    @MainActor static func deliverable(_ session: Session) -> Self {
+        .init(companyId: session.companies.first?.id ?? "", draft: "Please write me a one-page brief on ")
+    }
+}
+
 private struct AskAboutHost: ViewModifier {
     let session: Session
     let onSessionEnded: @MainActor () -> Void

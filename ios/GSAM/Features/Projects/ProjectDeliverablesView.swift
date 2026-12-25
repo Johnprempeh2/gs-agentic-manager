@@ -48,7 +48,7 @@ struct ProjectDeliverablesView: View {
         .overlay {
             WSListOverlay(
                 feed: feed, noun: "deliverables", isEmpty: feed.all.isEmpty, isFiltered: !feed.search.isEmpty,
-                emptySymbol: "shippingbox", emptyMessage: "No deliverables yet. They appear here when the team finishes work in this project."
+                emptySymbol: "shippingbox", emptyMessage: "They appear here when the team finishes work in this project."
             )
         }
         .navigationTitle("Deliverables")

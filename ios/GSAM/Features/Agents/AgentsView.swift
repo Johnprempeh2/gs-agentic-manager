@@ -112,7 +112,10 @@ struct AgentsView: View {
                 }
             case let .loaded(rows):
                 if rows.isEmpty {
-                    GSEmptyState(title: "No agents yet", symbol: "person.3", message: "Hire one in Settings, under Agents.")
+                    GSEmptyState(title: "No agents yet", symbol: "person.3", message: "Your first agent leads the team and hires the rest with you.") {
+                        Button("Hire an agent") { NotificationRouter.shared.openFromOutside(.open("gsam://settings/hire")) }
+                            .buttonStyle(GSPrimaryButtonStyle())
+                    }
                 }
             }
         }
