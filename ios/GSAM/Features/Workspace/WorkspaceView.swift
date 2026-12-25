@@ -531,10 +531,10 @@ struct WSClientRow: View {
                         .lineLimit(big ? nil : 1)
                 }
                 if let deal = org.pipelines?.first, let stage = deal.stageName {
-                    Label {
+                    // Not a Label: a list gives those a wide icon column, which grows with the text.
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: "rectangle.split.3x1").accessibilityHidden(true)
                         Text("\(deal.pipelineName.map { "\($0) · " } ?? "")\(stage)")
-                    } icon: {
-                        Image(systemName: "rectangle.split.3x1")
                     }
                     .font(GS.font(size: 13, .medium, relativeTo: .footnote))
                     .foregroundStyle(GS.primary)

@@ -97,4 +97,38 @@ private struct GSLineLimit: ViewModifier {
 extension View {
     /// `.lineLimit(_:)` that lifts at the accessibility text sizes, so the words wrap instead of being cut.
     func gsLineLimit(_ lines: Int) -> some View { modifier(GSLineLimit(lines: lines)) }
+
+    /// An icon button's 44 pt target. The icon grows with the text size until it fills the circle, then stops.
+    func gsIconButton() -> some View {
+        dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: GS.Size.control, height: GS.Size.control)
+    }
+}
+
+/// A big title that never breaks inside a word: it shrinks until its longest word fits the line.
+struct GSBigTitle: View {
+    let text: String
+    let size: CGFloat
+    @ScaledMetric private var scale: CGFloat
+    @State private var width: CGFloat = 0
+
+    init(_ text: String, size: CGFloat) {
+        self.text = text
+        self.size = size
+        _scale = ScaledMetric(wrappedValue: 1, relativeTo: .largeTitle)
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.custom(GS.Weight.bold.rawValue, fixedSize: Self.fitting(text, size: size * scale, width: width)))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    static func fitting(_ text: String, size: CGFloat, width: CGFloat) -> CGFloat {
+        guard width > 0, let font = UIFont(name: GS.Weight.bold.rawValue, size: size) else { return size }
+        let longest = text.split(whereSeparator: \.isWhitespace)
+            .map { (String($0) as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return longest > width ? size * width / longest * 0.98 : size
+    }
 }

@@ -56,7 +56,7 @@ struct FirstRunCard: View {
                 Image(systemName: "ellipsis")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(GS.mutedForeground)
-                    .frame(width: 44, height: 44)
+                    .gsIconButton()
                     .contentShape(Rectangle())
             }
             .padding(.top, -10)

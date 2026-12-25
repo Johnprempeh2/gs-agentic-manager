@@ -71,7 +71,7 @@ struct PlanNoticeCard: View {
                 .accessibilityHint("Opens your plan")
                 Button { withAnimation(.snappy) { hidden = notice.id } } label: {
                     Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(GS.mutedForeground)
-                        .frame(width: GS.Size.control, height: GS.Size.control).contentShape(Rectangle())
+                        .gsIconButton().contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Hide")

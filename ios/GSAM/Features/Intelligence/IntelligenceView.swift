@@ -550,7 +550,7 @@ private struct IntelListenBar: View {
                     }
                     Spacer(minLength: 0)
                     if active {
-                        Button { player.stop() } label: { Image(systemName: "xmark").font(GS.font(.footnote, .bold)).foregroundStyle(GS.mutedForeground).frame(width: GS.Size.control, height: GS.Size.control) }
+                        Button { player.stop() } label: { Image(systemName: "xmark").font(GS.font(.footnote, .bold)).foregroundStyle(GS.mutedForeground).gsIconButton() }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Stop")
                     }
