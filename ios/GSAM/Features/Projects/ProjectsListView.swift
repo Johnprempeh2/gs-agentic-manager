@@ -105,7 +105,7 @@ struct ProjectsListView: View {
             case let .session(route): FocusSessionView(route: route, session: session, onSessionEnded: onSessionEnded)
             }
         }
-        .navigationDestination(item: $linked) {
+        .opens($linked) {
             ProjectView(link: $0.project, session: session, onSessionEnded: onSessionEnded, opening: $0.session).id($0)
         }
         .sheet(isPresented: $showsNewProject) {

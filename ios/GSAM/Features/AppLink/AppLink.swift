@@ -311,7 +311,7 @@ private struct AppLinkSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        GSStack {
             AppLinkView(link: link, session: session, onSessionEnded: onSessionEnded)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
@@ -370,7 +370,7 @@ private struct AppLinkPresenter: ViewModifier {
     func body(content: Content) -> some View {
         Group {
             if push {
-                content.navigationDestination(item: screen) { link in
+                content.opens(screen) { link in
                     AppLinkView(link: link, session: session, onSessionEnded: onSessionEnded)
                 }
             } else {

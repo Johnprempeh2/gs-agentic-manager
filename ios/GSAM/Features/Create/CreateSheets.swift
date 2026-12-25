@@ -486,6 +486,6 @@ struct NewItemButton<Item: Hashable, Sheet: View, Destination: View>: ViewModifi
                     Task { await reload() }
                 }
             }
-            .navigationDestination(item: $opened, destination: destination)
+            .opens($opened, page: destination)
     }
 }

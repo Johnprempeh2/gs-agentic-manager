@@ -61,6 +61,13 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 168...168, date: "2026-12-25", headline: "Give an agent work from its own page",
+              changes: ["An agent's page has a Give work button. It opens a new task with that agent already chosen, then opens the task.",
+                        "If the agent is paused, the new task says it starts once you resume it.",
+                        "Some buttons seemed to do nothing, because the page they opened went behind the one you were on. Examples are Message on Watch it work, and a task in a project you opened from the widget. They now open in front.",
+                        "On a deliverable, the icons sit right beside the words again, and VoiceOver reads its stage.",
+                        "The light at the top of an agent's page and Watch it work now starts at the top of the screen, with no line across it."],
+              tags: [.tasks, .team, .fixes]),
         Build(builds: 167...167, date: "2026-12-25", headline: "Read the news from start to finish",
               changes: ["At the foot of each story in Intelligence, tap the next one to read on without going back to the list.",
                         "Once a new company is set up, Today offers to invite a colleague.",

@@ -681,27 +681,39 @@ struct NewTaskSheet: View {
     @State private var failure: String?
     let model: TasksModel
     let session: Session
+    /// The agent it was opened from, already chosen.
+    let agent: AgentRow?
     let onCreated: (TaskRow) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var details = ""
     @State private var companyId: String
-    @State private var agentId = ""
+    @State private var agentId: String
     @State private var priority = "medium"
     @State private var projectId = ""
     @State private var projects: [WSProject] = []
     @State private var saving = false
     @FocusState private var titleFocused: Bool
 
-    init(model: TasksModel, session: Session, onCreated: @escaping (TaskRow) -> Void) {
+    init(model: TasksModel, session: Session, to agent: AgentRow? = nil, onCreated: @escaping (TaskRow) -> Void) {
         self.model = model
         self.session = session
+        self.agent = agent
         self.onCreated = onCreated
-        _companyId = State(initialValue: session.companies.first?.id ?? "")
+        _companyId = State(initialValue: agent?.company.id ?? session.companies.first?.id ?? "")
+        _agentId = State(initialValue: agent?.agent.id ?? "")
     }
 
     private var company: Company? { session.companies.first { $0.id == companyId } }
-    private var agents: [Agent] { model.agents.first { $0.company.id == companyId }?.agents ?? [] }
+    /// The server refuses work for an agent that still waits for approval.
+    private var agents: [Agent] {
+        (model.agents.first { $0.company.id == companyId }?.agents ?? [agent?.agent].compactMap(\.self)).filter { $0.status != "pending_approval" }
+    }
+
+    private var whatHappens: String {
+        if agentId.isEmpty { return "It waits in the list until someone takes it." }
+        return agents.first { $0.id == agentId }?.status == "paused" ? "The agent is paused. It starts once you resume it." : "The agent starts on it right away."
+    }
 
     var body: some View {
         NavigationStack {
@@ -715,7 +727,7 @@ struct NewTaskSheet: View {
                         .font(GS.font(.body))
                         .lineLimit(3 ... 8)
                 }
-                if session.companies.count > 1 {
+                if session.companies.count > 1, agent == nil {
                     SettingsSection("Company") {
                         SettingsPicker("Company", selection: $companyId) {
                             ForEach(session.companies) { Text($0.name).tag($0.id) }
@@ -735,7 +747,7 @@ struct NewTaskSheet: View {
                         ForEach(agents) { Text($0.name).tag($0.id) }
                     }
                 } footer: {
-                    Text(agentId.isEmpty ? "It waits in the list until someone takes it." : "The agent starts on it right away.")
+                    Text(whatHappens)
                 }
                 SettingsSection {
                     SettingsPicker("Priority", selection: $priority) {
