@@ -2,23 +2,30 @@
 /**
  * check-dark-pairs.mjs
  *
- * Fails when a `text-<colour>-600` or `bg-<colour>-600` Tailwind palette class
- * in `ui/src` has no `dark:` sibling of the same utility in the same class
- * string (GRE-9899, row 941). A 600-step colour is tuned for a light surface;
- * on the dark surfaces it drops below the 4.5:1 text contrast minimum
- * (`text-blue-600` on the dark `--secondary` reads at 2.97:1). The same bug
- * came back one badge at a time (GRE-9852, GRE-9899), so this check catches it
- * before review.
+ * Fails when a `text-<colour>-600|700|800|900` or `bg-<colour>-600` Tailwind
+ * palette class in `ui/src` has no `dark:` sibling of the same utility in the
+ * same class string (GRE-9899, row 941; GRE-9954, row 946). A 600-step colour
+ * is tuned for a light surface; on the dark surfaces it drops below the 4.5:1
+ * text contrast minimum (`text-blue-600` on the dark `--secondary` reads at
+ * 2.97:1). The darker text steps are worse still (`text-green-700` 3.10:1,
+ * `text-amber-800` 2.12:1), so text is checked from 600 to 900. Background
+ * classes stay at 600 only: a `bg-*-700+` is a deliberate dark surface that
+ * carries its own light foreground and reads the same in both themes. The
+ * same bug came back one badge at a time (GRE-9852, GRE-9899, GRE-9951), so
+ * this check catches it before review.
  *
  * What counts as paired: the same string literal carries `dark:text-...` for a
- * `text-...-600` class, or `dark:bg-...` for a `bg-...-600` class. Classes in a
+ * `text-...-N00` class, or `dark:bg-...` for a `bg-...-600` class. Classes in a
  * different literal (another `cn()` argument) do not count; put the pair in
  * one string so a reader sees both at once.
  *
  *   text-blue-600 dark:text-blue-400       ok
+ *   text-amber-800 dark:text-amber-300     ok
  *   bg-emerald-600 dark:bg-emerald-500     ok
  *   text-blue-600                          fail
+ *   text-green-700                         fail
  *   text-blue-600 dark:border-blue-400     fail (wrong utility)
+ *   bg-zinc-700                            not a candidate (dark surface)
  *
  * Comments and test files (`*.test.*`) are not scanned.
  *
@@ -47,13 +54,17 @@ const PALETTE = [
   "pink", "rose",
 ].join("|");
 
-// A `text-` or `bg-` palette class at step 600, with its variant prefixes
-// (`hover:`, `dark:`, `group-hover:`...) captured so a `dark:` prefix can be
-// told apart from the light-mode class it should pair with.
+// A `text-` or `bg-` palette class at step 600 to 900, with its variant
+// prefixes (`hover:`, `dark:`, `group-hover:`...) captured so a `dark:` prefix
+// can be told apart from the light-mode class it should pair with. The step
+// is captured so `bg-` can be limited to 600 in findUnpaired.
 const CANDIDATE_RE = new RegExp(
-  `(?<![\\w-:])((?:[\\w-]+:)*)((text|bg)-(?:${PALETTE})-600(?:/\\d+)?)(?![\\w-])`,
+  `(?<![\\w-:])((?:[\\w-]+:)*)((text|bg)-(?:${PALETTE})-(600|700|800|900)(?:/\\d+)?)(?![\\w-])`,
   "g",
 );
+
+const TEXT_STEPS = new Set(["600", "700", "800", "900"]);
+const BG_STEPS = new Set(["600"]);
 
 /**
  * Pull the string literals out of a TS/TSX source: double- and single-quoted
@@ -112,7 +123,7 @@ export function extractStringLiterals(source) {
 }
 
 /**
- * Unpaired `text-*-600` / `bg-*-600` classes in one class string.
+ * Unpaired `text-*-600..900` / `bg-*-600` classes in one class string.
  * Returns [{ cls, utility, suggestion }].
  */
 export function findUnpaired(classString) {
@@ -121,10 +132,12 @@ export function findUnpaired(classString) {
     const prefixes = match[1];
     const cls = match[2];
     const utility = match[3];
+    const step = match[4];
+    if (!(utility === "text" ? TEXT_STEPS : BG_STEPS).has(step)) continue;
     if (prefixes.split(":").includes("dark")) continue; // this is the dark half
     const pairRe = new RegExp(`(?<![\\w-])dark:(?:[\\w-]+:)*${utility}-`);
     if (pairRe.test(classString)) continue;
-    const colour = cls.replace(/^(?:text|bg)-/, "").replace(/-600.*$/, "");
+    const colour = cls.replace(/^(?:text|bg)-/, "").replace(/-[6-9]00.*$/, "");
     const suggestion = utility === "text" ? `dark:text-${colour}-400` : `dark:bg-${colour}-500`;
     findings.push({ cls, utility, suggestion });
   }
@@ -241,9 +254,9 @@ export function run({
   }
 
   log("check-dark-pairs summary");
-  log(`  text-*-600 / bg-*-600 classes with no dark: pair: ${findings.length}`);
-  log(`  Covered by the allowlist:                        ${findings.length - failing.length}`);
-  log(`  Not covered (fail):                              ${failing.length}`);
+  log(`  text-*-600..900 / bg-*-600 classes with no dark: pair: ${findings.length}`);
+  log(`  Covered by the allowlist:                             ${findings.length - failing.length}`);
+  log(`  Not covered (fail):                                   ${failing.length}`);
 
   if (stale.length > 0) {
     log("\nAllowlist entries higher than what is in the code (good). Lower them with:");
@@ -261,7 +274,7 @@ export function run({
     return 1;
   }
 
-  log("\nEvery text-*-600 / bg-*-600 class has a dark: pair or an allowlist entry.");
+  log("\nEvery text-*-600..900 / bg-*-600 class has a dark: pair or an allowlist entry.");
   return 0;
 }
 
