@@ -272,11 +272,18 @@ struct TaskRowView: View {
             .frame(width: glyph + 4)
             .padding(.top, 1)
             VStack(alignment: .leading, spacing: 4) {
-                Text(row.task.title)
-                    .font(GS.font(size: 15, row.task.isUnreadForMe == true ? .bold : .semibold, relativeTo: .subheadline))
-                    .foregroundStyle(GS.foreground)
-                    .strikethrough(row.task.status == "cancelled")
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                // The time sits beside the title only: the lines below keep the full width.
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(row.task.title)
+                        .font(GS.font(size: 15, row.task.isUnreadForMe == true ? .bold : .semibold, relativeTo: .subheadline))
+                        .foregroundStyle(GS.foreground)
+                        .strikethrough(row.task.status == "cancelled")
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    if !typeSize.isAccessibilitySize {
+                        Spacer(minLength: 0)
+                        time.frame(width: timeColumn, alignment: .trailing)
+                    }
+                }
                 details
                     .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 if let subtasks {
@@ -289,10 +296,7 @@ struct TaskRowView: View {
                 }
                 if typeSize.isAccessibilitySize { time }
             }
-            if !typeSize.isAccessibilitySize {
-                Spacer(minLength: 0)
-                time.frame(width: timeColumn, alignment: .trailing)
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
@@ -419,7 +423,8 @@ struct TaskDetailView: View {
                                      agentNames: names(agents), files: deliverables.files)
                     TaskDeliverablesSection(model: deliverables, company: row.company, names: names(agents))
                 }),
-                composerPrompt: "Comment"
+                composerPrompt: "Comment",
+                barTitle: current.task.identifier
             )
         }
         .toolbar {
@@ -752,7 +757,7 @@ struct NewTaskSheet: View {
                     Text(whatHappens)
                 }
                 SettingsSection {
-                    SettingsPicker("Priority", selection: $priority) {
+                    SettingsPicker("Priority", selection: $priority, current: priority.capitalized) {
                         ForEach(TaskItem.priorityOrder, id: \.self) { priority in
                             Label(priority.capitalized, systemImage: TaskItem.prioritySymbol(priority)).tag(priority)
                         }

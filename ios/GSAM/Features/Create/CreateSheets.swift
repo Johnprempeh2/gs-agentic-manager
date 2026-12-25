@@ -344,7 +344,7 @@ struct ClientPickerSheet: View {
                     .padding(.horizontal, 16)
                     .wsHeaderRow()
                 ForEach(model.sections.flatMap(\.items)) { org in
-                    Button { onPick(org); dismiss() } label: { WSClientRow(org: org) }
+                    Button { onPick(org); dismiss() } label: { WSClientRow(org: org, showsStatus: model.status.isEmpty) }
                         .wsRow()
                 }
                 if model.hasMore {

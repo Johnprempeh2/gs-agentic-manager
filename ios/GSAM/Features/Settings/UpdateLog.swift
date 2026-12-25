@@ -61,6 +61,13 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 172...172, date: "2026-12-25", headline: "Today's green light, on more pages",
+              changes: ["Clients, goals, deliverables, pipelines, deals and projects now have the green light Today has.",
+                        "A project, a goal, a client or an agent no longer shows its name twice. The bar shows it once you scroll past it.",
+                        "The bar on a task shows its number, not the start of a title that is already below it.",
+                        "In task lists, the line with the status and who has it now uses the full width, so names are not cut short.",
+                        "Rows under Clients no longer all say Client. A deal says when it moved to its stage in plain English."],
+              tags: [.workspace, .tasks, .team, .fixes]),
         Build(builds: 171...171, date: "2026-12-25", headline: "Nothing you type is lost by accident",
               changes: ["Cancel now asks before it throws away what you typed, and a swipe down no longer closes the sheet once you have started. This covers new tasks, projects, goals, clients, contacts, deals, focus sessions, groups and polls.",
                         "The same goes for a problem report, a meeting write-up, asking for changes, a reason for a decision, editing a task, your Intelligence topics and a plan request.",

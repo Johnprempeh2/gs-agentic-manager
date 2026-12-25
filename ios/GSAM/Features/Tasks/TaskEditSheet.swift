@@ -97,12 +97,12 @@ struct TaskEditSheet: View {
                     .accessibilityLabel("Description")
             }
             SettingsSection {
-                SettingsPicker("Status", selection: $draft.status) {
+                SettingsPicker("Status", selection: $draft.status, current: TaskItem.statusLabel(draft.status)) {
                     ForEach(TaskItem.statusOrder, id: \.self) { status in
                         Label(TaskItem.statusLabel(status), systemImage: TaskItem.statusSymbol(status)).tag(status)
                     }
                 }
-                SettingsPicker("Priority", selection: $draft.priority) {
+                SettingsPicker("Priority", selection: $draft.priority, current: draft.priority.capitalized) {
                     ForEach(TaskItem.priorityOrder, id: \.self) { priority in
                         Label(priority.capitalized, systemImage: TaskItem.prioritySymbol(priority)).tag(priority)
                     }

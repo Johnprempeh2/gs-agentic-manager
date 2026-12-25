@@ -286,6 +286,10 @@ extension View {
     /// `page` is the colour behind the content, when it is not the usual one.
     func gsScrollEdgeFade(page: Color = GS.background) -> some View { modifier(ScrollEdgeFade(page: page)) }
 
+    /// For a page whose header already says its name: the bar repeats the name
+    /// only once that header has scrolled away.
+    func gsTitleAfterScroll(_ title: String, past: CGFloat) -> some View { modifier(TitleAfterScroll(title: title, past: past)) }
+
     /// The page colour with a green light at the top, from the very top of the
     /// screen: a glow that starts under the bar shows a hard line there.
     func gsTopGlow(height: CGFloat) -> some View {
@@ -297,6 +301,30 @@ extension View {
             }
             .ignoresSafeArea()
         }
+    }
+}
+
+private struct TitleAfterScroll: ViewModifier {
+    let title: String
+    let past: CGFloat
+    @State private var isShown = false
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > past } action: { _, isPast in
+                withAnimation(.easeInOut(duration: 0.2)) { isShown = isPast }
+            }
+            // Still the page's name for Back buttons.
+            .navigationTitle(title)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text(title)
+                        .font(GS.font(.headline, .bold))
+                        .lineLimit(1)
+                        .opacity(isShown ? 1 : 0)
+                        .accessibilityHidden(!isShown)
+                }
+            }
     }
 }
 

@@ -40,7 +40,7 @@ struct WSDealDetailView: View {
                 GSEmptyState(title: "Deal closed or moved", symbol: "briefcase", message: "It is no longer open on this board.") { EmptyView() }
             }
         }
-        .background(GS.background)
+        .gsTopGlow(height: 420)
         .tint(GS.primary)
         .navigationTitle(deal?.case.caseKey ?? "Deal")
         .navigationBarTitleDisplayMode(.inline)
@@ -71,7 +71,7 @@ struct WSDealDetailView: View {
                     }
                     if let entered = deal.stageEnteredAt {
                         Label(
-                            "\(deal.isStale() ? "Stale · " : "")In this stage since \(entered.formatted(.relative(presentation: .named)))",
+                            "\(deal.isStale() ? "Stale · moved" : "Moved") to this stage \(entered.formatted(.relative(presentation: .named)))",
                             systemImage: deal.isStale() ? "clock.badge.exclamationmark" : "clock"
                         )
                         .font(GS.font(.caption, .semibold))
