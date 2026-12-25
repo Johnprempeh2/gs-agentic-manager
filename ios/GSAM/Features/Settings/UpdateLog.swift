@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 136...136, date: "2026-12-25", headline: "Change your plan by picking parts",
+              changes: [
+                  "Plan and billing, Change my plan: pick the parts to add or take away, and read what Greatstone will get before you send it.",
+                  "A request that is still with Greatstone shows on the plan page, with their latest answer.",
+                  "Turn on a reminder two weeks before your plan renews.",
+              ], tags: [.settings, .alerts], tryIt: .open("gsam://settings/billing")),
         Build(builds: 135...135, date: "2026-12-25", headline: "Easier to get started",
               changes: [
                   "Settings, Another device: a code that fills in your GSAM address. Scan it with the other device's camera, then sign in there.",

@@ -443,11 +443,18 @@ struct BillingSettingsView: View {
     @State private var runner = SettingsRunner()
     @State private var asking: PlanRequest?
     @State private var enquires = false
+    @State private var reminds = false
+    @State private var alertsOff = false
 
     var body: some View {
         SettingsScroll {
             if let client = context.client {
-                SettingsLoad(denied: "Your role can't see the plan. Ask an owner.") { try await client.billing() } content: { billing, reload in
+                SettingsLoad(denied: "Your role can't see the plan. Ask an owner.") {
+                    // The plan still shows when the requests do not load.
+                    async let tickets = try? client.supportTickets(companyId: context.companyId ?? "")
+                    return (try await client.billing(), await tickets ?? [])
+                } content: { (loaded: (BillingView, [SupportTicket]), reload) in
+                    let billing = loaded.0
                     if let account = billing.account {
                         PlanCard(account: account, status: billing.status)
                     } else {
@@ -457,6 +464,7 @@ struct BillingSettingsView: View {
                                 .buttonStyle(.plain)
                         }
                     }
+                    OpenPlanRequests(tickets: loaded.1)
                     if let usage = billing.usage, let used = usage.usedPercent { allowance(usage, used: used) }
                     if let account = billing.account, let modules = account.modules, !modules.isEmpty {
                         SettingsSection("What you have") {
@@ -472,7 +480,6 @@ struct BillingSettingsView: View {
         }
         .settingsPage("Plan and billing")
         .settingsErrors(runner)
-        .sheet(item: $asking) { PlanRequestSheet(context: context, request: $0) }
         .sheet(isPresented: $enquires) { NewToGSAMView(purpose: .plan, company: context.company?.name ?? "") }
     }
 
@@ -496,11 +503,17 @@ struct BillingSettingsView: View {
     private func manage(_ billing: BillingView, client: GSAMClient, reload: @escaping () async -> Void) -> some View {
         SettingsSection {
             if context.canWrite {
-                Button { asking = .change } label: { SettingsChevron { SettingsLabel(title: "Change my plan", symbol: "slider.horizontal.3", subtitle: "Add or remove parts, or change how you pay") } }
+                Button { asking = .change } label: { SettingsChevron { SettingsLabel(title: "Change my plan", symbol: "slider.horizontal.3", subtitle: "Add or take away parts") } }
                     .buttonStyle(.plain)
                 if billing.status?.canAskToRenew == true {
                     Button { asking = .renew } label: { SettingsChevron { SettingsLabel(title: "Start it again", symbol: "arrow.clockwise") } }
                         .buttonStyle(.plain)
+                }
+            }
+            if let date = RenewalReminder.date(renewsOn: billing.status?.renewsOn) {
+                Toggle(isOn: Binding(get: { reminds }, set: { on in Task { await remind(on, renewsOn: billing.status?.renewsOn) } })) {
+                    SettingsLabel(title: "Renewal reminder", symbol: "bell",
+                                  subtitle: alertsOff ? "Alerts are off for GSAM. Turn them on in iOS Settings." : "On \(date.formatted(.dateTime.day().month().year())), on this device")
                 }
             }
             SettingsLink(value: .support) { SettingsLabel(title: "Get help", symbol: "lifepreserver") }
@@ -513,6 +526,20 @@ struct BillingSettingsView: View {
             }
         } header: { Text("Manage") } footer: {
             Text(context.canManage ? "Greatstone agrees every change with you before it is made." : "Owners and admins can cancel the plan.")
+        }
+        .task(id: billing.status?.renewsOn) { reminds = await RenewalReminder.sync(renewsOn: billing.status?.renewsOn) }
+        .sheet(item: $asking, onDismiss: { Task { await reload() } }) {
+            PlanRequestSheet(context: context, request: $0, owned: (billing.account?.modules ?? []).map(\.key))
+        }
+    }
+
+    private func remind(_ on: Bool, renewsOn: String?) async {
+        if on {
+            reminds = await RenewalReminder.on(renewsOn: renewsOn)
+            alertsOff = !reminds
+        } else {
+            RenewalReminder.off()
+            reminds = false
         }
     }
 
@@ -576,53 +603,5 @@ private struct PlanCard: View {
         if let end = status?.accessEndsOn { return "You keep GSAM until \(BillingSettingsView.day(end)). It will not renew." }
         if status?.state == "scheduled", let start = account.termStartsOn { return "Starts on \(BillingSettingsView.day(start))" }
         return status?.renewsOn.map { "Renews on \(BillingSettingsView.day($0))" }
-    }
-}
-
-/// What to ask Greatstone about the plan.
-enum PlanRequest: String, Identifiable {
-    case change, renew
-    var id: String { rawValue }
-}
-
-/// A plan change, sent to Greatstone as an upgrade ticket ("Get help").
-private struct PlanRequestSheet: View {
-    let context: SettingsContext
-    let request: PlanRequest
-    @State private var note = ""
-    @State private var sent = false
-    @State private var runner = SettingsRunner()
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            SettingsScroll {
-                if sent {
-                    GSEmptyState(title: "Sent to Greatstone", symbol: "paperplane.fill", message: "The answer shows in Settings, Get help. Nothing changes until you agree it.")
-                } else {
-                    SettingsSection {
-                        SettingsField(title: request == .change ? "What would you like to change?" : "Anything Greatstone should know?", text: $note,
-                                      prompt: request == .change ? "For example: add Marketing, or pay monthly" : "Optional", lines: 3...8)
-                    } footer: { Text("Your company name goes with it. Nothing changes until you agree it.") }
-                    Button { Task { await send() } } label: { Text("Send to Greatstone").frame(maxWidth: .infinity) }
-                        .buttonStyle(GSPrimaryButtonStyle())
-                        .disabled(runner.busy || (request == .change && note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
-                }
-            }
-            .navigationTitle(request == .change ? "Change my plan" : "Start it again")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(sent ? "Done" : "Cancel") { dismiss() } } }
-            .settingsErrors(runner)
-        }
-        .font(GS.font(.body))
-        .tint(GS.primary)
-        .sensoryFeedback(.success, trigger: sent)
-    }
-
-    private func send() async {
-        guard let client = context.client, let companyId = context.companyId else { return }
-        let draft = SupportDraft(kind: "upgrade", title: request == .change ? "Change our plan" : "Start our plan again",
-                                 summary: String(note.trimmingCharacters(in: .whitespacesAndNewlines).prefix(SupportDraft.summaryMax)))
-        sent = await runner.run("Send to Greatstone") { _ = try await client.openSupportTicket(companyId: companyId, draft) }
     }
 }
