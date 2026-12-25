@@ -295,6 +295,7 @@ struct WSTimelineView<Item: Equatable & Identifiable & Sendable>: View where Ite
             .padding(.vertical, 8)
             .padding(.bottom, 24)
         }
+        .gsScrollEdgeFade()
         .task(id: entries.map(\.link.company.id)) { await loadAgents() }
     }
 

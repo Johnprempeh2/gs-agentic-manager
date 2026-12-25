@@ -37,7 +37,7 @@ struct IntelFindView: View {
     var body: some View {
         switch find.page {
         case let .rank(rank): IntelRankView(rank: rank, model: model)
-        case let .story(story): IntelStoryView(story: story, companyId: find.companyId)
+        case let .story(story): IntelStoryView(story, companyId: find.companyId)
         case let .day(day):
             IntelligenceView(session: model.session, day: day, onSessionEnded: onSessionEnded)
                 .navigationTitle("Intelligence")

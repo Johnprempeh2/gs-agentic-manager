@@ -835,6 +835,7 @@ private struct TaskMapOutline<Header: View>: View {
             }
             }
         }
+        .gsScrollEdgeFade()
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
     }

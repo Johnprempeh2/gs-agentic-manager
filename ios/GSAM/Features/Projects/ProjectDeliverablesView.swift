@@ -42,6 +42,7 @@ struct ProjectDeliverablesView: View {
                 .listRowBackground(GS.background)
                 .listRowSeparator(.hidden)
         }
+        .gsScrollEdgeFade()
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(GS.background)

@@ -129,6 +129,7 @@ struct WSDeliverablesView: View {
             }
             .padding(.bottom, 24)
         }
+        .gsScrollEdgeFade()
         .scrollDismissesKeyboard(.immediately)
         .refreshable { await model.load() }
         .overlay {

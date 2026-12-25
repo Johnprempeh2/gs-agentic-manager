@@ -61,6 +61,17 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 167...167, date: "2026-12-25", headline: "Read the news from start to finish",
+              changes: ["At the foot of each story in Intelligence, tap the next one to read on without going back to the list.",
+                        "Once a new company is set up, Today offers to invite a colleague.",
+                        "An invite link now says which company it is for when you send it.",
+                        "Cards no longer show through the tab bar on Intelligence, Clients, Goals, Pipelines and Deliverables."],
+              tags: [.today, .settings, .fixes]),
+        Build(builds: 166...166, date: "2026-12-25", headline: "Cards open into their pages",
+              changes: ["Tap a story in Intelligence and its card grows into the page. Pull the page down to put it back.",
+                        "Your week opens from its card on Today and closes back into it. Pulling it down no longer shows a white strip above.",
+                        "What's new says your lead, whatever yours is called."],
+              tags: [.today, .fixes]),
         Build(builds: 165...165, date: "2026-12-25", headline: "Find your widgets, and read them on any Home Screen",
               changes: ["Settings has a Widgets page: every widget, how to add one, and which are already on your screens.",
                         "When you pick a widget, Needs you now shows a sample decision with its Approve button. It used to show an empty card.",
@@ -399,7 +410,7 @@ enum UpdateLog {
               ], tags: [.chat, .today, .fixes]),
         Build(builds: 107...107, date: "2026-12-21", headline: "Nothing shows through the bottom bars",
               changes: [
-                  "On Today, Messages, Desk, Calendar, Projects and in a chat, what you scroll now fades out just above Ask Everest, the tab bar or the message box, and stays hidden behind them all the way to the bottom of the screen. No card text shows through Ask Everest any more, and nothing is at full brightness around the tab bar.",
+                  "On Today, Messages, Desk, Calendar, Projects and in a chat, what you scroll now fades out just above the Ask box, the tab bar or the message box, and stays hidden behind them all the way to the bottom of the screen. No card text shows through the Ask box any more, and nothing is at full brightness around the tab bar.",
               ], tags: [.today, .chat, .decisions, .accessibility, .fixes]),
         Build(builds: 105...106, date: "2026-12-21", headline: "Cleaner screens, one row of controls",
               changes: [

@@ -177,6 +177,12 @@ struct IntelStory: Identifiable, Hashable, Codable, Sendable {
         url = IntelligenceModel.web(trend.url)
         domain = trend.domain ?? url?.host()
     }
+
+    /// The story to read after this one, and its place in the list from 1.
+    static func next(after story: IntelStory, in list: [IntelStory]) -> (story: IntelStory, place: Int)? {
+        guard let index = list.firstIndex(of: story), index + 1 < list.count else { return nil }
+        return (list[index + 1], index + 2)
+    }
 }
 
 /// Stories kept to read later: on this phone only, gone at sign-out.

@@ -139,6 +139,7 @@ struct AgentsView: View {
                 }
             }
         }
+        .gsScrollEdgeFade()
     }
 }
 

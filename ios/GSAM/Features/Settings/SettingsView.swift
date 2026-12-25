@@ -642,6 +642,8 @@ struct SettingsScroll<Content: View>: View {
                 .padding(.bottom, GS.Space.xxl)
         }
         .scrollDismissesKeyboard(.interactively)
+        // Several of these pages sit above the tab bar: nothing may read through it.
+        .gsScrollEdgeFade()
         .background { AuroraBackground().overlay { if waves { TideWaves(strength: 0.45) } }.ignoresSafeArea() }
     }
 }

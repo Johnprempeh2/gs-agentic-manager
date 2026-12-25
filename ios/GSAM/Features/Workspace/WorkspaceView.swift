@@ -475,6 +475,7 @@ struct WSClientsView: View {
                 .wsRow()
             }
         }
+        .gsScrollEdgeFade()
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .refreshable { await model.load() }
@@ -648,6 +649,7 @@ struct WSClientDetailView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
+        .gsScrollEdgeFade()
         .background(GS.background)
         .navigationTitle(org.name)
         .navigationBarTitleDisplayMode(.inline)
@@ -856,6 +858,7 @@ struct WSProjectsView: View {
                 }
             }
         }
+        .gsScrollEdgeFade()
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
     }
@@ -950,6 +953,7 @@ struct WSProjectDetailView: View {
                 }
             }
         }
+        .gsScrollEdgeFade()
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(GS.background)
@@ -1111,6 +1115,7 @@ struct WSGoalsView: View {
                 }
             }
         }
+        .gsScrollEdgeFade()
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
     }
@@ -1274,6 +1279,7 @@ struct WSGoalDetailView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
+        .gsScrollEdgeFade()
         .background(GS.background)
         .navigationTitle(goal.title)
         .navigationBarTitleDisplayMode(.inline)
