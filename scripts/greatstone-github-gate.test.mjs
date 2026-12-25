@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FULL_MATRIX, WORKFLOW_PATH, check, checkOnce, judgeJobs, newerMainRunOnce, testedCommitFromLog } from "./greatstone-github-gate.mjs";
+import { FULL_MATRIX, WORKFLOW_PATH, check, checkOnce, failedTestsFromLog, judgeJobs, newerMainRunOnce, rerunFailed, TEST_JOBS, testOnlyFailure, testedCommitFromLog } from "./greatstone-github-gate.mjs";
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const SHA = "a".repeat(40);
@@ -174,4 +174,72 @@ test("Fork CI's dedupe job skips for a newer main run on first attempts only", (
   const yml = readFileSync(join(scriptsDir, "..", ".github", "workflows", "fork-ci.yml"), "utf8");
   assert.match(yml, /\[ "\$\{\{ github\.run_attempt \}\}" = 1 \] \\\n\s+&& newer="\$\(node scripts\/greatstone-github-gate\.mjs "\$\{\{ github\.sha \}\}" --newer-main-run "\$\{\{ github\.run_number \}\}"\)"; then\n\s+echo "\$newer" \| tee -a "\$GITHUB_STEP_SUMMARY"/);
   assert.match(yml, /cron: "30 2 \* \* \*"/, "the nightly full run stays");
+});
+
+// GRE-9909: the release queue reruns the failed jobs once when only test jobs failed.
+const red = (name, conclusion = "failure") => ({ id: 5, name, conclusion });
+
+test("testOnlyFailure: test jobs only (the result job aside); never build, typecheck, guard, licence, security or a cancelled job", () => {
+  assert.equal(testOnlyFailure([red("Tests (server 3/6)"), red("Fork CI")]), true);
+  assert.equal(testOnlyFailure([red("Tests (packages)"), red("Core journeys (e2e)", "timed_out"), red("Runner Rust tests"), red("Tests (runner TypeScript)")]), true);
+  for (const name of ["Build", "Typecheck", "Rebrand and workflow guard", "Licence check", "Tests (server security)"]) {
+    assert.equal(testOnlyFailure([red("Tests (server 3/6)"), red(name)]), false, name);
+  }
+  assert.equal(testOnlyFailure([red("Tests (server 3/6)", "cancelled")]), false);
+  assert.equal(testOnlyFailure([red("Fork CI")]), false);
+  assert.equal(testOnlyFailure([]), false);
+});
+
+test("every TEST_JOBS name is a job of fork-ci.yml", () => {
+  const yml = readFileSync(join(scriptsDir, "..", ".github", "workflows", "fork-ci.yml"), "utf8");
+  const names = new Set([...yml.matchAll(/^    name: (.+)$/gm)].map((m) => m[1].trim()));
+  for (const name of TEST_JOBS) assert.ok(FULL_MATRIX.includes(name) || names.has(name), name);
+});
+
+test("failedTestsFromLog: vitest FAIL lines from a GitHub job log, colour codes and timestamps aside", () => {
+  const log = [
+    "2026-12-23T06:49:01.1Z \x1b[31m FAIL \x1b[39m server/src/__tests__/a.test.ts > routes > answers 200 12ms",
+    "2026-12-23T06:49:01.2Z  FAIL  server/src/__tests__/a.test.ts > routes > answers 200",
+    "2026-12-23T06:49:01.3Z  FAIL  server/src/__tests__/b.test.ts",
+    "2026-12-23T06:49:01.4Z  ✓ server/src/__tests__/c.test.ts > fine",
+  ].join("\n");
+  assert.deepEqual(failedTestsFromLog(log), ["server/src/__tests__/a.test.ts > routes > answers 200"]);
+  assert.deepEqual(failedTestsFromLog(""), []);
+});
+
+test("a failed run names its id, attempt and failed jobs; --min-attempt waits for the rerun's attempt", () => {
+  let attempt = 1;
+  const api = fakeApi({
+    [`repos/actions/runs?head_sha=${SHA}&per_page=50`]: () => ({ workflow_runs: [run(4242, "push", { run_attempt: attempt })] }),
+    "repos/actions/runs/4242/jobs?filter=latest&per_page=100": () => ({ jobs: attempt === 1 ? [...greenJobs().filter((j) => j.name !== "Tests (server 3/6)"), { id: 77, name: "Tests (server 3/6)", status: "completed", conclusion: "failure" }] : greenJobs() }),
+  });
+  const failed = checkOnce(api, SHA);
+  assert.deepEqual([failed.state, failed.run, failed.failed], ["failed", { id: 4242, attempt: 1, url: "https://x/runs/4242" }, [{ id: 77, name: "Tests (server 3/6)", conclusion: "failure" }]]);
+  // GitHub has not started attempt 2 yet: the old red attempt does not count.
+  assert.equal(checkOnce(api, SHA, { minAttempt: { runId: 4242, attempt: 2 } }).state, "pending");
+  attempt = 2;
+  const passed = checkOnce(api, SHA, { minAttempt: { runId: 4242, attempt: 2 } });
+  assert.equal(passed.state, "passed");
+  assert.match(passed.message, /attempt 2\)$/);
+});
+
+test("rerunFailed reads the failing tests, asks GitHub to rerun the failed jobs, and names the new attempt; a run on another commit is refused", () => {
+  const posts = [];
+  const jobs = [ok("Build"), { id: 77, name: "Tests (server 3/6)", status: "completed", conclusion: "failure" }, { id: 78, name: "Fork CI", status: "completed", conclusion: "failure" }];
+  const table = {
+    "repos/actions/runs/4242": run(4242, "push", { head_sha: SHA, run_attempt: 1 }),
+    "repos/actions/runs/4242/jobs?filter=latest&per_page=100": { jobs },
+    "repos/actions/jobs/77/logs": " FAIL  src/a.test.ts > adds up\n",
+  };
+  const api = (path, opts = {}) => {
+    if (opts.method === "POST") { posts.push(path); return {}; }
+    return fakeApi(table)(path);
+  };
+  const result = rerunFailed(api, SHA, 4242);
+  assert.deepEqual([result.state, result.attempt, result.tests], ["rerun", 2, [{ job: "Tests (server 3/6)", tests: ["src/a.test.ts > adds up"] }]]);
+  assert.deepEqual(posts, ["repos/{repo}/actions/runs/4242/rerun-failed-jobs"]);
+  assert.equal(rerunFailed(api, HEAD, 4242).state, "refused");
+  assert.equal(posts.length, 1, "nothing rerun for another commit");
+  const refusing = (path, opts = {}) => (opts.method === "POST" ? null : fakeApi(table)(path));
+  assert.equal(rerunFailed(refusing, SHA, 4242).state, "refused");
 });
