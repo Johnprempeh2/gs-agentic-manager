@@ -73,7 +73,7 @@ struct IntelligenceView: View {
             }
         }
         .navigationDestination(for: IntelStory.self) { story in
-            IntelStoryView(story: story, companyId: model.company?.id ?? "")
+            IntelStoryView(story, companyId: model.company?.id ?? "", among: part == Part.saved.rawValue ? saved : model.stories + model.trends)
                 .navigationTransition(.zoom(sourceID: story, in: zoom))
         }
         .navigationDestination(for: IntelRank.self) { IntelRankView(rank: $0, model: model) }
@@ -615,9 +615,18 @@ struct IntelAskButton: View {
 // MARK: - One story
 
 struct IntelStoryView: View {
-    let story: IntelStory
+    /// Starts as the one tapped; "Next" moves on without going back to the list.
+    @State private var story: IntelStory
     let companyId: String
+    /// As it was when the page opened, so taking a story out of Saved keeps the place.
+    @State private var list: [IntelStory]
     @State private var page: WebPage?
+
+    init(_ story: IntelStory, companyId: String, among list: [IntelStory] = []) {
+        _story = State(initialValue: story)
+        self.companyId = companyId
+        _list = State(initialValue: list)
+    }
 
     var body: some View {
         SettingsScroll(waves: true) {
@@ -649,13 +658,41 @@ struct IntelStoryView: View {
                 }
                 IntelAskButton(item: .init(companyId: companyId, draft: "About \"\(story.title)\"\(story.url.map { " (\($0.absoluteString))" } ?? ""): "))
             }
+            if list.count > 1 { onward }
         }
+        // Each story starts at its top.
+        .id(story)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { SaveStoryButton(story: story, companyId: companyId) }
             if let url = story.url { ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url, subject: Text(story.title)) } }
         }
         .sheet(item: $page) { SafariView(url: $0.url).ignoresSafeArea() }
+    }
+
+    @ViewBuilder
+    private var onward: some View {
+        if let next = IntelStory.next(after: story, in: list) {
+            Button {
+                withAnimation { story = next.story }
+                AccessibilityNotification.ScreenChanged().post()
+            } label: {
+                HStack(spacing: GS.Space.m) {
+                    VStack(alignment: .leading, spacing: GS.Space.xs) {
+                        Text("Next, \(next.place) of \(list.count)").font(GS.font(.footnote, .semibold)).foregroundStyle(GS.mutedForeground)
+                        Text(next.story.title).font(GS.font(.headline, .semibold)).foregroundStyle(GS.foreground).multilineTextAlignment(.leading)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "arrow.right").font(.headline).foregroundStyle(GS.primary).accessibilityHidden(true)
+                }
+                .intelCard()
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+        } else {
+            Text("That is the last story.").font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground).frame(maxWidth: .infinity)
+        }
     }
 
     private func part(_ title: String, tint: Color? = nil, @ViewBuilder _ content: () -> some View) -> some View {

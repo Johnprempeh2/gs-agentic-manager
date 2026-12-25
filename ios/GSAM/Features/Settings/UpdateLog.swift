@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 167...167, date: "2026-12-25", headline: "Read the news from start to finish",
+              changes: ["At the foot of each story in Intelligence, tap the next one to read on without going back to the list.",
+                        "Once a new company is set up, Today offers to invite a colleague.",
+                        "An invite link now says which company it is for when you send it.",
+                        "Cards no longer show through the tab bar on Intelligence, Clients, Goals, Pipelines and Deliverables."],
+              tags: [.today, .settings, .fixes]),
         Build(builds: 166...166, date: "2026-12-25", headline: "Cards open into their pages",
               changes: ["Tap a story in Intelligence and its card grows into the page. Pull the page down to put it back.",
                         "Your week opens from its card on Today and closes back into it. Pulling it down no longer shows a white strip above.",

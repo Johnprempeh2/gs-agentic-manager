@@ -273,6 +273,7 @@ import UserNotifications
         #expect(FirstRunAction.chooseLead.link(prefix: "NWL") == .lead)
         #expect(FirstRunAction.hireAgent.link(prefix: "NWL") == .settings("hire"))
         #expect(FirstRunAction.addConnector.link(prefix: "NWL") == .settings("add-connector"))
+        #expect(FirstRunAction.invite.link(prefix: "NWL") == .settings("invites"))
         #expect(FirstRunAction.newProject.link(prefix: "NWL") == nil)
 
         // Messages: hire with no agents, else pick the lead.

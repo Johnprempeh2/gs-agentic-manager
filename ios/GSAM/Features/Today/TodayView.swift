@@ -352,7 +352,7 @@ struct TodayView: View {
                 askAlerts = false
                 reloadFirstRun()
             }
-        case .chooseLead, .hireAgent, .addConnector:
+        case .chooseLead, .hireAgent, .addConnector, .invite:
             link = action.link(prefix: firstRun?.company?.issuePrefix)
         }
     }

@@ -55,7 +55,7 @@ enum FirstRunStep: String, CaseIterable, Identifiable, Sendable {
 
 /// Where a set-up step or an empty screen's button goes.
 enum FirstRunAction: Equatable, Sendable {
-    case chooseLead, hireAgent, addConnector, newProject, firstConversation, turnOnAlerts, quickStarts
+    case chooseLead, hireAgent, addConnector, newProject, firstConversation, turnOnAlerts, quickStarts, invite
 
     /// The app link it opens; nil for the ones a screen handles itself
     /// (the New project sheet, the first conversation, the alerts permission, Quick starts).
@@ -64,6 +64,7 @@ enum FirstRunAction: Equatable, Sendable {
         case .chooseLead: .lead
         case .hireAgent: .settings("hire")
         case .addConnector: .settings(FirstRun.addConnectorSection)
+        case .invite: .settings("invites")
         case .newProject, .firstConversation, .turnOnAlerts, .quickStarts: nil
         }
     }

@@ -49,6 +49,7 @@ struct WSPipelinesView: View {
             .padding(.top, 8)
             .padding(.bottom, 24)
         }
+        .gsScrollEdgeFade()
         .refreshable { await load() }
         .overlay {
             WSListOverlay(
@@ -419,6 +420,7 @@ private struct WSStageColumnView: View {
             .padding(.bottom, 24)
             .animation(.snappy, value: column.deals.map(\.id))
         }
+        .gsScrollEdgeFade()
         .scrollIndicators(.hidden)
         .refreshable { await model.load() }
     }

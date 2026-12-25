@@ -208,6 +208,13 @@ import WidgetKit
         #expect(capped.hasSuffix("That is all."))
     }
 
+    @Test func aStoryLeadsToTheNext() {
+        let list = ["A", "B", "C"].enumerated().map { IntelStory(IntelReport.News(headline: $0.element), index: $0.offset) }
+        #expect(IntelStory.next(after: list[0], in: list)?.story == list[1])
+        #expect(IntelStory.next(after: list[0], in: list)?.place == 2)
+        #expect(IntelStory.next(after: list[2], in: list) == nil)
+    }
+
     @Test func aStoryIsSavedOnceForItsCompany() {
         let first = IntelStory(IntelReport.News(headline: "A", url: "https://example.com/a"), index: 0)
         let moved = IntelStory(IntelReport.News(headline: "A", url: "https://example.com/a"), index: 3)
