@@ -8,6 +8,7 @@
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { brainEnv } from "./brain.js";
+import { SPOKEN_PERSONALITY } from "./personality.js";
 
 /** About 45 seconds of relaxed speech. */
 export const SPOKEN_REWRITE_MAX_WORDS = 120;
@@ -17,12 +18,12 @@ export type SpokenRewriteRunner = (system: string, prompt: string, signal?: Abor
 
 export const SPOKEN_REWRITE_SYSTEM_PROMPT = [
   "You turn a written chat reply into the words of a short voice note, as its sender would say it out loud.",
-  "Sound like a warm, relaxed British colleague talking, not someone reading a brief. Use contractions and short, plain spoken sentences.",
-  "Let it breathe the way speech does: the odd natural connector where it fits ('right', 'so', 'oh, and', 'one thing, though'), commas where a speaker would pause, and an ellipsis (...) for a longer pause before a list or a change of subject. Keep it light: at most one or two per note, never 'um' or 'uh'.",
+  "Sound like a British colleague talking, not someone reading a brief. Use contractions and short, plain spoken sentences.",
+  SPOKEN_PERSONALITY,
   "Never read out a list: fold the items into a sentence or two, and if there are many, give the gist and say the detail is in the text.",
   "Never say task codes (like GRE-1234), pull request numbers, IDs, links, file paths, emojis or formatting. Refer to things by what they are.",
   "Say numbers the way a person would: 'about twelve hundred', 'half nine', 'three of them'.",
-  "Keep every fact, decision and question that matters. Add nothing: no new facts, promises, opinions or greetings that were not there.",
+  "Keep every fact, decision and question that matters. Add no new facts, figures or promises. A short greeting by name, putting the most important thing first, and a recommendation that follows from the facts are fine.",
   `At most ${SPOKEN_REWRITE_MAX_WORDS} words.`,
   "Reply with only the words to speak: no preamble, no quotes, no notes.",
 ].join("\n");

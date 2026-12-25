@@ -1,0 +1,234 @@
+import MessageUI
+import SwiftUI
+
+/// What someone new tells Greatstone when they ask for their own GSAM.
+struct GSAMEnquiry: Equatable {
+    enum Purpose: Equatable {
+        /// A new company, from the sign-in screen.
+        case newOffice
+        /// A company that uses GSAM and has no plan recorded.
+        case plan
+    }
+
+    /// Jobs to hand over: the parts of GSAM that are sold, in plain words.
+    enum Area: String, CaseIterable, Identifiable {
+        case crm = "Sales and CRM", marketing = "Marketing and content", website = "Website", booking = "Booking",
+             strategy = "Goals and reporting", knowledge = "Company knowledge", software = "Software development"
+        var id: String { rawValue }
+        var symbol: String {
+            switch self {
+            case .crm: "person.2"
+            case .marketing: "megaphone"
+            case .website: "globe"
+            case .booking: "calendar"
+            case .strategy: "target"
+            case .knowledge: "books.vertical"
+            case .software: "chevron.left.forwardslash.chevron.right"
+            }
+        }
+    }
+
+    /// The website form's own choices.
+    static let sizes = ["Under 10", "11 to 50", "51 to 250", "More than 250"]
+    /// The address on Greatstone's public contact page.
+    static let address = "dx@greatstonesoftware.co.uk"
+    /// The same enquiry on the website, with GSAM already chosen.
+    static let webForm = URL(string: "https://greatstoneint.com/contact#enquire/gs-agentic-manager")!
+    static let privacy = URL(string: "https://greatstoneint.com/privacy")!
+
+    var purpose = Purpose.newOffice
+    var areas: Set<Area> = []
+    var size = ""
+    var name = ""
+    var company = ""
+    var note = ""
+
+    private static func trim(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// Their reply address is the one the email comes from.
+    var ready: Bool { !Self.trim(name).isEmpty && !Self.trim(company).isEmpty }
+    var started: Bool { self != GSAMEnquiry(purpose: purpose) }
+
+    var subject: String {
+        purpose == .newOffice ? "GSAM for \(Self.trim(company))" : "GSAM plan for \(Self.trim(company))"
+    }
+
+    /// Only what the person typed or picked; they read it in Mail before it goes.
+    var body: String {
+        var lines = [purpose == .newOffice ? "I would like GSAM set up for my company." : "I would like to talk about a GSAM plan for my company.", "",
+                     "Name: \(Self.trim(name))", "Company: \(Self.trim(company))"]
+        if !size.isEmpty { lines.append("Team size: \(size)") }
+        let picked = Area.allCases.filter(areas.contains).map(\.rawValue)
+        if !picked.isEmpty { lines += ["", "Work to hand over:"] + picked.map { "- \($0)" } }
+        if !Self.trim(note).isEmpty { lines += ["", Self.trim(note)] }
+        return (lines + ["", "Sent from the GSAM iPhone app."]).joined(separator: "\n")
+    }
+
+    /// For a phone whose mail app is not Apple's.
+    var mailto: URL? {
+        var parts = URLComponents()
+        parts.scheme = "mailto"
+        parts.path = Self.address
+        parts.queryItems = [URLQueryItem(name: "subject", value: subject), URLQueryItem(name: "body", value: body)]
+        // Mail apps read "+" as a plus and "&" as the next field.
+        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return parts.url
+    }
+}
+
+/// "New to GSAM?": what it is, what to hand over, and an enquiry to
+/// Greatstone. Nothing leaves the phone until the person sends the email.
+struct NewToGSAMView: View {
+    @State private var enquiry: GSAMEnquiry
+    @State private var mail: Mail?
+    @State private var web: WebPage?
+    @State private var handedOver = false
+    @State private var asksToLeave = false
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    init(purpose: GSAMEnquiry.Purpose = .newOffice, company: String = "", name: String = "") {
+        _enquiry = State(initialValue: GSAMEnquiry(purpose: purpose, name: name, company: company))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group { if handedOver { thanks } else { form } }
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(handedOver ? "Done" : "Cancel") { if enquiry.started, !handedOver { asksToLeave = true } else { dismiss() } }
+                            .confirmationDialog("Leave without sending?", isPresented: $asksToLeave, titleVisibility: .visible) {
+                                Button("Leave", role: .destructive) { dismiss() }
+                            }
+                    }
+                }
+        }
+        .font(GS.font(.body))
+        .tint(GS.primary)
+        .interactiveDismissDisabled(enquiry.started && !handedOver)
+        .sheet(item: $mail) { mail in
+            MailComposer(mail: mail) { sent in
+                self.mail = nil
+                if sent { handedOver = true }
+            }
+            .ignoresSafeArea()
+        }
+        .sheet(item: $web) { SafariView(url: $0.url).ignoresSafeArea() }
+        .sensoryFeedback(.success, trigger: handedOver)
+    }
+
+    // MARK: The form
+
+    private var form: some View {
+        SettingsScroll(waves: true) {
+            VStack(alignment: .leading, spacing: GS.Space.s) {
+                GreatstoneMark(height: 34)
+                Text(enquiry.purpose == .newOffice ? "Your own digital office" : "Talk about your plan")
+                    .font(GS.font(size: 30, .bold, relativeTo: .largeTitle))
+                    .foregroundStyle(GS.foreground)
+                    .accessibilityAddTraits(.isHeader)
+                Text(enquiry.purpose == .newOffice
+                    ? "A team of AI agents that does the repeat work and asks you when it matters."
+                    : "Tell Greatstone what your company needs from GSAM.")
+                    .font(GS.font(.body)).foregroundStyle(GS.mutedForeground)
+            }
+            .padding(.horizontal, GS.Space.s)
+
+            if enquiry.purpose == .newOffice {
+                SettingsSection {
+                    promise("checkmark.seal", "You decide", "Agents stop and ask where you say they should.")
+                    promise("lock", "Yours alone", "A separate, private GSAM for your company.")
+                    promise("iphone", "In your pocket", "Approve, chat and call your team from here.")
+                }
+            }
+
+            VStack(alignment: .leading, spacing: GS.Space.m) {
+                GSSectionHeader("What should it take off your hands?").padding(.horizontal, GS.Space.l)
+                LazyVGrid(columns: typeSize.isAccessibilitySize ? [GridItem()] : [GridItem(spacing: GS.Space.s), GridItem(spacing: GS.Space.s)], spacing: GS.Space.s) {
+                    ForEach(GSAMEnquiry.Area.allCases) { area in areaButton(area) }
+                }
+                .sensoryFeedback(.selection, trigger: enquiry.areas)
+            }
+
+            SettingsSection("About you") {
+                SettingsField(title: "Your name", text: $enquiry.name).textContentType(.name)
+                SettingsField(title: "Company", text: $enquiry.company).textContentType(.organizationName)
+                SettingsPicker("Team size", selection: $enquiry.size) {
+                    Text("Choose").tag("")
+                    ForEach(GSAMEnquiry.sizes, id: \.self) { Text($0).tag($0) }
+                }
+                SettingsField(title: "Anything else", text: $enquiry.note, prompt: "The work that keeps coming back", lines: 2...6)
+            }
+
+            VStack(alignment: .leading, spacing: GS.Space.s) {
+                Button { send() } label: { Text("Ask Greatstone").frame(maxWidth: .infinity) }
+                    .buttonStyle(GSPrimaryButtonStyle())
+                    .disabled(!enquiry.ready)
+                Button { web = WebPage(url: GSAMEnquiry.webForm) } label: {
+                    Text("Use the website form instead").frame(maxWidth: .infinity, minHeight: GS.Size.control)
+                }
+                .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary)
+                Text("This opens an email for you to check and send. Greatstone uses it to reply to you.")
+                    .font(GS.font(.caption)).foregroundStyle(GS.mutedForeground)
+                Button("Privacy policy") { web = WebPage(url: GSAMEnquiry.privacy) }
+                    .font(GS.font(.caption, .semibold)).foregroundStyle(GS.primary).frame(minHeight: GS.Size.control)
+            }
+            .padding(.horizontal, GS.Space.s)
+        }
+    }
+
+    private func promise(_ symbol: String, _ title: String, _ detail: String) -> some View {
+        SettingsLabel(title: title, symbol: symbol, subtitle: detail).accessibilityElement(children: .combine)
+    }
+
+    private func areaButton(_ area: GSAMEnquiry.Area) -> some View {
+        let picked = enquiry.areas.contains(area)
+        return Button {
+            if picked { enquiry.areas.remove(area) } else { enquiry.areas.insert(area) }
+        } label: {
+            HStack(spacing: GS.Space.s) {
+                Image(systemName: picked ? "checkmark" : area.symbol).font(GS.font(.footnote, .semibold)).frame(width: 20)
+                Text(area.rawValue).font(GS.font(.subheadline, .semibold)).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(picked ? GS.primaryForeground : GS.foreground)
+            .padding(.horizontal, GS.Space.m)
+            .frame(maxWidth: .infinity, minHeight: GS.Size.row)
+            .background { if picked { RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).fill(GS.primary) } }
+            .gsGlass(cornerRadius: GS.Radius.card, interactive: true)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(picked ? .isSelected : [])
+    }
+
+    private func send() {
+        if MFMailComposeViewController.canSendMail() {
+            mail = Mail(to: GSAMEnquiry.address, subject: enquiry.subject, body: enquiry.body, screenshot: nil, composer: true)
+        } else if let url = enquiry.mailto {
+            // No mail app at all: the website form still reaches them.
+            openURL(url) { opened in if opened { handedOver = true } else { web = WebPage(url: GSAMEnquiry.webForm) } }
+        }
+    }
+
+    // MARK: After
+
+    private var thanks: some View {
+        SettingsScroll(waves: true) {
+            VStack(alignment: .leading, spacing: GS.Space.s) {
+                Image(systemName: "paperplane.fill").font(.largeTitle).foregroundStyle(GS.primary).accessibilityHidden(true)
+                Text("What happens next").font(GS.font(.title, .bold)).foregroundStyle(GS.foreground).accessibilityAddTraits(.isHeader)
+                Text("Once your email has gone, Greatstone replies to the address you sent it from.")
+                    .font(GS.font(.body)).foregroundStyle(GS.mutedForeground)
+            }
+            .padding(.horizontal, GS.Space.s)
+            SettingsSection {
+                promise("phone", "A free first talk", "Which work keeps coming back, and whether GSAM fits.")
+                promise("hammer", "Your GSAM is set up", "Your agents, your connections, your approval points.")
+                promise("person.badge.key", "You sign in here", "Greatstone sends your address. Type it on the first screen.")
+            }
+        }
+    }
+}

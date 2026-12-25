@@ -4,6 +4,10 @@ import SwiftUI
 struct SignInView: View {
     @Bindable var store: SessionStore
     @State private var isStarting = false
+    @State private var isNew = false
+    @State private var looksAround = false
+    /// Ask for a GSAM once "Look around" has closed.
+    @State private var asksNext = false
 
     var body: some View {
         NavigationStack {
@@ -71,10 +75,33 @@ struct SignInView: View {
                         .foregroundStyle(GS.mutedForeground)
                         .padding(.horizontal, 8)
                 }
+
+                SettingsSection {
+                    Button { isNew = true } label: {
+                        SettingsChevron { SettingsLabel(title: "New to GSAM?", symbol: "sparkles", subtitle: "Ask for your own digital office") }
+                            .font(GS.font(.body))
+                    }
+                    .buttonStyle(.plain)
+                    Button { looksAround = true } label: {
+                        SettingsChevron { SettingsLabel(title: "Look around first", symbol: "eye", subtitle: "Try a sample company, no sign-in") }
+                            .font(GS.font(.body))
+                    }
+                    .buttonStyle(.plain)
+                }
             }
             .tint(GS.primary)
             .gsReadableWidth(560)
             .toolbar(.hidden, for: .navigationBar)
+        }
+        #if DEBUG
+        .task {
+            if UserDefaults.standard.bool(forKey: "GSAMNew") { isNew = true }
+            if UserDefaults.standard.object(forKey: "GSAMLookStep") != nil { looksAround = true }
+        }
+        #endif
+        .sheet(isPresented: $isNew) { NewToGSAMView() }
+        .fullScreenCover(isPresented: $looksAround, onDismiss: { if asksNext { asksNext = false; isNew = true } }) {
+            LookAroundView { asksNext = true; looksAround = false }
         }
         .sheet(isPresented: approvalSheetBinding) {
             if case let .waitingForApproval(url) = store.state {

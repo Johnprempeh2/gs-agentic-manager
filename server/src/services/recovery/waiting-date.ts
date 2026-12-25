@@ -20,6 +20,8 @@ import {
  * gets a new wake and the same date never gets a second one.
  */
 export const WAITING_DATE_PASSED_WAKE_REASON = "waiting_date_passed";
+/** Activity row the sweep writes once per date; outlives the descriptor. */
+export const WAITING_DATE_PASSED_ACTIVITY_ACTION = "issue.waiting_date_passed_woken";
 
 export type RecheckDateSource = "expected_by" | "note";
 
@@ -140,6 +142,21 @@ export function carryWaitingDateMarker<T extends IssueUnblockDescriptor | null |
   const marker = existing?.expectedByWokenFor;
   const keep = marker && unblockRecheckDate(rest, reference)?.date === marker;
   return (keep ? { ...rest, expectedByWokenFor: marker } : rest) as T;
+}
+
+/**
+ * The recheck date of a descriptor that names one but has no marker for it.
+ * Leaving `blocked` drops the note and its marker (GRE-9839), so a writer that
+ * gets a date back here must look it up in the sweep's activity rows before
+ * trusting that no wake fired for it.
+ */
+export function unmarkedRecheckDate(
+  descriptor: IssueUnblockDescriptor | null | undefined,
+  reference: Date,
+): string | null {
+  if (!descriptor) return null;
+  const date = unblockRecheckDate(descriptor, reference)?.date ?? null;
+  return date && descriptor.expectedByWokenFor !== date ? date : null;
 }
 
 export function buildWaitingDatePassedIdempotencyKey(issueId: string, expectedBy: string) {

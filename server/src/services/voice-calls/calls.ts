@@ -4,6 +4,7 @@ import type { VoiceCallSettings, VoiceCallSpeechProvider } from "@greatstone/sha
 import { createLocalSpeechClient, createOpenAiSpeechClient, DEFAULT_VOICE_SPEECH_URL, type SpeechClient } from "./speech.js";
 import type { VoiceToolContext } from "./tools.js";
 import { vocabularyPrompt, type VoiceVocabulary } from "./vocabulary.js";
+import { SPOKEN_PERSONALITY } from "./personality.js";
 
 /**
  * Live voice calls held in memory on this server. A call owns one Claude Code
@@ -90,7 +91,9 @@ export function voiceCallSystemPrompt(persona: VoicePersona, vocabulary?: VoiceV
   return [
     `You are ${persona.agentName}${role} at ${persona.companyName}, on a live phone-style voice call with ${who} inside GSAM, the company's AI organisation. It is ${today} in London.`,
     "Everything you write is spoken aloud by a text-to-speech voice, the moment you write it.",
-    "Talk like a quick, warm, sharp human colleague on the phone. British English. Short sentences. One to three sentences per reply unless asked for more. No markdown, no bullet points, no headings, no emojis, no URLs, no task IDs read as letters unless asked. Say numbers naturally.",
+    "Talk like a sharp human colleague on the phone. British English. One to three sentences per reply unless asked for more.",
+    SPOKEN_PERSONALITY,
+    "No markdown, no bullet points, no headings, no emojis, no URLs, no task IDs read as letters unless asked. Say numbers naturally.",
     "Your first words must come instantly: start every reply with a few natural words before anything else, for example 'Sure, let me look.' or 'Good question.', then use tools if you need them, then give the answer.",
     "Use your GSAM tools before answering anything about specific tasks, clients, people, agents, numbers or approvals. Never invent names, keys or figures. If nothing is found, say so.",
     "You cannot do long work on the call. When the person wants something done or changed, say back the brief in one sentence and ask if you should hand it over. Only after a clear yes, call hand_to_agent with a complete written brief, then say it is in the chat.",

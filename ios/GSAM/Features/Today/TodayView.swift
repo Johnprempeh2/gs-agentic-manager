@@ -33,6 +33,8 @@ struct TodayView: View {
     @State private var link: AppLink?
     /// The server's summary of the day (due, done, deals, where you left off).
     @State private var day: YourDayModel?
+    /// Today's headline from Intelligence, for a company that has it.
+    @State private var intelligence: IntelligenceModel?
     @State private var showsTeamLive = false
     @Bindable private var week = WeekRecapLauncher.shared
     /// Search, open with what is typed in it first (the demo's "deck").
@@ -233,6 +235,7 @@ struct TodayView: View {
         case .team: teamRow
         case .tasks: yourTasks
         case .meetings: MeetingsCard(session: session, agents: agents) { go(.calendar) }
+        case .intelligence: if let intelligence { IntelligenceRow(model: intelligence) }
         case .week: WeekEntryCard { week.isPresented = true }
         // The Get started card asks for alerts itself.
         case .alerts: if askAlerts, firstRun?.phase != .steps { alertsPrompt }
@@ -300,7 +303,10 @@ struct TodayView: View {
         let pickUp = pickUp ?? PickUpModel(session: session, onSessionEnded: onSessionEnded)
         self.pickUp = pickUp
         async let h: Void = load(pickUp)
-        _ = await (a, b, c, d, e, f, g, h)
+        let intelligence = intelligence ?? IntelligenceModel(session: session, onSessionEnded: onSessionEnded)
+        self.intelligence = intelligence
+        async let i: Void = load(intelligence)
+        _ = await (a, b, c, d, e, f, g, h, i)
         if case let .loaded(rows) = agents.state {
             LiveActivityController.sync(rows: rows, decisions: decisions.count)
         }
@@ -875,7 +881,7 @@ struct TodayView: View {
             section("Workspace", trailing: nil, action: nil)
                 .padding(.bottom, GS.Space.section)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                ForEach(WorkspaceDestination.allCases) { destination in
+                ForEach(WorkspaceDestination.allCases.filter { $0 != .intelligence || intelligence?.isOn == true }) { destination in
                     NavigationLink(value: TodayRoute.workspace(destination)) {
                         WorkspaceTile(symbol: destination.symbol, title: destination.title, blurb: destination.blurb)
                     }
@@ -914,11 +920,11 @@ enum TodayRoute: Hashable {
 /// Today's sections, top to bottom: John's own work first, then the
 /// agents folded into one card, then the rest.
 enum TodaySection: CaseIterable {
-    case header, firstRun, hero, decideNext, pickUp, briefing, team, tasks, meetings, week, alerts, unread, workspace, spend
+    case header, firstRun, hero, decideNext, pickUp, briefing, team, tasks, meetings, intelligence, week, alerts, unread, workspace, spend
     static let order = allCases
 
     /// Compact rows that share one card when they sit next to each other.
-    static let grouped: Set<TodaySection> = [.team, .tasks, .meetings]
+    static let grouped: Set<TodaySection> = [.team, .tasks, .meetings, .intelligence]
 
     /// `order` as Today draws it: each grouped run one block (one card), every other section its own.
     static func blocks(_ order: [TodaySection]) -> [[TodaySection]] {

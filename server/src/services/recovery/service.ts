@@ -157,6 +157,7 @@ import {
   needsHumanWaitRecheckWake,
 } from "./human-wait-deadline.js";
 import {
+  WAITING_DATE_PASSED_ACTIVITY_ACTION,
   WAITING_DATE_PASSED_WAKE_REASON,
   buildWaitingDatePassedIdempotencyKey,
   needsWaitingDatePassedWake,
@@ -6832,7 +6833,7 @@ export function recoveryService(
           actorType: "system",
           actorId: "waiting_date",
           agentId,
-          action: "issue.waiting_date_passed_woken",
+          action: WAITING_DATE_PASSED_ACTIVITY_ACTION,
           entityType: "issue",
           entityId: candidate.id,
           details: {

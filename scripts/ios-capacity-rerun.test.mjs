@@ -1,7 +1,8 @@
-// Tests for scripts/ios-capacity-rerun.mjs (GRE-9674, GRE-9688, GRE-9719). The annotation
-// texts are copied from runs 51263963875 and 51303985410 (main, 23 Dec 2026) and
-// a real xcodebuild failure.
+// Tests for scripts/ios-capacity-rerun.mjs (GRE-9674, GRE-9688, GRE-9719, GRE-9825). The
+// annotation texts are copied from runs 51263963875 and 51303985410 (main, 23 Dec 2026),
+// Release assets runs 51281471149, 51524842577 and 51601046920, and a real xcodebuild failure.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { decideRerun, MAIN_MAX_ATTEMPTS, MAX_ATTEMPTS } from "./ios-capacity-rerun.mjs";
 
@@ -143,5 +144,53 @@ test("a timeout is not rerun", () => {
 
 test("a green run is left alone", () => {
   const decision = decideRerun({ attempt: 1, jobs: [job("Build and test (iPhone simulator)", "success")] });
+  assert.equal(decision.rerun, false);
+});
+
+test("the rerun workflow listens to iOS and Release assets runs (GRE-9825)", () => {
+  const workflow = readFileSync(new URL("../.github/workflows/ios-capacity-rerun.yml", import.meta.url), "utf8");
+  const listed = workflow.match(/^\s*workflows:\s*\[(.*)\]\s*$/m)?.[1].split(",").map((name) => name.trim());
+  assert.deepEqual(listed, ["iOS", "Release assets"]);
+  const release = readFileSync(new URL("../.github/workflows/release-assets.yml", import.meta.url), "utf8");
+  assert.match(release, /^name: Release assets$/m);
+});
+
+test("live tag, the 3 Mac jobs lost their Mac, publish skipped: rerun (run 51281471149)", () => {
+  const decision = decideRerun({
+    attempt: 1,
+    jobs: [
+      job("Runner (paperclip-runnerd-windows-x64.exe)", "success"),
+      job("Runner (paperclip-runnerd-macos-x64)", "cancelled", [CAPACITY]),
+      job("Runner (paperclip-runnerd-macos-arm64)", "cancelled", [CAPACITY]),
+      job("Mac installer (GSAM-Installer.dmg)", "cancelled", [CAPACITY]),
+      job("Windows installer (GSAM-Setup.exe)", "success"),
+      job("Publish to the release", "skipped"),
+    ],
+  });
+  assert.equal(decision.rerun, true);
+});
+
+test("live tag, the Mac installer built but 2 runners lost their Mac: rerun (run 51524842577)", () => {
+  const decision = decideRerun({
+    attempt: 1,
+    jobs: [
+      job("Mac installer (GSAM-Installer.dmg)", "success"),
+      job("Runner (paperclip-runnerd-macos-x64)", "cancelled", [CAPACITY]),
+      job("Runner (paperclip-runnerd-macos-arm64)", "cancelled", [CAPACITY]),
+      job("Publish to the release", "skipped"),
+    ],
+  });
+  assert.equal(decision.rerun, true);
+});
+
+test("live tag, a Mac build really failed: stays red", () => {
+  const decision = decideRerun({
+    attempt: 1,
+    jobs: [
+      job("Runner (paperclip-runnerd-macos-arm64)", "failure", ["Process completed with exit code 101."]),
+      job("Mac installer (GSAM-Installer.dmg)", "cancelled", [CAPACITY]),
+      job("Publish to the release", "skipped"),
+    ],
+  });
   assert.equal(decision.rerun, false);
 });

@@ -4,6 +4,8 @@ import SwiftUI
 /// deliverables, each a screen of its own.
 enum WorkspaceDestination: String, Hashable, CaseIterable, Identifiable {
     case clients, pipelines, projects, goals, deliverables
+    /// Shown only where the company has it (`IntelligenceModel.isOn`).
+    case intelligence
 
     var id: String { rawValue }
 
@@ -14,6 +16,7 @@ enum WorkspaceDestination: String, Hashable, CaseIterable, Identifiable {
         case .projects: "Projects"
         case .goals: "Goals"
         case .deliverables: "Deliverables"
+        case .intelligence: "Intelligence"
         }
     }
 
@@ -24,6 +27,7 @@ enum WorkspaceDestination: String, Hashable, CaseIterable, Identifiable {
         case .projects: "folder"
         case .goals: "target"
         case .deliverables: "shippingbox"
+        case .intelligence: "newspaper"
         }
     }
 
@@ -34,6 +38,7 @@ enum WorkspaceDestination: String, Hashable, CaseIterable, Identifiable {
         case .projects: "Work and its progress"
         case .goals: "Targets and how they track"
         case .deliverables: "Reports, decks and proposals"
+        case .intelligence: "News, rankings and ideas"
         }
     }
 }
@@ -58,6 +63,7 @@ struct WorkspaceDestinationView: View {
             case .projects: WSProjectsView(session: session, onSessionEnded: onSessionEnded)
             case .goals: WSGoalsView(session: session, onSessionEnded: onSessionEnded)
             case .deliverables: WSDeliverablesView(session: session, onSessionEnded: onSessionEnded)
+            case .intelligence: IntelligenceView(session: session, onSessionEnded: onSessionEnded)
             }
         }
         .background(GS.background)

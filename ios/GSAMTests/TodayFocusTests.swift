@@ -19,7 +19,7 @@ import Testing
 
     @Test func sectionsPutJohnsWorkFirst() {
         #expect(TodaySection.order == [
-            .header, .firstRun, .hero, .decideNext, .pickUp, .briefing, .team, .tasks, .meetings, .week, .alerts,
+            .header, .firstRun, .hero, .decideNext, .pickUp, .briefing, .team, .tasks, .meetings, .intelligence, .week, .alerts,
             .unread, .workspace, .spend,
         ])
     }
@@ -27,7 +27,7 @@ import Testing
     /// Team, tasks and meetings share one card when they sit together, in any order.
     @Test func groupedRowsShareOneCardWhenAdjacent() {
         #expect(TodaySection.blocks(TodaySection.order) == [
-            [.header], [.firstRun], [.hero], [.decideNext], [.pickUp], [.briefing], [.team, .tasks, .meetings],
+            [.header], [.firstRun], [.hero], [.decideNext], [.pickUp], [.briefing], [.team, .tasks, .meetings, .intelligence],
             [.week], [.alerts], [.unread], [.workspace], [.spend],
         ])
         #expect(TodaySection.blocks([.meetings, .hero, .tasks, .team]) == [[.meetings], [.hero], [.tasks, .team]])

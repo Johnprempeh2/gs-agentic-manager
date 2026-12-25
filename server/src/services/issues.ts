@@ -202,7 +202,11 @@ import {
   type IssueGraphLivenessInput,
   type IssueLivenessFinding,
 } from "./recovery/issue-graph-liveness.js";
-import { carryWaitingDateMarker } from "./recovery/waiting-date.js";
+import {
+  WAITING_DATE_PASSED_ACTIVITY_ACTION,
+  carryWaitingDateMarker,
+  unmarkedRecheckDate,
+} from "./recovery/waiting-date.js";
 import { staleAgentQuestionCondition } from "./recovery/agent-question-stale.js";
 import { isIdleUserOwnedBlocker } from "./recovery/user-blocker-idle.js";
 import { agentChatVisibleTo, visibleIssueCondition } from "./issue-visibility.js";
@@ -11595,6 +11599,26 @@ export function issueService(db: Db) {
           ? patch.updatedAt!
           : existing.blockedTransitionAt ?? existing.createdAt;
         patch.unblockDescriptor = carryWaitingDateMarker(issueData.unblockDescriptor, existing.unblockDescriptor, blockedFrom);
+        // Checkout out of `blocked` drops the note and its marker. A re-block
+        // with the same date must not be woken for it again, so take the
+        // marker back from the sweep's activity row for this date.
+        const unmarked = unmarkedRecheckDate(patch.unblockDescriptor, blockedFrom);
+        if (unmarked && patch.unblockDescriptor) {
+          const woken = await dbOrTx
+            .select({ id: activityLog.id })
+            .from(activityLog)
+            .where(and(
+              eq(activityLog.companyId, existing.companyId),
+              eq(activityLog.entityType, "issue"),
+              eq(activityLog.entityId, existing.id),
+              eq(activityLog.action, WAITING_DATE_PASSED_ACTIVITY_ACTION),
+              sql`${activityLog.details}->>'expectedBy' = ${unmarked}`,
+            ))
+            .limit(1);
+          if (woken.length > 0) {
+            patch.unblockDescriptor = { ...patch.unblockDescriptor, expectedByWokenFor: unmarked };
+          }
+        }
       }
       if (existing.status !== "blocked" && issueData.status === "blocked") {
         patch.blockedTransitionAt = patch.updatedAt;
@@ -12438,6 +12462,14 @@ export function issueService(db: Db) {
             eq(issues.executionRunId, checkoutRunId),
           )
         : isNull(issues.executionRunId);
+      // Leaving `blocked` drops the unblock note, the same as update(): a
+      // later re-block must not route the old owner and action again.
+      // SET reads the pre-update row, so this keys off the old status.
+      const clearUnblockStateIfBlocked = {
+        unblockDescriptor: sql`CASE WHEN ${issues.status} = 'blocked' THEN NULL ELSE ${issues.unblockDescriptor} END`,
+        blockedTransitionAt: sql`CASE WHEN ${issues.status} = 'blocked' THEN NULL ELSE ${issues.blockedTransitionAt} END`,
+        blockedOwnerNotifiedAt: sql`CASE WHEN ${issues.status} = 'blocked' THEN NULL ELSE ${issues.blockedOwnerNotifiedAt} END`,
+      };
       const updated = await db
         .update(issues)
         .set({
@@ -12448,6 +12480,7 @@ export function issueService(db: Db) {
           status: "in_progress",
           startedAt: now,
           updatedAt: now,
+          ...clearUnblockStateIfBlocked,
         })
         .where(
           and(
@@ -12558,6 +12591,7 @@ export function issueService(db: Db) {
             executionLockedAt: now,
             status: "in_progress",
             updatedAt: now,
+            ...clearUnblockStateIfBlocked,
           };
           if (current.status !== "in_progress") {
             adoptionSet.startedAt = now;

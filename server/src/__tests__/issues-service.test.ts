@@ -5196,6 +5196,73 @@ describeEmbeddedPostgres("issueService blockers and dependency wake readiness", 
     });
   });
 
+  it("clears the unblock note on checkout from blocked but keeps it on checkout from todo", async () => {
+    const companyId = randomUUID();
+    const assigneeAgentId = randomUUID();
+    await db.insert(companies).values({
+      id: companyId,
+      name: "GS Agentic Manager",
+      issuePrefix: `T${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`,
+      requireBoardApprovalForNewAgents: false,
+    });
+    await db.insert(agents).values({
+      id: assigneeAgentId,
+      companyId,
+      name: "CodexCoder",
+      role: "engineer",
+      status: "active",
+      adapterType: "codex_local",
+      adapterConfig: {},
+      runtimeConfig: {},
+      permissions: {},
+    });
+
+    const blockedAt = new Date("2026-11-02T03:00:00.000Z");
+    const note = { owner: "board" as const, action: "Re-check the KPI and sales on 15 Nov 2026" };
+    const blockedId = randomUUID();
+    const todoId = randomUUID();
+    await db.insert(issues).values([
+      {
+        id: blockedId,
+        companyId,
+        title: "Blocked with a note",
+        status: "blocked",
+        priority: "medium",
+        assigneeAgentId,
+        unblockDescriptor: note,
+        blockedTransitionAt: blockedAt,
+        blockedOwnerNotifiedAt: blockedAt,
+      },
+      {
+        id: todoId,
+        companyId,
+        title: "Todo with a leftover note",
+        status: "todo",
+        priority: "medium",
+        assigneeAgentId,
+        unblockDescriptor: note,
+        blockedTransitionAt: blockedAt,
+        blockedOwnerNotifiedAt: blockedAt,
+      },
+    ]);
+
+    const fromBlocked = await svc.checkout(blockedId, assigneeAgentId, ["todo", "blocked"], null);
+    expect(fromBlocked).toMatchObject({
+      status: "in_progress",
+      unblockDescriptor: null,
+      blockedTransitionAt: null,
+      blockedOwnerNotifiedAt: null,
+    });
+
+    const fromTodo = await svc.checkout(todoId, assigneeAgentId, ["todo", "blocked"], null);
+    expect(fromTodo).toMatchObject({
+      status: "in_progress",
+      unblockDescriptor: note,
+      blockedTransitionAt: blockedAt,
+      blockedOwnerNotifiedAt: blockedAt,
+    });
+  });
+
   it("wakes parents only when all direct children are terminal", async () => {
     const companyId = randomUUID();
     const assigneeAgentId = randomUUID();
