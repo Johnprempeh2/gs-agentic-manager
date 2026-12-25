@@ -61,6 +61,14 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 135...135, date: "2026-12-25", headline: "Easier to get started",
+              changes: [
+                  "Settings, Another device: a code that fills in your GSAM address. Scan it with the other device's camera, then sign in there.",
+                  "You can type the address without https://.",
+                  "Asked for your own GSAM? The sign-in screen remembers, and shows what happens next.",
+                  "Settings shows Your keys again; only search could find it.",
+                  "On iPad, the window buttons no longer cover the logo on the sign-in screen.",
+              ], tags: [.settings, .workspace, .fixes], tryIt: nil),
         Build(builds: 134...134, date: "2026-12-25", headline: "News on your Home Screen",
               changes: [
                   "New News widget: the day's headline on your Home Screen or Lock Screen. Tap it to open Intelligence.",

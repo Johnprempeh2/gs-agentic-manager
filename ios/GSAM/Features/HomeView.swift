@@ -124,6 +124,8 @@ struct HomeView: View {
         // A link or quick action, including one that came in while signing in (RootView takes the URLs).
         // Held while locked, and opened after Unlock.
         .onChange(of: NotificationRouter.shared.pendingLink, initial: true) { openPendingLink() }
+        // Already signed in: an address link must not wait for the next sign-out.
+        .onChange(of: NotificationRouter.shared.offeredServer, initial: true) { NotificationRouter.shared.offeredServer = nil }
         .onChange(of: AppLock.shared.isLocked) { openPendingLink() }
         // A GSAM result tapped in iPhone search: its id is the same link.
         .onContinueUserActivity(CSSearchableItemActionType) { activity in

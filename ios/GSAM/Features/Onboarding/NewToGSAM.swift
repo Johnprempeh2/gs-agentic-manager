@@ -34,6 +34,8 @@ struct GSAMEnquiry: Equatable {
     static let address = "dx@greatstonesoftware.co.uk"
     /// The same enquiry on the website, with GSAM already chosen.
     static let webForm = URL(string: "https://greatstoneint.com/contact#enquire/gs-agentic-manager")!
+    /// When someone new last asked from this phone; the sign-in screen shows it until they sign in.
+    static let askedKey = "gsam.enquiryAt"
     static let privacy = URL(string: "https://greatstoneint.com/privacy")!
 
     var purpose = Purpose.newOffice
@@ -82,13 +84,14 @@ struct NewToGSAMView: View {
     @State private var enquiry: GSAMEnquiry
     @State private var mail: Mail?
     @State private var web: WebPage?
-    @State private var handedOver = false
+    @State private var handedOver: Bool
     @State private var asksToLeave = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    init(purpose: GSAMEnquiry.Purpose = .newOffice, company: String = "", name: String = "") {
+    init(purpose: GSAMEnquiry.Purpose = .newOffice, company: String = "", name: String = "", asked: Bool = false) {
+        _handedOver = State(initialValue: asked)
         _enquiry = State(initialValue: GSAMEnquiry(purpose: purpose, name: name, company: company))
     }
 
@@ -116,7 +119,10 @@ struct NewToGSAMView: View {
             .ignoresSafeArea()
         }
         .sheet(item: $web) { SafariView(url: $0.url).ignoresSafeArea() }
-        .sensoryFeedback(.success, trigger: handedOver)
+        .sensoryFeedback(.success, trigger: handedOver) { _, new in new }
+        .onChange(of: handedOver) { _, new in
+            if new, enquiry.purpose == .newOffice { UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: GSAMEnquiry.askedKey) }
+        }
     }
 
     // MARK: The form
@@ -229,6 +235,9 @@ struct NewToGSAMView: View {
                 promise("hammer", "Your GSAM is set up", "Your agents, your connections, your approval points.")
                 promise("person.badge.key", "You sign in here", "Greatstone sends your address. Type it on the first screen.")
             }
+            Button("Ask again") { handedOver = false }
+                .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary)
+                .frame(maxWidth: .infinity, minHeight: GS.Size.control)
         }
     }
 }
