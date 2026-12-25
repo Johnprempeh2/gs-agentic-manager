@@ -112,6 +112,16 @@ extension View {
         #endif
     }
 
+    /// Masks what scrolls under the top buttons, for a page whose bar has no title.
+    @ViewBuilder
+    func gsHardTopEdge() -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) { scrollEdgeEffectStyle(.hard, for: .top) } else { self }
+        #else
+        self
+        #endif
+    }
+
     /// A bar pinned to the bottom of a scroll view. It insets the content by
     /// its height, and on iOS 26 also masks what scrolls under it.
     @ViewBuilder
