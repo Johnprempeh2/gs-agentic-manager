@@ -211,8 +211,11 @@ final class RecordingTransport: HTTPTransport, @unchecked Sendable {
             return formatter.date(from: text)
         }
         let clock = ContinuousClock()
-        let old = clock.measure { for text in dates { _ = perDate(text) } }
-        let new = clock.measure { for text in dates { _ = ISO8601.parse(text) } }
+        // The best of five rounds each: a busy machine can slow any one of them.
+        let rounds = (0 ..< 5).map { _ in
+            (old: clock.measure { for text in dates { _ = perDate(text) } }, new: clock.measure { for text in dates { _ = ISO8601.parse(text) } })
+        }
+        let old = rounds.map(\.old).min()!, new = rounds.map(\.new).min()!
         print("PERF 600 dates: formatter per date \(old), shared \(new)")
         #expect(dates.allSatisfy { ISO8601.parse($0) == perDate($0) })
         #expect(ISO8601.parse("2026-11-03T09:00:00Z") != nil)

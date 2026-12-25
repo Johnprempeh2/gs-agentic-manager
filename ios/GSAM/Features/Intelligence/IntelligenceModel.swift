@@ -262,7 +262,12 @@ final class IntelligenceModel: FreshLoading {
     @ObservationIgnored var freshness = Freshness()
     /// The company whose Intelligence this is; nil when none has it.
     private(set) var company: Company?
+    /// Every company with Intelligence, once `open()` has asked; the person picks when there are two.
+    private(set) var choices: [Company] = []
+    static let companyKey = "gsam.intelligence.company"
     private(set) var days: [String] = []
+    /// Each day's headline, for the days menu and Catch up.
+    private(set) var headlines: [String: String] = [:]
     private(set) var headline: String?
     private(set) var state: LoadState<Bool> = .loading
     private(set) var pulse: IntelReport?
@@ -295,15 +300,22 @@ final class IntelligenceModel: FreshLoading {
     var trends: [IntelStory] { (pulse?.sections.trends ?? []).enumerated().map { IntelStory($0.element, index: $0.offset) } }
     var openIdeas: [IntelIdea] { ideas.filter { $0.status == "new" } }
 
-    // ponytail: the first company that has it; a company picker when one login has two.
+    /// The days after `read` (the last one opened) that are not the latest, newest first.
+    func missed(since read: String) -> [String] {
+        read.isEmpty ? [] : days.dropFirst().filter { $0 > read && headlines[$0] != nil }
+    }
+
+    /// The company picked last time, else the first that has it.
     func load() async {
         do {
-            for company in session.companies {
+            let picked = UserDefaults.standard.string(forKey: Self.companyKey)
+            for company in session.companies.filter({ $0.id == picked }) + session.companies.filter({ $0.id != picked }) {
                 do {
                     let reports = try await session.client.intelReports(companyId: company.id, limit: 60).filter { $0.status != "draft" }
                     self.company = company
                     days = Array(Set(reports.map(\.reportDate))).sorted(by: >)
                     headline = IntelReportSummary.headline(reports)
+                    headlines = Dictionary(grouping: reports, by: \.reportDate).compactMapValues { IntelReportSummary.headline($0) }
                     freshness.mark()
                     return
                 } catch let error as GSAMError where error.isFeatureOff { continue }
@@ -317,6 +329,24 @@ final class IntelligenceModel: FreshLoading {
             // Today keeps the row it had; the screen says why it is empty.
             if pulse == nil, briefing == nil { state = .failed(message: error.localizedDescription) }
         }
+    }
+
+    /// Shows another company's Intelligence, and remembers it.
+    func choose(_ id: String) async {
+        guard id != company?.id, choices.contains(where: { $0.id == id }) else { return }
+        UserDefaults.standard.set(id, forKey: Self.companyKey)
+        (pulse, briefing, topics, day) = (nil, nil, nil, nil)
+        (boards, ideas, canManage, state) = ([], [], false, .loading)
+        await open()
+    }
+
+    private func findChoices(besides company: Company) async {
+        guard choices.isEmpty, session.companies.count > 1 else { return }
+        var found: Set<String> = [company.id]
+        for other in session.companies where other.id != company.id {
+            if (try? await session.client.intelReports(companyId: other.id, limit: 1)) != nil { found.insert(other.id) }
+        }
+        choices = session.companies.filter { found.contains($0.id) }
     }
 
     /// Reads one day (nil: the latest) with the rankings and ideas.
@@ -338,13 +368,17 @@ final class IntelligenceModel: FreshLoading {
             async let topics = try? client.intelTopics(companyId: company.id)
             async let access = try? client.settingsAccess()
             let read = try await (pulse, briefing)
+            let rest = await (boards, ideas, topics, access)
+            // Another company was picked while this one loaded.
+            guard company.id == self.company?.id else { return }
             (self.pulse, self.briefing) = read
-            if let boards = await boards { self.boards = boards }
-            if let ideas = await ideas { self.ideas = ideas }
-            if let topics = await topics { self.topics = topics }
-            if let access = await access { canManage = access.canManageCompany(company.id) }
-            self.day = day
+            if let boards = rest.0 { self.boards = boards }
+            if let ideas = rest.1 { self.ideas = ideas }
+            if let topics = rest.2 { self.topics = topics }
+            if let access = rest.3 { canManage = access.canManageCompany(company.id) }
+            self.day = day == latest ? nil : day
             state = .loaded(true)
+            await findChoices(besides: company)
         } catch GSAMError.signedOut {
             onSessionEnded()
         } catch is CancellationError {

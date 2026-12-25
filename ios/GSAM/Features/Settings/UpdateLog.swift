@@ -61,6 +61,13 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 140...140, date: "2026-12-25", headline: "Catch up on the news",
+              changes: [
+                  "Been away? Intelligence lists the days you missed by headline. Tap one to read it, then go back to the latest.",
+                  "The calendar menu shows each day's headline too.",
+                  "With more than one company, choose whose Intelligence you see.",
+                  "Fixed: coming back from a story on an earlier day no longer jumps to today.",
+              ], tags: [.today, .workspace], tryIt: .intelligence),
         Build(builds: 139...139, date: "2026-12-25", headline: "Your plan speaks up",
               changes: [
                   "Today tells owners and admins when an invoice is overdue, or when the plan is about to end. Tap it to open your plan, or hide it.",

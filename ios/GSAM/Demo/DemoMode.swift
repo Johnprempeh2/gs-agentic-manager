@@ -477,7 +477,10 @@ struct DemoTransport: HTTPTransport {
             body = #"{"user":{"id":"u1","name":"John","email":"john@example.com"},"userId":"u1","companyIds":["c1"]}"#
         } else if path.hasSuffix("/api/companies") {
             // A customer's company, on a server that is not Greatstone's.
+            // `-GSAMTwoCompanies YES`: one login, two companies.
             body = screen == .reportcustomer ? #"[{"id":"c1","name":"Northwind Logistics","issuePrefix":"NWL"}]"#
+                : UserDefaults.standard.bool(forKey: "GSAMTwoCompanies")
+                ? #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"},{"id":"c2","name":"Northwind Logistics","issuePrefix":"NWL"}]"#
                 : #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"}]"#
         } else if path.hasSuffix("/calendar"), screen != .error, screen != .offline {
             body = DemoCalendarTab.gsamJSON(mine: (request.url?.query() ?? "").contains("scope=mine"))
