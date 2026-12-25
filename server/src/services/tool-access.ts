@@ -5679,12 +5679,14 @@ export function toolAccessService(
   async function resolveInstalledConnectionsForAgent(
     companyId: string,
     agentId: string,
+    options?: { lowTrust?: boolean },
   ): Promise<ToolConnection[]> {
-    const { lowTrust } = await assertOptionalAgent(
+    const agentTrust = await assertOptionalAgent(
       companyId,
       agentId,
       "Tool connection install agent",
     );
+    const lowTrust = options?.lowTrust === true || agentTrust.lowTrust;
     const installRows = await db
       .select()
       .from(toolConnectionInstalls)
@@ -20291,15 +20293,19 @@ export function toolAccessService(
       return { unbound: rows.length };
     },
 
+    // `options.lowTrust` adds a run, issue or project low-trust policy that the
+    // agent row alone does not show (upstream paperclip 933f30272, #27130).
     getEffectiveProfilesForAgent: async (
       companyId: string,
       agentId: string,
+      options?: { lowTrust?: boolean },
     ): Promise<ToolProfileEffectiveSummary> => {
-      const { lowTrust } = await assertOptionalAgent(
+      const agentTrust = await assertOptionalAgent(
         companyId,
         agentId,
         "Tool profile effective agent",
       );
+      const lowTrust = options?.lowTrust === true || agentTrust.lowTrust;
       const allBindings = await db
         .select()
         .from(toolProfileBindings)
@@ -20326,6 +20332,7 @@ export function toolAccessService(
           installedConnections: await resolveInstalledConnectionsForAgent(
             companyId,
             agentId,
+            { lowTrust },
           ),
         };
       }
@@ -20363,6 +20370,7 @@ export function toolAccessService(
           installedConnections: await resolveInstalledConnectionsForAgent(
             companyId,
             agentId,
+            { lowTrust },
           ),
         };
       }
@@ -20467,6 +20475,7 @@ export function toolAccessService(
         installedConnections: await resolveInstalledConnectionsForAgent(
           companyId,
           agentId,
+          { lowTrust },
         ),
       };
     },

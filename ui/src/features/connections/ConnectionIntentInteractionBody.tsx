@@ -161,12 +161,16 @@ export function ConnectionIntentInteractionBody({
     completeMutation.mutate(completion.connectionId);
   };
 
+  // A low-trust requester gets a new dedicated connection, never a reused
+  // company-wide OAuth connection (upstream paperclip 933f30272, #27130).
+  const isLowTrustRequester = setupQuery.data?.requestedAgentLowTrust === true;
   const setupProps: ConnectionSetupFlowProps | null = setupQuery.data ? {
     host: "dialog",
     upstreamServiceName: interaction.payload.upstreamService?.name,
     serviceSlug: interaction.payload.serviceSlug.startsWith("connection:") ? undefined : interaction.payload.serviceSlug,
     configuredConnection: interaction.payload.serviceSlug.startsWith("connection:") ? setupQuery.data.existingConnections[0] : undefined,
     requestedAgentId: setupQuery.data.requestedAgentId,
+    forceNewConnection: !interaction.payload.purpose && isLowTrustRequester ? true : undefined,
     aiConnection: setupQuery.data.aiConnection,
     interactionId: interaction.id,
     existingConnections: setupQuery.data.existingConnections,
@@ -344,6 +348,7 @@ export function ConnectionIntentInteractionBody({
             <p className="mt-1 text-sm text-muted-foreground">
               {interaction.payload.purpose === "ai"
                 ? "This task can’t run until the agent has a valid AI connection. Connect here and the task will resume automatically."
+                : isLowTrustRequester ? "Low-trust agents can’t use company-wide connections. Connect a dedicated account assigned explicitly to this agent."
                 : "Connect your identity or reuse an eligible connection. Access is added only for this agent."}
             </p>
           </div>

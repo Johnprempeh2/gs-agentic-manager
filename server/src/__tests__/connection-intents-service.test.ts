@@ -410,6 +410,104 @@ describeEmbeddedPostgres("connectionIntentService", () => {
     expect(await db.select().from(connectionGrantDelegations).where(eq(connectionGrantDelegations.agentId, agent!.id))).toHaveLength(0);
   });
 
+  // Upstream paperclip 933f30272 (#27130): a low-trust agent, or a run with a
+  // low-trust policy, is never offered or given a company-wide connection.
+  describe("low-trust requesters and company-wide connections", () => {
+    const lowTrustPolicy = () => ({
+      trustPreset: "low_trust_review",
+      authorizationPolicy: {
+        trustBoundary: { mode: "low_trust_review", projectIds: [], rootIssueId: randomUUID() },
+      },
+    });
+    const lowTrustMessage = "You can't grant a low-trust agent access to a company-wide connection. Instead, create a dedicated Notion connection and assign it explicitly to this agent.";
+
+    async function lowTrustFixture(input: { agentPermissions?: Record<string, unknown>; runPolicy?: Record<string, unknown> }) {
+      const [agent] = await db.insert(agents).values({
+        companyId: claims.company_id, name: `Low-trust requester ${randomUUID()}`, role: "researcher", status: "active",
+        adapterType: "codex_local", adapterConfig: {}, runtimeConfig: {}, permissions: input.agentPermissions ?? {},
+      }).returning();
+      const [issue] = await db.insert(issues).values({
+        companyId: claims.company_id, title: "Read Notion under review", status: "in_progress", priority: "medium", assigneeAgentId: agent!.id,
+      }).returning();
+      const requestRunId = randomUUID();
+      await db.insert(heartbeatRuns).values({
+        id: requestRunId, companyId: claims.company_id, agentId: agent!.id, status: "running",
+        responsibleUserId: claims.responsible_user_id,
+        contextSnapshot: { issueId: issue!.id, ...(input.runPolicy ? { executionPolicy: input.runPolicy } : {}) },
+      });
+      const requester: RuntimeToolsTokenClaims = { ...claims, sub: agent!.id, run_id: requestRunId };
+      const [application] = await db.insert(toolApplications).values({
+        companyId: claims.company_id, applicationKey: `notion-${randomUUID()}`, name: `Notion ${randomUUID()}`,
+        type: "mcp_http", status: "active", metadata: { sourceTemplateKey: "notion" },
+      }).returning();
+      const insertConnection = async (name: string, grant: { kind: "organization" } | { kind: "agent"; subjectAgentId: string }) => {
+        const [connection] = await db.insert(toolConnections).values({
+          companyId: claims.company_id, applicationId: application!.id, name,
+          uid: `notion/${randomUUID()}`, transport: "mcp_remote", authKind: "api_key", credentialPolicy: "shared",
+          status: "active", enabled: true, healthStatus: "ok",
+          config: { sourceTemplateKey: "notion" }, transportConfig: { sourceTemplateKey: "notion" },
+        }).returning();
+        await db.insert(connectionGrants).values({ companyId: claims.company_id, connectionId: connection!.id, status: "active", isDefault: false, ...grant });
+        await db.insert(toolCatalogEntries).values({ companyId: claims.company_id, connectionId: connection!.id, toolName: "notion-read", name: "notion-read", versionHash: "fixture-v1", status: "active", entryKind: "tool" });
+        return connection!;
+      };
+      const companyWide = await insertConnection("Company Notion", { kind: "organization" });
+      await db.insert(toolConnectionInstalls).values({ companyId: claims.company_id, connectionId: companyWide.id, targetType: "company", targetId: claims.company_id });
+      const [profile] = await db.insert(toolProfiles).values({ companyId: claims.company_id, name: `Notion reads ${randomUUID()}`, profileKey: `notion-reads-${randomUUID()}`, defaultAction: "allow", status: "active" }).returning();
+      await db.insert(toolProfileBindings).values({ companyId: claims.company_id, profileId: profile!.id, targetType: "agent", targetId: agent!.id });
+      // The fixture company is shared, so look only at this fixture's connections.
+      const ownIds = (options: { existingConnections: Array<{ id: string; applicationId: string }> }) =>
+        options.existingConnections.filter((connection) => connection.applicationId === application!.id).map((connection) => connection.id);
+      return { agent: agent!, requester, companyWide, insertConnection, ownIds };
+    }
+
+    // Runs first: each fixture adds a company-wide Notion connection, and two
+    // company-wide identities are ambiguous for a standard agent.
+    it("still uses the company-wide connection for a standard agent and run", async () => {
+      const f = await lowTrustFixture({});
+      await expect(connectionIntentService(db).request(f.requester, "notion"))
+        .resolves.toMatchObject({ state: "ready", connectionId: f.companyWide.id });
+    });
+
+    it("hides and refuses a company-wide connection for a low-trust agent, then accepts a dedicated one", async () => {
+      const f = await lowTrustFixture({ agentPermissions: lowTrustPolicy() });
+      const service = connectionIntentService(db);
+      const installs = (connectionId: string) => db.select().from(toolConnectionInstalls).where(eq(toolConnectionInstalls.connectionId, connectionId));
+
+      // The company-wide install is not ready for this agent, so it gets a card.
+      const card = await service.request(f.requester, "notion");
+      expect(card).toMatchObject({ state: "needs_user_action" });
+
+      const options = await service.setupOptions(card.interactionId!, { canManageOrganizationGrant: true });
+      expect(options.requestedAgentLowTrust).toBe(true);
+      expect(f.ownIds(options)).toEqual([]);
+
+      await expect(service.complete(card.interactionId!, f.companyWide.id, claims.responsible_user_id, { canManageOrganizationGrant: true }))
+        .rejects.toMatchObject({ status: 409, message: lowTrustMessage });
+      expect(await installs(f.companyWide.id)).toEqual([expect.objectContaining({ targetType: "company" })]);
+
+      const dedicated = await f.insertConnection("Researcher's dedicated Notion", { kind: "agent", subjectAgentId: f.agent.id });
+      const withDedicated = await service.setupOptions(card.interactionId!, { canManageOrganizationGrant: true });
+      expect(f.ownIds(withDedicated)).toEqual([dedicated.id]);
+      await expect(service.complete(card.interactionId!, dedicated.id, claims.responsible_user_id, { canManageOrganizationGrant: true }))
+        .resolves.toMatchObject({ status: "accepted", result: { outcome: "connected", connectionId: dedicated.id } });
+      expect(await installs(dedicated.id)).toEqual([expect.objectContaining({ targetType: "agent", targetId: f.agent.id })]);
+    });
+
+    it("applies the same rule to a standard agent whose run has a low-trust policy", async () => {
+      const f = await lowTrustFixture({ runPolicy: lowTrustPolicy() });
+      const service = connectionIntentService(db);
+
+      const card = await service.request(f.requester, "notion");
+      expect(card).toMatchObject({ state: "needs_user_action" });
+      const options = await service.setupOptions(card.interactionId!, { canManageOrganizationGrant: true });
+      expect(options.requestedAgentLowTrust).toBe(true);
+      expect(f.ownIds(options)).toEqual([]);
+      await expect(service.complete(card.interactionId!, f.companyWide.id, claims.responsible_user_id, { canManageOrganizationGrant: true }))
+        .rejects.toMatchObject({ status: 409, message: lowTrustMessage });
+    });
+  });
+
   it("only advertises GitHub tool methods in search and setup options", async () => {
     const service = connectionIntentService(db);
     const search = await service.search(claims, "github");
