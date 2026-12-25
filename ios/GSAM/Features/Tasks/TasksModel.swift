@@ -95,6 +95,7 @@ final class TasksModel: FreshLoading {
     @ObservationIgnored private var loadedKey: String?
     /// When the last load landed, so a screen coming back skips a fresh one.
     @ObservationIgnored var freshness = Freshness()
+    var opensFromSaved: Bool { true }
     var freshnessKey: String { loadKey }
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}, defaults: UserDefaults = .standard) {

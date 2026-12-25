@@ -64,6 +64,7 @@ struct CompanyAgents: Equatable, Identifiable, Sendable {
 final class ConversationsModel: FreshLoading {
     /// When the last load landed, so a screen coming back skips a fresh one.
     @ObservationIgnored var freshness = Freshness()
+    var opensFromSaved: Bool { true }
     private(set) var state: LoadState<[Conversation]> = .loading
     /// Agents that can be messaged, per company, for New message.
     private(set) var agents: [CompanyAgents] = []

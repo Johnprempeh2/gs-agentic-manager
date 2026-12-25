@@ -66,6 +66,7 @@ final class DeliverablesFeed {
 
     /// The first page for each company, replacing what was loaded.
     func load() async {
+        await SavedAnswers.first(if: state == .loading) { await load() }
         generation += 1
         let mine = generation
         if case .failed = state { state = .loading }

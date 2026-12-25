@@ -13,6 +13,7 @@ struct FocusSessionView: View {
     @State private var showsBringIn = false
     @State private var showsWork = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(route: FocusRoute, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
         self.route = route
@@ -64,9 +65,13 @@ struct FocusSessionView: View {
     /// Where the project's name would truncate, Deliverables shrinks to its count.
     private var bar: some View {
         VStack(spacing: GS.Space.xs) {
-            ViewThatFits(in: .horizontal) {
-                barRow(compact: false)
-                barRow(compact: true)
+            if typeSize.isAccessibilitySize {
+                ScrollView(.horizontal, showsIndicators: false) { barRow(compact: false) }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    barRow(compact: false)
+                    barRow(compact: true)
+                }
             }
             if let progress = model.progress {
                 Button { showsWork = true } label: { SessionProgressRow(progress: progress) }
@@ -138,6 +143,7 @@ struct FocusSessionView: View {
                 Image(systemName: "link.badge.plus")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(GS.primary)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .frame(width: 32, height: 32)
                     .background(Circle().fill(GS.card))
                     .overlay(Circle().strokeBorder(GS.border))

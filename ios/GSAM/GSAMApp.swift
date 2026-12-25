@@ -84,7 +84,7 @@ struct RootView: View {
                     HomeView(store: store, session: session, tab: startTab)
                         .askAboutHost(session: session, onSessionEnded: { store.sessionEnded() })
                 }
-                    .id(session.account.userId)
+                    .id(session.homeID)
                     .task(id: session.account.userId) { await RemotePush.start() }
                     .flushesOutbox(client: session.client)
                     // After an offline start, check the sign-in once the server answers.

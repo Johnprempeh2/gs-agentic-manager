@@ -166,6 +166,12 @@ struct QuestionAnswer: Encodable, Equatable {
 
 /// The website's rules (QuestionAnswerDialog.tsx), so both answer alike.
 enum QuestionRules {
+    /// The question every new company opens with, which has these two answers
+    /// (server/src/onboarding-assets/first-task): the one that leads to an interview, then a plan.
+    static func interview(_ question: AgentQuestionSet.Question) -> String? {
+        question.options.map(\.id) == ["interview", "task"] ? "interview" : nil
+    }
+
     static func takesNote(_ question: AgentQuestionSet.Question, _ draft: QuestionDraft?) -> Bool {
         if question.allowOther != false { return true }
         return question.options.contains { $0.freeText == true && (draft?.optionIds ?? []).contains($0.id) }
@@ -331,6 +337,7 @@ struct QuestionStepper: View {
     @State private var whyOpen = false
     /// Questions whose "own words" row is open.
     @State private var writing: Set<String> = []
+    @State private var enquiry = GSAMEnquiry.sent()
     @FocusState private var noteFocused: Bool
     /// Moves VoiceOver to the new prompt after Next or Back.
     @AccessibilityFocusState private var promptFocused: Bool
@@ -406,6 +413,7 @@ struct QuestionStepper: View {
                     // The prompt says Required and each option says Choose one.
                     .accessibilityHidden(true)
             }
+            fromEnquiry(question)
             if !question.options.isEmpty {
                 VStack(spacing: 10) {
                     ForEach(question.options) { option in
@@ -419,6 +427,18 @@ struct QuestionStepper: View {
             }
             ownWords(question)
             AnswerWhy(points: QuestionExplanation.points(question.helpText), agentName: agentName, open: $whyOpen)
+        }
+    }
+
+    /// They said what they need when they asked for GSAM: one tap fills it in for their first agent.
+    @ViewBuilder
+    private func fromEnquiry(_ question: AgentQuestionSet.Question) -> some View {
+        if let option = QuestionRules.interview(question), let enquiry, let brief = enquiry.brief, (drafts[question.id]?.note ?? "").isEmpty {
+            AnswerOptionCard(title: "Start from your enquiry", detail: enquiry.gist, symbol: "sparkles", picked: false,
+                             hint: "Fills in what you asked for, to check before you send it") {
+                withAnimation(.snappy) { drafts[question.id] = QuestionDraft(optionIds: [option], note: brief) }
+            }
+            .gsTransition(.opacity)
         }
     }
 
@@ -482,7 +502,11 @@ struct QuestionStepper: View {
                     .buttonStyle(.plain)
             }
             if isLast {
-                AnswerSendButton(title: "Send answers", sending: sending) { onSend(answers) }
+                AnswerSendButton(title: "Send answers", sending: sending) {
+                    // Their first agent has it now, or they chose another way.
+                    if questions.contains(where: { QuestionRules.interview($0) != nil }) { UserDefaults.standard.removeObject(forKey: GSAMEnquiry.sentKey) }
+                    onSend(answers)
+                }
                     .disabled(sending || !allRequired || answers.isEmpty)
             } else {
                 Button { withAnimation(.snappy) { index += 1 } } label: {

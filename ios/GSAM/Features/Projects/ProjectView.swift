@@ -80,6 +80,7 @@ final class ProjectModel {
 
     func load() async {
         if case .failed = state { state = .loading }
+        await SavedAnswers.first(if: state == .loading) { await load() }
         let client = session.client
         let company = link.company
         do {

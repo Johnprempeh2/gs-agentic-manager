@@ -10,6 +10,9 @@ struct Session: Equatable, Sendable {
     let account: Account
     let companies: [Company]
 
+    /// Home starts again when this changes: another person, or a company that joined, left or was renamed.
+    var homeID: String { ([account.userId] + companies.map { "\($0)" }).joined(separator: "\n") }
+
     static func == (lhs: Session, rhs: Session) -> Bool {
         lhs.client.baseURL == rhs.client.baseURL && lhs.account == rhs.account && lhs.companies == rhs.companies
     }
@@ -100,7 +103,16 @@ final class SessionStore {
             state = .signedOut(message: nil)
             return
         }
-        await loadSession(client: GSAMClient(baseURL: url, token: token, transport: transport, cache: cache), offlineFallback: true)
+        let client = GSAMClient(baseURL: url, token: token, transport: transport, cache: cache)
+        // Home opens at once on what the last visit saved, as it does with no
+        // network, and the sign-in is checked behind it: a 401 still signs out.
+        if let account = savedAccount(), let companies = try? await SavedAnswers.read({ try await client.companies() }) {
+            isOfflineSession = true
+            state = .signedIn(Session(client: client, account: account, companies: companies))
+            await revalidate()
+            return
+        }
+        await loadSession(client: client, offlineFallback: true)
     }
 
     /// No saved address means a fresh install: deleting the app clears its
@@ -305,7 +317,7 @@ final class SessionStore {
     /// the token (the app's and the widgets'), the saved account, saved
     /// answers, the outbox, iPhone search, the Live Activity, alerts waiting or
     /// shown (the daily rhythm too), the badge, recent searches, saved
-    /// stories, pictures, an unsent meeting note and the lead chat unpinned on this phone.
+    /// stories, pictures, an unsent meeting note, a sent enquiry and the lead chat unpinned on this phone.
     private func clearLocalData() {
         WidgetBridge.publish(server: nil, token: nil)
         Spotlight.clear()
@@ -315,7 +327,7 @@ final class SessionStore {
         cache?.clear()
         outbox?.clear()
         RecentSearches(defaults: defaults).clear()
-        for key in [DecisionAlerts.seenKey, DailyRhythm.countsKey, SavedStory.key, FollowedRank.key, FollowedPlan.key, RemotePush.deliveringKey, ChatPins.leadUnpinnedKey, MeetingsModel.unsentKey] {
+        for key in [DecisionAlerts.seenKey, DailyRhythm.countsKey, SavedStory.key, FollowedRank.key, FollowedPlan.key, RemotePush.deliveringKey, ChatPins.leadUnpinnedKey, MeetingsModel.unsentKey, GSAMEnquiry.sentKey] {
             defaults.removeObject(forKey: key)
         }
         let alerts = UNUserNotificationCenter.current()

@@ -149,7 +149,7 @@ struct TeamLiveView: View {
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
                     .font(.body.weight(.semibold))
-                    .frame(width: 44, height: 44)
+                    .gsIconButton()
             }
             .foregroundStyle(GS.foreground)
             .gsGlass(cornerRadius: 22, interactive: true)
@@ -171,7 +171,7 @@ struct TeamLiveView: View {
             Button { showsList.toggle() } label: {
                 Image(systemName: showsList ? "circle.hexagongrid" : "list.bullet")
                     .font(.body.weight(.semibold))
-                    .frame(width: 44, height: 44)
+                    .gsIconButton()
             }
             .foregroundStyle(GS.foreground)
             .gsGlass(cornerRadius: 22, interactive: true)

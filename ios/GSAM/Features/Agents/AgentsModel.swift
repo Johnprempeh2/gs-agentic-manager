@@ -33,6 +33,7 @@ struct AgentRow: Equatable, Hashable, Identifiable, Sendable {
 final class AgentsModel: FreshLoading {
     /// When the last load landed, so a screen coming back skips a fresh one.
     @ObservationIgnored var freshness = Freshness()
+    var opensFromSaved: Bool { true }
     private(set) var state: LoadState<[AgentRow]> = .loading
     private(set) var working: Set<String> = []
     var actionError: String?

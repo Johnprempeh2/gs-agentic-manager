@@ -272,7 +272,7 @@ struct ChatFindBar: View {
             Image(systemName: symbol)
                 .font(GS.font(.body, .semibold))
                 .foregroundStyle(find.matches.isEmpty ? GS.mutedForeground : GS.primary)
-                .frame(width: 44, height: 44)
+                .gsIconButton()
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

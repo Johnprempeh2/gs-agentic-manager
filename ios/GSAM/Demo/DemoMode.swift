@@ -393,6 +393,9 @@ struct DemoTransport: HTTPTransport {
     func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
         let path = request.url?.path() ?? ""
         let body: String
+        // `-GSAMSlow 6`: a server that takes that many seconds, to see how screens open.
+        let slow = UserDefaults.standard.integer(forKey: "GSAMSlow")
+        if slow > 0 { try await Task.sleep(for: .seconds(slow)) }
         if path == DemoSettings.fernwayLogoPath {
             return (DemoSettings.fernwayLogo, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
