@@ -191,6 +191,7 @@ import UIKit
         let sent = try body("POST", "/api/companies/c1/agent-hires")
         #expect(sent["name"] == .string("Sage"))
         #expect(sent["role"] == .string("ceo"))
+        #expect(sent["onboardingFirstAgent"] == .bool(true))
         #expect(sent["adapterType"] == .string("codex_local"))
         // ui/src/components/new-agent/NewAgentSetup.tsx sends the same.
         guard case let .object(config)? = sent["adapterConfig"], case let .object(runtime)? = sent["runtimeConfig"] else { Issue.record("no config"); return }

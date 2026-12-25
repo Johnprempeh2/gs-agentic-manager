@@ -57,9 +57,9 @@ enum BringInLink: String, CaseIterable, Identifiable, Sendable {
 
 enum ProjectFocus {
     /// A session: a top-level task the reader made in the project (not one an
-    /// agent, a routine or the system made).
+    /// agent, a routine or the system made). The first conversation with a new company's lead is one too.
     static func isSession(_ task: TaskItem, me: String) -> Bool {
-        task.parentId == nil && task.createdByUserId == me && (task.originKind ?? "manual") == "manual"
+        task.parentId == nil && task.createdByUserId == me && ["manual", "onboarding_first_task"].contains(task.originKind ?? "manual")
     }
 
     /// A link to `task` opens it as a session in its project, not as the task screen.

@@ -328,6 +328,16 @@ struct TodayView: View {
     private func perform(_ action: FirstRunAction) {
         switch action {
         case .newProject: showsNewProject = true
+        case .firstConversation:
+            Task {
+                guard let firstRun else { return }
+                if let task = await firstRun.startConversation() {
+                    openSession(SessionLink(task: task))
+                    reloadFirstRun()
+                } else if firstRun.startError == nil, !firstRun.isStarting {
+                    showsNewProject = true
+                }
+            }
         case .quickStarts: path.append(TodayRoute.workspace(.quickStarts))
         case .turnOnAlerts:
             Task {

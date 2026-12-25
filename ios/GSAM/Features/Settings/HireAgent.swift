@@ -139,6 +139,8 @@ extension GSAMClient {
             "runtimeConfig": .object(runtime),
             "budgetMonthlyCents": .number(0),
         ]
+        // The server then writes its instructions as the company's chief of staff.
+        if HireDraft.isFirst(in: team) { fields["onboardingFirstAgent"] = .bool(true) }
         let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !title.isEmpty { fields["title"] = .string(title) }
         if let lead = team.first(where: { $0.role == "ceo" && $0.status != "terminated" }) { fields["reportsTo"] = .string(lead.id) }
@@ -176,6 +178,8 @@ private struct HireForm: View {
     @State private var editor: SettingsEditor<HireDraft>
     @State private var models: [AIModel] = []
     @State private var hired: HireResult?
+    @State private var starting = false
+    @State private var startError: String?
 
     init(client: GSAMClient, context: SettingsContext, loaded: HireAgentView.Loaded) {
         self.client = client
@@ -194,12 +198,22 @@ private struct HireForm: View {
                 title: hired.waits ? "\(name) is waiting for approval" : "\(name) is hired",
                 symbol: hired.waits ? "hourglass" : "person.crop.circle.badge.checkmark",
                 message: hired.waits ? "Your company checks new hires. It is on the Desk."
-                    : isFirst ? "\(name) leads your team. Say hello and give it a first job." : "Say hello, or write its instructions first."
+                    : isFirst ? "\(name) leads your team. It asks what you need, then suggests a plan and a team for you to approve." : "Say hello, or write its instructions first."
             ) {
-                Button(hired.waits ? "Open the Desk" : "Say hello to \(name)") {
-                    NotificationRouter.shared.openFromOutside(hired.waits ? .decisions : .agent(hired.agent.id))
+                Button {
+                    if hired.waits {
+                        NotificationRouter.shared.openFromOutside(.decisions)
+                    } else if isFirst {
+                        Task { await start(with: hired.agent.id) }
+                    } else {
+                        NotificationRouter.shared.openFromOutside(.agent(hired.agent.id))
+                    }
+                } label: {
+                    if starting { ProgressView() } else { Text(hired.waits ? "Open the Desk" : isFirst ? "Start with \(name)" : "Say hello to \(name)") }
                 }
                 .buttonStyle(GSPrimaryButtonStyle())
+                .disabled(starting)
+                if let startError { Text(startError).font(GS.font(.footnote)).foregroundStyle(GS.destructive).multilineTextAlignment(.center) }
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, GS.Space.xl)
@@ -242,6 +256,23 @@ private struct HireForm: View {
                 models = []
                 if let company = context.companyId { models = (try? await client.models(companyId: company, harness: harness, provider: editor.draft.account?.provider)) ?? [] }
             }
+        }
+    }
+
+    /// The website's first conversation, or the agent's chat in a company that already has work.
+    private func start(with agent: String) async {
+        guard let company = context.companyId, !starting else { return }
+        starting = true
+        defer { starting = false }
+        startError = nil
+        do {
+            let task = try await client.firstConversation(companyId: company, leadId: agent)
+            NotificationRouter.shared.teamChanged += 1
+            guard let task else { NotificationRouter.shared.openFromOutside(.agent(agent)); return }
+            OpenSheets.close()
+            NotificationRouter.shared.openSession = SessionLink(task: task)
+        } catch {
+            startError = "Could not start: \(error.localizedDescription)"
         }
     }
 }

@@ -115,9 +115,9 @@ struct ProjectsListView: View {
                 Task { await model.load() }
             }
         }
-        .onChange(of: NotificationRouter.shared.openProjectId, initial: true) { openLinked() }
-        .onChange(of: NotificationRouter.shared.openSession, initial: true) { openLinked() }
-        .onChange(of: model.cards.map(\.id)) { openLinked() }
+        .onChange(of: NotificationRouter.shared.openProjectId, initial: true) { Task { await openLinked() } }
+        .onChange(of: NotificationRouter.shared.openSession, initial: true) { Task { await openLinked() } }
+        .onChange(of: model.cards.map(\.id)) { Task { await openLinked() } }
         .environment(\.gsamClient, session.client)
     }
 
@@ -127,8 +127,8 @@ struct ProjectsListView: View {
         var session: SessionLink?
     }
 
-    private func openLinked() {
-        if let (project, session) = model.takeLinkedSession() {
+    private func openLinked() async {
+        if let (project, session) = await model.takeLinkedSession() {
             linked = Linked(project: project, session: session)
         } else if let link = model.takeLinkedProject() {
             linked = Linked(project: link)
