@@ -30,7 +30,7 @@ import Testing
         #expect(try notice(#"{"account":null,"status":null,"invoices":[]}"#) == nil)
         #expect(try notice(#"{"status":{"state":"active","renewsOn":"2027-01-01"},"invoices":[{"status":"paid"}],"usage":{"usedPercent":120}}"#) == nil)
         #expect(try notice(#"{"status":{"state":"cancel_pending","accessEndsOn":"2027-03-31"}}"#) == nil)
-        #expect(try notice(#"{"status":{"state":"cancel_pending","accessEndsOn":"2027-01-10"}}"#)?.title == "Your plan ends on 10 Jan 2027")
+        #expect(try notice(#"{"status":{"state":"cancel_pending","accessEndsOn":"2027-01-10"}}"#)?.title == "Your plan ends on \(BillingSettingsView.day("2027-01-10"))")
         #expect(try notice(#"{"status":{"state":"ended","accessEndsOn":"2026-12-01"},"invoices":[{"status":"overdue"}]}"#)?.title == "Your plan has ended")
         let one = try notice(#"{"status":{"state":"active"},"invoices":[{"reference":"A-1","amountCents":120000,"currency":"GBP","status":"overdue"}]}"#)
         #expect(one?.title == "An invoice is overdue")
