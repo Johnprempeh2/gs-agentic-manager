@@ -461,6 +461,8 @@ struct MeetingsCard: View {
 /// Shows exactly what Prep or a write-up sends, editable, before any calendar detail leaves the phone.
 struct PrepSheet: View {
     @State private var text: String
+    /// What it opened with, less any words kept from a write-up that did not send.
+    private let start: String
     private let title: String
     private let intro: String
     /// A write-up's opening words: nothing to send until something is added.
@@ -473,15 +475,20 @@ struct PrepSheet: View {
 
     init(text: String, lead: String, send: @escaping (String) async -> Bool) {
         _text = State(initialValue: text)
+        start = text
         (title, opening, self.send) = ("Prep with \(lead)", nil, send)
         intro = "This sends these meeting details to \(lead) on your GSAM server. Change anything first."
     }
 
     init(writeUp meeting: Meeting, lead: String, send: @escaping (String) async -> Bool) {
         _text = State(initialValue: meeting.writeUpMessage + MeetingsModel.unsent(meeting.occurrence))
+        start = meeting.writeUpMessage
         (title, opening, self.send) = ("Write up", meeting.writeUpMessage, send)
         intro = "Type or dictate what was agreed. All of this goes to \(lead) on your GSAM server, with a request to make the follow-up tasks."
     }
+
+    /// A write-up is worth asking about; for a prep, only what was changed.
+    private var unsaved: Bool { isReady && text != start }
 
     private var isReady: Bool {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -511,7 +518,7 @@ struct PrepSheet: View {
             .onAppear { focused = opening != nil }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(unsaved: unsaved) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Send") {
                         sending = true
@@ -526,8 +533,7 @@ struct PrepSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
-        // A swipe never throws a written note away; Cancel does.
-        .interactiveDismissDisabled(opening != nil && isReady)
+        .interactiveDismissDisabled(unsaved || sending)
     }
 }
 

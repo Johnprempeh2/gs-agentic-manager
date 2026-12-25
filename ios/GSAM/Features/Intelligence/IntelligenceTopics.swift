@@ -154,7 +154,7 @@ struct IntelTopicsView: View {
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(model.canManage ? "Cancel" : "Done") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(title: model.canManage ? "Cancel" : "Done", question: "Discard your changes?", unsaved: draft != start) }
                 if model.canManage {
                     ToolbarItem(placement: .confirmationAction) {
                         if runner.busy { ProgressView() } else {

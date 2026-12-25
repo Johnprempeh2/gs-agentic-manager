@@ -25,6 +25,7 @@ struct TaskEditSheet: View {
     @State private var tasks: [TaskItem] = []
 
     private var me: String { session.account.userId }
+    private var unsaved: Bool { !draft.changes(from: original).isEmpty }
 
     var body: some View {
         NavigationStack {
@@ -48,14 +49,14 @@ struct TaskEditSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    CancelButton(question: "Discard your changes?", unsaved: unsaved)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if saving {
                         ProgressView().accessibilityLabel("Saving")
                     } else {
                         Button("Save") { Task { await save() } }
-                            .disabled(details == nil || !draft.canSave || draft.changes(from: original).isEmpty)
+                            .disabled(details == nil || !draft.canSave || !unsaved)
                     }
                 }
             }
@@ -64,7 +65,7 @@ struct TaskEditSheet: View {
             .sensoryFeedback(.error, trigger: saveError) { _, new in new != nil }
         }
         .presentationDetents([.large])
-        .interactiveDismissDisabled(!draft.changes(from: original).isEmpty)
+        .interactiveDismissDisabled(unsaved)
     }
 
     private var form: some View {
