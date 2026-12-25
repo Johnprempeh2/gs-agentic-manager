@@ -239,6 +239,7 @@ final class VoiceCallEngine {
         if isDemo { return }
         #endif
         guard !isLive else { return }
+        BriefingPlayer.shared.giveWay()
         phase = .connecting
         error = nil
         heard = ""
