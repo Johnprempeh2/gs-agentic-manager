@@ -284,7 +284,7 @@ export function PasteConfigTab({ companyId }: { companyId: string }) {
           className="min-h-(--sz-220px) bg-slate-900 font-mono text-(length:--text-compact) leading-relaxed text-slate-100 placeholder:text-slate-500 focus-visible:ring-slate-400"
         />
         {localParseError ? (
-          <p className="text-xs text-amber-600">{localParseError}</p>
+          <p className="text-xs text-status-warning">{localParseError}</p>
         ) : (
           <p className="text-xs text-muted-foreground">
             Paste an MCP config (the snippet a README tells you to copy).
@@ -314,7 +314,7 @@ export function PasteConfigTab({ companyId }: { companyId: string }) {
         ) : (
           <div className="space-y-3">
             <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
-              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+              <CheckCircle2 className="h-4 w-4 text-status-success" />
               We found {drafts.length} {drafts.length === 1 ? "app" : "apps"} in that config
             </h3>
             {drafts.map((draft, index) => {
@@ -456,7 +456,7 @@ function DraftCard({
       {draft.warnings.length > 0 ? (
         <ul className="mt-4 space-y-1 border-t border-border pt-3">
           {draft.warnings.map((warning, i) => (
-            <li key={i} className="text-xs text-amber-600">
+            <li key={i} className="text-xs text-status-warning">
               {warning}
             </li>
           ))}
@@ -491,7 +491,7 @@ function CatalogReview({
       <div className="flex items-start justify-between gap-4">
         <div>
           <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
-            <ShieldCheck className="h-4 w-4 text-emerald-600" />
+            <ShieldCheck className="h-4 w-4 text-status-success" />
             Review actions for {result.application.name}
           </h3>
           <p className="mt-1 text-xs text-muted-foreground">

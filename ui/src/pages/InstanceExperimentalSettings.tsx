@@ -496,7 +496,7 @@ export function InstanceExperimentalSettings() {
 
                 {worktreeRunExecutionState.kind === "armed" ? (
                   <div className="flex items-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-sm text-foreground">
-                    <Play className="h-4 w-4 shrink-0 text-emerald-600" />
+                    <Play className="h-4 w-4 shrink-0 text-status-success" />
                     <span>
                       Running tasks created after{" "}
                       <span className="font-medium">

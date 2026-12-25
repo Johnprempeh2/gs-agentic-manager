@@ -2430,7 +2430,7 @@ export function CompanyEnvironments({ mode = "list" }: CompanyEnvironmentsProps)
                 </div>
               ) : null}
               {draftEnvironmentProbeMutation.data ? (
-                <div className={draftEnvironmentProbeMutation.data.ok ? "text-xs text-green-600" : "text-xs text-destructive"}>
+                <div className={draftEnvironmentProbeMutation.data.ok ? "text-xs text-status-success" : "text-xs text-destructive"}>
                   {draftEnvironmentProbeMutation.data.summary}
                 </div>
               ) : null}

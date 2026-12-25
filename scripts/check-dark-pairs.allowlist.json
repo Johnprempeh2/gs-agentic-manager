@@ -1,0 +1,20 @@
+[
+  {
+    "file": "ui/src/components/SidebarNavItem.tsx",
+    "class": "bg-red-600/90",
+    "count": 1,
+    "reason": "Count pill that carries its own foreground (text-red-50), so the theme does not change its contrast. Confirmed as a real exception in GRE-9902."
+  },
+  {
+    "file": "ui/src/components/SwipeToArchive.tsx",
+    "class": "bg-emerald-600",
+    "count": 1,
+    "reason": "Solid swipe-action surface with its own text-white; the same in both themes. Confirmed as a real exception in GRE-9902."
+  },
+  {
+    "file": "ui/src/plugins/bridge-init.ts",
+    "class": "text-slate-600",
+    "count": 1,
+    "reason": "Status pill that sets its own light background (bg-slate-50), so the text sits on the same surface in both themes. Confirmed as a real exception in GRE-9902."
+  }
+]

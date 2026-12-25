@@ -169,6 +169,12 @@ jobs:
       - name: Token gate script tests
         run: node --test scripts/check-token-gates.test.mjs
 
+      # GRE-9899: the dark-pair check's own tests (a text-*-600 / bg-*-600
+      # class with no dark: sibling fails; the fixed Adapters page passes).
+      # The check itself runs inside check:token-gates above. Under a second.
+      - name: Dark-pair check tests
+        run: node --test scripts/check-dark-pairs.test.mjs
+
       # GRE-9403: the phone bottom-bar guard's own tests (a fixed/sticky bottom
       # bar without the nav offset fails, with it passes). About 3 seconds.
       - name: Phone bottom-bar guard tests
