@@ -113,7 +113,11 @@ struct CalendarEntrySheet: View {
             .sheet(isPresented: $prepping) {
                 if let meeting = entry.meeting {
                     if meeting.end <= .now {
-                        PrepSheet(writeUp: meeting, lead: leadName) { text in await send(text) }
+                        PrepSheet(writeUp: meeting, lead: leadName) { text in
+                            guard await send(text) else { return false }
+                            MeetingsModel.done(meeting.occurrence)
+                            return true
+                        }
                     } else {
                         PrepSheet(text: meeting.prepMessage(), lead: leadName) { text in await send(text) }
                     }

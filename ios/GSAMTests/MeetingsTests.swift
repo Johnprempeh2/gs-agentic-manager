@@ -1,5 +1,7 @@
 import Foundation
 import Testing
+import UIKit
+import UserNotifications
 @testable import GSAM
 
 /// Today's "Next meetings": what shows, the Join link, and what Prep sends.
@@ -83,6 +85,62 @@ import Testing
         one.attendees = ["Ben Carter"]
         #expect(one.writeUpMessage.hasPrefix("My meeting \"Client review\" with Ben Carter has finished."))
         #expect(one.writeUpMessage.hasSuffix("What we agreed: "))
+    }
+
+    @Test func remindsWhenAMeetingWithPeopleEnds() throws {
+        func met(_ id: String, in hours: Double, declined: Bool = false) -> Meeting {
+            var one = meeting(id, in: hours, declined: declined)
+            one.attendees = ["Ben Carter"]
+            return one
+        }
+        let requests = MeetingReminder.requests(
+            [met("later", in: 5), met("soon", in: 1), met("ended", in: -1), meeting("alone", in: 2), met("declined", in: 3, declined: true), met("farOff", in: 8 * 24)], now: now)
+        #expect(requests.map(\.content.title) == ["soon has finished", "later has finished"])
+        let first = try #require(requests.first)
+        #expect(first.content.categoryIdentifier == MeetingReminder.categoryId)
+        #expect(first.content.userInfo["meeting"] as? String == met("soon", in: 1).occurrence)
+        #expect(first.content.userInfo["opening"] as? String == met("soon", in: 1).writeUpMessage)
+        let trigger = try #require(first.trigger as? UNCalendarNotificationTrigger)
+        #expect(Calendar.current.date(from: trigger.dateComponents) == met("soon", in: 1).end)
+        #expect(MeetingReminder.requests((1...60).map { met("m\($0)", in: Double($0)) }, now: now).count == MeetingReminder.most)
+    }
+
+    /// Words that did not send wait in that meeting's write-up, and no other's.
+    @Test @MainActor func wordsThatDidNotSendAreKept() async {
+        defer { for key in [MeetingsModel.unsentKey, MeetingsModel.writtenUpKey] { UserDefaults.standard.removeObject(forKey: key) } }
+        #expect(await MeetingReminder.answer("  ", opening: "", occurrence: "m1", client: nil))
+        #expect(MeetingsModel.unsent("m1") == "")
+        #expect(await !MeetingReminder.answer("Send the prices", opening: "", occurrence: "m1", client: nil))
+        #expect(MeetingsModel.unsent("m1") == "Send the prices")
+        #expect(MeetingsModel.unsent("m2") == "")
+        MeetingsModel.done("m1")
+        #expect(MeetingsModel.unsent("m1") == "")
+    }
+
+    /// iOS ends the app when a tapped alert is answered from any other thread.
+    @Test func tappedAlertsAreAnsweredOnTheMainThread() async {
+        let onMain = await withCheckedContinuation { answer in
+            NotificationRouter.run({ await Task.detached { try? await Task.sleep(for: .milliseconds(20)) }.value }, then: { answer.resume(returning: Thread.isMainThread) })
+        }
+        #expect(onMain)
+    }
+
+    /// A tapped alert closes an open sheet, but never one with typed words.
+    @Test @MainActor func sheetsWithTypedWordsStayOpen() {
+        let sheet = UIViewController(), field = UITextField(), notes = UITextView()
+        sheet.view.addSubview(UIView())
+        sheet.view.subviews[0].addSubview(field)
+        sheet.view.addSubview(notes)
+        #expect(!OpenSheets.holdsWork(sheet))
+        field.text = "Call Ama"
+        #expect(OpenSheets.holdsWork(sheet))
+        field.text = ""
+        notes.text = "Agreed"
+        #expect(OpenSheets.holdsWork(sheet))
+        notes.isEditable = false
+        #expect(!OpenSheets.holdsWork(sheet))
+        sheet.isModalInPresentation = true
+        #expect(OpenSheets.holdsWork(sheet))
     }
 
     // MARK: Meeting links

@@ -291,8 +291,8 @@ final class ConversationsModel: FreshLoading {
     func takePendingChat() -> Conversation? {
         guard let id = pendingAgentId, case let .loaded(rows) = state else { return nil }
         pendingAgentId = nil
-        // A group or direct chat from search: `chat:<issueId>`, the row's own id.
-        if id.hasPrefix("chat:") { return rows.first { $0.id == id } }
+        // `chat:<issueId>`: a group or direct chat's own id, or an agent's chat by its task (an alert).
+        if id.hasPrefix("chat:") { return rows.first { $0.id == id || $0.issueId == String(id.dropFirst(5)) } }
         for group in agents {
             if let agent = id == DeepLink.lead ? group.agents.lead(preferring: group.company.defaultChatAgentId) : group.agents.first(where: { $0.id == id }) {
                 return conversation(for: agent, in: group.company)

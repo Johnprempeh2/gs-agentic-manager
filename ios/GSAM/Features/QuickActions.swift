@@ -51,7 +51,7 @@ enum QuickAction: String, CaseIterable {
     /// Hands the action to Home, now or once it shows (still signing in).
     @MainActor @discardableResult static func perform(_ item: UIApplicationShortcutItem) -> Bool {
         guard let link = link(forType: item.type) else { return false }
-        NotificationRouter.shared.pendingLink = link
+        NotificationRouter.shared.openFromOutside(link)
         return true
     }
 }
@@ -60,8 +60,8 @@ enum QuickAction: String, CaseIterable {
 /// delegate of our own takes `gsam://` links and Spotlight results away from
 /// SwiftUI's `onOpenURL` / `onContinueUserActivity`, so it hands them on too.
 final class QuickActionSceneDelegate: NSObject, UIWindowSceneDelegate {
-    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem) async -> Bool {
-        QuickAction.perform(shortcutItem)
+    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void) {
+        completionHandler(QuickAction.perform(shortcutItem))
     }
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
@@ -82,10 +82,10 @@ final class QuickActionSceneDelegate: NSObject, UIWindowSceneDelegate {
         let host = url.host()?.lowercased()
         guard host != "oauth" else { return }
         if host == "connect" { NotificationRouter.shared.offeredServer = ServerLink.address(in: url); return }
-        NotificationRouter.shared.pendingLink = DeepLink(url: url)
+        NotificationRouter.shared.openFromOutside(DeepLink(url: url))
     }
 
     @MainActor static func continueActivity(_ activity: NSUserActivity) {
-        if let link = Spotlight.link(from: activity) { NotificationRouter.shared.pendingLink = link }
+        if let link = Spotlight.link(from: activity) { NotificationRouter.shared.openFromOutside(link) }
     }
 }

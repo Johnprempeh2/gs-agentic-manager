@@ -61,6 +61,14 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 151...151, date: "2026-12-25", headline: "Alerts that open the right place",
+              changes: [
+                  "Turn on \u{201C}Remind me when a meeting ends\u{201D} in Settings, Appearance, or on a write-up. The alert asks what was agreed, and you can answer in the alert itself.",
+                  "If an answer does not send, your words wait in that meeting\u{2019}s write-up.",
+                  "Fixed: tapping an alert, or answering one, could close GSAM.",
+                  "Fixed: an alert or a widget tapped while something else was open hid its screen behind it. Anything you were typing stays.",
+                  "An alert about a message opens that chat, not the list of chats.",
+              ], tags: [.alerts, .fixes]),
         Build(builds: 150...150, date: "2026-12-25", headline: "Meetings that turn into tasks",
               changes: [
                   "For three hours after a meeting with other people, Today offers to write it up. Type or dictate what was agreed, and ask your lead agent to make the follow-up tasks.",
