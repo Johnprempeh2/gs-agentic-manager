@@ -98,7 +98,7 @@ struct FirstRunCard: View {
                 .dynamicTypeSize(.large)
                 .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(step.title)
+                    Text(step.title(liveAgents: agents))
                         .font(GS.font(.subheadline, .bold))
                         .foregroundStyle(done ? GS.mutedForeground : GS.foreground)
                         .strikethrough(done, color: GS.mutedForeground)

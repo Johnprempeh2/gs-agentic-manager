@@ -289,6 +289,7 @@ struct ChatView: View {
         }
         // A new message often comes with a new card.
         .onChange(of: model.messages.last?.id) { Task { await actions?.refresh() } }
+        .onChange(of: model.conversation.scopeTaskIds) { actions?.conversation.scopeTaskIds = model.conversation.scopeTaskIds }
     }
 
     /// Approvals and questions raised between two messages, in time order.

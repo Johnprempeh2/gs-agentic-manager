@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 157...157, date: "2026-12-25", headline: "Watch a plan become work",
+              changes: [
+                  "A focus session shows the tasks it set off: how many are done, who is on what, and one tap to open them.",
+                  "Tasks, files and questions that arrive while a session is open show up by themselves.",
+                  "The first conversation with a new company's lead shows on Today, so you can pick it up again.",
+              ], tags: [.tasks, .chat, .team]),
         Build(builds: 156...156, date: "2026-12-25", headline: "Read the plan before you approve it",
               changes: [
                   "When an agent asks you to approve a plan or a document, one tap opens it from the same page.",

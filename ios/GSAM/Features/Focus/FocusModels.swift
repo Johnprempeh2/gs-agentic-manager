@@ -181,10 +181,17 @@ extension GSAMClient {
     /// few others for the caller to filter out. The server has no "created by"
     /// filter; "touched by me" covers every task the reader made.
     func sessionCandidates(companyId: String, limit: Int = 50) async throws -> [TaskItem] {
-        try await send("GET", "/api/companies/\(companyId)/issues", query: [
-            "view": "compact", "status": TaskItem.openStatuses.joined(separator: ","), "touchedByUserId": "me",
-            "originKind": "manual", "sortField": "updated", "sortDir": "desc", "limit": String(limit),
-        ])
+        func open(_ kind: String) async throws -> [TaskItem] {
+            try await send("GET", "/api/companies/\(companyId)/issues", query: [
+                "view": "compact", "status": TaskItem.openStatuses.joined(separator: ","), "touchedByUserId": "me",
+                "originKind": kind, "sortField": "updated", "sortDir": "desc", "limit": String(limit),
+            ])
+        }
+        let mine = try await open("manual")
+        // A new company's first conversation is a kind of its own, and the server takes one kind at a time.
+        guard mine.count < 3 else { return mine }
+        let first = "onboarding_first_task"
+        return mine + ((try? await open(first)) ?? []).filter { $0.originKind == first }
     }
 
     /// The tasks a task waits on now (`blockedBy` on the full task).
@@ -210,6 +217,43 @@ extension GSAMClient {
         }
         _ = try await postComment(issueId: sessionId, body: link.note(for: task), clientRequestId: UUID().uuidString)
     }
+}
+
+extension GSAMClient {
+    /// Every task under `id`, all the way down.
+    func tasksUnder(_ id: String, companyId: String) async throws -> [TaskItem] {
+        let found: [TaskItem] = try await send("GET", "/api/companies/\(companyId)/issues", query: ["view": "compact", "descendantOf": id, "limit": "100"])
+        // An older server answers with every task.
+        return ProjectFocus.descendants(of: id, in: found)
+    }
+}
+
+/// How far the tasks a session set off have come, in one line.
+struct SessionProgress: Equatable {
+    let done: Int
+    let total: Int
+    let now: String
+
+    init?(_ tasks: [TaskItem], names: (String) -> String?) {
+        let live = tasks.filter { $0.status != "cancelled" }
+        guard !live.isEmpty else { return nil }
+        total = live.count
+        done = live.count { $0.status == "done" }
+        if let task = live.first(where: { $0.executionRunId != nil && !$0.isFinished }) {
+            now = "\(task.assigneeAgentId.flatMap(names) ?? "An agent") is on “\(task.title)”"
+        } else if let task = live.first(where: { $0.status == "blocked" }) {
+            now = "“\(task.title)” is blocked"
+        } else if let task = live.first(where: { $0.status == "in_review" }) {
+            now = "“\(task.title)” is in review"
+        } else if let task = live.first(where: { !$0.isFinished }) {
+            now = "Next: \(task.title)"
+        } else {
+            now = "All done"
+        }
+    }
+
+    var isAllDone: Bool { done == total }
+    var count: String { "\(done) of \(total) done" }
 }
 
 /// A session asked for from outside its project (a push, a link, Today,
@@ -250,7 +294,7 @@ struct FocusRoute: Hashable, Identifiable {
     }
 }
 
-/// A session's own screen state beside its chat: status, deliverables, Bring in.
+/// A session's own screen state beside its chat: status, the tasks it set off, what they made, Bring in.
 @MainActor
 @Observable
 final class FocusSessionModel {
@@ -261,6 +305,12 @@ final class FocusSessionModel {
     var actionError: String?
     /// A task just brought in, for the confirmation line.
     private(set) var broughtIn: String?
+    /// Every task under the session: what the project knew on opening, then as the server has them.
+    private(set) var work: [TaskItem]
+    private(set) var agents: [String: Agent] = [:]
+    /// Tasks whose deliverables are still to load.
+    @ObservationIgnored private var stale: Set<String>
+    @ObservationIgnored var refreshInterval: Duration = .seconds(20)
 
     @ObservationIgnored let route: FocusRoute
     @ObservationIgnored let appSession: Session
@@ -269,19 +319,84 @@ final class FocusSessionModel {
     init(route: FocusRoute, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
         self.route = route
         self.session = route.session
+        work = Self.inOrder(ProjectFocus.descendants(of: route.session.id, in: route.tasks))
+        stale = route.scope
         appSession = session
         self.onSessionEnded = onSessionEnded
     }
 
     var isDone: Bool { session.isFinished }
+    /// The session and every task under it.
+    var scope: Set<String> { Set([session.id] + work.map(\.id)) }
+    var progress: SessionProgress? { SessionProgress(work) { agents[$0]?.name ?? route.names[$0] } }
+    var workRows: [TaskRow] {
+        work.map { TaskRow(company: route.project.company, task: $0, agent: $0.assigneeAgentId.flatMap { agents[$0] }, names: route.names) }
+    }
+
+    /// Open ones first, each part in the order they were made.
+    private static func inOrder(_ tasks: [TaskItem]) -> [TaskItem] {
+        tasks.sorted { a, b in
+            if a.isFinished != b.isFinished { return !a.isFinished }
+            return (a.identifier ?? a.id).localizedStandardCompare(b.identifier ?? b.id) == .orderedAscending
+        }
+    }
+
+    /// Keeps the tasks and what they made up to date while the session is open.
+    func watch() async {
+        await loadDeliverables()
+        while !Task.isCancelled {
+            await refreshWork()
+            do { try await Task.sleep(for: refreshInterval) } catch { return }
+        }
+    }
+
+    /// The tasks as they are now, then the deliverables of those that changed.
+    /// `heard`: the session has a new message, so it may have a new file too.
+    /// A failure keeps what is there; the chat says when the server is out of reach.
+    func refreshWork(heard: Bool = false) async {
+        guard let fresh = try? await appSession.client.tasksUnder(session.id, companyId: route.project.company.id) else { return }
+        let before = Dictionary(work.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        stale.formUnion(fresh.filter { before[$0.id] != $0 }.map(\.id))
+        if heard { stale.insert(session.id) }
+        work = Self.inOrder(fresh)
+        await loadAgents()
+        await loadDeliverables()
+    }
+
+    /// Who works on them. An agent hired since the saved list was made is asked for once.
+    private func loadAgents() async {
+        let ids = Set(work.compactMap(\.assigneeAgentId))
+        guard !ids.isSubset(of: agents.keys) else { return }
+        let client = appSession.client, company = route.project.company.id
+        func load() async {
+            for agent in (try? await client.agents(companyId: company)) ?? [] { agents[agent.id] = agent }
+        }
+        await load()
+        let unknown = ids.subtracting(agents.keys).subtracting(asked)
+        guard !unknown.isEmpty else { return }
+        asked.formUnion(unknown)
+        client.agentsStore.clear()
+        await load()
+    }
+    @ObservationIgnored private var asked: Set<String> = []
     var candidates: [TaskItem] { ProjectFocus.bringInCandidates(route.tasks, session: session.id) }
 
-    /// The session's deliverables and its sub-tasks', newest first.
+    /// The session's deliverables and its sub-tasks', newest first. Only the
+    /// tasks that changed load again; one that fails keeps what it had.
     func loadDeliverables() async {
-        let sources = [session] + ProjectFocus.descendants(of: session.id, in: route.tasks)
+        let scope = self.scope
+        let sources = ([session] + work).filter { stale.contains($0.id) }
+        guard !sources.isEmpty else { return }
+        let ids = Set(sources.map(\.id))
         let result = await ProjectDeliverables.load(sources, session: appSession, onSessionEnded: onSessionEnded)
-        deliverables = result.entries.sorted { ($0.item.date ?? .distantPast) > ($1.item.date ?? .distantPast) }
+        guard !Task.isCancelled else { return }
+        let fresh = Set(result.entries.map(\.id))
+        let kept = deliverables.filter {
+            scope.contains($0.task.id) && !fresh.contains($0.id) && (result.problem != nil || !ids.contains($0.task.id))
+        }
+        deliverables = (kept + result.entries).sorted { ($0.item.date ?? .distantPast) > ($1.item.date ?? .distantPast) }
         deliverablesProblem = result.problem
+        if result.problem == nil { stale.subtract(ids) }
         deliverablesLoading = false
     }
 

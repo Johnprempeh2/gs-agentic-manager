@@ -176,6 +176,52 @@ import Testing
         #expect(route.scope == ["s1", "a", "b"])
     }
 
+    // MARK: The tasks it set off
+
+    @Test func aSessionSaysHowFarItsTasksHaveCome() {
+        let names = ["ag1": "Everest"]
+        func line(_ tasks: [String]) -> SessionProgress? { SessionProgress(Self.tasks(tasks)) { names[$0] } }
+        #expect(line([]) == nil)
+        #expect(line([Self.task("a", status: "cancelled")]) == nil)
+        let some = line([Self.task("a", status: "done"), Self.task("b", status: "todo"), Self.task("c", status: "cancelled")])
+        #expect(some?.count == "1 of 2 done")
+        #expect(some?.now.hasPrefix("Next: ") == true)
+        #expect(line([Self.task("a", status: "todo"), Self.task("b", status: "blocked")])?.now.hasSuffix("is blocked") == true)
+        #expect(line([Self.task("a", status: "done")])?.isAllDone == true)
+    }
+
+    @Test func tasksMadeWhileASessionIsOpenJoinIt() async {
+        transport.on("GET /api/companies/c1/agents", json: Self.agents)
+        transport.on("GET /api/companies/c1/issues", .init(body: "[\(Self.task("a", parent: "s1")),\(Self.task("else"))]"),
+                     .init(body: "[\(Self.task("a", parent: "s1")),\(Self.task("b", parent: "a"))]"))
+        transport.on("GET /api/issues/b/attachments", json: #"[{"id":"f3","contentType":"text/plain","byteSize":1,"originalFilename":"notes.txt","contentPath":"/api/attachments/f3/content","createdAt":"2026-12-19T09:00:00Z"}]"#)
+        transport.on("/work-products", json: "[]")
+        transport.on("/documents", json: "[]")
+        transport.on("/attachments", json: "[]")
+        let all = Self.tasks([Self.task("s1", by: "u1"), Self.task("a", parent: "s1")])
+        let model = FocusSessionModel(route: FocusRoute(project: link, session: all[0], leadId: "ag1", leadAvatar: nil, names: [:], tasks: all),
+                                      session: session, onSessionEnded: {})
+        await model.loadDeliverables()
+        #expect(model.deliverables.isEmpty)
+        #expect(model.scope == ["s1", "a"])
+
+        // Nothing new: nothing loads again.
+        await model.refreshWork()
+        #expect(requests("GET", "/api/issues/a/attachments").count == 1)
+
+        await model.refreshWork()
+        #expect(model.scope == ["s1", "a", "b"])
+        #expect(model.deliverables.map(\.item.title) == ["notes.txt"])
+        #expect(requests("GET", "/api/issues/a/attachments").count == 1)
+        #expect(requests("GET", "/api/companies/c1/issues").first?.url?.query()?.contains("descendantOf=s1") == true)
+
+        // A new message may bring a file on the session itself.
+        #expect(requests("GET", "/api/issues/s1/attachments").count == 1)
+        await model.refreshWork(heard: true)
+        #expect(requests("GET", "/api/issues/s1/attachments").count == 2)
+        #expect(model.deliverables.count == 1)
+    }
+
     // MARK: Decisions
 
     static func card(_ id: String, task: String) -> String {

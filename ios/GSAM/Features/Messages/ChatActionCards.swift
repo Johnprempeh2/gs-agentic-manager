@@ -13,7 +13,8 @@ struct ChatDecisionCardView: View {
         Group {
             if let receipt = model.receipt(for: decision) {
                 VStack(spacing: GS.Space.m) {
-                    ChatDecisionReceipt(title: decision.card.title, receipt: receipt,
+                    // An answer names the question: several on one task would all read the same.
+                    ChatDecisionReceipt(title: receipt.verb == "answered" ? decision.card.decision : decision.card.title, receipt: receipt,
                                         onUndo: model.isHeld(decision) ? { model.undo() } : nil)
                     // The agent works now: the moment an alert is worth having.
                     if askAlerts, model.isLatestAnswer(decision) {
