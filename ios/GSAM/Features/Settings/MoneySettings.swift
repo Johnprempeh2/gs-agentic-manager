@@ -91,7 +91,22 @@ struct Costs: Equatable, Sendable {
 /// The plan as the server shows it: a client sees percentages, the operator amounts.
 struct BillingView: Decodable, Equatable, Sendable {
     struct Account: Decodable, Equatable, Sendable {
-        struct Module: Decodable, Equatable, Sendable { var key: String; var feeCents: Double? = nil }
+        struct Module: Decodable, Equatable, Sendable {
+            var key: String
+            var feeCents: Double? = nil
+            /// The name on the contract: "crm_write_back" is "CRM write-back".
+            var title: String {
+                switch key {
+                case "crm": "CRM"
+                case "crm_write_back": "CRM write-back"
+                case "crm_two_way_sync": "CRM two-way sync"
+                case "crm_migration": "CRM migration"
+                case "website_seo": "Website SEO"
+                case "website_publishing": "Website editing and publishing"
+                default: key.replacingOccurrences(of: "_", with: " ").prefix(1).uppercased() + key.replacingOccurrences(of: "_", with: " ").dropFirst()
+                }
+            }
+        }
         var planName: String? = nil
         var termKind: String? = nil
         var termStartsOn: String? = nil
@@ -99,7 +114,28 @@ struct BillingView: Decodable, Equatable, Sendable {
         var currency: String? = nil
         var modules: [Module]? = nil
     }
-    struct Status: Decodable, Equatable, Sendable { var state: String? = nil; var renewsOn: String? = nil; var accessEndsOn: String? = nil }
+    struct Status: Decodable, Equatable, Sendable {
+        var state: String? = nil
+        var renewsOn: String? = nil
+        var accessEndsOn: String? = nil
+        var currentPeriodEnd: String? = nil
+
+        var title: String {
+            switch state {
+            case "scheduled": "Starts soon"
+            case "active": "Active"
+            case "not_renewing": "Not renewing"
+            case "cancel_pending": "Cancelled"
+            case "ended": "Ended"
+            default: (state ?? "").replacingOccurrences(of: "_", with: " ").capitalized
+            }
+        }
+
+        /// The server cancels a plan that has started or is about to.
+        var canCancel: Bool { state == "active" || state == "scheduled" }
+        /// Cancelled or not renewing: only Greatstone can start it again.
+        var canAskToRenew: Bool { ["not_renewing", "cancel_pending", "ended"].contains(state ?? "") }
+    }
     struct Invoice: Decodable, Equatable, Sendable {
         var reference: String? = nil
         var periodStart: String? = nil
@@ -107,8 +143,12 @@ struct BillingView: Decodable, Equatable, Sendable {
         var amountCents: Double? = nil
         var currency: String? = nil
         var status: String? = nil
+        var url: String? = nil
     }
     struct Usage: Decodable, Equatable, Sendable {
+        /// Use past the allowance, in the account's currency.
+        struct Extra: Decodable, Equatable, Sendable { var state: String? = nil; var amountCents: Double? = nil; var currency: String? = nil }
+        var extraUsage: Extra? = nil
         var usedPercent: Double? = nil
         var forecastPercent: Double? = nil
         var daysElapsed: Int? = nil
@@ -153,6 +193,9 @@ extension GSAMClient {
     }
 
     func billing() async throws -> BillingView { try await send("GET", "/api/instance/billing-account") }
+
+    /// Stops the renewal. Access stays to the end of what is paid.
+    func cancelPlan() async throws { try await change("POST", "/api/instance/billing-account/cancel") }
 }
 
 /// "$1,250" from cents.
@@ -397,63 +440,101 @@ struct CostsSettingsView: View {
 
 struct BillingSettingsView: View {
     let context: SettingsContext
+    @State private var runner = SettingsRunner()
+    @State private var asking: PlanRequest?
+    @State private var enquires = false
 
     var body: some View {
         SettingsScroll {
             if let client = context.client {
-                SettingsLoad(denied: "Your role can't see the plan. Ask an owner.") { try await client.billing() } content: { billing, _ in
-                    if let account = billing.account { plan(account, status: billing.status) } else {
-                        SettingsSection("Plan") { Text("No plan is recorded for this server.").foregroundStyle(GS.mutedForeground) }
+                SettingsLoad(denied: "Your role can't see the plan. Ask an owner.") { try await client.billing() } content: { billing, reload in
+                    if let account = billing.account {
+                        PlanCard(account: account, status: billing.status)
+                    } else {
+                        SettingsSection("Plan") {
+                            Text("No plan is recorded for this server.").foregroundStyle(GS.mutedForeground)
+                            Button { enquires = true } label: { SettingsChevron { SettingsLabel(title: "Talk to Greatstone about a plan", symbol: "bubble.left.and.text.bubble.right") } }
+                                .buttonStyle(.plain)
+                        }
                     }
-                    if let usage = billing.usage, let used = usage.usedPercent {
-                        SettingsSection("AI allowance") {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("\(Int(used.rounded()))% used").font(GS.font(.body, .semibold))
-                                ProgressView(value: min(max(used / 100, 0), 1)).tint(used >= 100 ? GS.destructive : GS.primary)
-                                if let forecast = usage.forecastPercent {
-                                    Text("On course for \(Int(forecast.rounded()))% by the end of the period").font(GS.font(.caption)).foregroundStyle(GS.mutedForeground)
-                                }
+                    if let usage = billing.usage, let used = usage.usedPercent { allowance(usage, used: used) }
+                    if let account = billing.account, let modules = account.modules, !modules.isEmpty {
+                        SettingsSection("What you have") {
+                            ForEach(modules, id: \.key) { module in
+                                SettingsFact(title: module.title, value: module.feeCents.map { money($0, currency: account.currency) } ?? "Included")
                             }
-                            .accessibilityElement(children: .combine)
                         }
                     }
                     invoices(billing.invoices ?? [])
-                    SettingsSection {
-                        Text("Plans and payments are arranged with Greatstone, not in the app. To change your plan or get a copy of an invoice, open a ticket.")
-                            .foregroundStyle(GS.mutedForeground)
-                        SettingsLink(value: .support) { SettingsLabel(title: "Get help", symbol: "lifepreserver") }
-                    }
+                    if billing.account != nil { manage(billing, client: client, reload: reload) }
                 }
             }
         }
         .settingsPage("Plan and billing")
+        .settingsErrors(runner)
+        .sheet(item: $asking) { PlanRequestSheet(context: context, request: $0) }
+        .sheet(isPresented: $enquires) { NewToGSAMView(purpose: .plan, company: context.company?.name ?? "") }
     }
 
-    private func plan(_ account: BillingView.Account, status: BillingView.Status?) -> some View {
-        SettingsSection("Plan") {
-            if let name = account.planName { LabeledContent("Plan", value: name) }
-            if let state = status?.state { LabeledContent("Status", value: state.replacingOccurrences(of: "_", with: " ").capitalized) }
-            if let term = account.termKind { LabeledContent("Paid", value: term == "annual" ? "Every year" : "Every month") }
-            if let renews = status?.renewsOn { LabeledContent("Renews", value: Self.day(renews)) }
-            if let ends = status?.accessEndsOn { LabeledContent("Access ends", value: Self.day(ends)) }
-            if let fee = account.serviceFeeCents { LabeledContent("Service fee", value: money(fee, currency: account.currency)) }
-            ForEach(account.modules ?? [], id: \.key) { module in
-                LabeledContent(module.key.replacingOccurrences(of: "_", with: " ").capitalized,
-                               value: module.feeCents.map { money($0, currency: account.currency) } ?? "Included")
+    private func allowance(_ usage: BillingView.Usage, used: Double) -> some View {
+        SettingsSection("AI allowance this month") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("\(Int(used.rounded()))% used").font(GS.font(.body, .semibold))
+                ProgressView(value: min(max(used / 100, 0), 1)).tint(used >= 100 ? GS.destructive : GS.primary)
+                if let forecast = usage.forecastPercent {
+                    Text("On course for \(Int(forecast.rounded()))% by the end of the month").font(GS.font(.caption)).foregroundStyle(GS.mutedForeground)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            if let extra = usage.extraUsage, extra.state == "priced", let cents = extra.amountCents {
+                SettingsFact(title: "Extra use", detail: "Past the allowance, so far this month", value: money(cents, currency: extra.currency))
             }
         }
+    }
+
+    @ViewBuilder
+    private func manage(_ billing: BillingView, client: GSAMClient, reload: @escaping () async -> Void) -> some View {
+        SettingsSection {
+            if context.canWrite {
+                Button { asking = .change } label: { SettingsChevron { SettingsLabel(title: "Change my plan", symbol: "slider.horizontal.3", subtitle: "Add or remove parts, or change how you pay") } }
+                    .buttonStyle(.plain)
+                if billing.status?.canAskToRenew == true {
+                    Button { asking = .renew } label: { SettingsChevron { SettingsLabel(title: "Start it again", symbol: "arrow.clockwise") } }
+                        .buttonStyle(.plain)
+                }
+            }
+            SettingsLink(value: .support) { SettingsLabel(title: "Get help", symbol: "lifepreserver") }
+            if context.canManage, billing.status?.canCancel == true {
+                SettingsActionButton(title: "Cancel plan", runner: runner, role: .destructive, question: "Cancel your plan?", message: Self.cancelMessage(billing.status), sensitive: true) {
+                    try await client.cancelPlan()
+                    await reload()
+                }
+                .foregroundStyle(GS.destructive)
+            }
+        } header: { Text("Manage") } footer: {
+            Text(context.canManage ? "Greatstone agrees every change with you before it is made." : "Owners and admins can cancel the plan.")
+        }
+    }
+
+    static func cancelMessage(_ status: BillingView.Status?) -> String {
+        let until = status?.currentPeriodEnd.map { "You keep GSAM until \(day($0)). " } ?? "You keep GSAM to the end of what you have paid for. "
+        return until + "It will not renew. Only Greatstone can start it again."
     }
 
     private func invoices(_ list: [BillingView.Invoice]) -> some View {
         SettingsSection("Invoices") {
             ForEach(list.indices, id: \.self) { index in
                 let invoice = list[index]
-                SettingsFact(
+                let url = IntelligenceModel.web(invoice.url)
+                let fact = SettingsFact(
                     title: invoice.reference ?? "Invoice",
                     detail: [[invoice.periodStart, invoice.periodEnd].compactMap { $0.map(Self.day) }.joined(separator: " to "), invoice.status?.capitalized]
                         .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "),
                     value: invoice.amountCents.map { money($0, currency: invoice.currency) }
                 )
+                if let url {
+                    Link(destination: url) { SettingsChevron { fact } }.buttonStyle(.plain).accessibilityHint("Opens the invoice in your browser")
+                } else { fact }
             }
         }
     }
@@ -462,5 +543,86 @@ struct BillingSettingsView: View {
     static func day(_ text: String) -> String {
         guard let date = try? Date(String(text.prefix(10)), strategy: .iso8601.year().month().day()) else { return text }
         return date.formatted(Date.FormatStyle(timeZone: .gmt).day().month(.abbreviated).year())
+    }
+}
+
+/// The plan at a glance: its name, whether it renews and when, and the fee.
+private struct PlanCard: View {
+    let account: BillingView.Account
+    let status: BillingView.Status?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: GS.Space.m) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(account.planName ?? "Your plan").font(GS.font(.title2, .bold)).foregroundStyle(GS.foreground)
+                Spacer()
+                if let status, !status.title.isEmpty {
+                    WSPill(text: status.title, symbol: status.canCancel ? "checkmark.circle.fill" : "clock", color: GS.status(status.canCancel ? "done" : "todo"))
+                }
+            }
+            if let fee = account.serviceFeeCents {
+                Text("\(money(fee, currency: account.currency, digits: fee.truncatingRemainder(dividingBy: 100) == 0 ? 0 : 2)) \(account.termKind == "annual" ? "a year" : "a month")").font(GS.font(.title3, .semibold)).foregroundStyle(GS.foreground)
+            }
+            if let line { Text(line).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground) }
+        }
+        .padding(GS.Space.xl)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .gsGlass(cornerRadius: GS.Radius.card, tint: GS.limeWash)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var line: String? {
+        if status?.state == "ended", let end = status?.accessEndsOn { return "Ended on \(BillingSettingsView.day(end))" }
+        if let end = status?.accessEndsOn { return "You keep GSAM until \(BillingSettingsView.day(end)). It will not renew." }
+        if status?.state == "scheduled", let start = account.termStartsOn { return "Starts on \(BillingSettingsView.day(start))" }
+        return status?.renewsOn.map { "Renews on \(BillingSettingsView.day($0))" }
+    }
+}
+
+/// What to ask Greatstone about the plan.
+enum PlanRequest: String, Identifiable {
+    case change, renew
+    var id: String { rawValue }
+}
+
+/// A plan change, sent to Greatstone as an upgrade ticket ("Get help").
+private struct PlanRequestSheet: View {
+    let context: SettingsContext
+    let request: PlanRequest
+    @State private var note = ""
+    @State private var sent = false
+    @State private var runner = SettingsRunner()
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            SettingsScroll {
+                if sent {
+                    GSEmptyState(title: "Sent to Greatstone", symbol: "paperplane.fill", message: "The answer shows in Settings, Get help. Nothing changes until you agree it.")
+                } else {
+                    SettingsSection {
+                        SettingsField(title: request == .change ? "What would you like to change?" : "Anything Greatstone should know?", text: $note,
+                                      prompt: request == .change ? "For example: add Marketing, or pay monthly" : "Optional", lines: 3...8)
+                    } footer: { Text("Your company name goes with it. Nothing changes until you agree it.") }
+                    Button { Task { await send() } } label: { Text("Send to Greatstone").frame(maxWidth: .infinity) }
+                        .buttonStyle(GSPrimaryButtonStyle())
+                        .disabled(runner.busy || (request == .change && note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                }
+            }
+            .navigationTitle(request == .change ? "Change my plan" : "Start it again")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(sent ? "Done" : "Cancel") { dismiss() } } }
+            .settingsErrors(runner)
+        }
+        .font(GS.font(.body))
+        .tint(GS.primary)
+        .sensoryFeedback(.success, trigger: sent)
+    }
+
+    private func send() async {
+        guard let client = context.client, let companyId = context.companyId else { return }
+        let draft = SupportDraft(kind: "upgrade", title: request == .change ? "Change our plan" : "Start our plan again",
+                                 summary: String(note.trimmingCharacters(in: .whitespacesAndNewlines).prefix(SupportDraft.summaryMax)))
+        sent = await runner.run("Send to Greatstone") { _ = try await client.openSupportTicket(companyId: companyId, draft) }
     }
 }

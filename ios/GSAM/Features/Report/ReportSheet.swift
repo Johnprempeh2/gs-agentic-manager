@@ -401,7 +401,7 @@ struct Mail: Identifiable {
     }
 }
 
-private struct MailComposer: UIViewControllerRepresentable {
+struct MailComposer: UIViewControllerRepresentable {
     let mail: Mail
     let done: (Bool) -> Void
 

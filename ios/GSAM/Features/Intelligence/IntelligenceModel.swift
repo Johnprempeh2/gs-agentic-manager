@@ -1,0 +1,356 @@
+import Foundation
+import Observation
+
+// Intelligence: what the company's agents found in its field today (news,
+// tools, rankings, ideas). The server's `/intelligence/*`; a company that does
+// not have it answers 403 or 404, and then the app shows nothing.
+
+/// A daily report. Only the titles are required, so a server that adds or
+/// drops a field never breaks the feed.
+struct IntelReport: Decodable, Equatable, Sendable {
+    struct QuickWin: Decodable, Equatable, Sendable {
+        let title: String
+        var action: String?
+        var timeNeeded: String?
+        var outcome: String?
+        var url: String?
+    }
+    struct Trend: Decodable, Equatable, Sendable {
+        let headline: String
+        var whyItMatters: String?
+        var freshness: String?
+        var sourceName: String?
+        var url: String?
+        var domain: String?
+    }
+    struct News: Decodable, Equatable, Sendable {
+        let headline: String
+        var tag: String?
+        var sourceName: String?
+        var url: String?
+        var domain: String?
+        var verdict: String?
+        var points: [String]?
+        var action: String?
+        var take: String?
+        var lens: String?
+        var lead: Bool?
+        var rumoured: Bool?
+    }
+    struct Tool: Decodable, Equatable, Sendable {
+        let name: String
+        var url: String?
+        var domain: String?
+        var what: String?
+        var pricing: String?
+        var quickTake: String?
+        var clientRating: Int?
+    }
+    struct Creator: Decodable, Equatable, Sendable {
+        let creator: String
+        var content: String?
+        var platform: String?
+        var why: String?
+        var url: String?
+        var domain: String?
+    }
+    struct Opportunity: Decodable, Equatable, Sendable {
+        let title: String
+        var triggeredBy: String?
+        var targetClients: String?
+        var revenuePotential: String?
+        var nextStep: String?
+    }
+    struct RadarItem: Decodable, Equatable, Sendable {
+        let name: String
+        var what: String?
+        var why: String?
+        var note: String?
+        var direction: String?
+        var url: String?
+        var domain: String?
+    }
+    struct Radar: Decodable, Equatable, Sendable {
+        var emerging: [RadarItem]?
+        var movers: [RadarItem]?
+        var watchlist: [RadarItem]?
+    }
+    struct Sections: Decodable, Equatable, Sendable {
+        var quickWin: QuickWin?
+        var trends: [Trend]?
+        var tools: [Tool]?
+        var creators: [Creator]?
+        var opportunities: [Opportunity]?
+        var weekInReview: String?
+        var news: [News]?
+        var radar: Radar?
+    }
+
+    let reportDate: String
+    var headline: String?
+    let sections: Sections
+}
+
+struct IntelReportSummary: Decodable, Equatable, Sendable {
+    let reportDate: String
+    let kind: String
+    var status: String?
+    var headline: String?
+}
+
+struct IntelBoard: Decodable, Equatable, Identifiable, Sendable {
+    struct Movement: Decodable, Equatable, Sendable { var rankDelta: Int?; var isNew: Bool? }
+    struct Entry: Decodable, Equatable, Identifiable, Sendable {
+        let name: String
+        let rank: Int
+        var score: Double?
+        var maker: String?
+        var verdict: String?
+        var url: String?
+        var domain: String?
+        var movement: Movement?
+        var id: String { name }
+    }
+    let board: String
+    let label: String
+    var scoreLabel: String?
+    var entries: [Entry]?
+    var id: String { board }
+}
+
+struct IntelIdea: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let title: String
+    var why: String?
+    var effort: String?
+    var status: String
+    var sourceUrl: String?
+    var issueId: String?
+    var issueIdentifier: String?
+
+    var effortText: String? {
+        switch effort {
+        case "quick": "Quick to do"
+        case "medium": "Medium effort"
+        case "deep": "Bigger piece of work"
+        default: nil
+        }
+    }
+}
+
+/// One story to read: a news item or a trend, told the same way.
+struct IntelStory: Identifiable, Hashable, Sendable {
+    let id: String
+    var tag: String?
+    let title: String
+    var summary: String?
+    var points: [String] = []
+    var action: String?
+    var analysis: String?
+    var lens: String?
+    var source: String?
+    var url: URL?
+    var domain: String?
+    var rumoured = false
+
+    init(_ news: IntelReport.News, index: Int) {
+        id = "news-\(index)-\(news.headline)"
+        tag = news.tag
+        title = news.headline
+        summary = news.verdict
+        points = news.points ?? []
+        action = news.action
+        analysis = news.take
+        lens = news.lens
+        source = news.sourceName
+        url = IntelligenceModel.web(news.url)
+        domain = news.domain ?? url?.host()
+        rumoured = news.rumoured ?? false
+    }
+
+    init(_ trend: IntelReport.Trend, index: Int) {
+        id = "trend-\(index)-\(trend.headline)"
+        tag = switch trend.freshness {
+        case "today": "New today"
+        case "this_week": "This week"
+        case "emerging": "Emerging"
+        default: nil
+        }
+        title = trend.headline
+        summary = trend.whyItMatters
+        source = trend.sourceName
+        url = IntelligenceModel.web(trend.url)
+        domain = trend.domain ?? url?.host()
+    }
+}
+
+extension GSAMClient {
+    private func intelligence(_ companyId: String) -> String { "/api/companies/\(companyId)/intelligence" }
+
+    func intelReports(companyId: String, limit: Int) async throws -> [IntelReportSummary] {
+        struct Body: Decodable { var reports: [IntelReportSummary]? }
+        let body: Body = try await send("GET", intelligence(companyId) + "/reports", query: ["limit": "\(limit)"])
+        return body.reports ?? []
+    }
+
+    /// Nil when there is no report of this kind that day.
+    func intelReport(companyId: String, date: String, kind: String) async throws -> IntelReport? {
+        do { return try await send("GET", intelligence(companyId) + "/reports/\(date)", query: ["kind": kind]) }
+        catch GSAMError.server(status: 404, _) { return nil }
+    }
+
+    func intelBoards(companyId: String) async throws -> [IntelBoard] {
+        struct Body: Decodable { var boards: [IntelBoard]? }
+        let body: Body = try await send("GET", intelligence(companyId) + "/boards")
+        return body.boards ?? []
+    }
+
+    func intelIdeas(companyId: String) async throws -> [IntelIdea] {
+        struct Body: Decodable { var recommendations: [IntelIdea]? }
+        let body: Body = try await send("GET", intelligence(companyId) + "/recommendations")
+        return body.recommendations ?? []
+    }
+
+    func setIntelIdea(id: String, status: String) async throws -> IntelIdea {
+        try await change("PATCH", "/api/intelligence/recommendations/\(id)", ["status": .string(status)])
+    }
+
+    /// Makes the idea a task (once: asking again gives the same task).
+    func makeIntelTask(id: String) async throws -> IntelIdea {
+        try await change("POST", "/api/intelligence/recommendations/\(id)/task")
+    }
+}
+
+/// Today's row and the Intelligence screen. `load()` is the light half (is it
+/// on, and today's headline); `open()` reads the day.
+@MainActor
+@Observable
+final class IntelligenceModel: FreshLoading {
+    /// The date of the newest report read, so Today's row can say "New".
+    static let readKey = "gsam.intelligence.read"
+
+    @ObservationIgnored var freshness = Freshness()
+    /// The company whose Intelligence this is; nil when none has it.
+    private(set) var company: Company?
+    private(set) var days: [String] = []
+    private(set) var headline: String?
+    private(set) var state: LoadState<Bool> = .loading
+    private(set) var pulse: IntelReport?
+    private(set) var briefing: IntelReport?
+    private(set) var boards: [IntelBoard] = []
+    private(set) var ideas: [IntelIdea] = []
+    /// The day on screen; nil is the latest.
+    private(set) var day: String?
+    private(set) var busy: Set<String> = []
+    var problem: String?
+
+    @ObservationIgnored let session: Session
+    @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
+
+    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
+        self.session = session
+        self.onSessionEnded = onSessionEnded
+        freshness = Freshness(now: session.client.now)
+    }
+
+    var isOn: Bool { company != nil }
+    var latest: String? { days.first }
+    var stories: [IntelStory] {
+        let news = (briefing?.sections.news ?? []).enumerated().map { ($0.element.lead == true, IntelStory($0.element, index: $0.offset)) }
+        return news.filter(\.0).map(\.1) + news.filter { !$0.0 }.map(\.1)
+    }
+    var trends: [IntelStory] { (pulse?.sections.trends ?? []).enumerated().map { IntelStory($0.element, index: $0.offset) } }
+    var openIdeas: [IntelIdea] { ideas.filter { $0.status == "new" } }
+
+    // ponytail: the first company that has it; a company picker when one login has two.
+    func load() async {
+        do {
+            for company in session.companies {
+                do {
+                    let reports = try await session.client.intelReports(companyId: company.id, limit: 60).filter { $0.status != "draft" }
+                    self.company = company
+                    days = Array(Set(reports.map(\.reportDate))).sorted(by: >)
+                    let today = reports.filter { $0.reportDate == days.first }
+                    headline = (today.first { $0.kind == "daily_pulse" && $0.headline != nil } ?? today.first { $0.headline != nil })?.headline
+                    freshness.mark()
+                    return
+                } catch let error as GSAMError where error.isFeatureOff { continue }
+            }
+            company = nil
+            freshness.mark()
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+        } catch is CancellationError {
+        } catch {
+            // Today keeps the row it had; the screen says why it is empty.
+            if pulse == nil, briefing == nil { state = .failed(message: error.localizedDescription) }
+        }
+    }
+
+    /// Reads one day (nil: the latest) with the rankings and ideas.
+    func open(day: String? = nil) async {
+        if case .failed = state { state = .loading }
+        await load()
+        guard let company else {
+            if case .loading = state { state = .loaded(false) }
+            return
+        }
+        let client = session.client
+        let date = day ?? latest ?? "latest"
+        do {
+            async let pulse = client.intelReport(companyId: company.id, date: date, kind: "daily_pulse")
+            async let briefing = client.intelReport(companyId: company.id, date: date, kind: "ai_briefing")
+            // The day's reading matters most: rankings or ideas that fail leave the rest up.
+            async let boards = try? client.intelBoards(companyId: company.id)
+            async let ideas = try? client.intelIdeas(companyId: company.id)
+            let read = try await (pulse, briefing)
+            (self.pulse, self.briefing) = read
+            if let boards = await boards { self.boards = boards }
+            if let ideas = await ideas { self.ideas = ideas }
+            self.day = day
+            state = .loaded(true)
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+        } catch is CancellationError {
+        } catch {
+            if pulse == nil, briefing == nil { state = .failed(message: error.localizedDescription) } else { problem = error.localizedDescription }
+        }
+    }
+
+    func dismiss(_ idea: IntelIdea) async { await act(on: idea) { try await $0.setIntelIdea(id: idea.id, status: "dismissed") } }
+    func restore(_ idea: IntelIdea) async { await act(on: idea) { try await $0.setIntelIdea(id: idea.id, status: "new") } }
+
+    /// The new task's idea, or nil when the server said no.
+    func makeTask(_ idea: IntelIdea) async -> IntelIdea? { await act(on: idea) { try await $0.makeIntelTask(id: idea.id) } }
+
+    @discardableResult
+    private func act(on idea: IntelIdea, _ work: (GSAMClient) async throws -> IntelIdea) async -> IntelIdea? {
+        guard busy.insert(idea.id).inserted else { return nil }
+        defer { busy.remove(idea.id) }
+        do {
+            let new = try await work(session.client)
+            if let index = ideas.firstIndex(where: { $0.id == idea.id }) { ideas[index] = new }
+            return new
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+        } catch {
+            problem = settingsReason(error)
+        }
+        return nil
+    }
+
+    /// Sources open in Safari inside the app: real https addresses only.
+    nonisolated static func web(_ text: String?) -> URL? {
+        guard let text, let url = URL(string: text), url.scheme?.lowercased() == "https", url.host()?.isEmpty == false else { return nil }
+        return url
+    }
+
+    /// "Today", "Yesterday" or "Monday 21 December".
+    nonisolated static func dayLabel(_ day: String, now: Date = .now) -> String {
+        guard let date = WSDay.date(day) else { return day }
+        let calendar = Calendar.current
+        if calendar.isDate(date, inSameDayAs: now) { return "Today" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday" }
+        return date.formatted(.dateTime.weekday(.wide).day().month(.wide))
+    }
+}

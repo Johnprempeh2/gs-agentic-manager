@@ -4,6 +4,7 @@ import SwiftUI
 struct SignInView: View {
     @Bindable var store: SessionStore
     @State private var isStarting = false
+    @State private var isNew = false
 
     var body: some View {
         NavigationStack {
@@ -71,10 +72,22 @@ struct SignInView: View {
                         .foregroundStyle(GS.mutedForeground)
                         .padding(.horizontal, 8)
                 }
+
+                SettingsSection {
+                    Button { isNew = true } label: {
+                        SettingsChevron { SettingsLabel(title: "New to GSAM?", symbol: "sparkles", subtitle: "Ask for your own digital office") }
+                            .font(GS.font(.body))
+                    }
+                    .buttonStyle(.plain)
+                }
             }
             .tint(GS.primary)
             .toolbar(.hidden, for: .navigationBar)
         }
+        #if DEBUG
+        .task { if UserDefaults.standard.bool(forKey: "GSAMNew") { isNew = true } }
+        #endif
+        .sheet(isPresented: $isNew) { NewToGSAMView() }
         .sheet(isPresented: approvalSheetBinding) {
             if case let .waitingForApproval(url) = store.state {
                 SafariView(url: url)

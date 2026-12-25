@@ -195,6 +195,7 @@ enum DemoExtra {
         }
         return DemoInbox.body(path: path, query: query, method: method, empty: empty)
             ?? DemoWorkspace.body(path: path, query: query, method: method, empty: empty)
+            ?? (empty ? nil : DemoIntelligence.body(path: path, query: query, method: method))
     }
 
     /// An agent reply with a heading, lists, a table and code, for the chat demo.

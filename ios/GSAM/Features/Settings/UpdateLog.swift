@@ -61,6 +61,13 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 130...130, date: "2026-12-25", headline: "News for your company, and a way in for new ones",
+              changes: [
+                  "Intelligence: read the day's news, rankings, tools and ideas from your agents. Ask your lead about a story, or turn an idea into a task.",
+                  "Today shows the day's headline, for companies that have Intelligence.",
+                  "New to GSAM? on the sign-in screen: say what you want done and ask Greatstone for your own GSAM.",
+                  "Plan and billing: see your plan, what it has and your invoices, ask for a change, or cancel.",
+              ], tags: [.today, .workspace, .settings], tryIt: nil),
         Build(builds: 129...129, date: "2026-12-24", headline: "Today in glass",
               changes: [
                   "Today: the cards are clear Liquid Glass, so you can see the wave move behind them.",
