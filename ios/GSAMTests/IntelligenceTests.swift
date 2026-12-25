@@ -116,3 +116,24 @@ import Testing
         #expect(transport.sent.count == 1)
     }
 }
+
+@Suite struct LookAroundTests {
+    @Test func theAnswerDecidesWhatHappens() {
+        #expect(LookAround.outcome(approved: true).map(\.id) == ["sent", "booked", "crm"])
+        // "Not now" never sends anything.
+        #expect(!LookAround.outcome(approved: false).map(\.id).contains("sent"))
+        #expect(LookAround.outcome(approved: false).count >= 2)
+    }
+
+    /// The sample is made up: no real client or agent of Greatstone's in it.
+    @Test func theSampleUsesNoRealNames() throws {
+        let file = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "GSAM/Features/Onboarding/LookAround.swift")
+        let source = try String(contentsOf: file, encoding: .utf8)
+        for name in ["Everest", "Quartz", "Keystone", "John", "Hult", "Proviso", "GSAMClient", "UserDefaults.standard.set"] {
+            #expect(!source.contains(name), "\(name)")
+        }
+        #expect(Set(LookAround.team.map(\.id)).count == LookAround.team.count)
+        #expect(Set(LookAround.questions.map(\.id)).count == LookAround.questions.count)
+    }
+}

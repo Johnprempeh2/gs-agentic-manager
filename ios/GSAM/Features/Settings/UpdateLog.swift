@@ -61,6 +61,10 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 131...131, date: "2026-12-25", headline: "Look around before you sign in",
+              changes: [
+                  "Look around first, on the sign-in screen: a sample company's morning. Approve something, ask the lead a question and meet the team. No sign-in needed.",
+              ], tags: [.settings], tryIt: nil),
         Build(builds: 130...130, date: "2026-12-25", headline: "News for your company, and a way in for new ones",
               changes: [
                   "Intelligence: read the day's news, rankings, tools and ideas from your agents. Ask your lead about a story, or turn an idea into a task.",
