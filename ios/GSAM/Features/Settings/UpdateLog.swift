@@ -61,6 +61,18 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 146...146, date: "2026-12-25", headline: "Scan a business card",
+              changes: [
+                  "Clients, then +, can read a business card: take a photo and GSAM fills in the company, the person, their job title, email and phone for you to check.",
+                  "The card is read on your device. The photo is not sent or kept.",
+                  "You can add a contact while you add a client.",
+              ], tags: [.workspace]),
+        Build(builds: 145...145, date: "2026-12-25", headline: "A better start for someone new",
+              changes: [
+                  "On a phone that has never signed in, \u{201C}New to GSAM?\u{201D} and \u{201C}Look around first\u{201D} now come before the address box.",
+                  "Someone new who starts asking for their own GSAM can close the form and come back to it: their answers stay on the phone until they send or delete them.",
+                  "Asking about a plan no longer checks before closing when nothing was typed.",
+              ], tags: [.settings, .fixes]),
         Build(builds: 144...144, date: "2026-12-25", headline: "See what your plan gets you",
               changes: [
                   "Plan and billing now shows what your agents did in the last 30 days: the tasks they finished, how many agents did the work, and the busiest one.",

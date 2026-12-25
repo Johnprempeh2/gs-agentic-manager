@@ -77,6 +77,43 @@ import UIKit
         #expect(try body(request) as? [String: String] == ["name": "Northwind", "status": "prospect", "website": "northwind.com"])
     }
 
+    @Test func aContactGoesOnItsClient() async throws {
+        transport.on("POST /api/companies/c1/organisations/o9/contacts", json: #"{"id":"ct1","name":"Ada Brook","role":null,"email":"ada@northwind.com","phone":null}"#, status: 201)
+
+        let contact = try await client.createContact(companyId: "c1", organisationId: "o9", name: "Ada Brook", role: nil, email: "ada@northwind.com", phone: nil)
+
+        #expect(contact.id == "ct1")
+        let request = try #require(transport.sent.first)
+        #expect(try body(request) as? [String: String] == ["name": "Ada Brook", "email": "ada@northwind.com"])
+    }
+
+    @Test func aBusinessCardFillsInTheRightFields() {
+        let card = BusinessCard(lines: [
+            "HARBOUR STUDIO", "ADA BROOK", "Creative Director", "T 020 7946 0018", "M 07700 900123", "F 020 7946 0019",
+            "Ada.Brook@harbourstudio.co.uk", "www.harbourstudio.co.uk", "12 Dock Road, London",
+        ])
+        #expect(card.company == "HARBOUR STUDIO")
+        #expect(card.name == "Ada Brook")
+        #expect(card.role == "Creative Director")
+        #expect(card.phone == "07700 900123")
+        #expect(card.email == "ada.brook@harbourstudio.co.uk")
+        #expect(card.website == "www.harbourstudio.co.uk")
+
+        // The person first, no website, and a company known by its "Ltd".
+        let small = BusinessCard(lines: ["Tom O'Neil", "Owner", "O'Neil Roofing Ltd", "tom@oneilroofing.com"])
+        #expect(small.company == "O'Neil Roofing Ltd")
+        #expect(small.name == "Tom O'Neil")
+        #expect(small.role == "Owner")
+        #expect(small.website == "oneilroofing.com")
+
+        // A shared mail address says nothing about the company, so it is left to the person.
+        let alone = BusinessCard(lines: ["Mia Stone", "mia.stone@gmail.com"])
+        #expect(alone.website.isEmpty)
+        #expect(alone.company.isEmpty)
+        #expect(alone.name == "Mia Stone")
+        #expect(BusinessCard(lines: ["", "  "]).isEmpty)
+    }
+
     @Test func aDealGoesThroughTheBatchImportWithItsClient() async throws {
         transport.on("POST /api/pipelines/p1/cases/batch", json: """
         [{"ok":true,"created":true,"case":{"id":"d9","title":"Northwind rollout","stageId":"s1","version":1,"organisationId":"o9"}}]

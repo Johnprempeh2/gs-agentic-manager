@@ -335,7 +335,8 @@ struct DemoMode {
         UserDefaults.standard.set(screen == .timeline ? "timeline" : "list", forKey: WSLayout.projectsKey)
         UserDefaults.standard.set("list", forKey: WSLayout.goalsKey)
         let defaults = UserDefaults(suiteName: "gsam.demo") ?? .standard
-        defaults.set("https://gsam.example.ts.net:3100", forKey: SessionStore.serverAddressKey)
+        // `-GSAMFirst YES`: a phone that has never signed in.
+        defaults.set(UserDefaults.standard.bool(forKey: "GSAMFirst") ? "" : "https://gsam.example.ts.net:3100", forKey: SessionStore.serverAddressKey)
         let cache = ResponseCache(directory: ResponseCache.shared.directory.deletingLastPathComponent().appending(path: "gsam-demo-responses"))
         if screen == .error { cache.clear() }
         return SessionStore(

@@ -205,6 +205,9 @@ struct NewClientSheet: View {
     @State private var name = ""
     @State private var website = ""
     @State private var status = "prospect"
+    @State private var contact = BusinessCard()
+    /// Made, but its contact did not save: Create tries only the contact again.
+    @State private var made: WSLink<WSOrganisation>?
     @State private var saving = false
     @State private var failure: String?
     @FocusState private var focused: Bool
@@ -215,10 +218,14 @@ struct NewClientSheet: View {
         _companyId = State(initialValue: session.companies.first?.id ?? "")
     }
 
-    private var problem: String? { CreateCheck.problem([("the organisation's name", name)]) }
+    private var problem: String? {
+        let hasContact = contact != BusinessCard()
+        return CreateCheck.problem([("the organisation's name", name)] + (hasContact ? [("the contact's name", contact.name)] : []))
+    }
 
     var body: some View {
         CreateSheet(title: "New client", problem: problem, failure: failure, saving: saving, onCreate: create) {
+            SettingsSection { ScanCardButton(onCard: fill) }
             SettingsSection {
                 TextField("Organisation name", text: $name)
                     .font(GS.font(.body, .semibold))
@@ -237,20 +244,53 @@ struct NewClientSheet: View {
                 .pickerStyle(.segmented)
                 .sensoryFeedback(.selection, trigger: status)
             }
+            SettingsSection("Contact (optional)") {
+                TextField("Name", text: $contact.name).textContentType(.name)
+                TextField("Job title", text: $contact.role).textContentType(.jobTitle)
+                TextField("Email", text: $contact.email)
+                    .keyboardType(.emailAddress).textContentType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                TextField("Phone", text: $contact.phone).keyboardType(.phonePad).textContentType(.telephoneNumber)
+            }
             CreateCompanyPicker(session: session, companyId: $companyId)
         }
-        .onAppear { focused = true }
+        // Closed after the client was made without its contact: show the client.
+        .onDisappear { if let made { onCreated(made) } }
+    }
+
+    /// The card's company and website go on the client, the rest on its contact.
+    private func fill(_ card: BusinessCard) {
+        if !card.company.isEmpty { name = card.company }
+        if !card.website.isEmpty { website = card.website }
+        contact = card
+        (contact.company, contact.website) = ("", "")
+        if card.company.isEmpty { focused = true }
     }
 
     private func create() async {
-        guard let company = session.companies.first(where: { $0.id == companyId }) else { return }
-        let org = await attempt($saving, $failure) {
-            try await session.client.createOrganisation(
-                companyId: company.id, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-                status: status, website: CreateCheck.optional(website)
-            )
+        if made == nil {
+            guard let company = session.companies.first(where: { $0.id == companyId }) else { return }
+            made = await attempt($saving, $failure) {
+                WSLink(company: company, item: try await session.client.createOrganisation(
+                    companyId: company.id, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                    status: status, website: CreateCheck.optional(website)
+                ))
+            }
         }
-        if let org { onCreated(WSLink(company: company, item: org)) }
+        guard let link = made else { return }
+        if let person = CreateCheck.optional(contact.name) {
+            let saved = await attempt($saving, $failure) {
+                try await session.client.createContact(
+                    companyId: link.company.id, organisationId: link.item.id, name: person,
+                    role: CreateCheck.optional(contact.role), email: CreateCheck.optional(contact.email), phone: CreateCheck.optional(contact.phone)
+                )
+            }
+            guard saved != nil else {
+                failure = "The client was added, but not its contact. \(failure ?? "") Tap Create to try the contact again."
+                return
+            }
+        }
+        made = nil
+        onCreated(link)
     }
 }
 
