@@ -748,7 +748,16 @@ tests, the database backup before the switch, and the rollback command.
    already runs ends as "Nothing to release".
 2. **Gate (tests on GitHub):** `greatstone-github-gate.mjs` on the commit
    (step 3). Green: on at once. Still running: it waits, at most 50 minutes.
-   Red: the request ends with the failing jobs. GitHub out of reach, or a
+   Red: the request ends with the failing jobs, except when only test jobs
+   failed (the Tests lanes, `Runner Rust tests`, `Core journeys (e2e)`; never
+   build, typecheck, guard, licence or `Tests (server security)`). Then the
+   worker asks GitHub to rerun the failed jobs once, at the same commit, and
+   goes on only if that rerun is green (GRE-9909: rq-58ca62 stopped on one test
+   that passed 5 of 5 reruns). Either way the failed test, run id and commit go
+   on the flaky-test register as a comment on GRE-483
+   (`GSAM_RELEASE_QUEUE_FLAKY_ISSUE`), and the request log and `rerun` on the
+   request name the rerun and its run id. Never more than one rerun per
+   request. GitHub out of reach, or a
    request made with `--pc-gate`: the PC gate runs instead (and the release
    uses `--pc-gate`). With nothing queued the worker runs no tests; it only
    records what GitHub says about `origin/main` for the Releases page.
