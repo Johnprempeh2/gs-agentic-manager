@@ -61,6 +61,11 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 169...169, date: "2026-12-25", headline: "Tap an agent's name in its chat",
+              changes: ["In a chat with an agent, its face and name open its page: what it is on, its budget, Give work and Pause.",
+                        "On an agent's page opened from a chat, its manager and its team now open.",
+                        "A goal opened from Today now opens its sub-goals."],
+              tags: [.chat, .team, .fixes]),
         Build(builds: 168...168, date: "2026-12-25", headline: "Give an agent work from its own page",
               changes: ["An agent's page has a Give work button. It opens a new task with that agent already chosen, then opens the task.",
                         "If the agent is paused, the new task says it starts once you resume it.",

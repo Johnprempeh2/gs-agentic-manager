@@ -439,8 +439,20 @@ struct ChatView: View {
         .accessibilityElement(children: headerTask == nil ? .combine : .contain)
     }
 
+    /// The agent this chat is with: its face and name open its page.
+    @ViewBuilder
+    private func opensAgent(_ label: some View) -> some View {
+        if model.conversation.kind == .agent, !isTask, !model.conversation.isFocus, let id = model.conversation.agentId {
+            Button { link = .agent(prefix: model.conversation.company.issuePrefix, id: id) } label: { label.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens \(model.conversation.name)'s page")
+        } else {
+            label
+        }
+    }
+
     private var headerAvatar: some View {
-        Avatar(
+        opensAgent(Avatar(
             name: model.conversation.name,
             symbol: isTask ? (model.conversation.avatarPath == nil ? "checklist" : nil)
                 : model.conversation.kind == .group ? "person.2" : nil,
@@ -448,13 +460,13 @@ struct ChatView: View {
             size: 32,
             live: model.conversation.isWorking
         )
-        .dynamicTypeSize(.large)
+        .dynamicTypeSize(.large))
         .accessibilityHidden(true)
     }
 
     private var headerTitle: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(model.conversation.name).font(GS.font(.headline, .bold)).lineLimit(1)
+            opensAgent(Text(model.conversation.name).font(GS.font(.headline, .bold)).lineLimit(1))
             if let task = headerTask {
                 // What it is on: tap to open the task.
                 Button { link = .task(prefix: task.company.issuePrefix, id: task.task.id) } label: {
