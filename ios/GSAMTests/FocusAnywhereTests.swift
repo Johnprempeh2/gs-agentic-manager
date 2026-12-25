@@ -136,6 +136,8 @@ import Testing
         #expect(model.shown[0].project.item.name == "Innovation Day")
         #expect(model.shown[0].session.isWorking)
         #expect(model.shown[0].session.preview == "Draft v2 attached")
+        // How far its tasks have come; the others have none.
+        #expect(model.shown.map(\.session.progress?.count) == ["0 of 1 done", nil, nil])
         let list = try #require(transport.sent.first { $0.url?.path() == "/api/companies/c1/issues" })
         let asked = query(list)
         #expect(asked["touchedByUserId"] == "me")
@@ -145,13 +147,25 @@ import Testing
         #expect(transport.sent.filter { $0.url?.path().hasSuffix("/comments") == true }.count == 3)
     }
 
+    /// A new customer finds the conversation that made their plan on Today.
+    @Test func pickUpHasANewCompanysFirstConversation() async {
+        let first = Self.task("f1").replacingOccurrences(of: #""originKind":"manual""#, with: #""originKind":"onboarding_first_task""#)
+        transport.on("GET /api/companies/c1/issues", .init(body: "[]"), .init(body: "[\(first)]"))
+        transport.on("GET /api/companies/c1/projects", json: "[\(Self.project("pr1", "Onboarding"))]")
+        transport.on("/comments", json: "[]")
+        let model = PickUpModel(session: session)
+        await model.load()
+        #expect(model.shown.map(\.id) == ["f1"])
+    }
+
     @Test func pickUpIsEmptyWithoutSessionsAndAsksNoMore() async {
         transport.on("GET /api/companies/c1/issues", json: "[\(Self.task("agents", by: nil))]")
         let model = PickUpModel(session: session)
         await model.load()
         #expect(model.loaded)
         #expect(model.shown.isEmpty)
-        #expect(transport.sent.count == 1)
+        // Its own sessions, then the first conversation of a new company.
+        #expect(transport.sent.map { query($0)["originKind"] } == ["manual", "onboarding_first_task"])
         // A session marked done since drops off the card.
         let done = try! GSAMClient.decoder.decode(TaskItem.self, from: Data(Self.task("x", status: "done").utf8))
         let row = PickUpModel.Row(session: FocusSession(task: done), project: WSLink(company: company, item: try! GSAMClient.decoder.decode(WSProject.self, from: Data(Self.project("pr1", "P").utf8))))

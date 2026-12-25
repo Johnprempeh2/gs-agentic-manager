@@ -173,7 +173,13 @@ import Testing
         let (model, decision) = try await loaded()
         let approve = try #require(decision.card.primaryAction)
 
+        // Suggested replies give way to a card under the last message, and to an answer
+        // given since; a newer message gets them back.
+        let raised = decision.card.waitingSinceOrActivity
+        #expect(model.answers(messageAt: raised) && !model.answers(messageAt: raised.addingTimeInterval(3_600)))
+
         await model.handle(approve, on: decision)?.value
+        #expect(model.answers(messageAt: raised.addingTimeInterval(3_600)) && !model.answers(messageAt: .now.addingTimeInterval(60)))
         // The same card again while held: never twice.
         await model.handle(approve, on: decision)?.value
 

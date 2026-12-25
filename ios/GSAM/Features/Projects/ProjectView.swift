@@ -96,6 +96,7 @@ final class ProjectModel {
             sessions = ProjectFocus.ordered(loaded.filter { ProjectFocus.isSession($0, me: me) }.map { task in
                 var row = known[task.id] ?? FocusSession(task: task)
                 row.task = task
+                row.progress = SessionProgress(ProjectFocus.descendants(of: task.id, in: loaded))
                 return row
             })
             async let previews: Void = loadPreviews()
@@ -395,7 +396,7 @@ struct ProjectView: View {
                         model.markRead(row.id)
                         opened = model.route(for: row.task)
                     } label: {
-                        FocusSessionRow(session: row, leadName: row.task.assigneeAgentId.flatMap { model.names[$0] } ?? "The lead")
+                        FocusSessionRow(session: row, leadName: (row.workingTask ?? row.task).assigneeAgentId.flatMap { model.names[$0] } ?? "The lead")
                     }
                     .buttonStyle(.plain)
                     .wsRow()
@@ -754,29 +755,12 @@ struct FocusSessionRow: View {
                         .gsLineLimit(2)
                         .multilineTextAlignment(.leading)
                 }
-                if project != nil || session.isWorking || session.deliverables > 0 || session.isDone {
-                    HStack(spacing: 10) {
-                        if let project { ProjectChip(project: project) }
-                        if session.isWorking {
-                            HStack(spacing: 4) {
-                                Circle().fill(GS.live).frame(width: 6, height: 6)
-                                Text("\(leadName) is working…")
-                            }
-                            .foregroundStyle(GS.live)
-                        }
-                        if session.deliverables > 0 {
-                            HStack(spacing: 3) {
-                                Image(systemName: "shippingbox")
-                                Text("\(session.deliverables)")
-                            }
-                            .foregroundStyle(GS.mutedForeground)
-                        }
-                        if session.isDone {
-                            HStack(spacing: 3) {
-                                Image(systemName: "checkmark")
-                                Text("Done")
-                            }
-                            .foregroundStyle(GS.status("done"))
+                if project != nil || session.isWorking || session.deliverables > 0 || session.isDone || session.progress != nil {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) { whoIsOnIt; counts }
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 10) { whoIsOnIt }
+                            HStack(spacing: 10) { counts }
                         }
                     }
                     .font(GS.font(.caption, .semibold))
@@ -790,12 +774,48 @@ struct FocusSessionRow: View {
         .accessibilityHint("Opens the session")
     }
 
+    @ViewBuilder private var whoIsOnIt: some View {
+        if let project { ProjectChip(project: project) }
+        if session.isWorking {
+            HStack(spacing: 4) {
+                Circle().fill(GS.live).frame(width: 6, height: 6)
+                Text("\(leadName) is working…").lineLimit(1)
+            }
+            .foregroundStyle(GS.live)
+        }
+    }
+
+    @ViewBuilder private var counts: some View {
+        if let progress = session.progress, !session.isDone {
+            HStack(spacing: 3) {
+                Image(systemName: progress.isAllDone ? "checkmark.circle" : "checklist")
+                Text(progress.count).lineLimit(1)
+            }
+            .foregroundStyle(progress.isAllDone ? GS.status("done") : GS.mutedForeground)
+        }
+        if session.deliverables > 0 {
+            HStack(spacing: 3) {
+                Image(systemName: "shippingbox")
+                Text("\(session.deliverables)")
+            }
+            .foregroundStyle(GS.mutedForeground)
+        }
+        if session.isDone {
+            HStack(spacing: 3) {
+                Image(systemName: "checkmark")
+                Text("Done")
+            }
+            .foregroundStyle(GS.status("done"))
+        }
+    }
+
     private var spoken: String {
         var parts = [session.task.title]
         if let project { parts.append("in \(project.name)") }
         if session.isUnread { parts.append("unread") }
         if let preview = session.preview { parts.append(preview) }
         if session.isWorking { parts.append("\(leadName) is working") }
+        if let progress = session.progress, !session.isDone { parts.append("\(progress.done) of \(progress.total) tasks done") }
         if session.deliverables > 0 { parts.append(Spoken.count(session.deliverables, "deliverable")) }
         if session.isDone { parts.append("done") }
         return parts.joined(separator: ", ")

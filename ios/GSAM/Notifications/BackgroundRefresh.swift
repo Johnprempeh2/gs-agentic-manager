@@ -76,7 +76,9 @@ enum BackgroundRefresh {
             let companies = try await client.companies()
             async let team = AgentsModel.rows(client: client, companies: companies, me: "", myName: "You")
             async let cards = decisions(client: client, companies: companies)
+            async let plan: Void = FollowedPlan.refresh(client: client, now: now)
             let (rows, all) = try await (team, cards)
+            await plan
             let waiting = all.filter { $0.1.atDesk == nil }.count
             return .refreshed(rows: rows, decisions: all, state: LiveActivityController.state(rows: rows, decisions: waiting, now: now))
         } catch GSAMError.signedOut {

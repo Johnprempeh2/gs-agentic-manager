@@ -467,6 +467,14 @@ struct LiveServerTests {
         try await client.resumeCompany(id: id, person: "Pat", reason: "Done")
         #expect(try await client.companyDetail(id: id).status == "active")
 
+        // A session finds the tasks under it, all the way down, and nothing else.
+        var line: [String] = []
+        for title in ["Session", "Child", "Grandchild", "Other"] {
+            line.append(try await client.createTask(companyId: id, title: title, description: nil, assigneeAgentId: nil, projectId: nil).id)
+        }
+        for index in [1, 2] { try await client.updateTask(id: line[index], fields: ["parentId": .string(line[index - 1])]) }
+        #expect(Set(try await client.tasksUnder(line[0], companyId: id).map(\.id)) == [line[1], line[2]])
+
         let policy = InboxTidyPolicy(mode: "disabled", allowedAgentIds: [])
         try await client.setInboxTidyPolicy(companyId: id, policy)
         #expect(try await client.inboxTidyPolicy(companyId: id) == policy)

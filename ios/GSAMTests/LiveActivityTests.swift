@@ -63,6 +63,72 @@ import Testing
         #expect(LiveActivityController.step(busy, enabled: false, authorized: true, hasActivity: true) == .endNow)
     }
 
+    // MARK: The plan it follows
+
+    func session(_ id: String, status: String = "in_progress") -> TaskItem {
+        TaskItem(id: id, companyId: "c1", identifier: "GRE-\(id)", title: "Plan \(id)", description: nil, status: status,
+                 priority: nil, assigneeAgentId: "a", assigneeUserId: nil, executionRunId: nil,
+                 updatedAt: now, lastActivityAt: nil, isUnreadForMe: nil)
+    }
+
+    func progress(_ done: Int, of total: Int, running: Bool = true) -> SessionProgress? {
+        SessionProgress((0..<total).map { index in
+            TaskItem(id: "w\(index)", companyId: "c1", identifier: nil, title: "Work", description: nil, status: index < done ? "done" : "todo",
+                     priority: nil, assigneeAgentId: "a", assigneeUserId: nil, executionRunId: running && index == done ? "r" : nil,
+                     updatedAt: now, lastActivityAt: nil, isUnreadForMe: nil)
+        })
+    }
+
+    @Test func followsThePlanYouOpenedLast() throws {
+        let defaults = try #require(UserDefaults(suiteName: "FollowedPlanTests"))
+        defaults.removePersistentDomain(forName: "FollowedPlanTests")
+        func note(_ id: String, _ progress: SessionProgress?, opened: Bool = false, after: TimeInterval = 0, status: String = "in_progress") -> FollowedPlan? {
+            FollowedPlan.note(session(id, status: status), progress: progress, prefix: "GRE", opened: opened, now: now.addingTimeInterval(after), defaults)
+            return FollowedPlan.current(defaults)
+        }
+        // Only a plan someone is on fills an empty place.
+        #expect(note("1", progress(0, of: 3, running: false)) == nil)
+        #expect(note("1", progress(1, of: 3))?.href == "/GRE/issues/GRE-1")
+        // Another one does not push it out, until you open it.
+        #expect(note("2", progress(0, of: 2))?.taskId == "1")
+        #expect(note("2", progress(0, of: 2, running: false), opened: true)?.taskId == "2")
+        // Seen again without moving, it keeps its age; one more done counts as moving.
+        #expect(note("2", progress(0, of: 2), after: 60)?.movedAt == now)
+        #expect(note("2", progress(1, of: 2), after: 60)?.movedAt == now.addingTimeInterval(60))
+        // Finished, it stays for a quarter of an hour; opening a finished one does not follow it.
+        let finished = try #require(note("2", progress(2, of: 2), after: 120))
+        #expect(finished.isShown(now.addingTimeInterval(180)) && !finished.isShown(now.addingTimeInterval(3_600)))
+        #expect(note("3", progress(1, of: 1), opened: true)?.taskId == "2")
+        // Closing the session drops it.
+        #expect(note("2", progress(2, of: 2), status: "done") == nil)
+    }
+
+    @Test func aPlanTakesOneWorkersPlace() throws {
+        let rows = [row("a", "Ada", startedAgo: 600), row("b", "Bo", startedAgo: 300), row("c", "Cy")]
+        let plan = FollowedPlan(taskId: "1", companyId: "c1", href: "/GRE/issues/GRE-1", title: "Getting started", done: 1, total: 3, movedAt: now)
+        let state = LiveActivityController.state(rows: rows, decisions: 0, plan: plan, now: now)
+        #expect(state.workers.count == 2 && state.working == 3)
+        #expect(state.plan?.count == "1 of 3 done")
+        #expect(try DeepLink(url: #require(state.plan?.link)) == .open("/GRE/issues/GRE-1"))
+        // One nobody has touched for a day is left off.
+        #expect(LiveActivityController.state(rows: rows, decisions: 0, plan: plan, now: now.addingTimeInterval(90_000)).plan == nil)
+    }
+
+    @Test func aBackgroundRefreshBringsThePlanUpToDate() async throws {
+        let defaults = try #require(UserDefaults(suiteName: "FollowedPlanRefreshTests"))
+        defaults.removePersistentDomain(forName: "FollowedPlanRefreshTests")
+        FollowedPlan.note(session("1"), progress: progress(0, of: 2), prefix: "GRE", opened: true, now: now, defaults)
+        let tasks = ["done", "todo"].enumerated().map { #"{"id":"w\#($0.offset)","companyId":"c1","title":"Work","status":"\#($0.element)","updatedAt":"2026-12-25T10:00:00Z","parentId":"1"}"# }
+        let transport = FakeTransport()
+        transport.on("GET /api/companies/c1/issues", .init(status: 500), .init(body: "[\(tasks.joined(separator: ","))]"))
+        let client = GSAMClient(baseURL: URL(string: "https://gsam.test")!, token: "t", transport: transport)
+        await FollowedPlan.refresh(client: client, now: now.addingTimeInterval(60), defaults)
+        #expect(FollowedPlan.current(defaults)?.done == 0)
+        await FollowedPlan.refresh(client: client, now: now.addingTimeInterval(60), defaults)
+        #expect(FollowedPlan.current(defaults)?.done == 1)
+        #expect(FollowedPlan.current(defaults)?.movedAt == now.addingTimeInterval(60))
+    }
+
     @Test func goesStaleAfterTenMinutes() {
         #expect(LiveActivityController.staleDate(now) == now.addingTimeInterval(600))
     }

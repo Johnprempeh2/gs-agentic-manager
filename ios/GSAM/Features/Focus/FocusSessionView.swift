@@ -11,6 +11,7 @@ struct FocusSessionView: View {
     @State private var chat: ChatModel
     @State private var showsDeliverables = false
     @State private var showsBringIn = false
+    @State private var showsWork = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(route: FocusRoute, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
@@ -26,16 +27,32 @@ struct FocusSessionView: View {
     var body: some View {
         ChatView(model: chat, composerPrompt: "Message \(route.names[route.leadId ?? ""] ?? "the lead")")
             .safeAreaInset(edge: .top, spacing: 0) { bar }
-            .task { await model.loadDeliverables() }
+            .task { await model.watch() }
+            .onChange(of: chat.messages.last?.id) { old, _ in
+                // The first page is the opening, not news.
+                if old != nil { Task { await model.refreshWork(heard: true) } }
+            }
+            .onChange(of: model.scope) { chat.scopeChanged(model.scope) }
+            .sheet(isPresented: $showsWork) {
+                SessionWorkSheet(model: model, session: session, onSessionEnded: onSessionEnded) {
+                    showsWork = false
+                    showsDeliverables = true
+                }
+                .presentationDetents([.medium, .large])
+            }
             .sheet(isPresented: $showsDeliverables) {
                 FocusDeliverablesSheet(model: model, company: route.project.company, names: route.names,
                                        session: session, onSessionEnded: onSessionEnded)
                     .presentationDetents([.medium, .large])
             }
             .sheet(isPresented: $showsBringIn) {
-                BringInSheet(model: model) { showsBringIn = false }
+                BringInSheet(model: model) {
+                    showsBringIn = false
+                    Task { await model.refreshWork() }
+                }
             }
             .sensoryFeedback(.success, trigger: model.broughtIn)
+            .sensoryFeedback(.success, trigger: model.progress?.isAllDone) { old, new in old == false && new == true }
             .alert("Something went wrong", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {
@@ -46,14 +63,24 @@ struct FocusSessionView: View {
     /// The project, the deliverables button and Open or Done, in one slim row.
     /// Where the project's name would truncate, Deliverables shrinks to its count.
     private var bar: some View {
-        ViewThatFits(in: .horizontal) {
-            barRow(compact: false)
-            barRow(compact: true)
+        VStack(spacing: GS.Space.xs) {
+            ViewThatFits(in: .horizontal) {
+                barRow(compact: false)
+                barRow(compact: true)
+            }
+            if let progress = model.progress {
+                Button { showsWork = true } label: { SessionProgressRow(progress: progress) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Tasks: \(progress.count). \(progress.now)")
+                    .accessibilityHint("Shows the tasks this session set off")
+                    .transition(.opacity)
+            }
         }
         .padding(.horizontal, GS.Space.margin)
         .padding(.vertical, GS.Space.xs)
         .background(GS.background)
         .animation(reduceMotion ? nil : .snappy, value: model.isDone)
+        .animation(reduceMotion ? nil : .snappy, value: model.progress)
     }
 
     private func barRow(compact: Bool) -> some View {
@@ -125,6 +152,99 @@ struct FocusSessionView: View {
     private func deliverablesTitle(compact: Bool) -> String {
         if model.deliverablesLoading { return compact ? "…" : "Deliverables" }
         return compact ? "\(model.deliverables.count)" : "Deliverables · \(model.deliverables.count)"
+    }
+}
+
+/// "1 of 3 done · Juno is on “Write the replies”", with a ring that fills.
+private struct SessionProgressRow: View {
+    let progress: SessionProgress
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .caption) private var ring: CGFloat = 16
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Circle().stroke(GS.border, lineWidth: 3)
+                Circle().trim(from: 0, to: Double(progress.done) / Double(progress.total))
+                    .stroke(GS.primary, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            .frame(width: ring, height: ring)
+            (Text(progress.count).font(GS.font(.caption, .bold)).foregroundStyle(GS.foreground)
+                + Text(progress.isAllDone ? "" : " · \(progress.now)").font(GS.font(.caption)).foregroundStyle(GS.mutedForeground))
+                .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                .contentTransition(.numericText())
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.caption2.weight(.bold)).foregroundStyle(GS.mutedForeground)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .frame(minHeight: GS.Size.control)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(GS.card))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border))
+        .contentShape(Rectangle())
+    }
+}
+
+/// The tasks a session set off; a tap opens one.
+private struct SessionWorkSheet: View {
+    let model: FocusSessionModel
+    let session: Session
+    let onSessionEnded: @MainActor () -> Void
+    let showDeliverables: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var link: AppLink?
+
+    /// Everything is done: what it made, and closing the session.
+    private func finished(_ progress: SessionProgress) -> some View {
+        VStack(alignment: .leading, spacing: GS.Space.m) {
+            HStack(spacing: GS.Space.s) {
+                Image(systemName: "checkmark.seal.fill").foregroundStyle(GS.primary).accessibilityHidden(true)
+                Text(progress.total == 1 ? "The task is done" : "All \(progress.total) tasks are done").foregroundStyle(GS.foreground)
+            }
+            .font(GS.font(.headline, .bold))
+            if !model.deliverables.isEmpty {
+                Button(action: showDeliverables) { Text("See what they made").frame(maxWidth: .infinity) }
+                    .buttonStyle(GSPrimaryButtonStyle())
+            }
+            Button {
+                Task { await model.setDone(true) }
+                dismiss()
+            } label: {
+                Text("Mark the session done")
+                    .font(GS.font(.subheadline, .semibold))
+                    .foregroundStyle(GS.primary)
+                    .frame(maxWidth: .infinity, minHeight: GS.Size.control)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.vertical, GS.Space.s)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let progress = model.progress, progress.isAllDone, !model.isDone { finished(progress).wsRow() }
+                ForEach(model.workRows) { row in
+                    Button { link = .task(prefix: row.company.issuePrefix, id: row.id) } label: {
+                        TaskRowView(row: row).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .wsRow()
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(GS.background)
+            .refreshable { await model.refreshWork() }
+            .navigationTitle(model.progress.map { "Tasks · \($0.count)" } ?? "Tasks")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .appLink($link, session: session, onSessionEnded: onSessionEnded)
+        }
     }
 }
 

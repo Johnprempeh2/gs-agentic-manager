@@ -18,7 +18,7 @@ struct FirstRunCard: View {
                 VStack(spacing: 0) {
                     ForEach(FirstRunStep.allCases) { step in
                         row(step)
-                        if step != FirstRunStep.allCases.last { Divider().overlay(GS.border).padding(.leading, 52) }
+                        if step != FirstRunStep.allCases.last, !model.isDone(step) { Divider().overlay(GS.border).padding(.leading, 52) }
                     }
                 }
             }
@@ -90,15 +90,16 @@ struct FirstRunCard: View {
                 ZStack {
                     Circle().fill(done ? GS.primary : GS.limeWash)
                     Image(systemName: done ? "checkmark" : step.symbol)
-                        .font(.system(size: done ? 15 : 17, weight: .semibold))
+                        .font(.system(size: done ? 12 : 17, weight: .semibold))
                         .foregroundStyle(done ? GS.primaryForeground : GS.primary)
                         .contentTransition(.symbolEffect(.replace))
                 }
-                .frame(width: 40, height: 40)
+                .frame(width: done ? 26 : 40, height: done ? 26 : 40)
+                .frame(width: 40)
                 .dynamicTypeSize(.large)
                 .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(step.title)
+                    Text(step.title(liveAgents: agents))
                         .font(GS.font(.subheadline, .bold))
                         .foregroundStyle(done ? GS.mutedForeground : GS.foreground)
                         .strikethrough(done, color: GS.mutedForeground)
@@ -119,7 +120,7 @@ struct FirstRunCard: View {
                         .accessibilityHidden(true)
                 }
             }
-            .padding(.vertical, 10)
+            .padding(.vertical, done ? 4 : 10)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

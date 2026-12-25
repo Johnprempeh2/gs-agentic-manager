@@ -61,6 +61,24 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 159...159, date: "2026-12-25", headline: "Your plan on the Lock Screen",
+              changes: [
+                  "The Lock Screen and Dynamic Island show how far your plan is, beside who is working.",
+                  "Suggested replies stay away while an agent's card waits for you, and after you answer it.",
+                  "Finished set-up steps take less room, so the work under them shows.",
+              ], tags: [.widgets, .chat, .today]),
+        Build(builds: 158...158, date: "2026-12-25", headline: "See how far your work has got",
+              changes: [
+                  "Today and each project show how many of a session's tasks are done, without opening it.",
+                  "Today says which agent is on a session's work, not only the lead.",
+                  "When every task is done, the session offers what they made and closes in one tap.",
+              ], tags: [.today, .tasks, .chat]),
+        Build(builds: 157...157, date: "2026-12-25", headline: "Watch a plan become work",
+              changes: [
+                  "A focus session shows the tasks it set off: how many are done, who is on what, and one tap to open them.",
+                  "Tasks, files and questions that arrive while a session is open show up by themselves.",
+                  "The first conversation with a new company's lead shows on Today, so you can pick it up again.",
+              ], tags: [.tasks, .chat, .team]),
         Build(builds: 156...156, date: "2026-12-25", headline: "Read the plan before you approve it",
               changes: [
                   "When an agent asks you to approve a plan or a document, one tap opens it from the same page.",

@@ -21,8 +21,20 @@ struct AgentActivityAttributes: ActivityAttributes {
         var link: URL { DeepLink.agent(id).url }
     }
 
+    /// How far the followed plan has come.
+    struct Plan: Codable, Hashable, Sendable {
+        /// Already shortened.
+        var title: String
+        var done: Int
+        var total: Int
+        var href: String
+
+        var link: URL { DeepLink.open(href).url }
+        var count: String { done == total ? "All \(total) done" : "\(done) of \(total) done" }
+    }
+
     struct ContentState: Codable, Hashable, Sendable {
-        /// Up to three, longest working first.
+        /// Up to three (two beside a plan), longest working first.
         var workers: [Worker]
         /// Everyone working, shown or not.
         var working: Int
@@ -30,6 +42,7 @@ struct AgentActivityAttributes: ActivityAttributes {
         /// The lead agent's initial, for the compact Dynamic Island.
         var lead: String?
         var updatedAt: Date
+        var plan: Plan?
 
         /// The final "All done" state.
         var isDone: Bool { working == 0 && decisions == 0 }

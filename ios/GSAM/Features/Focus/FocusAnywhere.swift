@@ -27,13 +27,25 @@ extension ProjectFocus {
             return out
         }
     }
+
+    /// How far each session's tasks have come, one call each; a failure leaves it out.
+    static func progress(_ sessions: [TaskItem], client: GSAMClient) async -> [String: SessionProgress] {
+        await withTaskGroup(of: (String, SessionProgress?).self) { group in
+            for task in sessions {
+                group.addTask { (task.id, (try? await client.tasksUnder(task.id, companyId: task.companyId)).flatMap { SessionProgress($0) }) }
+            }
+            var out: [String: SessionProgress] = [:]
+            for await (id, progress) in group { if let progress { out[id] = progress } }
+            return out
+        }
+    }
 }
 
 // MARK: Pick up where you left off
 
 /// John's open sessions across his companies, newest activity first. Per
 /// company: one tasks query (open, hand-made, touched by him), then the
-/// projects only if any of them is a session; previews for the first three.
+/// projects only if any of them is a session; previews and progress for the first three.
 @MainActor
 @Observable
 final class PickUpModel: FreshLoading {
@@ -104,13 +116,20 @@ final class PickUpModel: FreshLoading {
             return
         } catch {}
         var rows = Self.ordered(found)
-        let latest = await ProjectFocus.latestComments(Self.pickUp(rows).map(\.id), client: client)
+        let top = Self.pickUp(rows)
+        async let comments = ProjectFocus.latestComments(top.map(\.id), client: client)
+        async let work = ProjectFocus.progress(top.map(\.session.task), client: client)
+        let (latest, progress) = await (comments, work)
         rows = rows.map { row in
             var row = row
             row.session = row.session.with(latest: latest[row.id], me: me)
+            row.session.progress = progress[row.id]
             return row
         }
         all = Self.ordered(rows)
+        for row in shown where row.session.progress != nil {
+            FollowedPlan.note(row.session.task, progress: row.session.progress, prefix: row.project.company.issuePrefix, opened: false)
+        }
         loaded = true
         freshness.mark()
     }
@@ -143,7 +162,7 @@ struct PickUpCard: View {
             VStack(spacing: 0) {
                 ForEach(shown) { row in
                     Button { open(row) } label: {
-                        FocusSessionRow(session: row.session, leadName: leadName(row.session.task), project: row.project.item)
+                        FocusSessionRow(session: row.session, leadName: leadName(row.session.workingTask ?? row.session.task), project: row.project.item)
                             .padding(.horizontal, GS.Space.l)
                             .padding(.vertical, GS.Space.s)
                             .frame(minHeight: GS.Size.row)
