@@ -89,18 +89,22 @@ function AdapterRow({
                 v{adapter.version}
               </Badge>
             )}
+            {/* GRE-9899: status-running is the brand blue in both themes
+                (blue-600 on paper, blue-400 on the void), the token form of
+                `text-blue-600 dark:text-blue-400`; the raw pair read at 2.9:1
+                in dark mode. */}
             {adapter.overriddenBuiltin && (
-              <Badge variant="secondary" className="text-blue-600 border-blue-400">
+              <Badge variant="secondary" className="text-status-running border-status-running/50">
                 Overrides built-in
               </Badge>
             )}
             {overriddenBy && (
-              <Badge variant="secondary" className="text-blue-600 border-blue-400">
+              <Badge variant="secondary" className="text-status-running border-status-running/50">
                 Overridden by {overriddenBy}
               </Badge>
             )}
             {adapter.disabled && (
-              <Badge variant="secondary" className="text-amber-600 border-amber-400">
+              <Badge variant="secondary" className="text-status-warning border-status-warning/50">
                 {disabledBadgeLabel ?? "Hidden from menus"}
               </Badge>
             )}
@@ -148,7 +152,7 @@ function AdapterRow({
             disabled={isToggling}
             onClick={() => onToggle(adapter.type, !adapter.disabled)}
           >
-            <Power className={cn("h-4 w-4", !adapter.disabled ? "text-green-600" : "text-muted-foreground")} />
+            <Power className={cn("h-4 w-4", !adapter.disabled ? "text-status-success" : "text-muted-foreground")} />
           </Button>
           {canRemove && (
             <Button
@@ -411,7 +415,7 @@ export function AdapterManager() {
       {/* Header */}
       <div className="flex items-center justify-between">
         {/* The page bar says "Adapters"; the page keeps only what it adds. */}
-        <Badge variant="outline" className="text-amber-600 border-amber-400">
+        <Badge variant="outline" className="text-status-warning border-status-warning/50">
           Alpha
         </Badge>
 

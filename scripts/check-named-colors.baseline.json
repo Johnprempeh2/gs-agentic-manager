@@ -1560,14 +1560,11 @@
   },
   "ui/src/pages/AdapterManager.tsx": {
     "bg-amber-500/5": 1,
-    "border-amber-400": 2,
     "border-amber-500/30": 1,
-    "border-blue-400": 2,
     "text-amber-500": 1,
-    "text-amber-600": 2,
     "text-amber-700": 1,
-    "text-blue-600": 2,
-    "text-green-600": 1,
+    "text-blue-400": 1,
+    "text-blue-600": 1,
     "text-red-500": 1
   },
   "ui/src/pages/AgentDetail.tsx": {
