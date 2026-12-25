@@ -328,7 +328,8 @@ struct DecisionsView: View {
     private var deliverablesOverlay: some View {
         WSListOverlay(
             feed: desk.deliverables, noun: "deliverables", isEmpty: shownDeliverables.isEmpty, isFiltered: selection != DeskFilter.all,
-            emptySymbol: "shippingbox", emptyMessage: "Reports, decks and proposals your agents finish show here."
+            emptySymbol: "shippingbox", emptyMessage: "Reports, decks and proposals your agents finish show here.",
+            ask: .deliverable(session)
         )
     }
 

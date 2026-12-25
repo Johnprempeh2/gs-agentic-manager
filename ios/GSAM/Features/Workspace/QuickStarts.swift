@@ -98,7 +98,7 @@ struct QuickStartsView: View {
                 }
             } else if case .loaded = presenter?.messages.state {
                 GSEmptyState(title: "Choose your lead agent first", symbol: "star.circle", message: "Your lead takes the work and shares it out.") {
-                    Button("Choose a lead") { NotificationRouter.shared.pendingLink = .open("gsam://settings/lead") }.buttonStyle(GSPrimaryButtonStyle())
+                    AskLeadButton(item: .init(companyId: companyId, draft: ""))
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity).padding(.top, GS.Space.xxl)

@@ -301,6 +301,21 @@ final class ConversationsModel: FreshLoading {
         return nil
     }
 
+    /// As `takePendingChat`, asking the server once more when the chat is not
+    /// in the list: an agent hired, or a group begun, since it was read.
+    func findPendingChat() async -> Conversation? {
+        let id = pendingAgentId
+        if let chat = takePendingChat() { return chat }
+        // Still loading: it stays waiting for the list.
+        guard let id, pendingAgentId == nil else { return nil }
+        // Hired on the website or by the lead, the agent is not in the saved list.
+        session.client.agentsStore.clear()
+        await load()
+        // A newer link that came in meanwhile wins.
+        pendingAgentId = pendingAgentId ?? id
+        return takePendingChat()
+    }
+
     /// An agent's name as the website writes it in `/chats/<name>`.
     static func urlKey(_ name: String) -> String {
         name.lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.joined(separator: "-")

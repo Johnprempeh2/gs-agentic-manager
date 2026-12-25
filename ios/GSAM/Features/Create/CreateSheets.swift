@@ -442,6 +442,16 @@ struct NewDealSheet: View {
 
 // MARK: The + button
 
+/// The same New sheet, for the button on an empty list (`WSListOverlay`).
+struct NewItemAction {
+    let label: String
+    let open: () -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var newItem: NewItemAction?
+}
+
 /// A list screen's "+": opens its New sheet, then refreshes the list and
 /// opens what was made.
 struct NewItemButton<Item: Hashable, Sheet: View, Destination: View>: ViewModifier {
@@ -455,6 +465,7 @@ struct NewItemButton<Item: Hashable, Sheet: View, Destination: View>: ViewModifi
 
     func body(content: Content) -> some View {
         content
+            .environment(\.newItem, isEnabled ? NewItemAction(label: label) { showing = true } : nil)
             .toolbar {
                 if isEnabled {
                     ToolbarItem(placement: .topBarTrailing) {
