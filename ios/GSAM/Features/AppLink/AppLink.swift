@@ -30,6 +30,7 @@ enum AppLink: Hashable, Identifiable {
     private static let sections: Set<String> = [
         "dashboard", "issues", "tasks", "projects", "goals", "pipelines", "organisations", "clients",
         "agents", "decisions", "approvals", "inbox", "messages", "chats", "deliverables", "notifications",
+        "billing", "costs", "settings",
     ]
 
     /// Reads `href`. A full URL on another server than `server` stays on the web.
@@ -66,6 +67,10 @@ enum AppLink: Hashable, Identifiable {
         case ("inbox", _): self = .tab("inbox")
         case ("messages", _), ("chats", _): self = .tab("messages")
         case ("notifications", _): self = .settings("notifications")
+        // What the Desk's plan, budget and join request cards open.
+        case ("billing", _): self = .settings("billing")
+        case ("costs", _): self = .settings("budgets")
+        case ("settings", "access"): self = .settings("members")
         default: self = .web(href)
         }
     }

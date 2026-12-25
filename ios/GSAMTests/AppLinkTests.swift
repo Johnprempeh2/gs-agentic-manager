@@ -36,11 +36,18 @@ struct AppLinkTests {
         #expect(AppLink(href: "/GRE/goals/g1").tabURL == nil)
     }
 
+    /// The Desk's plan, budget and join request cards.
+    @Test func settingsPagesOpenInTheApp() {
+        for (href, section) in ["/GRE/billing": "billing", "/billing": "billing", "/GRE/costs": "budgets", "/GRE/settings/access": "members"] {
+            #expect(AppLink(href: href) == .settings(section), "\(href)")
+            #expect(SettingsView.path(forSection: section).count == 1, "\(section)")
+        }
+    }
+
     @Test func keepsTheRestOnTheWeb() {
-        #expect(AppLink(href: "/GRE/settings/access") == .web("/GRE/settings/access"))
         #expect(AppLink(href: "/agents/ag3/runtime") == .web("/agents/ag3/runtime"))
         #expect(AppLink(href: "/GRE/apps/x1") == .web("/GRE/apps/x1"))
-        #expect(!AppLink(href: "/GRE/costs").isScreen)
+        #expect(!AppLink(href: "/GRE/weekly-report").isScreen)
     }
 
     @Test func fullURLsOnlyOnThisServer() {

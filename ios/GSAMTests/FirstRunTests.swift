@@ -42,6 +42,15 @@ import UserNotifications
 
     // MARK: The "new company" rule
 
+    @Test func quickStartsNeverSendAnythingUnseen() {
+        let all = QuickStart.groups.flatMap(\.items)
+        #expect(all.count == 12)
+        #expect(Set(all.map(\.id)).count == all.count)
+        for item in all where item.message.contains("raft") || item.message.contains("posts") {
+            #expect(item.message.contains("before anything goes out"), "\(item.title)")
+        }
+    }
+
     @Test func theRuleForANewCompany() {
         #expect(FirstRun.isNewCompany(Self.facts(), isOwnCompany: false))
         #expect(FirstRun.isNewCompany(Self.facts(agents: 1, lead: true), isOwnCompany: false))

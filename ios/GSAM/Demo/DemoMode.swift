@@ -65,7 +65,7 @@ struct DemoMode {
     static var botAppName: String { ["microsoft-teams": "Microsoft Teams", "github": "GitHub", "imessage-photon": "iMessage Photon"][botApp] ?? botApp.capitalized }
 
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, intelligence, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, reviewshots, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, projectdeliverables, projectdeliverablesall, taskmap, taskmapwide, calendar, settings, connectors, connectorDetail, connectorCatalog, connectGoogle, connectFields, connectKey, connectDraft, connectPermissions, connectAccess, connectBot, connectBotSetup, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting, chatsteer, chatfind, chatfindolder, desk, deskdeliverables, deskunlinked, focusproject, focussession, focustoday, focusnew, voicelong
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, intelligence, quickStarts, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, reviewshots, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, projectdeliverables, projectdeliverablesall, taskmap, taskmapwide, calendar, settings, connectors, connectorDetail, connectorCatalog, connectGoogle, connectFields, connectKey, connectDraft, connectPermissions, connectAccess, connectBot, connectBotSetup, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting, chatsteer, chatfind, chatfindolder, desk, deskdeliverables, deskunlinked, focusproject, focussession, focustoday, focusnew, voicelong
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -189,7 +189,7 @@ struct DemoMode {
         case .agents, .orgChart, .team, .agentProfile, .watch, .watchlive, .search, .searchEmpty: .today
         case .settings, .connectors, .connectorDetail, .connectorCatalog, .connectGoogle, .connectFields, .connectKey, .connectDraft, .connectPermissions, .connectAccess, .connectBot, .connectBotSetup, .updatelog, .notifications, .newProject, .deal, .applock, .applocksettings: .today
         case .focustoday, .focusnew: .today
-        case .today, .newcompany, .newcompanydone, .feedback, .report, .reportagent, .reportcustomer, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .intelligence, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
+        case .today, .newcompany, .newcompanydone, .feedback, .report, .reportagent, .reportcustomer, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .intelligence, .quickStarts, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
         default: .messages
         }
     }
@@ -399,6 +399,13 @@ struct DemoTransport: HTTPTransport {
         if DemoSettingsPages.refuses(path: path) {
             return (Data("{}".utf8), HTTPURLResponse(url: request.url!, statusCode: 403, httpVersion: nil, headerFields: nil)!)
         }
+        // `-GSAMPlan overdue` or `ending`: the plan needs its owner.
+        if path == "/api/instance/billing-account", let plan = UserDefaults.standard.string(forKey: "GSAMPlan") {
+            let day = Date.now.addingTimeInterval(12 * 86_400).formatted(.iso8601.year().month().day())
+            let status = plan == "ending" ? #""state":"cancel_pending","accessEndsOn":"\#(day)""# : #""state":"active","renewsOn":"2027-09-01""#
+            let body = #"{"account":{"planName":"Team","currency":"GBP","serviceFeeCents":1200000,"termKind":"annual"},"status":{\#(status)},"invoices":[{"reference":"DEMO-004","periodStart":"2026-11-01","periodEnd":"2026-11-30","amountCents":120000,"currency":"GBP","status":"\#(plan == "overdue" ? "overdue" : "paid")"}]}"#
+            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
         if let data = DemoSettings.response(path: path, method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
@@ -463,7 +470,10 @@ struct DemoTransport: HTTPTransport {
             body = #"{"user":{"id":"u1","name":"John","email":"john@example.com"},"userId":"u1","companyIds":["c1"]}"#
         } else if path.hasSuffix("/api/companies") {
             // A customer's company, on a server that is not Greatstone's.
+            // `-GSAMTwoCompanies YES`: one login, two companies.
             body = screen == .reportcustomer ? #"[{"id":"c1","name":"Northwind Logistics","issuePrefix":"NWL"}]"#
+                : UserDefaults.standard.bool(forKey: "GSAMTwoCompanies")
+                ? #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"},{"id":"c2","name":"Northwind Logistics","issuePrefix":"NWL"}]"#
                 : #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"}]"#
         } else if path.hasSuffix("/calendar"), screen != .error, screen != .offline {
             body = DemoCalendarTab.gsamJSON(mine: (request.url?.query() ?? "").contains("scope=mine"))

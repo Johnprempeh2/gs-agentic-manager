@@ -6,6 +6,7 @@ enum WorkspaceDestination: String, Hashable, CaseIterable, Identifiable {
     case clients, pipelines, projects, goals, deliverables
     /// Shown only where the company has it (`IntelligenceModel.isOn`).
     case intelligence
+    case quickStarts
 
     var id: String { rawValue }
 
@@ -17,6 +18,7 @@ enum WorkspaceDestination: String, Hashable, CaseIterable, Identifiable {
         case .goals: "Goals"
         case .deliverables: "Deliverables"
         case .intelligence: "Intelligence"
+        case .quickStarts: "Quick starts"
         }
     }
 
@@ -28,6 +30,7 @@ enum WorkspaceDestination: String, Hashable, CaseIterable, Identifiable {
         case .goals: "target"
         case .deliverables: "shippingbox"
         case .intelligence: "newspaper"
+        case .quickStarts: "wand.and.stars"
         }
     }
 
@@ -39,6 +42,7 @@ enum WorkspaceDestination: String, Hashable, CaseIterable, Identifiable {
         case .goals: "Targets and how they track"
         case .deliverables: "Reports, decks and proposals"
         case .intelligence: "News, rankings and ideas"
+        case .quickStarts: "Work to hand over now"
         }
     }
 }
@@ -64,6 +68,7 @@ struct WorkspaceDestinationView: View {
             case .goals: WSGoalsView(session: session, onSessionEnded: onSessionEnded)
             case .deliverables: WSDeliverablesView(session: session, onSessionEnded: onSessionEnded)
             case .intelligence: IntelligenceView(session: session, onSessionEnded: onSessionEnded)
+            case .quickStarts: QuickStartsView(session: session)
             }
         }
         .background(GS.background)

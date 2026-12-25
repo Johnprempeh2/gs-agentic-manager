@@ -3,7 +3,8 @@ import Foundation
 
 /// A made-up day of Intelligence. `intelligence` opens it; add
 /// `-GSAMIntelPart News|Rankings|Tools|Ideas` for a part, or `-GSAMIntelNew YES`
-/// for a company that has not chosen its topics.
+/// for a company that has not chosen its topics. `-gsam.intelligence.read 2026-12-20`
+/// shows Catch up.
 enum DemoIntelligence {
     static func body(path: String, query: String, method: String) -> String? {
         if method != "GET", path.hasPrefix("/api/intelligence/recommendations/") {
@@ -14,6 +15,8 @@ enum DemoIntelligence {
         }
         let day = { (back: Double) in WSDayStamp.string(Date.now.addingTimeInterval(-back * 86400)) }
         let new = UserDefaults.standard.bool(forKey: "GSAMIntelNew")
+        // The second company (`-GSAMTwoCompanies YES`) reads the same day.
+        let path = path.replacingOccurrences(of: "/companies/c2/", with: "/companies/c1/")
         switch path {
         case "/api/companies/c1/intelligence/settings":
             return new ? #"{"configured":false,"topics":[],"sectionTitles":{}}"# : topics
@@ -21,15 +24,20 @@ enum DemoIntelligence {
         case "/api/companies/c1/intelligence/boards" where new: return #"{"boards":[]}"#
         case "/api/companies/c1/intelligence/recommendations" where new: return #"{"recommendations":[]}"#
         case "/api/companies/c1/intelligence/reports":
-            return #"{"reports":[\#((0 ..< 5).map { #"{"reportDate":"\#(day(Double($0)))","kind":"daily_pulse","status":"published","headline":"Small teams win back a day a week with shared agents"}"# }.joined(separator: ","))]}"#
+            return #"{"reports":[\#((0 ..< 5).map { #"{"reportDate":"\#(day(Double($0)))","kind":"daily_pulse","status":"published","headline":"\#(headlines[$0])"}"# }.joined(separator: ","))]}"#
         case let p where p.hasPrefix("/api/companies/c1/intelligence/reports/"):
             let date = String(p.split(separator: "/").last ?? "")
-            return #"{"reportDate":"\#(date)","headline":"Small teams win back a day a week with shared agents","sections":\#(query.contains("ai_briefing") ? briefing : pulse)}"#
+            return #"{"reportDate":"\#(date)","headline":"\#((0 ..< 5).first { day(Double($0)) == date }.map { headlines[$0] } ?? headlines[0])","sections":\#(query.contains("ai_briefing") ? briefing : pulse)}"#
         case "/api/companies/c1/intelligence/boards": return boards
         case "/api/companies/c1/intelligence/recommendations": return ideas
         default: return nil
         }
     }
+
+    private static let headlines = [
+        "Small teams win back a day a week with shared agents", "A new price for the tools you use most",
+        "Three rivals changed how they quote", "What the new data rules ask of small firms", "Voice agents pass a million calls a day",
+    ]
 
     private static let topics = #"{"configured":true,"topics":[{"key":"ai_and_automation","label":"AI and automation","covers":"AI tools and agents worth using at work, and what has changed since yesterday.","sources":["Example Weekly"],"keywords":["AI agent"],"leaderboard":true,"scoreLabel":"Score"},{"key":"competitors","label":"Competitors","covers":"What our competitors launch, charge and say, and what it means for us.","sources":[],"keywords":[],"leaderboard":false}],"sectionTitles":{}}"#
 

@@ -54,16 +54,16 @@ enum FirstRunStep: String, CaseIterable, Identifiable, Sendable {
 
 /// Where a set-up step or an empty screen's button goes.
 enum FirstRunAction: Equatable, Sendable {
-    case chooseLead, hireAgent, addConnector, newProject, turnOnAlerts
+    case chooseLead, hireAgent, addConnector, newProject, turnOnAlerts, quickStarts
 
     /// The app link it opens; nil for the ones a screen handles itself
-    /// (the New project sheet, the alerts permission).
+    /// (the New project sheet, the alerts permission, Quick starts).
     func link(prefix: String?) -> AppLink? {
         switch self {
         case .chooseLead: .lead
         case .hireAgent: .settings("hire")
         case .addConnector: .settings(FirstRun.addConnectorSection)
-        case .newProject, .turnOnAlerts: nil
+        case .newProject, .turnOnAlerts, .quickStarts: nil
         }
     }
 }

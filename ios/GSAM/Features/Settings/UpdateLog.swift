@@ -61,6 +61,24 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 140...140, date: "2026-12-25", headline: "Catch up on the news",
+              changes: [
+                  "Been away? Intelligence lists the days you missed by headline. Tap one to read it, then go back to the latest.",
+                  "The calendar menu shows each day's headline too.",
+                  "With more than one company, choose whose Intelligence you see.",
+                  "Fixed: coming back from a story on an earlier day no longer jumps to today.",
+              ], tags: [.today, .workspace], tryIt: .intelligence),
+        Build(builds: 139...139, date: "2026-12-25", headline: "Your plan speaks up",
+              changes: [
+                  "Today tells owners and admins when an invoice is overdue, or when the plan is about to end. Tap it to open your plan, or hide it.",
+                  "On your Desk, the cards about your plan, a budget or someone asking to join now open the right page in the app, not the website.",
+              ], tags: [.today, .settings], tryIt: nil),
+        Build(builds: 138...138, date: "2026-12-25", headline: "Not sure what to ask for?",
+              changes: [
+                  "New Quick starts, in Workspace on Today: twelve jobs to hand your agents, such as following up quiet quotes or a plan each Monday.",
+                  "Pick one and your lead's chat opens with the message written. Change it if you like, then send it.",
+                  "New companies are offered them once set-up is done.",
+              ], tags: [.workspace, .chat], tryIt: nil),
         Build(builds: 137...137, date: "2026-12-25", headline: "Choose what Intelligence follows",
               changes: [
                   "Intelligence, Topics: pick from ready-made topics or add your own. Put the ones that matter most first.",
