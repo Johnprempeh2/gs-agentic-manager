@@ -4,7 +4,7 @@ import SwiftUI
 /// and ideas to turn into work. Pushed from Today.
 struct IntelligenceView: View {
     enum Part: String, CaseIterable {
-        case forYou = "For you", news = "News", rankings = "Rankings", tools = "Tools", ideas = "Ideas"
+        case forYou = "For you", news = "News", rankings = "Rankings", tools = "Tools", ideas = "Ideas", saved = "Saved"
     }
 
     @State private var model: IntelligenceModel
@@ -14,6 +14,7 @@ struct IntelligenceView: View {
     /// The idea just put away, for Undo.
     @State private var dismissed: IntelIdea?
     @AppStorage(IntelligenceModel.readKey) private var read = ""
+    @AppStorage(SavedStory.key) private var savedData = Data()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
@@ -69,6 +70,7 @@ struct IntelligenceView: View {
             case .rankings: !model.boards.isEmpty
             case .tools: !(model.pulse?.sections.tools ?? []).isEmpty
             case .ideas: !model.ideas.isEmpty
+            case .saved: !saved.isEmpty
             }
         }
         .map { .init(id: $0.rawValue, label: $0.rawValue, count: $0 == .ideas ? model.openIdeas.count : nil) }
@@ -96,8 +98,11 @@ struct IntelligenceView: View {
         case .rankings: ForEach(model.boards) { IntelBoardCard(board: $0) { open($0) } }
         case .tools: tools
         case .ideas: ideas
+        case .saved: ForEach(saved, id: \.self) { storyLink($0) }
         }
     }
+
+    private var saved: [IntelStory] { SavedStory.stories(savedData, companyId: model.company?.id) }
 
     // MARK: For you
 
@@ -306,7 +311,12 @@ struct IntelligenceView: View {
     }
 
     private func storyLink(_ story: IntelStory, large: Bool = false) -> some View {
-        NavigationLink(value: story) { IntelStoryCard(story: story, large: large) }.buttonStyle(.plain)
+        NavigationLink(value: story) { IntelStoryCard(story: story, large: large) }
+            .buttonStyle(.plain)
+            .contextMenu {
+                if let companyId = model.company?.id { SaveStoryButton(story: story, companyId: companyId) }
+                if let url = story.url { ShareLink(item: url, subject: Text(story.title)) }
+            }
     }
 
     private func open(_ text: String?) { if let url = IntelligenceModel.web(text) { page = WebPage(url: url) } }
@@ -582,6 +592,7 @@ struct IntelStoryView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { SaveStoryButton(story: story, companyId: companyId) }
             if let url = story.url { ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url, subject: Text(story.title)) } }
         }
         .sheet(item: $page) { SafariView(url: $0.url).ignoresSafeArea() }
@@ -593,6 +604,21 @@ struct IntelStoryView: View {
             content()
         }
         .intelCard(tint: tint)
+    }
+}
+
+/// Keeps a story to read later, or takes it out again.
+private struct SaveStoryButton: View {
+    let story: IntelStory
+    let companyId: String
+    @AppStorage(SavedStory.key) private var data = Data()
+
+    var body: some View {
+        let saved = SavedStory.has(story, companyId: companyId, in: data)
+        Button { data = SavedStory.toggle(story, companyId: companyId, in: data) } label: {
+            Label(saved ? "Remove from Saved" : "Save for later", systemImage: saved ? "bookmark.fill" : "bookmark")
+        }
+        .sensoryFeedback(.selection, trigger: saved)
     }
 }
 

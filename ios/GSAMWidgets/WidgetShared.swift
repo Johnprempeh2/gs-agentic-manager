@@ -16,6 +16,8 @@ enum DeepLink: Equatable, Sendable {
     case project(String)
     /// Today, playing "Your briefing".
     case briefing
+    /// Today, with Intelligence open.
+    case intelligence
     /// Tasks, with New task open.
     case newTask
     /// Today, playing the "Your week" recap.
@@ -41,6 +43,7 @@ enum DeepLink: Equatable, Sendable {
             let id = url.pathComponents.first { $0 != "/" }
             self = id.map { .project($0) } ?? .projects
         case "briefing": self = .briefing
+        case "intelligence": self = .intelligence
         case "new-task": self = .newTask
         case "week": self = .week
         case "decision":
@@ -71,6 +74,7 @@ enum DeepLink: Equatable, Sendable {
         case .projects: URL(string: "gsam://projects")!
         case .today: URL(string: "gsam://today")!
         case .briefing: URL(string: "gsam://briefing")!
+        case .intelligence: URL(string: "gsam://intelligence")!
         case .newTask: URL(string: "gsam://new-task")!
         case .week: URL(string: "gsam://week")!
         case let .project(id):
@@ -514,5 +518,27 @@ enum ProjectsWidgetState: Equatable, Sendable {
     /// Read on the device: the timeline provider's one source.
     static func load() -> ProjectsWidgetState {
         make(signedIn: WidgetCredential.read() != nil, snapshot: ProjectsSnapshot.read())
+    }
+}
+
+/// One day's Intelligence report in the list: the app's and the News widget's.
+struct IntelReportSummary: Decodable, Equatable, Sendable {
+    let reportDate: String
+    let kind: String
+    var status: String?
+    var headline: String?
+
+    /// The newest day's headline, the pulse's first; nil when that day is before `day`.
+    static func headline(_ reports: [IntelReportSummary], since day: String = "") -> String? {
+        let live = reports.filter { $0.status != "draft" }
+        guard let latest = live.map(\.reportDate).max(), latest >= day else { return nil }
+        let today = live.filter { $0.reportDate == latest && $0.headline != nil }
+        return (today.first { $0.kind == "daily_pulse" } ?? today.first)?.headline
+    }
+
+    /// Yesterday as the reports write it (2026-12-24), by this phone's calendar.
+    static func yesterday(_ now: Date = .now) -> String {
+        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: now.addingTimeInterval(-86400))
+        return String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
     }
 }

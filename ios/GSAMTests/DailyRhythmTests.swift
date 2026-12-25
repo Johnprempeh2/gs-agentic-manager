@@ -126,6 +126,8 @@ final class FakeRhythmCenter: RhythmNotificationCenter, @unchecked Sendable {
         #expect(DailyRhythm.morningBody(.init(decisions: 1, working: 1, late: 1, at: at)) == "1 decision waits, 1 agent working, 1 late task")
         #expect(DailyRhythm.morningBody(.init(decisions: 3, working: 2, late: 4, at: at)) == "3 decisions wait, 2 agents working, 4 late tasks")
         #expect(DailyRhythm.morningBody(.init(decisions: 0, working: 2, late: 0, at: at)) == "2 agents working")
+        #expect(DailyRhythm.morningBody(.init(decisions: 1, headline: "GPT-6 is here", at: at)) == "1 decision waits. In the news: GPT-6 is here")
+        #expect(DailyRhythm.morningBody(.init(headline: "GPT-6 is here", at: at)) == "Nothing waits on you. In the news: GPT-6 is here")
     }
 
     @Test func eveningTeaser() {

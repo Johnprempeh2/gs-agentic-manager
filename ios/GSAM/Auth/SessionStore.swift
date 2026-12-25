@@ -299,8 +299,8 @@ final class SessionStore {
     /// Everything the sign-in left on the phone, for sign-out and a 401 alike:
     /// the token (the app's and the widgets'), the saved account, saved
     /// answers, the outbox, iPhone search, the Live Activity, alerts waiting or
-    /// shown (the daily rhythm too), the badge, recent searches, pictures and
-    /// the lead chat unpinned on this phone.
+    /// shown (the daily rhythm too), the badge, recent searches, saved
+    /// stories, pictures and the lead chat unpinned on this phone.
     private func clearLocalData() {
         WidgetBridge.publish(server: nil, token: nil)
         Spotlight.clear()
@@ -310,7 +310,7 @@ final class SessionStore {
         cache?.clear()
         outbox?.clear()
         RecentSearches(defaults: defaults).clear()
-        for key in [DecisionAlerts.seenKey, DailyRhythm.countsKey, RemotePush.deliveringKey, ChatPins.leadUnpinnedKey] {
+        for key in [DecisionAlerts.seenKey, DailyRhythm.countsKey, SavedStory.key, RemotePush.deliveringKey, ChatPins.leadUnpinnedKey] {
             defaults.removeObject(forKey: key)
         }
         let alerts = UNUserNotificationCenter.current()

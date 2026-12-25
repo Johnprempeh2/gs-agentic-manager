@@ -46,7 +46,7 @@ itself read.
 
 ## Siri
 
-Three App Shortcuts, ready as soon as the app is installed (no setup in the
+App Shortcuts, ready as soon as the app is installed (no setup in the
 Shortcuts app). Apple needs the app name in every phrase.
 
 | Say                                  | Siri does                                             | Routes |
@@ -54,6 +54,9 @@ Shortcuts app). Apple needs the app name in every phrase.
 | "GSAM status"                        | Says how many items need you, how many tasks are blocked, and the longest wait | `attention?sort=decide`, `blocked-work` for each company |
 | "What needs my approval in GSAM"     | Reads the top three items of the attention feed, most severe first | `attention?sort=decide` for each company |
 | "Add a GSAM task"                    | Asks for the title and the company, then creates the task | `POST /api/companies/:id/issues` with `{ "title" }` |
+| "What's the news in GSAM"            | The day's headline from Intelligence                  | `GET /api/companies/:id/intelligence/reports` |
+
+The News widget shows the same headline and opens `gsam://intelligence`.
 
 The intents run in the background with the same Keychain token and server
 address as the app. With no saved sign-in, Siri says "Open GSAM and sign in
