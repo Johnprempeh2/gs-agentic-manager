@@ -61,6 +61,10 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 144...144, date: "2026-12-25", headline: "See what your plan gets you",
+              changes: [
+                  "Plan and billing now shows what your agents did in the last 30 days: the tasks they finished, how many agents did the work, and the busiest one.",
+              ], tags: [.settings]),
         Build(builds: 143...143, date: "2026-12-25", headline: "Meet the team you could have",
               changes: [
                   "New to GSAM? Pick the work you want off your hands, and see the agents that would do it: what each one does in its first week, and when it stops to ask you.",

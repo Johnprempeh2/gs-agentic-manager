@@ -35,6 +35,24 @@ import Testing
 
     var team: [Agent] { [agent("ag1", "Everest", budget: 50_000, spent: 20_000), agent("ag2", "Mica", budget: 30_000, spent: 10_000), agent("ag3", "Ridge")] }
 
+    /// The plan page: agents' finished work in the last 30 days, each task once.
+    @Test func thePlanCountsAMonthOfAgentWork() throws {
+        let tasks = [
+            task("t1", completed: "2026-12-16T10:00:00Z"), task("t1", completed: "2026-12-16T10:00:00Z"),
+            task("t2", agent: "ag2", completed: "2026-11-18T10:00:00Z"), task("t3", agent: "ag2", completed: "2026-12-01T10:00:00Z"),
+            task("old", completed: "2026-11-16T10:00:00Z"), task("person", agent: nil, completed: "2026-12-16T10:00:00Z"),
+            task("gone", agent: "deleted", completed: "2026-12-16T10:00:00Z"), task("open", status: "todo"),
+        ]
+        let work = try #require(PlanWork(tasks: tasks, agents: team, now: now))
+        #expect(work.finished == 4)
+        #expect(work.agents == 3)
+        #expect(work.busiest == "Mica, 2 tasks")
+        #expect(!work.isAtLeast)
+        #expect(PlanWork(tasks: [task("person", agent: nil)], agents: team, now: now) == nil)
+        let many = (0 ..< 500).map { task("m\($0)") }
+        #expect(try #require(PlanWork(tasks: many, agents: team, now: now)).isAtLeast)
+    }
+
     // MARK: Stats
 
     @Test func anEmptyWeekHasNothingToShow() {
