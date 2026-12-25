@@ -40,6 +40,7 @@
 #25854 2026-12-18 SSRF guard misses expanded IPv4-mapped IPv6 (our guard matches only ::ffff: forms)
 #26277 2026-12-20 agent canAssignTasks=false not enforced (our simple_default still allows assign; tasks:assign_scope and skills:create grants stay)
 #26277 2026-12-20 agent canAssignTasks=false not enforced; skills:create kept on permission update
+#27116 2026-12-25 agent host commands in workspace metadata.runtimeConfig bypass the command check
 decided #22580 2026-12-08 port GRE-7784 decodeDuplexLine parses with no size check
 decided #23271 2026-12-08 not-ours GRE-7784 no tool-management grant in our tree
 decided #23284 2026-12-16 not-ours GRE-7784 gap already closed: GRE-7175 (merged 2026-12-06, before this wait) put every local adapter spawn through the agent-host-env.ts allowlist; GRE-8794/8795/8800 (merged 2026-12-16) extended it to strip provider keys on SSH/sandbox targets too. adapter-host-env-spread-guard.test.ts passes: no adapter spreads raw process.env into a child env. Nothing left here to port.
