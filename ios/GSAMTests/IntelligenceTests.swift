@@ -52,8 +52,8 @@ import WidgetKit
 
     @Test func aSecondCompanyCanBePicked() async {
         defer { UserDefaults.standard.removeObject(forKey: IntelligenceModel.companyKey) }
-        transport.on("/companies/c1/intelligence/reports/", .init(body: #"{"reportDate":"2026-12-24","headline":"One"}"#))
-        transport.on("/companies/c2/intelligence/reports/", .init(body: #"{"reportDate":"2026-12-24","headline":"Two"}"#))
+        transport.on("/companies/c1/intelligence/reports/", .init(body: #"{"reportDate":"2026-12-24","headline":"One","sections":{}}"#))
+        transport.on("/companies/c2/intelligence/reports/", .init(body: #"{"reportDate":"2026-12-24","headline":"Two","sections":{}}"#))
         transport.on("/intelligence/reports", json: list)
         let model = IntelligenceModel(session: session(2))
         await model.open()
