@@ -122,7 +122,6 @@ struct LookAroundView: View {
                     }
                     .transition(.opacity)
                 }
-                .gsScrollEdgeFade()
                 .onChange(of: step) { reader.scrollTo("top", anchor: .top) }
                 .onChange(of: answered) { withAnimation(motion) { reader.scrollTo("last", anchor: .bottom) } }
             }

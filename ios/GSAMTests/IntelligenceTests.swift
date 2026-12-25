@@ -208,6 +208,13 @@ import WidgetKit
         #expect(capped.hasSuffix("That is all."))
     }
 
+    @Test func aStoryLeadsToTheNext() {
+        let list = ["A", "B", "C"].enumerated().map { IntelStory(IntelReport.News(headline: $0.element), index: $0.offset) }
+        #expect(IntelStory.next(after: list[0], in: list)?.story == list[1])
+        #expect(IntelStory.next(after: list[0], in: list)?.place == 2)
+        #expect(IntelStory.next(after: list[2], in: list) == nil)
+    }
+
     @Test func aStoryIsSavedOnceForItsCompany() {
         let first = IntelStory(IntelReport.News(headline: "A", url: "https://example.com/a"), index: 0)
         let moved = IntelStory(IntelReport.News(headline: "A", url: "https://example.com/a"), index: 3)
@@ -325,6 +332,35 @@ import WidgetKit
         #expect(defaults.object(forKey: GSAMEnquiry.draftKey) == nil)
         defaults.set(Data("old".utf8), forKey: GSAMEnquiry.draftKey)
         #expect(GSAMEnquiry.draft(in: defaults) == nil)
+    }
+
+    @Test func theirFirstAgentCanStartFromTheEnquiry() throws {
+        let defaults = try #require(UserDefaults(suiteName: "enquiry-sent-test"))
+        defer { defaults.removePersistentDomain(forName: "enquiry-sent-test") }
+        let asked = GSAMEnquiry(areas: [.booking, .crm], size: "11 to 50", name: "Ada", company: "Brook", note: " Chasing quotes ")
+        asked.keep(in: defaults)
+        asked.handOver(in: defaults)
+        #expect(GSAMEnquiry.sent(in: defaults) == asked)
+        #expect(GSAMEnquiry.draft(in: defaults) == nil)
+        #expect(defaults.double(forKey: GSAMEnquiry.askedKey) > 0)
+        // The work only: the agent already knows who they are.
+        #expect(asked.brief == "We want help with:\n- Sales and CRM\n- Booking\n\nChasing quotes\n\nTeam size: 11 to 50")
+        #expect(asked.gist == "Sales and CRM, Booking")
+        #expect(GSAMEnquiry(size: "Under 10", name: "Ada", company: "Brook").brief == nil)
+        // A signed-in company's plan request is not a first job.
+        defaults.removeObject(forKey: GSAMEnquiry.sentKey)
+        GSAMEnquiry(purpose: .plan, areas: [.crm], company: "Brook").handOver(in: defaults)
+        #expect(GSAMEnquiry.sent(in: defaults) == nil)
+    }
+
+    @Test func onlyTheOpeningQuestionTakesTheEnquiry() {
+        typealias Question = AgentQuestionSet.Question
+        let opening = Question(id: "q", prompt: "What would you like to do?", options: [.init(id: "interview", label: "Interview me"), .init(id: "task", label: "I have a task", freeText: true)])
+        #expect(QuestionRules.interview(opening) == "interview")
+        // The answer goes with that choice, as the website sends a typed note.
+        #expect(QuestionRules.answers([opening], ["q": .init(optionIds: ["interview"], note: "Booking")]) == [.init(questionId: "q", optionIds: ["interview"], otherText: "Booking")])
+        #expect(QuestionRules.interview(Question(id: "q", prompt: "Which?", options: [.init(id: "task", label: "Task")])) == nil)
+        #expect(QuestionRules.interview(Question(id: "q", prompt: "Which?", options: [])) == nil)
     }
 
     @Test func thePlanSaysWhenItCanBeCancelled() {

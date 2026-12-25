@@ -524,6 +524,8 @@ struct InvitesSettingsView: View {
     @State private var role = MemberRole.operator
     @State private var made: NewInvite?
 
+    private var greeting: String { "Join \(context.company?.name ?? "us") on GSAM" }
+
     var body: some View {
         SettingsScroll {
             if let client = context.client, let company = context.companyId {
@@ -539,7 +541,9 @@ struct InvitesSettingsView: View {
                             await reload()
                         }
                         if let made, let url = URL(string: made.inviteUrl) {
-                            ShareLink(item: url) { Label("Send the link", systemImage: "square.and.arrow.up") }
+                            ShareLink(item: url, subject: Text(greeting), message: Text("\(greeting). The link works once.")) {
+                                Label("Send the link", systemImage: "square.and.arrow.up")
+                            }
                             if let expires = made.expiresAt {
                                 Text("Works once, until \(expires.formatted(date: .abbreviated, time: .shortened)). It is not shown again.")
                                     .font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)

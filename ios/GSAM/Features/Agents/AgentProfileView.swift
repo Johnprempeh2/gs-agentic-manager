@@ -48,6 +48,7 @@ struct AgentDetailView: View {
             .padding(.horizontal, GS.Space.margin)
             .padding(.bottom, GS.Space.xxl)
         }
+        .gsScrollEdgeFade()
         .background(alignment: .top) {
             AuroraBackground()
                 .frame(height: 380)

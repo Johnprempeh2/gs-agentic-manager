@@ -148,6 +148,11 @@ struct FirstRunCard: View {
             .accessibilityElement(children: .combine)
             Button { perform(.quickStarts) } label: { Text("Give them their first job").frame(maxWidth: .infinity) }
                 .buttonStyle(GSPrimaryButtonStyle())
+            Button { perform(.invite) } label: {
+                Text("Invite a colleague").font(GS.font(.subheadline, .bold)).foregroundStyle(GS.primary)
+                    .frame(maxWidth: .infinity, minHeight: GS.Size.control).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
     }
 }

@@ -24,7 +24,7 @@ struct AgentQuery: EntityQuery {
 
     func suggestedEntities() async throws -> [AgentEntity] { try await all() }
 
-    /// The lead agent (Everest on Greatstone) until you pick another.
+    /// The lead agent until you pick another.
     func defaultResult() async -> AgentEntity? { try? await all().first }
 
     private func all() async throws -> [AgentEntity] {
@@ -52,7 +52,7 @@ struct AgentEntry: TimelineEntry {
 
 struct AgentProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> AgentEntry {
-        let agent = WAgent(id: DeepLink.lead, name: "Everest", title: nil, status: "running", reportsTo: nil, avatarUrl: nil)
+        let agent = WAgent(id: DeepLink.lead, name: "Atlas", title: nil, status: "running", reportsTo: nil, avatarUrl: nil)
         let task = WTask(id: "t", title: "Planning the week", status: "in_progress", assigneeAgentId: agent.id, executionRunId: nil)
         return AgentEntry(date: Date(), team: WTeam(members: [WMember(companyId: "", agent: agent, task: task, isLead: true)]))
     }
@@ -221,7 +221,7 @@ struct AgentView: View {
 
 // MARK: Control Center
 
-/// "Ask Everest" in Control Center, on the Lock Screen or the Action button:
+/// "Ask" and the lead's name in Control Center, on the Lock Screen or the Action button:
 /// opens the lead agent's chat.
 struct AskLeadControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
@@ -250,7 +250,7 @@ struct PlayBriefingControl: ControlWidget {
 }
 
 struct LeadName: ControlValueProvider {
-    var previewValue: String { "Everest" }
+    var previewValue: String { "your lead" }
 
     func currentValue() async throws -> String {
         guard let credential = WidgetCredential.read(),

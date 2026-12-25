@@ -12,8 +12,8 @@ struct WeekRecapView: View {
     @State private var model: WeekRecapModel
     @State private var index = 0
     @State private var progress: Double = 0
-    @State private var holding = false
-    @State private var drag: CGFloat = 0
+    /// A finger is down. iOS resets it when its own pull-down takes the touch over.
+    @GestureState private var holding = false
     @State private var plan: Conversation?
     @State private var shareImage: Image?
     @Environment(\.dismiss) private var dismiss
@@ -47,7 +47,6 @@ struct WeekRecapView: View {
             }
             if case .loaded = model.state {} else { closeButton.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(16) }
         }
-        .offset(y: max(0, drag))
         .environment(\.colorScheme, .dark)
         .statusBarHidden()
         .task {
@@ -98,7 +97,8 @@ struct WeekRecapView: View {
                 .padding(.horizontal, 24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
-                .gesture(press(cards: cards))
+                // Beside, not instead of, the zoom's own pull-down.
+                .simultaneousGesture(press(cards: cards))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(WeekRecap.spoken(card, stats))
                 .accessibilityHint("Swipe up or down for the next or previous card")
@@ -154,21 +154,15 @@ struct WeekRecapView: View {
     /// a longer one holds, a pull down closes.
     private func press(cards: [RecapCard]) -> some Gesture {
         DragGesture(minimumDistance: 0)
-            .onChanged { value in
-                if touchedAt == nil { touchedAt = value.time }
-                if !holding { holding = true }
-                drag = max(0, value.translation.height)
-            }
+            .updating($holding) { _, holding, _ in holding = true }
+            .onChanged { if $0.translation == .zero { touchedAt = $0.time } }
             .onEnded { value in
-                holding = false
                 let quick = value.time.timeIntervalSince(touchedAt ?? value.time) < 0.25
-                touchedAt = nil
                 if value.translation.height > 120 {
                     dismiss()
                 } else if quick, abs(value.translation.width) < 12, abs(value.translation.height) < 12 {
                     step(value.startLocation.x < 120 ? -1 : 1, cards: cards)
                 }
-                withAnimation(.snappy) { drag = 0 }
             }
     }
 
