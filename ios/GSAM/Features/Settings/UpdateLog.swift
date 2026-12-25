@@ -63,7 +63,7 @@ enum UpdateLog {
     static let all: [Build] = [
         Build(builds: 152...152, date: "2026-12-25", headline: "Every link goes to its own screen",
               changes: [
-                  "The morning alert plays your briefing, and the weekly report opens Your week. Alerts about your plan, a budget, a join request, an approval or a connector open that page. They all opened Today before.",
+                  "The weekly report alert opens Your week. Alerts about your plan, a budget, a join request, an approval or a connector open that page. They all opened Today before.",
                   "Links in messages to connectors, mailboxes, routines, invites, your calendar or a chat open in the app, not the website.",
                   "Your week names your own companies when you have more than one, and a quiet week shows only the cards with something on them.",
               ], tags: [.alerts, .chat, .fixes]),

@@ -45,7 +45,8 @@ enum AppLink: Hashable, Identifiable {
         ("company/settings/integrations", .settings("integrations")), ("company/settings/pipelines-access", .settings("pipelineAccess")),
         ("company/settings/get-help", .settings("support")), ("company/settings/instance/environments", .settings("environments")),
         ("notifications", .settings("notifications")), ("routines", .settings("routines")),
-        ("today", .tab("today")), ("dashboard", .tab("today")), ("desk", .tab("decisions")), ("calendar", .tab("calendar")),
+        // The morning and evening summaries: Today has the briefing, and a tapped alert must not start talking.
+        ("today", .tab("today")), ("morning", .tab("today")), ("dashboard", .tab("today")), ("desk", .tab("decisions")), ("calendar", .tab("calendar")),
         ("intelligence", .tab("intelligence")), ("weekly-report", .tab("week")),
     ]
 
@@ -68,8 +69,6 @@ enum AppLink: Hashable, Identifiable {
         case ("deliverables", nil) where opened?.isEmpty == false:
             self = .deliverable(prefix: prefix, id: opened!)
         case (nil, _): self = .tab("today")
-        // The morning summary is the briefing; the evening's (`?window=day`) is Today.
-        case ("morning", _): self = .tab(components.queryItems?.contains { $0.name == "window" } == true ? "today" : "briefing")
         case ("issues", nil), ("tasks", nil): self = .tab("tasks")
         case let ("issues", id?): self = .task(prefix: prefix, id: id)
         case let ("projects", id?): self = .project(prefix: prefix, id: id)

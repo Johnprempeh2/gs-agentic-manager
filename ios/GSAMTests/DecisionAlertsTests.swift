@@ -146,7 +146,7 @@ import UserNotifications
     /// Every link the server puts in an alert, and the app's own screen for it.
     @Test func everyAlertHasItsScreen() {
         for (path, link) in [
-            "/GRE/morning": DeepLink.briefing, "/GRE/morning?window=day": .today, "/GRE/weekly-report": .week,
+            "/GRE/morning": DeepLink.today, "/GRE/morning?window=day": .today, "/GRE/weekly-report": .week,
             "/GRE/chats/everest#comment-c1": .agent("everest"), "/GRE/approvals/ap1": .open("/GRE/approvals/ap1"),
             "/GRE/billing": .open("/GRE/billing"), "/GRE/costs": .open("/GRE/costs"), "/GRE/settings/access": .open("/GRE/settings/access"),
             "/GRE/apps/x1": .open("/GRE/apps/x1"), "/GRE/agents/a1/runs/r1": .open("/GRE/agents/a1/runs/r1"),
