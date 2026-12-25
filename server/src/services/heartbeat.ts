@@ -451,9 +451,13 @@ import {
   buildIssueMonitorDeferredPatch,
   buildIssueMonitorRestoredPatch,
   buildIssueMonitorTriggeredPatch,
+  DEFAULT_MONITOR_MAX_ATTEMPTS,
+  DEFAULT_MONITOR_WINDOW_WEEKS,
+  effectiveMonitorBound,
   normalizeIssueExecutionPolicy,
   parseIssueExecutionState,
 } from "./issue-execution-policy.js";
+import { resolveExecutives } from "./agent-messages.js";
 import {
   ISSUE_TREE_CONTROL_INTERACTION_WAKE_REASONS,
   isVerifiedIssueTreeControlInteractionWake,
@@ -756,6 +760,9 @@ import type { PluginWorkerManager } from "./plugin-worker-manager.js";
 import { serverVersion } from "../version.js";
 
 const MAX_LIVE_LOG_CHUNK_BYTES = 8 * 1024;
+// GRE-9910: a monitor's default-bound hand-off skips managers that cannot run.
+const MONITOR_HAND_OFF_INACTIVE_STATUSES = new Set(["terminated", "pending_approval", "paused"]);
+const MONITOR_HAND_OFF_EXCERPT_MAX_CHARS = 600;
 const MAX_PERSISTED_LOG_CHUNK_CHARS = 64 * 1024;
 const MAX_RUN_EVENT_PAYLOAD_STRING_CHARS = 16 * 1024;
 const MAX_RUN_EVENT_PAYLOAD_ARRAY_ITEMS = 50;
@@ -11980,9 +11987,15 @@ export function heartbeatService(
     monitor: IssueExecutionMonitorPolicy | null;
     nextAttemptCount: number;
     now: Date;
+    scheduledAt: Date;
   }): IssueExecutionMonitorClearReason | null {
     const timeoutAt = parseMonitorDate(input.monitor?.timeoutAt ?? null);
-    if (timeoutAt && input.now.getTime() >= timeoutAt.getTime()) {
+    // GRE-9910: a default deadline holds back checks booked after it; a check
+    // booked on or before it still runs when the tick is late.
+    const timedOut = input.monitor?.defaultBound
+      ? timeoutAt && input.scheduledAt.getTime() > timeoutAt.getTime()
+      : timeoutAt && input.now.getTime() >= timeoutAt.getTime();
+    if (timedOut) {
       return "timeout_exceeded";
     }
     const maxAttempts = input.monitor?.maxAttempts ?? null;
@@ -12075,6 +12088,182 @@ export function heartbeatService(
       .then((rows) => rows[0] ?? null);
   }
 
+  /**
+   * GRE-9910: who takes a wait that reached its default bound. The assignee's
+   * manager, or the company lead when there is no usable manager (the row 75
+   * owner rule). Null leaves the ordinary owner wake.
+   */
+  async function resolveMonitorHandOffAgent(claimed: IssueMonitorDispatchRow) {
+    const assignee = claimed.assigneeAgentId ? await getAgent(claimed.assigneeAgentId) : null;
+    const managerId = assignee?.reportsTo && assignee.reportsTo !== assignee.id ? assignee.reportsTo : null;
+    const manager = managerId ? await getAgent(managerId) : null;
+    if (manager && manager.companyId === claimed.companyId && !MONITOR_HAND_OFF_INACTIVE_STATUSES.has(manager.status)) {
+      return { agent: manager, role: "manager" as const };
+    }
+    const chart = await db
+      .select({
+        id: agents.id,
+        name: agents.name,
+        role: agents.role,
+        title: agents.title,
+        status: agents.status,
+        reportsTo: agents.reportsTo,
+        createdAt: agents.createdAt,
+      })
+      .from(agents)
+      .where(eq(agents.companyId, claimed.companyId));
+    const { leadId } = resolveExecutives(chart);
+    const lead = leadId ? await getAgent(leadId) : null;
+    return lead ? { agent: lead, role: "company_lead" as const } : null;
+  }
+
+  async function latestAssigneeCommentExcerpt(claimed: IssueMonitorDispatchRow) {
+    if (!claimed.assigneeAgentId) return null;
+    const [comment] = await db
+      .select({ body: issueComments.body })
+      .from(issueComments)
+      .where(
+        and(
+          eq(issueComments.issueId, claimed.id),
+          eq(issueComments.authorAgentId, claimed.assigneeAgentId),
+        ),
+      )
+      .orderBy(desc(issueComments.createdAt))
+      .limit(1);
+    const body = redactSensitiveText(comment?.body ?? "").trim();
+    if (!body) return null;
+    return body.length > MONITOR_HAND_OFF_EXCERPT_MAX_CHARS
+      ? `${body.slice(0, MONITOR_HAND_OFF_EXCERPT_MAX_CHARS)}…`
+      : body;
+  }
+
+  function monitorDefaultBoundHandOffDescription(input: {
+    claimed: IssueMonitorDispatchRow;
+    clearReason: IssueExecutionMonitorClearReason;
+    monitor: IssueExecutionMonitorPolicy | null;
+    checksRun: number;
+    assigneeName: string | null;
+    lastComment: string | null;
+  }) {
+    const label = formatIssueIdentifierLink(input.claimed.identifier, input.claimed.id);
+    const reason =
+      input.clearReason === "timeout_exceeded"
+        ? `its ${DEFAULT_MONITOR_WINDOW_WEEKS}-week deadline (${input.monitor?.timeoutAt ?? "unknown"}) passed`
+        : `it used all ${DEFAULT_MONITOR_MAX_ATTEMPTS} checks`;
+    return [
+      `GS Agentic Manager stopped the monitor on ${label} because ${reason}. It was set with no maxAttempts or timeoutAt, so it had the default bound (${DEFAULT_MONITOR_MAX_ATTEMPTS} checks or ${DEFAULT_MONITOR_WINDOW_WEEKS} weeks, whichever comes first).`,
+      "",
+      `- Checks run: ${input.checksRun}`,
+      `- Assignee: ${input.assigneeName ?? "unknown"}`,
+      `- Last monitor note: ${input.claimed.monitorNotes ?? "none"}`,
+      `- Last assignee comment: ${input.lastComment ? `\n\n> ${input.lastComment.replace(/\n/g, "\n> ")}` : "none"}`,
+      "",
+      `Next action: decide what happens to ${label}. Close it, reassign it, or tell the assignee to keep waiting with an explicit maxAttempts or timeoutAt. Then close this task.`,
+    ].join("\n");
+  }
+
+  /**
+   * GRE-9910: a wait that reached its default bound goes to the manager once,
+   * as an owned recovery task with the check count and the last result. An
+   * open recovery task for the issue means it was already handed off.
+   * Returns false when no one can take it, so the owner wake runs instead.
+   */
+  async function handOffDefaultBoundMonitor(input: {
+    claimed: IssueMonitorDispatchRow;
+    scheduledAtIso: string;
+    clearReason: IssueExecutionMonitorClearReason;
+    monitor: IssueExecutionMonitorPolicy | null;
+    actorType: "user" | "agent" | "system";
+    actorId: string;
+    agentId: string | null;
+    runId: string | null;
+    details: ReturnType<typeof monitorRecoveryDetails>;
+  }) {
+    const activityBase = {
+      companyId: input.claimed.companyId,
+      actorType: input.actorType,
+      actorId: input.actorId,
+      agentId: input.agentId,
+      runId: input.runId,
+      action: "issue.monitor_default_bound_handed_off",
+      entityType: "issue",
+      entityId: input.claimed.id,
+    } as const;
+    const openRecoveryIssue = await findOpenIssueMonitorRecoveryIssue(input.claimed);
+    if (openRecoveryIssue) {
+      await logActivity(db, {
+        ...activityBase,
+        details: { ...input.details, recoveryIssueId: openRecoveryIssue.id, skipped: "already_handed_off" },
+      });
+      return true;
+    }
+    const target = await resolveMonitorHandOffAgent(input.claimed);
+    if (!target) return false;
+
+    const checksRun = input.claimed.monitorAttemptCount ?? 0;
+    const lastComment = await latestAssigneeCommentExcerpt(input.claimed);
+    const assignee = input.claimed.assigneeAgentId ? await getAgent(input.claimed.assigneeAgentId) : null;
+    const recoveryIssue = await issuesSvc.create(input.claimed.companyId, {
+      title: `Monitor on ${input.claimed.identifier ?? input.claimed.title} reached its default bound`,
+      description: monitorDefaultBoundHandOffDescription({
+        claimed: input.claimed,
+        clearReason: input.clearReason,
+        monitor: input.monitor,
+        checksRun,
+        assigneeName: assignee?.name ?? null,
+        lastComment,
+      }),
+      status: "todo",
+      priority: "medium",
+      parentId: input.claimed.id,
+      projectId: input.claimed.projectId,
+      goalId: input.claimed.goalId,
+      assigneeAgentId: target.agent.id,
+      originKind: RECOVERY_ORIGIN_KINDS.strandedIssueRecovery,
+      originId: input.claimed.id,
+      originFingerprint: `issue_monitor:default_bound:${input.clearReason}`,
+      billingCode: input.claimed.billingCode,
+    });
+    const handOffContext = {
+      issueId: recoveryIssue.id,
+      sourceIssueId: input.claimed.id,
+      monitorAttemptCount: checksRun,
+      clearReason: input.clearReason,
+      monitorNotes: input.claimed.monitorNotes ?? null,
+      lastAssigneeComment: lastComment,
+      handOffRole: target.role,
+    };
+    await enqueueWakeup(target.agent.id, {
+      source: "automation",
+      triggerDetail: "system",
+      reason: "issue_monitor_recovery_issue",
+      idempotencyKey: `issue-monitor-default-bound:${input.claimed.id}:${input.scheduledAtIso}`,
+      payload: withRecoveryContext(handOffContext, "status_only"),
+      requestedByActorType: input.actorType,
+      requestedByActorId: input.actorId,
+      contextSnapshot: withRecoveryContext(
+        {
+          ...handOffContext,
+          source: "issue.monitor.default_bound",
+          wakeReason: "issue_monitor_recovery_issue",
+        },
+        "status_only",
+      ),
+    });
+    await logActivity(db, {
+      ...activityBase,
+      details: {
+        ...input.details,
+        checksRun,
+        handOffAgentId: target.agent.id,
+        handOffRole: target.role,
+        recoveryIssueId: recoveryIssue.id,
+        recoveryIdentifier: recoveryIssue.identifier,
+      },
+    });
+    return true;
+  }
+
   async function performIssueMonitorRecovery(input: {
     claimed: IssueMonitorDispatchRow;
     scheduledAtIso: string;
@@ -12111,6 +12300,14 @@ export function heartbeatService(
       monitor: input.monitor,
       source: input.activitySource,
     });
+
+    if (
+      input.monitor?.defaultBound &&
+      !input.monitor.recoveryPolicy &&
+      (await handOffDefaultBoundMonitor({ ...input, details }))
+    ) {
+      return;
+    }
 
     if (input.recoveryPolicy === "create_recovery_issue") {
       let recoveryIssue = await findOpenIssueMonitorRecoveryIssue(
@@ -12344,14 +12541,26 @@ export function heartbeatService(
 
     const scheduledAtIso = claimed.monitorNextCheckAt.toISOString();
     const nextAttemptCount = (claimed.monitorAttemptCount ?? 0) + 1;
-    const policy = normalizeIssueExecutionPolicy(
+    const storedPolicy = normalizeIssueExecutionPolicy(
       claimed.executionPolicy ?? null,
     );
-    const monitor = policy?.monitor ?? null;
+    // GRE-9910: a stored monitor with no bound takes the default from this check.
+    const monitor = storedPolicy?.monitor
+      ? effectiveMonitorBound(
+          storedPolicy.monitor,
+          parseIssueExecutionState(claimed.executionState)?.monitor ?? null,
+          input.now,
+        )
+      : null;
+    const policy =
+      storedPolicy && monitor && monitor !== storedPolicy.monitor
+        ? { ...storedPolicy, monitor }
+        : storedPolicy;
     const clearReason = issueMonitorLimitClearReason({
       monitor,
       nextAttemptCount,
       now: input.now,
+      scheduledAt: claimed.monitorNextCheckAt,
     });
     const recoveryPolicy = monitorRecoveryPolicy(monitor);
     const monitorMetadata = {

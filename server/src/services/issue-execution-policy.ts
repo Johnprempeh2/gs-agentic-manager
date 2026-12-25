@@ -13,10 +13,12 @@ import type {
 import {
   LIVE_RELEASE_MONITOR_SERVICE_NAME,
   LIVE_RELEASE_REF_PATTERN,
+  PROVIDER_QUOTA_MONITOR_SERVICE_NAME,
   issueExecutionPolicySchema,
   issueExecutionStateSchema,
 } from "@greatstone/shared";
 import { forbidden, unprocessable } from "../errors.js";
+import { REVIEW_WAIT_MONITOR_SERVICE_NAME } from "./recovery/review-wait.js";
 
 export const PERSON_REVIEW_CLEAR_REFUSAL =
   "This task is waiting on a named person's review. Only they, the owner, or someone allowed to decide reviews for others (with a reason) can take it out of review.";
@@ -61,6 +63,8 @@ type TransitionInput = {
   commentBody?: string | null;
   reviewRequest?: IssueExecutionState["reviewRequest"] | null;
   monitorExplicitlyUpdated?: boolean;
+  /** Clock for monitor bounds; defaults to the current time. */
+  now?: Date;
   /**
    * Other user ids a user actor answers for, already checked by the caller
    * (an owner standing in for `local-board`, see `board-identity.ts`).
@@ -122,17 +126,94 @@ const MONITOR_BOUNDS_EXHAUSTED_MESSAGE = "Monitor bounds are already exhausted";
  * GRE-7294: the 422 names the fix, so an assignee that is refused can still
  * book the next check instead of ending the run with no wake. maxAttempts
  * counts wakes in one wait (GRE-9807) and the new monitor's cap is what is
- * checked, so a higher cap (or none) with the new nextCheckAt is accepted.
+ * checked, so a higher cap with the new nextCheckAt is accepted. Leaving the
+ * bounds out gives the default bound (GRE-9910), not an unbounded wait.
  */
-function monitorBoundsExhaustedMessage(reason: IssueExecutionMonitorClearReason, attemptCount: number) {
+function monitorBoundsExhaustedMessage(
+  reason: IssueExecutionMonitorClearReason,
+  attemptCount: number,
+  defaultBound = false,
+) {
+  if (defaultBound) {
+    return `${MONITOR_BOUNDS_EXHAUSTED_MESSAGE}: this wait reached the default bound ` +
+      `(${DEFAULT_MONITOR_MAX_ATTEMPTS} checks or ${DEFAULT_MONITOR_WINDOW_WEEKS} weeks) and was handed to the ` +
+      "manager. To keep waiting, send the new nextCheckAt with an explicit maxAttempts or timeoutAt.";
+  }
   if (reason === "max_attempts_exhausted") {
     return `${MONITOR_BOUNDS_EXHAUSTED_MESSAGE}: this wait's monitor has already woken the task ${attemptCount} ` +
       `time${attemptCount === 1 ? "" : "s"}, which meets maxAttempts. To book the next check, send the new ` +
-      `nextCheckAt with maxAttempts higher than ${attemptCount}, or leave maxAttempts out for no cap. ` +
+      `nextCheckAt with maxAttempts higher than ${attemptCount}. ` +
       "A check on a different kind or serviceName is a new wait and starts its own count.";
   }
   return `${MONITOR_BOUNDS_EXHAUSTED_MESSAGE}: timeoutAt has passed. To book the next check, send the new ` +
-    "nextCheckAt with a later timeoutAt, or leave timeoutAt out for no deadline.";
+    "nextCheckAt with a later timeoutAt.";
+}
+
+/**
+ * GRE-9910: a monitor set with no maxAttempts and no timeoutAt used to run
+ * forever. The server now bounds it at 8 checks or 6 weeks, whichever comes
+ * first, and at that bound the assignee's manager is told (heartbeat's
+ * monitor dispatch). Server-owned waits keep their own limits.
+ */
+export const DEFAULT_MONITOR_MAX_ATTEMPTS = 8;
+export const DEFAULT_MONITOR_WINDOW_WEEKS = 6;
+export const DEFAULT_MONITOR_WINDOW_MS = DEFAULT_MONITOR_WINDOW_WEEKS * 7 * 24 * 60 * 60 * 1000;
+const SERVER_OWNED_MONITOR_SERVICE_NAMES = new Set([
+  PROVIDER_QUOTA_MONITOR_SERVICE_NAME,
+  REVIEW_WAIT_MONITOR_SERVICE_NAME,
+]);
+
+/**
+ * Gives an unbounded monitor the default bound. A re-arm of the same wait
+ * keeps the wait's first deadline, so re-arming cannot push it back. A
+ * client-sent defaultBound is ignored: only the server sets it.
+ */
+export function withDefaultMonitorBound(
+  monitor: IssueExecutionMonitorPolicy,
+  input: { previous: IssueExecutionMonitorState | null; sameWait: boolean; now: Date },
+): IssueExecutionMonitorPolicy {
+  const { defaultBound: _clientFlag, ...requested } = monitor;
+  const keptDeadline = input.sameWait && input.previous?.defaultBound ? input.previous.timeoutAt ?? null : null;
+  // Sending back the server's own default is the same as leaving it out.
+  const echoesDefault = keptDeadline !== null &&
+    requested.maxAttempts === DEFAULT_MONITOR_MAX_ATTEMPTS && requested.timeoutAt === keptDeadline;
+  if (
+    !echoesDefault &&
+    (requested.maxAttempts != null ||
+      requested.timeoutAt ||
+      SERVER_OWNED_MONITOR_SERVICE_NAMES.has(normalizeMonitorText(requested.serviceName) ?? ""))
+  ) {
+    return _clientFlag === undefined ? monitor : requested;
+  }
+  // A new wait always gets its first check, even one booked past 6 weeks.
+  const newDeadline = Math.max(input.now.getTime() + DEFAULT_MONITOR_WINDOW_MS, Date.parse(requested.nextCheckAt));
+  return {
+    ...requested,
+    maxAttempts: DEFAULT_MONITOR_MAX_ATTEMPTS,
+    timeoutAt: keptDeadline ?? new Date(newDeadline).toISOString(),
+    defaultBound: true,
+  };
+}
+
+/**
+ * The bound a due check is held to. A stored monitor that was set before
+ * GRE-9910 with no bound takes the default from its next check.
+ */
+export function effectiveMonitorBound(
+  monitor: IssueExecutionMonitorPolicy,
+  previous: IssueExecutionMonitorState | null,
+  now: Date,
+): IssueExecutionMonitorPolicy {
+  return monitor.defaultBound ? monitor : withDefaultMonitorBound(monitor, { previous, sameWait: true, now });
+}
+
+/** The line a reply carries when the server set the bound. */
+export function describeDefaultMonitorBound(monitor: Pick<IssueExecutionMonitorPolicy, "defaultBound" | "timeoutAt"> | null | undefined) {
+  if (!monitor?.defaultBound) return null;
+  return `No maxAttempts or timeoutAt was given, so the server set the default bound: ` +
+    `${DEFAULT_MONITOR_MAX_ATTEMPTS} checks or until ${monitor.timeoutAt ?? `${DEFAULT_MONITOR_WINDOW_WEEKS} weeks`}, ` +
+    "whichever comes first. At the bound the monitor stops and your manager gets a task with the count and the last result. " +
+    "Send maxAttempts or timeoutAt to choose a different bound.";
 }
 const STAGE_DECISION_COMMENT_HINT = "Include the decision comment in the same PATCH request; prior comments are not considered.";
 export const REDACTED_ISSUE_MONITOR_EXTERNAL_REF = "[redacted]";
@@ -173,6 +254,7 @@ function monitorMetadataFromPolicy(monitor: IssueExecutionMonitorPolicy) {
     timeoutAt: monitor.timeoutAt ?? null,
     maxAttempts: monitor.maxAttempts ?? null,
     recoveryPolicy: monitor.recoveryPolicy ?? null,
+    ...(monitor.defaultBound ? { defaultBound: true } : {}),
   };
 }
 
@@ -184,6 +266,7 @@ function monitorMetadataFromState(state: IssueExecutionMonitorState | null | und
     timeoutAt: state?.timeoutAt ?? null,
     maxAttempts: state?.maxAttempts ?? null,
     recoveryPolicy: state?.recoveryPolicy ?? null,
+    ...(state?.defaultBound ? { defaultBound: true } : {}),
   };
 }
 
@@ -490,6 +573,7 @@ export function normalizeIssueExecutionPolicy(input: unknown): IssueExecutionPol
       timeoutAt: parsed.data.monitor.timeoutAt ?? null,
       maxAttempts: parsed.data.monitor.maxAttempts ?? null,
       recoveryPolicy: parsed.data.monitor.recoveryPolicy ?? null,
+      ...(parsed.data.monitor.defaultBound ? { defaultBound: true } : {}),
     }
     : null;
 
@@ -1220,17 +1304,27 @@ function applyMonitorTransition(input: TransitionInput, stagePatch: Record<strin
         clearedAt: new Date(),
       });
     } else {
+      const now = input.now ?? new Date();
       const newWait = monitorStartsNewWait(currentMonitorState, input.policy.monitor);
       const attemptCount = newWait ? 0 : currentMonitorState?.attemptCount ?? 0;
-      const exhaustedReason = exhaustedMonitorClearReason({
-        monitor: input.policy.monitor,
-        attemptCount,
-        now: new Date(),
-      });
+      // Only a monitor set in this request takes the default; a stored
+      // unbounded monitor takes it at its next check (heartbeat dispatch).
+      const monitor = input.monitorExplicitlyUpdated
+        ? withDefaultMonitorBound(input.policy.monitor, { previous: currentMonitorState, sameWait: !newWait, now })
+        : input.policy.monitor;
+      if (monitor !== input.policy.monitor) {
+        patch.executionPolicy = { ...input.policy, monitor };
+      }
+      // A default bound is enforced where the check is due, so reaching it
+      // hands the wait to the manager instead of refusing the re-arm. Once a
+      // wait was cleared at its bound, the bound is spent.
+      const exhaustedReason = monitor.defaultBound && currentMonitorState?.status !== "cleared"
+        ? null
+        : exhaustedMonitorClearReason({ monitor, attemptCount, now });
       if (exhaustedReason) {
         if (input.monitorExplicitlyUpdated) {
           throw unprocessable(
-            monitorBoundsExhaustedMessage(exhaustedReason, attemptCount),
+            monitorBoundsExhaustedMessage(exhaustedReason, attemptCount, currentMonitorState?.defaultBound === true),
             { clearReason: exhaustedReason },
           );
         }
@@ -1243,13 +1337,13 @@ function applyMonitorTransition(input: TransitionInput, stagePatch: Record<strin
           clearedAt: new Date(),
         });
       } else {
-        patch.monitorNextCheckAt = new Date(input.policy.monitor.nextCheckAt);
+        patch.monitorNextCheckAt = new Date(monitor.nextCheckAt);
         patch.monitorWakeRequestedAt = null;
-        patch.monitorNotes = input.policy.monitor.notes ?? null;
-        patch.monitorScheduledBy = input.policy.monitor.scheduledBy;
+        patch.monitorNotes = monitor.notes ?? null;
+        patch.monitorScheduledBy = monitor.scheduledBy;
         if (newWait) patch.monitorAttemptCount = 0;
         targetMonitorState = {
-          ...buildScheduledMonitorState(currentMonitorState, input.policy.monitor),
+          ...buildScheduledMonitorState(currentMonitorState, monitor),
           attemptCount,
         };
       }
