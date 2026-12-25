@@ -200,6 +200,13 @@ struct AppLinkView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(GS.background)
         .task { await load() }
+        // What these pages link to: an agent's manager and reports, a goal's sub-goals.
+        .navigationDestination(for: AgentRow.self) { row in
+            AgentDetailView(row: row, model: agents, messages: messages, session: session, onSessionEnded: onSessionEnded)
+        }
+        .navigationDestination(for: WSLink<WSGoal>.self) { link in
+            WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+        }
     }
 
     /// The org chart, whose first row picks the lead; it follows the model as the lead changes.
@@ -209,9 +216,6 @@ struct AppLinkView: View {
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
                 .navigationTitle("Lead agent")
-                .navigationDestination(for: AgentRow.self) { row in
-                    AgentDetailView(row: row, model: agents, messages: messages, session: session, onSessionEnded: onSessionEnded)
-                }
                 .task { if case .loading = messages.state { await messages.loadIfStale() } }
         }
     }
@@ -311,16 +315,13 @@ private struct AppLinkSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        GSStack {
             AppLinkView(link: link, session: session, onSessionEnded: onSessionEnded)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                 }
                 .navigationDestination(for: TaskRow.self) { row in
                     TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
-                }
-                .navigationDestination(for: WSLink<WSGoal>.self) { link in
-                    WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
                 }
                 .navigationDestination(for: Conversation.self) { conversation in
                     ChatView(
@@ -370,7 +371,7 @@ private struct AppLinkPresenter: ViewModifier {
     func body(content: Content) -> some View {
         Group {
             if push {
-                content.navigationDestination(item: screen) { link in
+                content.opens(screen) { link in
                     AppLinkView(link: link, session: session, onSessionEnded: onSessionEnded)
                 }
             } else {

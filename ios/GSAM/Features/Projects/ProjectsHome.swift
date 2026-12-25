@@ -63,7 +63,7 @@ struct ProjectsHome: View {
     var body: some View {
         switch segment {
         case .projects:
-            NavigationStack {
+            GSStack {
                 ProjectsListView(session: session, onSessionEnded: onSessionEnded)
                     .gsScreen("Projects", controls: {
                         ProjectsPicker(segment: $segment, section: $tasksSection)
