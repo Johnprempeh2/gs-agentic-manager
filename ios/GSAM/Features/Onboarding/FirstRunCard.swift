@@ -27,6 +27,11 @@ struct FirstRunCard: View {
         .gsClearCard(cornerRadius: 20, stroke: GS.primary.opacity(0.35))
         .animation(reduceMotion ? nil : .snappy, value: model.doneCount)
         .animation(reduceMotion ? nil : .snappy, value: model.phase)
+        .alert("Could not start", isPresented: Binding(get: { model.startError != nil }, set: { if !$0 { model.startError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.startError ?? "")
+        }
     }
 
     private var header: some View {
@@ -78,7 +83,9 @@ struct FirstRunCard: View {
     private func row(_ step: FirstRunStep) -> some View {
         let done = model.isDone(step)
         let agents = model.facts?.liveAgents ?? 0
-        return Button { if !done { perform(step.action(liveAgents: agents)) } } label: {
+        let lead = model.facts?.lead
+        let starting = step == .project && model.isStarting
+        return Button { if !done, !starting { perform(step.action(liveAgents: agents, hasLead: lead != nil)) } } label: {
             HStack(spacing: 12) {
                 ZStack {
                     Circle().fill(done ? GS.primary : GS.limeWash)
@@ -96,14 +103,16 @@ struct FirstRunCard: View {
                         .foregroundStyle(done ? GS.mutedForeground : GS.foreground)
                         .strikethrough(done, color: GS.mutedForeground)
                     if !done {
-                        Text(step.detail(liveAgents: agents))
+                        Text(step.detail(liveAgents: agents, lead: lead?.name))
                             .font(GS.font(.footnote))
                             .foregroundStyle(GS.mutedForeground)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 4)
-                if !done {
+                if starting {
+                    ProgressView()
+                } else if !done {
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(GS.mutedForeground)
@@ -139,5 +148,59 @@ struct FirstRunCard: View {
             Button { perform(.quickStarts) } label: { Text("Give them their first job").frame(maxWidth: .infinity) }
                 .buttonStyle(GSPrimaryButtonStyle())
         }
+    }
+}
+
+/// Asks for alerts while the phone has not been asked: on Today, and in a
+/// chat right after an answer, when the agent goes off to work.
+struct AlertsPrompt: View {
+    var title = "Know when you're needed"
+    var message = "Approve from the alert, without opening the app."
+    let onAsked: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let text = VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(GS.font(.subheadline, .bold))
+                .foregroundStyle(GS.foreground)
+            Text(message)
+                .font(GS.font(.footnote))
+                .foregroundStyle(GS.mutedForeground)
+        }
+        let icon = Image(systemName: "bell.badge.fill")
+            .font(.title3)
+            .foregroundStyle(GS.primary)
+            .symbolEffect(.wiggle, options: .nonRepeating)
+            .accessibilityHidden(true)
+        let button = Button {
+            Task {
+                _ = await DecisionAlerts.requestPermission()
+                await RemotePush.start()
+                withAnimation { onAsked() }
+                await DecisionAlerts.check()
+            }
+        } label: {
+            Text("Turn on").padding(.horizontal, 16).frame(minHeight: 44)
+        }
+        .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
+        return Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) { icon; text }
+                    button
+                }
+            } else {
+                HStack(spacing: 12) {
+                    icon
+                    text
+                    Spacer(minLength: 4)
+                    button
+                }
+            }
+        }
+        .padding(14)
+        .gsClearCard(cornerRadius: 20)
+        .transition(.opacity.combined(with: .scale(scale: 0.95)))
     }
 }

@@ -22,12 +22,13 @@ enum FirstRunStep: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// One line under the title. With no agents, the lead step hires one.
-    func detail(liveAgents: Int) -> String {
+    /// One line under the title. With no agents, the lead step hires one;
+    /// with a lead, that agent helps to plan the first project.
+    func detail(liveAgents: Int, lead: String? = nil) -> String {
         switch self {
         case .lead: liveAgents == 0 ? "Hire your first agent. It leads the team." : "The agent that plans the work and answers first."
         case .connector: "Email, calendar or files, so agents can do real work."
-        case .project: "Give your agents a goal to work towards."
+        case .project: lead.map { "\($0) asks what you need, then suggests a plan and a team." } ?? "Give your agents a goal to work towards."
         case .alerts: "Hear when an agent needs a yes or an answer."
         }
     }
@@ -42,11 +43,11 @@ enum FirstRunStep: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// What tapping the step does.
-    func action(liveAgents: Int) -> FirstRunAction {
+    func action(liveAgents: Int, hasLead: Bool = false) -> FirstRunAction {
         switch self {
         case .lead: liveAgents == 0 ? .hireAgent : .chooseLead
         case .connector: .addConnector
-        case .project: .newProject
+        case .project: hasLead ? .firstConversation : .newProject
         case .alerts: .turnOnAlerts
         }
     }
@@ -54,16 +55,16 @@ enum FirstRunStep: String, CaseIterable, Identifiable, Sendable {
 
 /// Where a set-up step or an empty screen's button goes.
 enum FirstRunAction: Equatable, Sendable {
-    case chooseLead, hireAgent, addConnector, newProject, turnOnAlerts, quickStarts
+    case chooseLead, hireAgent, addConnector, newProject, firstConversation, turnOnAlerts, quickStarts
 
     /// The app link it opens; nil for the ones a screen handles itself
-    /// (the New project sheet, the alerts permission, Quick starts).
+    /// (the New project sheet, the first conversation, the alerts permission, Quick starts).
     func link(prefix: String?) -> AppLink? {
         switch self {
         case .chooseLead: .lead
         case .hireAgent: .settings("hire")
         case .addConnector: .settings(FirstRun.addConnectorSection)
-        case .newProject, .turnOnAlerts, .quickStarts: nil
+        case .newProject, .firstConversation, .turnOnAlerts, .quickStarts: nil
         }
     }
 }
@@ -77,10 +78,12 @@ struct FirstRunFacts: Equatable, Sendable {
     /// Any active connector.
     var hasConnector: Bool
     var projects: Int
-    /// Approvals of any status, plus cards on the decisions feed now.
+    /// Approvals of any status, plus cards on the decisions feed now that are not questions.
     var decisionsEver: Int
     /// The phone lets GSAM send alerts.
     var alertsOn: Bool
+    /// The lead, while it can take work.
+    var lead: Agent? = nil
 
     var done: Set<FirstRunStep> {
         var steps: Set<FirstRunStep> = []
@@ -107,13 +110,15 @@ enum FirstRun {
 
     /// A default lead that can still chat, or an agent with the CEO role.
     static func hasLead(agents: [Agent], defaultChatAgentId: String?) -> Bool {
-        let live = agents.filter { $0.status != "terminated" }
-        if let id = defaultChatAgentId, let chosen = live.first(where: { $0.id == id }),
-           !["paused", "pending_approval"].contains(chosen.status ?? "") {
-            return true
-        }
-        return live.contains { $0.role == "ceo" }
+        lead(agents: agents, defaultChatAgentId: defaultChatAgentId) != nil
     }
+
+    static func lead(agents: [Agent], defaultChatAgentId: String?) -> Agent? {
+        let live = agents.filter { $0.status != "terminated" }
+        return live.first { $0.id == defaultChatAgentId && canWork($0) } ?? live.first { $0.role == "ceo" }
+    }
+
+    static func canWork(_ agent: Agent) -> Bool { !["paused", "pending_approval"].contains(agent.status ?? "") }
 
     /// An active connector: switched on and set up (not a draft or archived).
     static func hasActiveConnector(_ connectors: [Connector]) -> Bool {
@@ -147,6 +152,11 @@ enum FirstRun {
         hasAgents ? .chooseLead : .hireAgent
     }
 
+    /// Opens that page from any screen, closing a sheet that is in the way.
+    @MainActor static func openLeadStep(hasAgents: Bool) {
+        NotificationRouter.shared.openFromOutside(.open(messagesAction(hasAgents: hasAgents) == .hireAgent ? "gsam://settings/hire" : "gsam://settings/lead"))
+    }
+
     /// The empty Decisions screen's button: alerts, while they are off.
     static func decisionsAction(alertsOn: Bool) -> FirstRunAction? {
         alertsOn ? nil : .turnOnAlerts
@@ -171,8 +181,8 @@ enum FirstRun {
     static func facts(client: GSAMClient, company: Company, alerts: UNAuthorizationStatus, started: Bool) async throws -> FirstRunFacts? {
         let team = try await client.agents(companyId: company.id)
         let live = team.filter { $0.status != "terminated" }.count
-        let lead = hasLead(agents: team, defaultChatAgentId: company.defaultChatAgentId)
-        if !started, live > 1, lead { return nil }
+        let lead = lead(agents: team, defaultChatAgentId: company.defaultChatAgentId)
+        if !started, live > 1, lead != nil { return nil }
         async let projects = client.wsProjects(companyId: company.id)
         async let approvals: [JSONValue] = client.send("GET", "/api/companies/\(company.id)/approvals")
         async let feed = client.decisionsFeed(companyId: company.id)
@@ -180,12 +190,39 @@ enum FirstRun {
         async let connectors = try? client.connectors(companyId: company.id)
         return FirstRunFacts(
             liveAgents: live,
-            hasLead: lead,
+            hasLead: lead != nil,
             hasConnector: hasActiveConnector(await connectors ?? []),
             projects: (try await projects).count,
-            decisionsEver: (try await approvals).count + (try await feed).count,
-            alertsOn: alertsOn(alerts)
+            // A question is not a decision: the first conversation opens with one.
+            decisionsEver: (try await approvals).count + (try await feed).cards.filter { $0.kind != "question" }.count,
+            alertsOn: alertsOn(alerts),
+            lead: lead.flatMap { canWork($0) ? $0 : nil }
         )
+    }
+}
+
+extension GSAMClient {
+    /// The conversation the website opens a new company with. The server greets
+    /// as the lead and asks one question; no agent runs until it is answered.
+    /// Opens the one already going; nil when the company has other work, which
+    /// the server never starts this way.
+    func firstConversation(companyId: String, leadId: String) async throws -> TaskItem? {
+        let path = "/api/companies/\(companyId)/issues"
+        let begun: [TaskItem] = try await send("GET", path, query: ["originKind": "onboarding_first_task", "limit": "1"])
+        if let task = begun.first { return task.assigneeAgentId == leadId && !["done", "cancelled"].contains(task.status) ? task : nil }
+        let any: [TaskItem] = try await send("GET", path, query: ["limit": "1"])
+        guard any.isEmpty else { return nil }
+
+        // The website's name, so either one finds what the other made.
+        let name = "Onboarding"
+        var project = try await wsProjects(companyId: companyId).first { $0.name == name && $0.status != "cancelled" && $0.archivedAt == nil }
+        if project == nil {
+            project = try await change("POST", "/api/companies/\(companyId)/projects", ["name": .string(name), "status": .string("in_progress")])
+        }
+        return try await change("POST", path, [
+            "title": .string("Getting started"), "assigneeAgentId": .string(leadId),
+            "projectId": project.map { .string($0.id) } ?? .null, "status": .string("todo"), "onboardingFirstTask": .bool(true),
+        ])
     }
 }
 
@@ -198,6 +235,8 @@ final class FirstRunModel {
     private(set) var phase: Phase = .hidden
     private(set) var company: Company?
     private(set) var facts: FirstRunFacts?
+    private(set) var isStarting = false
+    var startError: String?
 
     @ObservationIgnored let session: Session
     @ObservationIgnored private let defaults: UserDefaults
@@ -252,6 +291,20 @@ final class FirstRunModel {
             phase = .hidden
             company = nil
             facts = nil
+        }
+    }
+
+    /// The first conversation's task; nil when it did not start (`startError`
+    /// says why, or the company already has work of its own).
+    func startConversation() async -> TaskItem? {
+        guard !isStarting, let company, let lead = facts?.lead else { return nil }
+        isStarting = true
+        defer { isStarting = false }
+        do {
+            return try await session.client.firstConversation(companyId: company.id, leadId: lead.id)
+        } catch {
+            startError = error.localizedDescription
+            return nil
         }
     }
 

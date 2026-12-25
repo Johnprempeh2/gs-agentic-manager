@@ -191,12 +191,18 @@ struct RichTextView: View {
             let anchorAt = highlight?.anchor == nil ? nil : ChatFind.block(holding: highlight?.term ?? "", in: blocks)
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 if index == anchorAt, let anchor = highlight?.anchor {
-                    view(for: block, trailer: index == blocks.count - 1 ? trailer : nil).id(anchor)
+                    view(for: block, trailer: index == blocks.count - 1 ? trailer : nil).padding(.top, gap(above: index)).id(anchor)
                 } else {
-                    view(for: block, trailer: index == blocks.count - 1 ? trailer : nil)
+                    view(for: block, trailer: index == blocks.count - 1 ? trailer : nil).padding(.top, gap(above: index))
                 }
             }
         }
+    }
+
+    /// A heading belongs to what follows it, so it stands off what came before.
+    private func gap(above index: Int) -> CGFloat {
+        if index > 0, case .heading = blocks[index] { return 10 }
+        return 0
     }
 
     private func inline(_ text: String) -> Text {

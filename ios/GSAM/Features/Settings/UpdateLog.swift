@@ -61,6 +61,23 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 156...156, date: "2026-12-25", headline: "Read the plan before you approve it",
+              changes: [
+                  "When an agent asks you to approve a plan or a document, one tap opens it from the same page.",
+                  "Answer an agent in a chat and GSAM offers to tell you when it needs you again. It asks only until you choose.",
+              ], tags: [.decisions, .alerts, .chat]),
+        Build(builds: 155...155, date: "2026-12-25", headline: "Your first agent starts the conversation",
+              changes: [
+                  "Hire your first agent and it asks what you need, then suggests a plan and a team for you to approve. Nothing runs until you answer.",
+                  "Hired it already? Start a project on Today opens the same conversation.",
+                  "Get started stays on Today while an agent has a question for you.",
+              ], tags: [.team, .today, .tasks]),
+        Build(builds: 154...154, date: "2026-12-25", headline: "Today makes sense from the first minute",
+              changes: [
+                  "Before a company has an agent, Today and the bar at the bottom lead to hiring one. The briefing appears once there is somebody to write it.",
+                  "Today and Messages show a new agent as soon as you hire it.",
+                  "An empty Messages has one clear button, and a second one when there are people to write to.",
+              ], tags: [.today, .chat, .team, .fixes]),
         Build(builds: 153...153, date: "2026-12-25", headline: "No dead ends in a new company",
               changes: [
                   "Clients, goals, projects, pipelines, deliverables and the team view each have a button for the next step while they are empty.",

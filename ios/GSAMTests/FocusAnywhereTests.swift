@@ -68,9 +68,9 @@ import Testing
 
         let list = ProjectsListModel(session: session)
         list.publishWidget = { _ in }
-        #expect(list.takeLinkedSession(router: router) == nil) // still loading
+        #expect(await list.takeLinkedSession(router: router) == nil) // still loading
         await list.load()
-        let (project, link) = try #require(list.takeLinkedSession(router: router))
+        let (project, link) = try #require(await list.takeLinkedSession(router: router))
         #expect(project.item.id == "pr1")
         #expect(link.task.id == "s9")
         #expect(router.openSession == nil)
@@ -79,6 +79,20 @@ import Testing
         let page = ProjectModel(link: project, session: session, onSessionEnded: {})
         let route = page.route(for: link.task)
         #expect(route.conversation.id == "focus:s9")
+    }
+
+    @Test func aSessionInAProjectMadeAMomentAgoOpens() async throws {
+        transport.on("GET /api/companies/c1/projects", .init(body: "[]"), .init(body: "[\(Self.project("pr1", "Onboarding"))]"))
+        transport.on("GET /api/companies/c1/issues", json: "[]")
+        transport.on("GET /api/companies/c1/agents", json: Self.agents)
+        let router = NotificationRouter.shared
+        defer { router.openSession = nil }
+        let list = ProjectsListModel(session: session)
+        list.publishWidget = { _ in }
+        await list.load()
+        #expect(list.cards.isEmpty)
+        router.openSession = SessionLink(task: try GSAMClient.decoder.decode(TaskItem.self, from: Data(Self.task("s9").utf8)))
+        #expect(await list.takeLinkedSession(router: router)?.project.item.id == "pr1")
     }
 
     @Test func aLinkToAnyOtherTaskOpensTheTaskScreen() async throws {

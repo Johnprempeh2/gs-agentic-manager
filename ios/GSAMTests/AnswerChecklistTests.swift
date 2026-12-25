@@ -51,6 +51,26 @@ import Testing
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
+    // MARK: The document it is about
+
+    @Test func aPlanToApproveCanBeReadFromItsApproval() async throws {
+        func ask(_ target: String) throws -> AgentQuestionSet {
+            let json = #"{"id":"p","kind":"request_checkbox_confirmation","status":"pending","payload":{"version":1,"prompt":"Approve this plan","options":[{"id":"a","label":"A"}],"target":\#(target)}}"#
+            return try GSAMClient.decoder.decode(AgentQuestionSet.self, from: Data(json.utf8))
+        }
+        let plan = try #require(AnswerDocument(try ask(#"{"type":"issue_document","key":"plan","revisionId":"r1","label":"Plan v2"}"#), issueId: "i1"))
+        #expect(plan.title == "Read the plan")
+        #expect(plan.issueId == "i1")
+        let brief = try #require(AnswerDocument(try ask(#"{"type":"issue_document","issueId":"i9","key":"brief","label":"Launch brief"}"#), issueId: "i1"))
+        #expect(brief.title == "Read Launch brief")
+        #expect(brief.issueId == "i9")
+        // A connection to approve is not a document.
+        #expect(AnswerDocument(try ask(#"{"type":"custom","key":"connection:gmail","label":"Gmail"}"#), issueId: "i1") == nil)
+
+        transport.on("GET /api/issues/i1/documents/plan", json: #"{"id":"d1","key":"plan","title":"Launch","body":"Go"}"#)
+        #expect(try await client().taskDocument(issueId: plan.issueId, key: plan.key).body == "Go")
+    }
+
     // MARK: Decoding
 
     @Test func decodesEveryKind() throws {
@@ -70,6 +90,9 @@ import Testing
         #expect(byId["int-d"]?.payload?.body == "Hello")
         #expect(byId["int-s"]?.payload?.steps?.first?.link?.label == "DNS")
         #expect(byId["int-s"]?.headline == "Add the DNS record")
+        // Neither is about a document.
+        #expect(AnswerDocument(try #require(byId["int-c"]), issueId: "i1") == nil)
+        #expect(AnswerDocument(try #require(byId["int-b"]), issueId: "i1") == nil)
         // Desk asks and answered ones are not answered here.
         #expect(all.filter(\.isAnswerableHere).map(\.id) == ["int-q", "int-c", "int-b", "int-t", "int-v", "int-d", "int-s"])
     }

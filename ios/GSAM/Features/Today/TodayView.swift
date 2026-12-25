@@ -216,6 +216,7 @@ struct TodayView: View {
         // Back from a step (the lead picker, Settings, iOS Settings): tick it off.
         .onChange(of: path.isEmpty) { _, empty in if empty { reloadFirstRun() } }
         .onChange(of: link == nil) { _, closed in if closed { reloadFirstRun() } }
+        .onChange(of: NotificationRouter.shared.teamChanged) { reloadFirstRun() }
         .onChange(of: scenePhase) { _, phase in if phase == .active { reloadFirstRun() } }
         .whatsNew()
     }
@@ -237,7 +238,7 @@ struct TodayView: View {
         case .decideNext: if hero != .decision { youreClear }
         case .plan: if let plan { PlanNoticeCard(model: plan) { link = .settings("billing") } }
         case .pickUp: pickUpCard
-        case .briefing: if hero != .briefing { BriefingCard(session: session, agents: agents, compact: true) }
+        case .briefing: if hero != .briefing, !agents.noneYet { BriefingCard(session: session, agents: agents, compact: true) }
         // In the grouped card; `grouped(_:)` draws them.
         case .team: teamRow
         case .tasks: yourTasks
@@ -327,6 +328,16 @@ struct TodayView: View {
     private func perform(_ action: FirstRunAction) {
         switch action {
         case .newProject: showsNewProject = true
+        case .firstConversation:
+            Task {
+                guard let firstRun else { return }
+                if let task = await firstRun.startConversation() {
+                    openSession(SessionLink(task: task))
+                    reloadFirstRun()
+                } else if firstRun.startError == nil, !firstRun.isStarting {
+                    showsNewProject = true
+                }
+            }
         case .quickStarts: path.append(TodayRoute.workspace(.quickStarts))
         case .turnOnAlerts:
             Task {
@@ -413,7 +424,7 @@ struct TodayView: View {
         }
         let sessions = pickUp?.all.filter { !$0.session.isDone }.count ?? 0
         return TodayBrief.sentence(decisions: decisions.count, working: agents.workingCount, blocked: blocked.total,
-                                   unread: messages.unreadCount, sessions: sessions)
+                                   unread: messages.unreadCount, sessions: sessions, hasAgents: !agents.noneYet)
     }
 
     private var header: some View {
@@ -482,48 +493,7 @@ struct TodayView: View {
     }
 
     private var alertsPrompt: some View {
-        let text = VStack(alignment: .leading, spacing: 2) {
-            Text("Know when you're needed")
-                .font(GS.font(.subheadline, .bold))
-                .foregroundStyle(GS.foreground)
-            Text("Approve from the alert, without opening the app.")
-                .font(GS.font(.footnote))
-                .foregroundStyle(GS.mutedForeground)
-        }
-        let icon = Image(systemName: "bell.badge.fill")
-            .font(.title3)
-            .foregroundStyle(GS.primary)
-            .symbolEffect(.wiggle, options: .nonRepeating)
-            .accessibilityHidden(true)
-        let button = Button {
-            Task {
-                _ = await DecisionAlerts.requestPermission()
-                await RemotePush.start()
-                withAnimation { askAlerts = false }
-                await DecisionAlerts.check()
-            }
-        } label: {
-            Text("Turn on").padding(.horizontal, 16).frame(minHeight: 44)
-        }
-        .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
-        return Group {
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 10) { icon; text }
-                    button
-                }
-            } else {
-                HStack(spacing: 12) {
-                    icon
-                    text
-                    Spacer(minLength: 4)
-                    button
-                }
-            }
-        }
-        .padding(14)
-        .gsClearCard(cornerRadius: 20)
-        .transition(.opacity.combined(with: .scale(scale: 0.95)))
+        AlertsPrompt { askAlerts = false }
     }
 
     // MARK: Hero
@@ -541,7 +511,8 @@ struct TodayView: View {
         case .decision: decideNext
         case let .session(id):
             if let row = pickUp?.all.first(where: { $0.id == id }) { sessionHero(row) }
-        case .briefing: BriefingCard(session: session, agents: agents)
+        // Nobody to write or read one yet.
+        case .briefing: if !agents.noneYet { BriefingCard(session: session, agents: agents) }
         }
     }
 
@@ -1030,14 +1001,14 @@ enum TeamToday {
 /// The one-line brief under the greeting: what needs John and his sessions,
 /// the agents last.
 enum TodayBrief {
-    static func sentence(decisions: Int, working: Int, blocked: Int, unread: Int, sessions: Int = 0) -> String {
+    static func sentence(decisions: Int, working: Int, blocked: Int, unread: Int, sessions: Int = 0, hasAgents: Bool = true) -> String {
         var parts: [String] = []
         if decisions > 0 { parts.append("\(decisions) \(decisions == 1 ? "decision waits" : "decisions wait") on you") }
         if unread > 0 { parts.append("\(unread) unread \(unread == 1 ? "message" : "messages")") }
         if sessions > 0 { parts.append("\(sessions) focus \(sessions == 1 ? "session is" : "sessions are") open") }
         if working > 0 { parts.append("\(working) \(working == 1 ? "agent is" : "agents are") working") }
         if blocked > 0 { parts.append("\(blocked) \(blocked == 1 ? "task is" : "tasks are") blocked") }
-        guard !parts.isEmpty else { return "All quiet. Your agents have nothing for you." }
+        guard !parts.isEmpty else { return hasAgents ? "All quiet. Your agents have nothing for you." : "Hire your first agent, and its work shows here." }
         if parts.count == 1 { return parts[0].prefix(1).uppercased() + parts[0].dropFirst() + "." }
         let head = parts.dropLast().joined(separator: ", ")
         let sentence = head + " and " + parts.last!

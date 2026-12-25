@@ -41,6 +41,14 @@ struct TaskDocument: Decodable, Equatable, Identifiable, Sendable {
     let updatedAt: Date?
 }
 
+extension TaskDocument {
+    /// Only its key: the sheet that shows it loads the rest.
+    init(key: String) {
+        self.init(id: key, key: key, title: nil, format: nil, body: nil, latestRevisionNumber: nil, createdByAgentId: nil,
+                  createdByUserId: nil, updatedByAgentId: nil, updatedByUserId: nil, updatedAt: nil)
+    }
+}
+
 struct TaskAttachment: Decodable, Equatable, Identifiable, Sendable {
     let id: String
     let contentType: String?
