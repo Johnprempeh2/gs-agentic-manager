@@ -7,6 +7,8 @@ struct IntelligenceView: View {
         case forYou = "For you", news = "News", rankings = "Rankings", tools = "Tools", ideas = "Ideas", saved = "Saved"
     }
 
+    /// The day to open on, from Search; nil is the latest.
+    let start: String?
     @State private var model: IntelligenceModel
     @State private var part = Part.forYou.rawValue
     @State private var page: WebPage?
@@ -21,7 +23,8 @@ struct IntelligenceView: View {
     @AppStorage(FollowedRank.key) private var followedData = Data()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
+    init(session: Session, day: String? = nil, onSessionEnded: @escaping @MainActor () -> Void) {
+        start = day
         _model = State(initialValue: IntelligenceModel(session: session, onSessionEnded: onSessionEnded))
         #if DEBUG
         if let part = UserDefaults.standard.string(forKey: "GSAMIntelPart") { _part = State(initialValue: part) }
@@ -53,9 +56,10 @@ struct IntelligenceView: View {
         .refreshable { await model.open(day: model.day) }
         .task {
             // Back from a story, the day on screen stays.
-            if since == nil { since = read }
-            await model.open(day: model.day)
-            if let latest = model.latest, latest > read { read = latest }
+            let first = since == nil
+            if first { since = read }
+            await model.open(day: first ? start : model.day)
+            if model.day == nil, let latest = model.latest, latest > read { read = latest }
         }
         .toolbar {
             if model.topics != nil {
@@ -249,7 +253,7 @@ struct IntelligenceView: View {
                     Button("Open it") { page = WebPage(url: url) }.buttonStyle(GSPrimaryButtonStyle())
                 }
                 if let companyId = model.company?.id {
-                    IntelAskButton(item: .init(companyId: companyId, draft: "About today's quick win \"\(win.title)\": "))
+                    IntelAskButton(item: .init(companyId: companyId, draft: "About the quick win \"\(win.title)\"\(model.day.map { " from \(IntelligenceModel.dayLabel($0))" } ?? ""): "))
                 }
             }
         }

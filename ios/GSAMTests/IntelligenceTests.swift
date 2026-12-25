@@ -107,6 +107,21 @@ import WidgetKit
         #expect(model.scores(of: ranks[1]) == [])
     }
 
+    @Test func searchFindsNamesStoriesAndPastHeadlines() async throws {
+        transport.on("/intelligence/boards", json: #"{"boards":[{"board":"b","label":"Assistants","entries":[{"name":"North Star","rank":1},{"name":"Other","rank":2}]}]}"#)
+        transport.on("/intelligence/reports/", json: #"{"reportDate":"2026-12-24","sections":{"news":[{"headline":"A star is born","sourceName":"Example"}]}}"#)
+        transport.on("/intelligence/reports", json: #"{"reports":[{"reportDate":"2026-12-24","kind":"daily_pulse","status":"published","headline":"Quiet day"},{"reportDate":"2026-12-20","kind":"daily_pulse","status":"published","headline":"Stars align"}]}"#)
+        let model = IntelligenceModel(session: session())
+        #expect(model.find("star", saved: []).isEmpty)
+        await model.open()
+        #expect(model.state == .loaded(true))
+        let hits = model.find("star", saved: model.stories)
+        // The saved copy of the day's story shares its id, so Search lists it once.
+        #expect(SearchHit.merge(local: hits, server: []).map(\.title) == ["North Star", "A star is born", "Stars align"])
+        #expect(hits.last?.target == .intelligence(IntelFind(page: .day("2026-12-20"), companyId: "c1")))
+        #expect(model.find(" ", saved: model.stories).isEmpty)
+    }
+
     @Test func aNameIsFollowedForItsCompany() throws {
         let rank = { (name: String, place: Int) in IntelRank(board: "b", label: "B", scoreLabel: nil, comparedTo: nil, entry: .init(name: name, rank: place)) }
         var data = FollowedRank.toggle(rank("Star", 3), companyId: "c1", in: Data())
