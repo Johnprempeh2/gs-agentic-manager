@@ -12,6 +12,8 @@ struct IntelligenceView: View {
     @State private var page: WebPage?
     @State private var link: AppLink?
     @State private var choosing = false
+    /// The last day read before this visit, for Catch up; nil until the first load.
+    @State private var since: String?
     /// The idea just put away, for Undo.
     @State private var dismissed: IntelIdea?
     @AppStorage(IntelligenceModel.readKey) private var read = ""
@@ -37,6 +39,11 @@ struct IntelligenceView: View {
             case .loaded(false):
                 GSEmptyState(title: "Intelligence is off", symbol: "power.circle", message: "This company does not have Intelligence.")
             case .loaded:
+                if model.choices.count > 1 {
+                    WSChips(chips: model.choices.map { .init(id: $0.id, label: $0.name) },
+                            selection: Binding(get: { model.company?.id ?? "" }, set: { id in Task { await model.choose(id) } }))
+                        .padding(.horizontal, -GS.Space.margin)
+                }
                 if chips.count > 1 { WSChips(chips: chips, selection: $part).padding(.horizontal, -GS.Space.margin) }
                 content
             }
@@ -44,8 +51,10 @@ struct IntelligenceView: View {
         .environment(\.intelCompany, model.company?.id)
         .refreshable { await model.open(day: model.day) }
         .task {
-            await model.open()
-            if let latest = model.latest { read = latest }
+            // Back from a story, the day on screen stays.
+            if since == nil { since = read }
+            await model.open(day: model.day)
+            if let latest = model.latest, latest > read { read = latest }
         }
         .toolbar {
             if model.topics != nil {
@@ -90,7 +99,9 @@ struct IntelligenceView: View {
                 Button {
                     Task { await model.open(day: day) }
                 } label: {
-                    if day == (model.day ?? model.latest) { Label(IntelligenceModel.dayLabel(day), systemImage: "checkmark") } else { Text(IntelligenceModel.dayLabel(day)) }
+                    Text(IntelligenceModel.dayLabel(day))
+                    if let headline = model.headlines[day] { Text(headline) }
+                    if day == (model.day ?? model.latest) { Image(systemName: "checkmark") }
                 }
             }
         } label: { Label("Earlier days", systemImage: "calendar") }
@@ -134,6 +145,16 @@ struct IntelligenceView: View {
                 }
             }
         }
+        if model.day != nil {
+            Button { Task { await model.open() } } label: {
+                Label("Back to the latest", systemImage: "arrow.uturn.backward")
+                    .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary)
+                    .frame(minHeight: GS.Size.control).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } else {
+            catchUp
+        }
         if let win = sections?.quickWin { quickWin(win) }
         if let lead = model.stories.first {
             section("Top story") { storyLink(lead, large: true) }
@@ -149,6 +170,35 @@ struct IntelligenceView: View {
         }
         if model.pulse == nil, model.briefing == nil {
             nothingYet
+        }
+    }
+
+    /// The days missed since the last visit, by headline.
+    @ViewBuilder
+    private var catchUp: some View {
+        let missed = model.missed(since: since ?? "").prefix(5)
+        if !missed.isEmpty {
+            section("Catch up") {
+                GSGroupedCard(dividerInset: GS.Space.l) {
+                    ForEach(missed, id: \.self) { day in
+                        Button { Task { await model.open(day: day) } } label: {
+                            HStack(spacing: GS.Space.m) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(IntelligenceModel.dayLabel(day)).font(GS.font(.caption, .semibold)).foregroundStyle(GS.mutedForeground)
+                                    Text(model.headlines[day] ?? "").font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
+                                        .multilineTextAlignment(.leading).lineLimit(2)
+                                }
+                                Spacer(minLength: GS.Space.xs)
+                                Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(GS.mutedForeground).accessibilityHidden(true)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityHint("Opens that day")
+                    }
+                }
+            }
         }
     }
 

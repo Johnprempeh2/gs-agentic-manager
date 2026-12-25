@@ -37,6 +37,39 @@ import WidgetKit
         #expect(model.headline == "Pulse")
     }
 
+    @Test func catchUpListsTheDaysMissedByHeadline() async {
+        transport.on("/intelligence/reports", json: #"{"reports":[{"reportDate":"2026-12-24","kind":"daily_pulse","status":"published","headline":"D"},{"reportDate":"2026-12-23","kind":"ai_briefing","status":"published","headline":"C"},{"reportDate":"2026-12-22","kind":"daily_pulse","status":"published"},{"reportDate":"2026-12-21","kind":"daily_pulse","status":"published","headline":"A"}]}"#)
+        let model = IntelligenceModel(session: session())
+        await model.load()
+        // Not the latest (it is on screen), nor a day with no headline.
+        #expect(model.missed(since: "2026-12-20") == ["2026-12-23", "2026-12-21"])
+        #expect(model.missed(since: "2026-12-21") == ["2026-12-23"])
+        #expect(model.missed(since: "2026-12-24") == [])
+        // Someone new has missed nothing.
+        #expect(model.missed(since: "") == [])
+        #expect(model.headlines["2026-12-23"] == "C")
+    }
+
+    @Test func aSecondCompanyCanBePicked() async {
+        defer { UserDefaults.standard.removeObject(forKey: IntelligenceModel.companyKey) }
+        transport.on("/companies/c1/intelligence/reports/", .init(body: #"{"reportDate":"2026-12-24","headline":"One"}"#))
+        transport.on("/companies/c2/intelligence/reports/", .init(body: #"{"reportDate":"2026-12-24","headline":"Two"}"#))
+        transport.on("/intelligence/reports", json: list)
+        let model = IntelligenceModel(session: session(2))
+        await model.open()
+        #expect(model.choices.map(\.id) == ["c1", "c2"])
+        #expect(model.pulse?.headline == "One")
+        await model.choose("c2")
+        #expect(model.company?.id == "c2")
+        #expect(model.pulse?.headline == "Two")
+        // An unknown company changes nothing, and Today opens on the one picked.
+        await model.choose("c9")
+        #expect(model.company?.id == "c2")
+        let next = IntelligenceModel(session: session(2))
+        await next.load()
+        #expect(next.company?.id == "c2")
+    }
+
     @Test func openingReadsTheDayAndSurvivesMissingParts() async {
         // One of the two reports is there; the rankings fail; the lead story comes first.
         transport.on("/intelligence/reports/2026-12-24", .init(body: #"{"reportDate":"2026-12-24","sections":{"news":[{"headline":"Second"},{"headline":"First","lead":true,"url":"https://example.com/a"}],"trends":[{"headline":"T","freshness":"emerging","url":"javascript:alert(1)"}]}}"#))
