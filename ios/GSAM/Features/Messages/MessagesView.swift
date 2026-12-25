@@ -42,7 +42,7 @@ struct MessagesView: View {
                     }
                 }
         }
-        .onChange(of: model.pendingAgentId) { openPendingChat() }
+        .onChange(of: model.pendingAgentId) { Task { await openPendingChat() } }
         .alert("Pin not saved", isPresented: Binding(get: { model.pinError != nil }, set: { if !$0 { model.pinError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -50,7 +50,7 @@ struct MessagesView: View {
         }
         .task {
             await model.loadIfStale()
-            openPendingChat()
+            await openPendingChat()
             #if DEBUG
             if DemoMode.opensFirstChat, let first = model.visible.first {
                 DemoMode.opensFirstChat = false
@@ -59,7 +59,7 @@ struct MessagesView: View {
             if let id = DemoMode.opensAgentChat {
                 DemoMode.opensAgentChat = nil
                 model.pendingAgentId = id
-                openPendingChat()
+                await openPendingChat()
             }
             if DemoMode.opensNewMessage {
                 DemoMode.opensNewMessage = false
@@ -73,8 +73,8 @@ struct MessagesView: View {
     private var hasAgents: Bool { model.agents.contains { !$0.agents.isEmpty } }
 
     /// Opens the agent chat a widget asked for, over whatever was open.
-    private func openPendingChat() {
-        if let chat = model.takePendingChat() { path = [chat] }
+    private func openPendingChat() async {
+        if let chat = await model.findPendingChat() { path = [chat] }
     }
 
     /// One List from the first frame, with loading and errors laid over it.

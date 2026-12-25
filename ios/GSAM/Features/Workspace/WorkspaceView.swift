@@ -227,8 +227,12 @@ struct WSListOverlay: View {
     let isFiltered: Bool
     let emptySymbol: String
     let emptyMessage: String
+    /// What an empty list offers to ask the lead for, where the screen has no New button of its own.
+    var ask: AskAbout.Item?
+    @Environment(\.newItem) private var newItem
 
-    init<Item>(model: WorkspaceListModel<Item>, noun: String, isEmpty: Bool, isFiltered: Bool, emptySymbol: String, emptyMessage: String) {
+    init<Item>(model: WorkspaceListModel<Item>, noun: String, isEmpty: Bool, isFiltered: Bool, emptySymbol: String, emptyMessage: String, ask: AskAbout.Item? = nil) {
+        self.ask = ask
         phase = switch model.state {
         case .loading: .loading
         case let .failed(message): .failed(message)
@@ -249,7 +253,8 @@ struct WSListOverlay: View {
         (self.noun, self.isEmpty, self.emptySymbol, self.emptyMessage) = (noun, isEmpty, emptySymbol, emptyMessage)
     }
 
-    init(feed: DeliverablesFeed, noun: String, isEmpty: Bool, isFiltered: Bool, emptySymbol: String, emptyMessage: String) {
+    init(feed: DeliverablesFeed, noun: String, isEmpty: Bool, isFiltered: Bool, emptySymbol: String, emptyMessage: String, ask: AskAbout.Item? = nil) {
+        self.ask = ask
         phase = switch feed.state {
         case .loading: .loading
         case let .failed(message): .failed(message)
@@ -279,7 +284,13 @@ struct WSListOverlay: View {
                 if isFiltered {
                     GSEmptyState(title: "No \(noun) match", symbol: "magnifyingglass", message: "Try another word or filter.")
                 } else {
-                    GSEmptyState(title: "No \(noun) yet", symbol: emptySymbol, message: emptyMessage)
+                    GSEmptyState(title: "No \(noun) yet", symbol: emptySymbol, message: emptyMessage) {
+                        if let newItem {
+                            Button(newItem.label, action: newItem.open).buttonStyle(GSPrimaryButtonStyle())
+                        } else if let ask {
+                            AskLeadButton(item: ask)
+                        }
+                    }
                 }
             }
         }
@@ -470,7 +481,7 @@ struct WSClientsView: View {
         .overlay {
             WSListOverlay(
                 model: model, noun: "clients", isEmpty: model.sections.isEmpty,
-                emptySymbol: "building.2", emptyMessage: "Ask your lead agent to add an organisation and it shows here."
+                emptySymbol: "building.2", emptyMessage: "Add a company you work with. Its people, tasks and deals stay together here."
             )
         }
         .task(id: [model.status, model.search]) {
@@ -810,7 +821,7 @@ struct WSProjectsView: View {
         .overlay {
             WSListOverlay(
                 model: model, noun: "projects", isEmpty: visible.isEmpty, isFiltered: !query.isEmpty,
-                emptySymbol: "folder", emptyMessage: "Ask your lead agent to start a project and it shows here."
+                emptySymbol: "folder", emptyMessage: "A project gives your agents a goal. Your lead plans the tasks and keeps them moving."
             )
         }
         .task { await model.load() }
@@ -1065,7 +1076,7 @@ struct WSGoalsView: View {
         .overlay {
             WSListOverlay(
                 model: model, noun: "goals", isEmpty: visible.isEmpty, isFiltered: !query.isEmpty,
-                emptySymbol: "target", emptyMessage: "Ask your lead agent to set a goal and it shows here."
+                emptySymbol: "target", emptyMessage: "A goal tells your agents what to aim for. Projects and tasks can sit under it."
             )
         }
         .task { await model.load() }

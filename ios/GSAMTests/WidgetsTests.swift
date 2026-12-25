@@ -96,10 +96,41 @@ import Testing
         #expect(model.takePendingChat()?.issueId == "chat2")
         #expect(model.pendingAgentId == nil)
 
+        model.pendingAgentId = "everest"
+        #expect(model.takePendingChat()?.name == "Everest", "the website's link to a chat")
+        #expect(ConversationsModel.urlKey(" Data & Ops (EU) ") == "data-ops-eu")
+
         model.pendingAgentId = "chat:chat2"
         #expect(model.takePendingChat()?.agentId == "ag2", "a message alert knows only the chat's task")
 
         model.pendingAgentId = DeepLink.lead
         #expect(model.takePendingChat()?.name == "Everest")
+    }
+
+    @Test func aChatWithAnAgentHiredAMomentAgoOpens() async {
+        let hired = MessagesTests.agents.replacingOccurrences(of: "[{\"id\":\"ag1\"", with: #"[{"id":"ag9","name":"Sage","role":"general","status":"idle"},{"id":"ag1""#)
+        transport.on("GET /api/companies/c1/agents", .init(body: MessagesTests.agents), .init(body: hired))
+        transport.on("GET /api/companies/c1/chats", json: MessagesTests.agentChats)
+        transport.on("GET /api/companies/c1/team-chats", json: MessagesTests.teamChats)
+        let model = ConversationsModel(session: session)
+        model.pendingAgentId = "ag9"
+        #expect(await model.findPendingChat() == nil)
+        #expect(model.pendingAgentId == "ag9", "still loading: it waits")
+
+        await model.load()
+        #expect(await model.findPendingChat()?.name == "Sage", "not in the list yet, so it asks again")
+
+        model.pendingAgentId = "nobody"
+        #expect(await model.findPendingChat() == nil)
+        #expect(model.pendingAgentId == nil, "asks once, then gives up")
+    }
+
+    @Test func theFirstAgentLeads() {
+        func agent(_ status: String) -> Agent {
+            Agent(id: status, name: "A", title: nil, role: "general", status: status, reportsTo: nil)
+        }
+        #expect(HireDraft.isFirst(in: []))
+        #expect(HireDraft.isFirst(in: [agent("terminated")]))
+        #expect(!HireDraft.isFirst(in: [agent("terminated"), agent("idle")]))
     }
 }

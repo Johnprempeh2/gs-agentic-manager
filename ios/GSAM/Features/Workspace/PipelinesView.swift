@@ -53,7 +53,8 @@ struct WSPipelinesView: View {
         .overlay {
             WSListOverlay(
                 model: model, noun: "pipelines", isEmpty: model.sections.isEmpty, isFiltered: false,
-                emptySymbol: "rectangle.split.3x1", emptyMessage: "Ask your lead agent to set up a pipeline to track deals here."
+                emptySymbol: "rectangle.split.3x1", emptyMessage: "A pipeline follows each deal from the first call to the signature.",
+                ask: .pipeline(session)
             )
         }
         .task {

@@ -61,6 +61,18 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 153...153, date: "2026-12-25", headline: "No dead ends in a new company",
+              changes: [
+                  "Clients, goals, projects, pipelines, deliverables and the team view each have a button for the next step while they are empty.",
+                  "Hiring says that your first agent leads the team, and ends with a button to say hello.",
+                  "A link or an alert opens a chat that began a moment ago. It stopped at the list before.",
+              ], tags: [.workspace, .team, .chat, .fixes]),
+        Build(builds: 152...152, date: "2026-12-25", headline: "Every link goes to its own screen",
+              changes: [
+                  "The weekly report alert opens Your week. Alerts about your plan, a budget, a join request, an approval or a connector open that page. They all opened Today before.",
+                  "Links in messages to connectors, mailboxes, routines, invites, your calendar or a chat open in the app, not the website.",
+                  "Your week names your own companies when you have more than one, and a quiet week shows only the cards with something on them.",
+              ], tags: [.alerts, .chat, .fixes]),
         Build(builds: 151...151, date: "2026-12-25", headline: "Alerts that open the right place",
               changes: [
                   "Turn on \u{201C}Remind me when a meeting ends\u{201D} in Settings, Appearance, or on a write-up. The alert asks what was agreed, and you can answer in the alert itself.",

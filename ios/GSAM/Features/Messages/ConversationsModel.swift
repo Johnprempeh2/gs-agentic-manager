@@ -294,11 +294,31 @@ final class ConversationsModel: FreshLoading {
         // `chat:<issueId>`: a group or direct chat's own id, or an agent's chat by its task (an alert).
         if id.hasPrefix("chat:") { return rows.first { $0.id == id || $0.issueId == String(id.dropFirst(5)) } }
         for group in agents {
-            if let agent = id == DeepLink.lead ? group.agents.lead(preferring: group.company.defaultChatAgentId) : group.agents.first(where: { $0.id == id }) {
+            if let agent = id == DeepLink.lead ? group.agents.lead(preferring: group.company.defaultChatAgentId) : group.agents.first(where: { $0.id == id || Self.urlKey($0.name) == id }) {
                 return conversation(for: agent, in: group.company)
             }
         }
         return nil
+    }
+
+    /// As `takePendingChat`, asking the server once more when the chat is not
+    /// in the list: an agent hired, or a group begun, since it was read.
+    func findPendingChat() async -> Conversation? {
+        let id = pendingAgentId
+        if let chat = takePendingChat() { return chat }
+        // Still loading: it stays waiting for the list.
+        guard let id, pendingAgentId == nil else { return nil }
+        // Hired on the website or by the lead, the agent is not in the saved list.
+        session.client.agentsStore.clear()
+        await load()
+        // A newer link that came in meanwhile wins.
+        pendingAgentId = pendingAgentId ?? id
+        return takePendingChat()
+    }
+
+    /// An agent's name as the website writes it in `/chats/<name>`.
+    static func urlKey(_ name: String) -> String {
+        name.lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.joined(separator: "-")
     }
 
     /// The row for an agent, made locally when the chat does not exist yet.
