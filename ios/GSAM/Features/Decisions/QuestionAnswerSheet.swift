@@ -77,6 +77,13 @@ struct AgentQuestionSet: Decodable, Equatable, Sendable, Identifiable {
         struct SecretProposal: Decodable, Equatable, Sendable {
             var justification: String? = nil
         }
+        /// What a confirmation is about: a document on a task (the plan), or something else.
+        struct Target: Decodable, Equatable, Sendable {
+            let type: String
+            var issueId: String? = nil
+            var key: String? = nil
+            var label: String? = nil
+        }
 
         var questions: [Question]? = nil
         // request_confirmation, request_checkbox_confirmation, request_item_verdicts
@@ -89,6 +96,7 @@ struct AgentQuestionSet: Decodable, Equatable, Sendable, Identifiable {
         var allowDeclineReason: Bool? = nil
         var declineReasonPlaceholder: String? = nil
         var toolAction: ToolAction? = nil
+        var target: Target? = nil
         var secretProposal: SecretProposal? = nil
         /// Set when it needs John at the computer (a command): never answered here.
         var atDesk: JSONValue? = nil

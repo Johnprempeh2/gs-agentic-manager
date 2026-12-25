@@ -61,6 +61,11 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 156...156, date: "2026-12-25", headline: "Read the plan before you approve it",
+              changes: [
+                  "When an agent asks you to approve a plan or a document, one tap opens it from the same page.",
+                  "Answer an agent in a chat and GSAM offers to tell you when it needs you again. It asks only until you choose.",
+              ], tags: [.decisions, .alerts, .chat]),
         Build(builds: 155...155, date: "2026-12-25", headline: "Your first agent starts the conversation",
               changes: [
                   "Hire your first agent and it asks what you need, then suggests a plan and a team for you to approve. Nothing runs until you answer.",

@@ -495,48 +495,7 @@ struct TodayView: View {
     }
 
     private var alertsPrompt: some View {
-        let text = VStack(alignment: .leading, spacing: 2) {
-            Text("Know when you're needed")
-                .font(GS.font(.subheadline, .bold))
-                .foregroundStyle(GS.foreground)
-            Text("Approve from the alert, without opening the app.")
-                .font(GS.font(.footnote))
-                .foregroundStyle(GS.mutedForeground)
-        }
-        let icon = Image(systemName: "bell.badge.fill")
-            .font(.title3)
-            .foregroundStyle(GS.primary)
-            .symbolEffect(.wiggle, options: .nonRepeating)
-            .accessibilityHidden(true)
-        let button = Button {
-            Task {
-                _ = await DecisionAlerts.requestPermission()
-                await RemotePush.start()
-                withAnimation { askAlerts = false }
-                await DecisionAlerts.check()
-            }
-        } label: {
-            Text("Turn on").padding(.horizontal, 16).frame(minHeight: 44)
-        }
-        .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
-        return Group {
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 10) { icon; text }
-                    button
-                }
-            } else {
-                HStack(spacing: 12) {
-                    icon
-                    text
-                    Spacer(minLength: 4)
-                    button
-                }
-            }
-        }
-        .padding(14)
-        .gsClearCard(cornerRadius: 20)
-        .transition(.opacity.combined(with: .scale(scale: 0.95)))
+        AlertsPrompt { askAlerts = false }
     }
 
     // MARK: Hero
