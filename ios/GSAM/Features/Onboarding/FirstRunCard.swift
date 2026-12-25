@@ -124,16 +124,20 @@ struct FirstRunCard: View {
     }
 
     private var setUp: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "checkmark.seal.fill")
-                .font(.title2)
-                .foregroundStyle(GS.primary)
-                .accessibilityHidden(true)
-            Text("Your agents have what they need. When they want a yes or an answer, it shows on Today and on your Desk.")
-                .font(GS.font(.subheadline))
-                .foregroundStyle(GS.mutedForeground)
-                .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.title2)
+                    .foregroundStyle(GS.primary)
+                    .accessibilityHidden(true)
+                Text("Your agents have what they need. When they want a yes or an answer, it shows on Today and on your Desk.")
+                    .font(GS.font(.subheadline))
+                    .foregroundStyle(GS.mutedForeground)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+            Button { perform(.quickStarts) } label: { Text("Give them their first job").frame(maxWidth: .infinity) }
+                .buttonStyle(GSPrimaryButtonStyle())
         }
-        .accessibilityElement(children: .combine)
     }
 }

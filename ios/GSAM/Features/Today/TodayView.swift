@@ -320,6 +320,7 @@ struct TodayView: View {
     private func perform(_ action: FirstRunAction) {
         switch action {
         case .newProject: showsNewProject = true
+        case .quickStarts: path.append(TodayRoute.workspace(.quickStarts))
         case .turnOnAlerts:
             Task {
                 await FirstRun.turnOnAlerts { link = $0 }

@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 138...138, date: "2026-12-25", headline: "Not sure what to ask for?",
+              changes: [
+                  "New Quick starts, in Workspace on Today: twelve jobs to hand your agents, such as following up quiet quotes or a plan each Monday.",
+                  "Pick one and your lead's chat opens with the message written. Change it if you like, then send it.",
+                  "New companies are offered them once set-up is done.",
+              ], tags: [.workspace, .chat], tryIt: nil),
         Build(builds: 137...137, date: "2026-12-25", headline: "Choose what Intelligence follows",
               changes: [
                   "Intelligence, Topics: pick from ready-made topics or add your own. Put the ones that matter most first.",
