@@ -406,6 +406,13 @@ struct DemoTransport: HTTPTransport {
         if DemoSettingsPages.refuses(path: path) {
             return (Data("{}".utf8), HTTPURLResponse(url: request.url!, statusCode: 403, httpVersion: nil, headerFields: nil)!)
         }
+        // `-GSAMPlan overdue` or `ending`: the plan needs its owner.
+        if path == "/api/instance/billing-account", let plan = UserDefaults.standard.string(forKey: "GSAMPlan") {
+            let day = Date.now.addingTimeInterval(12 * 86_400).formatted(.iso8601.year().month().day())
+            let status = plan == "ending" ? #""state":"cancel_pending","accessEndsOn":"\#(day)""# : #""state":"active","renewsOn":"2027-09-01""#
+            let body = #"{"account":{"planName":"Team","currency":"GBP","serviceFeeCents":1200000,"termKind":"annual"},"status":{\#(status)},"invoices":[{"reference":"DEMO-004","periodStart":"2026-11-01","periodEnd":"2026-11-30","amountCents":120000,"currency":"GBP","status":"\#(plan == "overdue" ? "overdue" : "paid")"}]}"#
+            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
         if let data = DemoSettings.response(path: path, method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }

@@ -35,6 +35,7 @@ struct TodayView: View {
     @State private var day: YourDayModel?
     /// Today's headline from Intelligence, for a company that has it.
     @State private var intelligence: IntelligenceModel?
+    @State private var plan: PlanNoticeModel?
     @State private var showsTeamLive = false
     @Bindable private var week = WeekRecapLauncher.shared
     /// Search, open with what is typed in it first (the demo's "deck").
@@ -234,6 +235,7 @@ struct TodayView: View {
             }
         case .hero: heroCard
         case .decideNext: if hero != .decision { youreClear }
+        case .plan: if let plan { PlanNoticeCard(model: plan) { link = .settings("billing") } }
         case .pickUp: pickUpCard
         case .briefing: if hero != .briefing { BriefingCard(session: session, agents: agents, compact: true) }
         // In the grouped card; `grouped(_:)` draws them.
@@ -311,7 +313,10 @@ struct TodayView: View {
         let intelligence = intelligence ?? IntelligenceModel(session: session, onSessionEnded: onSessionEnded)
         self.intelligence = intelligence
         async let i: Void = load(intelligence)
-        _ = await (a, b, c, d, e, f, g, h, i)
+        let plan = plan ?? PlanNoticeModel(session: session)
+        self.plan = plan
+        async let j: Void = load(plan)
+        _ = await (a, b, c, d, e, f, g, h, i, j)
         if case let .loaded(rows) = agents.state {
             LiveActivityController.sync(rows: rows, decisions: decisions.count)
         }
@@ -926,7 +931,7 @@ enum TodayRoute: Hashable {
 /// Today's sections, top to bottom: John's own work first, then the
 /// agents folded into one card, then the rest.
 enum TodaySection: CaseIterable {
-    case header, firstRun, hero, decideNext, pickUp, briefing, team, tasks, meetings, intelligence, week, alerts, unread, workspace, spend
+    case header, firstRun, hero, decideNext, plan, pickUp, briefing, team, tasks, meetings, intelligence, week, alerts, unread, workspace, spend
     static let order = allCases
 
     /// Compact rows that share one card when they sit next to each other.

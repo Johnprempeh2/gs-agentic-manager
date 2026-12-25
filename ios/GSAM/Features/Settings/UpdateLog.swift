@@ -61,6 +61,11 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 139...139, date: "2026-12-25", headline: "Your plan speaks up",
+              changes: [
+                  "Today tells owners and admins when an invoice is overdue, or when the plan is about to end. Tap it to open your plan, or hide it.",
+                  "On your Desk, the cards about your plan, a budget or someone asking to join now open the right page in the app, not the website.",
+              ], tags: [.today, .settings], tryIt: nil),
         Build(builds: 138...138, date: "2026-12-25", headline: "Not sure what to ask for?",
               changes: [
                   "New Quick starts, in Workspace on Today: twelve jobs to hand your agents, such as following up quiet quotes or a plan each Monday.",
