@@ -1913,9 +1913,67 @@ describeEmbeddedPostgres("tool access policy service", () => {
         targetType: "agent",
         targetId: agent.id,
       });
+      await db.update(toolCatalogEntries).set({ riskLevel: "read" }).where(eq(toolCatalogEntries.connectionId, connection.id));
       await bindAllowProfile(company.id, "company", company.id);
       await expect(decide()).resolves.toMatchObject({ allowed: false, reasonCode: "deny_default" });
 
+      await bindAllowProfile(company.id, "agent", agent.id);
+      await expect(decide()).resolves.toMatchObject({ allowed: true, reasonCode: "allow_profile" });
+    });
+
+    // Upstream paperclip 9ecc154668 (#27126): a low-trust execution needs human
+    // approval for write and destructive tools, even on its own connection.
+    it("requires approval for write and destructive tools on a connection installed for the low_trust_review agent", async () => {
+      const { company, agent, connection, decide } = await companyWideTool(lowTrustPolicy());
+      await db.insert(toolConnectionInstalls).values({
+        companyId: company.id,
+        connectionId: connection.id,
+        targetType: "agent",
+        targetId: agent.id,
+      });
+      const approval = { allowed: false, decision: "require_approval", reasonCode: "requires_approval_policy" };
+
+      await bindAllowProfile(company.id, "agent", agent.id);
+      await expect(decide()).resolves.toMatchObject(approval);
+
+      await db.update(toolCatalogEntries).set({ riskLevel: "destructive" }).where(eq(toolCatalogEntries.connectionId, connection.id));
+      await expect(decide()).resolves.toMatchObject(approval);
+
+      await db.insert(principalPermissionGrants).values({
+        companyId: company.id,
+        principalType: "agent",
+        principalId: agent.id,
+        permissionKey: "tools:use",
+        scope: { toolName: "send_email" },
+      });
+      await expect(decide()).resolves.toMatchObject(approval);
+
+      await db.insert(toolPolicies).values({
+        companyId: company.id,
+        policyType: "allow",
+        name: "Allow this connection",
+        selectors: { connectionId: connection.id },
+        priority: 10,
+      });
+      await expect(decide()).resolves.toMatchObject(approval);
+
+      await db.update(toolCatalogEntries).set({ riskLevel: "read" }).where(eq(toolCatalogEntries.connectionId, connection.id));
+      await expect(decide()).resolves.toMatchObject({ allowed: true, reasonCode: "allow_policy" });
+      await expect(toolAccessPolicyService(db).decide({
+        companyId: company.id,
+        actor: { actorType: "agent", actorId: agent.id, agentId: agent.id },
+        request: { connectionId: connection.id, toolName: "send_email", sideEffecting: true },
+      })).resolves.toMatchObject(approval);
+    });
+
+    it("keeps write tools allowed with no approval for a standard agent", async () => {
+      const { company, agent, connection, decide } = await companyWideTool();
+      await db.insert(toolConnectionInstalls).values({
+        companyId: company.id,
+        connectionId: connection.id,
+        targetType: "agent",
+        targetId: agent.id,
+      });
       await bindAllowProfile(company.id, "agent", agent.id);
       await expect(decide()).resolves.toMatchObject({ allowed: true, reasonCode: "allow_profile" });
     });

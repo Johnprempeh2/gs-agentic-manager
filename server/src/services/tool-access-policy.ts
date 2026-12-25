@@ -400,6 +400,14 @@ function riskRank(value: ToolRiskLevel | null): number {
   return 0;
 }
 
+function isLowTrustReadOnlyTool(
+  riskLevel: ToolRiskLevel | null,
+  sideEffecting?: boolean,
+): boolean {
+  if (sideEffecting === true) return false;
+  return riskLevel === "read" || riskLevel === "low";
+}
+
 function boolCondition(value: unknown): boolean | null {
   return typeof value === "boolean" ? value : null;
 }
@@ -1365,6 +1373,16 @@ export function toolAccessPolicyService(db: Db) {
             { redactionPlan: redaction.redactionPlan, policyExplanation },
           );
         }
+        if (ctx.lowTrust && !isLowTrustReadOnlyTool(ctx.riskLevel, input.request.sideEffecting)) {
+          return decision(
+            "require_approval",
+            "requires_approval_policy",
+            "Low-trust executions require human approval before running write or destructive app tools.",
+            effectiveProfileIds,
+            [policy.id],
+            { redactionPlan: redaction.redactionPlan, policyExplanation },
+          );
+        }
         if (input.consumeRateLimit === true) {
           await recordTrustRuleHit(policy, ctx, redaction);
         }
@@ -1385,6 +1403,16 @@ export function toolAccessPolicyService(db: Db) {
       }
       if (policy.policyType === "allow") {
         if (ctx.lowTrust && blockedByConnectionInstall) continue;
+        if (ctx.lowTrust && !isLowTrustReadOnlyTool(ctx.riskLevel, input.request.sideEffecting)) {
+          return decision(
+            "require_approval",
+            "requires_approval_policy",
+            "Low-trust executions require human approval before running write or destructive app tools.",
+            effectiveProfileIds,
+            [policy.id],
+            { redactionPlan: redaction.redactionPlan, policyExplanation },
+          );
+        }
         return decision("allow", "allow_policy", "Tool access allowed by policy.", effectiveProfileIds, [policy.id], { redactionPlan: redaction.redactionPlan, policyExplanation });
       }
     }
@@ -1407,6 +1435,16 @@ export function toolAccessPolicyService(db: Db) {
       || profileState.entries.some((entry) => entry.connectionId === ctx.connectionId || profileEntryMatches(entry, ctx))
     );
     if (await explicitGrant(ctx, { toolTargetedOnly: governedByConnectionProfile })) {
+      if (ctx.lowTrust && !isLowTrustReadOnlyTool(ctx.riskLevel, input.request.sideEffecting)) {
+        return decision(
+          "require_approval",
+          "requires_approval_policy",
+          "Low-trust executions require human approval before running write or destructive app tools.",
+          effectiveProfileIds,
+          [],
+          { redactionPlan: redaction.redactionPlan },
+        );
+      }
       return decision("allow", "allow_explicit_grant", "Tool access allowed by explicit grant.", effectiveProfileIds, [], { redactionPlan: redaction.redactionPlan });
     }
     if (blockedByConnectionInstall) {
@@ -1425,6 +1463,16 @@ export function toolAccessPolicyService(db: Db) {
       const matchingEntries = entries.filter((entry) => profileEntryMatches(entry, ctx));
       if (matchingEntries.some((entry) => entry.effect === "exclude")) continue;
       if (profile.defaultAction === "allow" || matchingEntries.some((entry) => entry.effect === "include")) {
+        if (ctx.lowTrust && !isLowTrustReadOnlyTool(ctx.riskLevel, input.request.sideEffecting)) {
+          return decision(
+            "require_approval",
+            "requires_approval_policy",
+            "Low-trust executions require human approval before running write or destructive app tools.",
+            effectiveProfileIds,
+            [],
+            { redactionPlan: redaction.redactionPlan },
+          );
+        }
         return decision("allow", "allow_profile", "Tool access allowed by effective profile.", effectiveProfileIds, [], { redactionPlan: redaction.redactionPlan });
       }
     }

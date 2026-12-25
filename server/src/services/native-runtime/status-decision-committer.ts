@@ -26,6 +26,7 @@ import {
 } from "./status-arbiter.js";
 import { nativeSha256 } from "./canonical.js";
 import { eligibleIssueMonitorWait } from "../issue-monitors.js";
+import { buildLowTrustSourceTrust, resolveActorSourceTrustForIssue } from "../source-trust.js";
 import { readNativeMonitorDelivery, readNativePreservedMonitorWait, type NativeMonitorDelivery, type NativePreservedMonitorWait } from "./native-monitor-delivery.js";
 import {
   readNativeBoardResponseWaitSource,
@@ -1963,26 +1964,66 @@ export async function commitNativeStatusDecision(input: {
       const dependents = await issueSvc.listWakeableBlockedDependents(
         input.issueId,
       );
-      const completedResultSummary = await tx
-        .select({ resultJson: nativeRunResults.resultJson })
-        .from(nativeRunResults)
-        .where(
-          and(
-            eq(nativeRunResults.companyId, input.companyId),
-            eq(nativeRunResults.runId, input.runId),
-          ),
-        )
-        .limit(1)
-        .then((rows) => {
-          const summary = record(record(rows[0]?.resultJson).result).summary;
-          return typeof summary === "string" && summary.trim().length > 0
-            ? summary.trim()
-            : null;
-        });
+      const [completedResultSummary, completedChildSourceTrust] = await Promise.all([
+        tx
+          .select({ resultJson: nativeRunResults.resultJson })
+          .from(nativeRunResults)
+          .where(
+            and(
+              eq(nativeRunResults.companyId, input.companyId),
+              eq(nativeRunResults.runId, input.runId),
+            ),
+          )
+          .limit(1)
+          .then((rows) => {
+            const summary = record(record(rows[0]?.resultJson).result).summary;
+            return typeof summary === "string" && summary.trim().length > 0
+              ? summary.trim()
+              : null;
+          }),
+        issue.parentId
+          ? tx
+              .select({ agentId: heartbeatRuns.agentId })
+              .from(heartbeatRuns)
+              .where(and(eq(heartbeatRuns.id, input.runId), eq(heartbeatRuns.companyId, input.companyId)))
+              .then((rows) => {
+                const originAgentId = rows[0]?.agentId ?? null;
+                if (!originAgentId) {
+                  return buildLowTrustSourceTrust({
+                    issueId: issue.id,
+                    runId: input.runId,
+                    agentId: issue.assigneeAgentId,
+                  });
+                }
+                return resolveActorSourceTrustForIssue({
+                  db: tx as unknown as Db,
+                  issue: {
+                    id: issue.id,
+                    companyId: input.companyId,
+                    projectId: issue.projectId,
+                    executionPolicy: issue.executionPolicy,
+                  },
+                  actor: {
+                    actorType: "agent",
+                    actorId: originAgentId,
+                    agentId: originAgentId,
+                    runId: input.runId,
+                  },
+                }).catch(() =>
+                  buildLowTrustSourceTrust({
+                    issueId: issue.id,
+                    runId: input.runId,
+                    agentId: originAgentId,
+                  }),
+                );
+              })
+          : Promise.resolve(null),
+      ]);
       const parent = issue.parentId
         ? await issueSvc.getWakeableParentAfterChildCompletion(issue.parentId, {
             issueId: input.issueId,
             summary: completedResultSummary,
+            sourceTrust: completedChildSourceTrust,
           })
         : null;
       const parentIsDependent = parent
