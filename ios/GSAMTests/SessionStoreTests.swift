@@ -92,6 +92,32 @@ import Testing
         #expect(transport.sent.isEmpty)
     }
 
+    @Test func anAddressNeedsNoHttps() {
+        #expect(SessionStore.serverURL(from: " gsam.example.ts.net:3100 ") == .success(URL(string: "https://gsam.example.ts.net:3100")!))
+        #expect(SessionStore.serverURL(from: "gsam.example.com") == .success(URL(string: "https://gsam.example.com")!))
+    }
+
+    /// The code carries an address and nothing else, and a link made to look
+    /// like another server shows where it really goes.
+    @Test func aConnectLinkOnlyOffersAnHttpsAddress() throws {
+        let link = try #require(ServerLink.url(for: URL(string: "https://gsam.example.ts.net:3100")!))
+        #expect(ServerLink.address(in: link) == "https://gsam.example.ts.net:3100")
+        #expect(ServerLink.code(for: link) != nil)
+        for (server, address) in ["https://yours.example@other.example/login": "https://other.example", "http://gsam.example": nil, "javascript:alert(1)": nil, "": nil] as [String: String?] {
+            var parts = URLComponents(string: "gsam://connect")!
+            parts.queryItems = [URLQueryItem(name: "server", value: server)]
+            #expect(ServerLink.address(in: parts.url!) == address, "\(server)")
+        }
+        #expect(ServerLink.address(in: URL(string: "gsam://today?server=https://other.example")!) == nil)
+
+        let router = NotificationRouter.shared, before = router.pendingLink
+        defer { router.pendingLink = before; router.offeredServer = nil }
+        router.pendingLink = nil
+        QuickActionSceneDelegate.open(link)
+        #expect(router.offeredServer == "https://gsam.example.ts.net:3100")
+        #expect(router.pendingLink == nil)
+    }
+
     @Test func restoresASavedSignIn() async throws {
         try tokens.save("saved-token")
         serveSignedInReads()

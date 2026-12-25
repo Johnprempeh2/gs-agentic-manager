@@ -209,6 +209,7 @@ final class ProjectsListModel {
 
     func load() async {
         if case .failed = state { state = .loading }
+        await SavedAnswers.first(if: state == .loading) { await load() }
         let client = session.client
         let me = session.account.userId
         do {
@@ -241,7 +242,7 @@ final class ProjectsListModel {
             }
             agentNames = Dictionary(perCompany.flatMap(\.2).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
             state = .loaded(Self.ordered(perCompany.flatMap(\.1)))
-            updateWidget()
+            if !SavedAnswers.only { updateWidget() }
         } catch is CancellationError {
             return
         } catch GSAMError.signedOut {
@@ -288,11 +289,13 @@ final class ProjectsListModel {
     }
 
     /// A focus session a link, Today or Search asked for, with its project,
-    /// taken once the list has loaded. Nil while loading; one whose project
-    /// the list does not have (archived, or gone) is dropped and the list stays.
-    func takeLinkedSession(router: NotificationRouter = .shared) -> (project: WSLink<WSProject>, session: SessionLink)? {
+    /// taken once the list has loaded. Nil while loading. A project the list
+    /// does not have may be a moment old, so it looks once more; one that is
+    /// archived, or gone, is dropped and the list stays.
+    func takeLinkedSession(router: NotificationRouter = .shared) async -> (project: WSLink<WSProject>, session: SessionLink)? {
         guard let link = router.openSession, case .loaded = state else { return nil }
         router.openSession = nil
+        if !cards.contains(where: { $0.id == link.task.projectId }) { await load() }
         guard let project = cards.first(where: { $0.id == link.task.projectId })?.link else { return nil }
         return (project, link)
     }

@@ -9,6 +9,9 @@ struct HireDraft: Equatable {
     var account: AIBinding?
     var model = ""
 
+    /// The first agent leads the company; one that has left does not count.
+    static func isFirst(in team: [Agent]) -> Bool { team.allSatisfy { $0.status == "terminated" } }
+
     var ready: Bool { !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && account != nil }
 }
 
@@ -129,14 +132,15 @@ extension GSAMClient {
         runtime["aiConnection"] = account.json
         var fields: [String: JSONValue] = [
             "name": .string(draft.name.trimmingCharacters(in: .whitespacesAndNewlines)),
-            // The first agent leads the company.
-            "role": .string(team.isEmpty ? "ceo" : "general"),
+            "role": .string(HireDraft.isFirst(in: team) ? "ceo" : "general"),
             "adapterType": .string(harness),
             "adapterConfig": .object(AgentHarness.newConfig(harness, model: draft.model)),
             "defaultEnvironmentId": place.hire.map(JSONValue.string) ?? .null,
             "runtimeConfig": .object(runtime),
             "budgetMonthlyCents": .number(0),
         ]
+        // The server then writes its instructions as the company's chief of staff.
+        if HireDraft.isFirst(in: team) { fields["onboardingFirstAgent"] = .bool(true) }
         let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !title.isEmpty { fields["title"] = .string(title) }
         if let lead = team.first(where: { $0.role == "ceo" && $0.status != "terminated" }) { fields["reportsTo"] = .string(lead.id) }
@@ -174,6 +178,8 @@ private struct HireForm: View {
     @State private var editor: SettingsEditor<HireDraft>
     @State private var models: [AIModel] = []
     @State private var hired: HireResult?
+    @State private var starting = false
+    @State private var startError: String?
 
     init(client: GSAMClient, context: SettingsContext, loaded: HireAgentView.Loaded) {
         self.client = client
@@ -182,13 +188,36 @@ private struct HireForm: View {
         _editor = State(initialValue: SettingsEditor(HireDraft(account: loaded.choices.first?.binding)))
     }
 
+    private var isFirst: Bool { HireDraft.isFirst(in: loaded.team) }
     private var harness: String { editor.draft.account.flatMap { AgentHarness.byProvider[$0.provider] } ?? "claude_local" }
 
     var body: some View {
         if let hired {
+            let name = hired.agent.name
+            GSEmptyState(
+                title: hired.waits ? "\(name) is waiting for approval" : "\(name) is hired",
+                symbol: hired.waits ? "hourglass" : "person.crop.circle.badge.checkmark",
+                message: hired.waits ? "Your company checks new hires. It is on the Desk."
+                    : isFirst ? "\(name) leads your team. It asks what you need, then suggests a plan and a team for you to approve." : "Say hello, or write its instructions first."
+            ) {
+                Button {
+                    if hired.waits {
+                        NotificationRouter.shared.openFromOutside(.decisions)
+                    } else if isFirst {
+                        Task { await start(with: hired.agent.id) }
+                    } else {
+                        NotificationRouter.shared.openFromOutside(.agent(hired.agent.id))
+                    }
+                } label: {
+                    if starting { ProgressView() } else { Text(hired.waits ? "Open the Desk" : isFirst ? "Start with \(name)" : "Say hello to \(name)") }
+                }
+                .buttonStyle(GSPrimaryButtonStyle())
+                .disabled(starting)
+                if let startError { Text(startError).font(GS.font(.footnote)).foregroundStyle(GS.destructive).multilineTextAlignment(.center) }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, GS.Space.xl)
             SettingsSection {
-                SettingsFact(title: hired.waits ? "\(hired.agent.name) is waiting for approval" : "\(hired.agent.name) is hired",
-                             detail: hired.waits ? "Your company checks new hires. It is in Decisions." : "Give it a task, or write its instructions first.")
                 SettingsLink(value: .agentInstructions(hired.agent.id)) { SettingsLabel(title: "Write its instructions", symbol: "doc.text") }
                 SettingsLink(value: .agentSetup(hired.agent.id)) { SettingsLabel(title: "Its setup", symbol: "slider.horizontal.3") }
             }
@@ -198,9 +227,15 @@ private struct HireForm: View {
                 SettingsLink(value: .connectors) { SettingsLabel(title: "Connect an AI account", symbol: "app.connected.to.app.below.fill") }
             }
         } else {
+            if isFirst {
+                SettingsSection {
+                    SettingsLabel(title: "Your first agent leads the team", symbol: "star.circle",
+                                  subtitle: "It plans the work, hires the others with you and asks before big steps.")
+                }
+            }
             SettingsSection {
                 SettingsField(title: "Name", text: $editor.draft.name, prompt: "Mica")
-                SettingsField(title: "Job title", text: $editor.draft.title, prompt: "Optional, such as Researcher")
+                SettingsField(title: "Job title", text: $editor.draft.title, prompt: isFirst ? "Optional, such as Chief of staff" : "Optional, such as Researcher")
                 SettingsPicker("AI account", selection: $editor.draft.account) {
                     ForEach(loaded.choices, id: \.binding) { Text($0.label).tag(Optional($0.binding)) }
                 }
@@ -211,6 +246,7 @@ private struct HireForm: View {
                 SettingsSaveRow(editor: editor, title: "Hire", valid: editor.draft.ready, needsEdit: false) { draft in
                     guard let company = context.companyId else { return }
                     hired = try await client.hireAgent(companyId: company, draft, team: loaded.team)
+                    NotificationRouter.shared.teamChanged += 1
                 }
             } footer: {
                 Text("Hiring first checks that the AI account answers, which can take a minute. Personal means the account of whoever gives it work. It starts with no monthly limit and wakes only when it has work. Set a limit in Budgets.")
@@ -220,6 +256,22 @@ private struct HireForm: View {
                 models = []
                 if let company = context.companyId { models = (try? await client.models(companyId: company, harness: harness, provider: editor.draft.account?.provider)) ?? [] }
             }
+        }
+    }
+
+    /// The website's first conversation, or the agent's chat in a company that already has work.
+    private func start(with agent: String) async {
+        guard let company = context.companyId, !starting else { return }
+        starting = true
+        defer { starting = false }
+        startError = nil
+        do {
+            let task = try await client.firstConversation(companyId: company, leadId: agent)
+            NotificationRouter.shared.teamChanged += 1
+            guard let task else { NotificationRouter.shared.openFromOutside(.agent(agent)); return }
+            OpenSheets.close { NotificationRouter.shared.openSession = SessionLink(task: task) }
+        } catch {
+            startError = "Could not start: \(error.localizedDescription)"
         }
     }
 }

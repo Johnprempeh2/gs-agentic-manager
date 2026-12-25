@@ -17,7 +17,8 @@ struct WeekDeals: Equatable, Sendable {
 /// Everything the recap is built from, as fetched. The stats are worked out
 /// from it by `WeekRecap.stats`, a pure function the tests can drive.
 struct WeekInput: Equatable, Sendable {
-    var company = "Greatstone"
+    /// Whose week it is, after "Your week at" (`WeekRecap.place`).
+    var company = ""
     /// Done tasks touched this week (the server filters on `updatedAt`).
     var finished: [TaskItem] = []
     var agents: [Agent] = []
@@ -67,6 +68,7 @@ struct WeekStats: Equatable, Sendable {
 
     var busiest: AgentWork? { team.first }
     var hasPipelines: Bool { deals != nil }
+    var isQuiet: Bool { shipped == 0 && decisions == 0 }
     /// Share of the month's budget spent; nil with no budget.
     var budgetShare: Double? { budgetMonthCents > 0 ? Double(spentMonthCents) / Double(budgetMonthCents) : nil }
 }
@@ -165,9 +167,18 @@ enum WeekRecap {
 
     // MARK: Cards
 
-    /// The cards to show: the deals card only for a company with pipelines.
+    /// The cards to show: only those with something on them, so a new
+    /// company's first week is not a row of zeros.
     static func cards(for stats: WeekStats) -> [RecapCard] {
-        RecapCard.allCases.filter { $0 != .deals || stats.hasPipelines }
+        RecapCard.allCases.filter { card in
+            switch card {
+            case .shipped: stats.shipped > 0
+            case .team: stats.busiest != nil
+            case .decisions: stats.decisions > 0
+            case .deals: stats.hasPipelines
+            case .intro, .spend, .next: true
+            }
+        }
     }
 
     /// The recap is the headline on Today from Friday 15:00 through Sunday.
@@ -177,6 +188,13 @@ enum WeekRecap {
     }
 
     // MARK: Words
+
+    /// One company by name, two by both names, more by how many.
+    static func place(_ companies: [String]) -> String {
+        companies.count > 2 ? "your \(companies.count) companies" : companies.formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
+    }
+
+    static let quiet = "A quiet week. Give your agents something to ship."
 
     static func range(_ stats: WeekStats, calendar: Calendar, locale: Locale = .current, wide: Bool = false) -> String {
         let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
@@ -207,7 +225,7 @@ enum WeekRecap {
     static func spoken(_ card: RecapCard, _ stats: WeekStats, calendar: Calendar = .current, locale: Locale = .current) -> String {
         switch card {
         case .intro:
-            return "Your week at \(stats.company), \(range(stats, calendar: calendar, locale: locale, wide: true))."
+            return "Your week at \(stats.company), \(range(stats, calendar: calendar, locale: locale, wide: true)).\(stats.isQuiet ? " \(quiet)" : "")"
         case .shipped:
             guard stats.shipped > 0 else { return "No tasks finished this week yet." }
             return "Your agents finished \(count(stats.shipped, "task")) this week. Top: \(list(stats.topTitles))."

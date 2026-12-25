@@ -53,6 +53,7 @@ final class ClientsModel {
     /// The first page for the current status and search. The old rows stay
     /// on screen until the new ones land.
     func load() async {
+        await SavedAnswers.first(if: state == .loading) { await load() }
         generation += 1
         let asked = generation
         if case .failed = state { state = .loading }

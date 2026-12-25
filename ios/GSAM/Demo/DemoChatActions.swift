@@ -132,6 +132,8 @@ enum DemoChatActions {
                     try? await Task.sleep(for: .milliseconds(600))
                     proxy.scrollTo("end", anchor: .bottom)
                 }
+                // The same centred column as the chat on iPad.
+                .gsReadableWidth(ChatLayout.columnWidth)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
                 .background(GS.background)

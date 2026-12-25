@@ -30,6 +30,24 @@ enum AppLink: Hashable, Identifiable {
     private static let sections: Set<String> = [
         "dashboard", "issues", "tasks", "projects", "goals", "pipelines", "organisations", "clients",
         "agents", "decisions", "approvals", "inbox", "messages", "chats", "deliverables", "notifications",
+        "billing", "costs", "settings", "apps", "budgets", "calendar", "company", "desk", "intelligence", "morning",
+        "routines", "today", "weekly-report",
+    ]
+
+    /// Web pages whose place in the app is a tab or a Settings page, by how their path starts; the longest start first.
+    private static let places: [(start: String, link: AppLink)] = [
+        ("apps/mailboxes", .settings("mailboxes")), ("apps/access", .settings("agentAccess")), ("apps/browse", .settings("addConnector")),
+        ("apps/connect", .settings("addConnector")), ("apps", .settings("connectors")),
+        // What the Desk's plan, budget and join request cards open.
+        ("billing", .settings("billing")), ("costs", .settings("budgets")), ("budgets", .settings("budgets")), ("settings/access", .settings("members")),
+        ("company/settings/access", .settings("members")), ("company/settings/members", .settings("members")),
+        ("company/settings/invites", .settings("invites")), ("company/settings/secrets", .settings("secrets")),
+        ("company/settings/integrations", .settings("integrations")), ("company/settings/pipelines-access", .settings("pipelineAccess")),
+        ("company/settings/get-help", .settings("support")), ("company/settings/instance/environments", .settings("environments")),
+        ("notifications", .settings("notifications")), ("routines", .settings("routines")),
+        // The morning and evening summaries: Today has the briefing, and a tapped alert must not start talking.
+        ("today", .tab("today")), ("morning", .tab("today")), ("dashboard", .tab("today")), ("desk", .tab("decisions")), ("calendar", .tab("calendar")),
+        ("intelligence", .tab("intelligence")), ("weekly-report", .tab("week")),
     ]
 
     /// Reads `href`. A full URL on another server than `server` stays on the web.
@@ -50,7 +68,7 @@ enum AppLink: Hashable, Identifiable {
             self = .deliverable(prefix: prefix, id: workProduct!, taskId: task)
         case ("deliverables", nil) where opened?.isEmpty == false:
             self = .deliverable(prefix: prefix, id: opened!)
-        case (nil, _), ("dashboard", _): self = .tab("today")
+        case (nil, _): self = .tab("today")
         case ("issues", nil), ("tasks", nil): self = .tab("tasks")
         case let ("issues", id?): self = .task(prefix: prefix, id: id)
         case let ("projects", id?): self = .project(prefix: prefix, id: id)
@@ -64,9 +82,12 @@ enum AppLink: Hashable, Identifiable {
         case let ("approvals", id?): self = .approval(id)
         case ("decisions", _), ("approvals", _): self = .tab("decisions")
         case ("inbox", _): self = .tab("inbox")
+        case let ("chats", agent?): self = .tab("agent/\(agent.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")")
         case ("messages", _), ("chats", _): self = .tab("messages")
-        case ("notifications", _): self = .settings("notifications")
-        default: self = .web(href)
+        case ("projects", nil): self = .tab("projects")
+        default:
+            let path = parts.joined(separator: "/") + "/"
+            self = Self.places.first { path.hasPrefix($0.start + "/") }?.link ?? .web(href)
         }
     }
 
@@ -176,8 +197,16 @@ struct AppLinkView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(GS.background)
         .task { await load() }
+        // What these pages link to: an agent's manager and reports, a goal's sub-goals.
+        .navigationDestination(for: AgentRow.self) { row in
+            AgentDetailView(row: row, model: agents, messages: messages, session: session, onSessionEnded: onSessionEnded)
+        }
+        .navigationDestination(for: WSLink<WSGoal>.self) { link in
+            WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+        }
     }
 
     /// The org chart, whose first row picks the lead; it follows the model as the lead changes.
@@ -187,9 +216,6 @@ struct AppLinkView: View {
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
                 .navigationTitle("Lead agent")
-                .navigationDestination(for: AgentRow.self) { row in
-                    AgentDetailView(row: row, model: agents, messages: messages, session: session, onSessionEnded: onSessionEnded)
-                }
                 .task { if case .loading = messages.state { await messages.loadIfStale() } }
         }
     }
@@ -289,16 +315,13 @@ private struct AppLinkSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        GSStack {
             AppLinkView(link: link, session: session, onSessionEnded: onSessionEnded)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                 }
                 .navigationDestination(for: TaskRow.self) { row in
                     TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
-                }
-                .navigationDestination(for: WSLink<WSGoal>.self) { link in
-                    WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
                 }
                 .navigationDestination(for: Conversation.self) { conversation in
                     ChatView(
@@ -348,7 +371,7 @@ private struct AppLinkPresenter: ViewModifier {
     func body(content: Content) -> some View {
         Group {
             if push {
-                content.navigationDestination(item: screen) { link in
+                content.opens(screen) { link in
                     AppLinkView(link: link, session: session, onSessionEnded: onSessionEnded)
                 }
             } else {

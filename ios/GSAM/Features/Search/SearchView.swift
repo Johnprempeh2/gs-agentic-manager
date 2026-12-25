@@ -20,6 +20,8 @@ struct SearchView: View {
     @State private var link: AppLink?
     @State private var showsTeamLive = false
     @State private var showsNewSession = false
+    @State private var intelligence: IntelligenceModel
+    @AppStorage(SavedStory.key) private var savedStories = Data()
     @FocusState private var focused: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -41,6 +43,7 @@ struct SearchView: View {
         _query = State(initialValue: query)
         _model = State(initialValue: SearchModel(session: session, onSessionEnded: onSessionEnded))
         _recents = State(initialValue: RecentSearches().items)
+        _intelligence = State(initialValue: IntelligenceModel(session: session, onSessionEnded: onSessionEnded))
     }
 
     private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -50,6 +53,7 @@ struct SearchView: View {
         let cards: [CompanyDecision] = if case let .loaded(cards) = decisions.state { cards } else { [] }
         let chats: [Conversation] = if case let .loaded(chats) = messages.state { chats } else { [] }
         return SearchHit.local(trimmed, agents: rows, decisions: cards, chats: chats, sessions: sessions)
+            + intelligence.find(trimmed, saved: SavedStory.stories(savedStories, companyId: intelligence.company?.id))
     }
 
     private var hits: [SearchHit] {
@@ -57,7 +61,7 @@ struct SearchView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        GSStack(path: $path) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if trimmed.isEmpty { emptyQuery } else { results }
@@ -66,6 +70,7 @@ struct SearchView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 32)
             }
+            .gsReadableWidth()
             .scrollDismissesKeyboard(.interactively)
             .scrollIndicators(.hidden)
             .safeAreaInset(edge: .top, spacing: 0) { searchBar }
@@ -86,6 +91,7 @@ struct SearchView: View {
                     showsCompany: session.companies.count > 1
                 )
             }
+            .navigationDestination(for: IntelFind.self) { IntelFindView(find: $0, model: intelligence, onSessionEnded: onSessionEnded) }
             .appLink($link, session: session, onSessionEnded: onSessionEnded, push: true)
         }
         .environment(\.gsamClient, session.client)
@@ -105,6 +111,10 @@ struct SearchView: View {
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
             await model.search(trimmed)
+        }
+        .task(id: trimmed.isEmpty) {
+            // Read once, when the first word is typed. One that fails leaves the other results up.
+            if !trimmed.isEmpty, intelligence.company == nil, intelligence.state == .loading { await intelligence.open() }
         }
         .task {
             // Opened with words already in (a demo, a shortcut): results first, no keyboard.
@@ -160,6 +170,7 @@ struct SearchView: View {
             .accessibilityLabel("Close search")
         }
         .padding(.horizontal, 16)
+        .frame(maxWidth: Adaptive.readableWidth)
         .padding(.top, 8)
         .padding(.bottom, 10)
     }
@@ -289,7 +300,7 @@ struct SearchView: View {
                     Text("\(group.hits.count)")
                         .font(GS.font(.footnote, .semibold))
                         .foregroundStyle(GS.mutedForeground)
-                        .accessibilityLabel("\(group.hits.count) results")
+                        .accessibilityLabel(group.hits.count == 1 ? "1 result" : "\(group.hits.count) results")
                 }
                 VStack(spacing: 0) {
                     ForEach(Array(group.hits.enumerated()), id: \.element.id) { index, hit in
@@ -352,6 +363,7 @@ struct SearchView: View {
         switch target {
         case let .screen(link): self.link = link
         case let .chat(conversation): path.append(conversation)
+        case let .intelligence(find): path.append(find)
         case let .session(link):
             // Sessions live in Projects: Search closes and Home opens it there.
             dismiss()
@@ -403,7 +415,7 @@ struct SearchHitRow: View {
         .frame(minHeight: 56)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel([hit.kind == .other ? nil : String(hit.kind.title.dropLast()), hit.title, hit.project.map { "in \($0.name)" }, detail]
+        .accessibilityLabel([hit.kind == .other ? nil : hit.kind == .intelligence ? hit.kind.title : String(hit.kind.title.dropLast()), hit.title, hit.project.map { "in \($0.name)" }, detail]
             .compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
     }

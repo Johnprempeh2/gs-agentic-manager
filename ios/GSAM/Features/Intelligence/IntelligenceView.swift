@@ -4,19 +4,28 @@ import SwiftUI
 /// and ideas to turn into work. Pushed from Today.
 struct IntelligenceView: View {
     enum Part: String, CaseIterable {
-        case forYou = "For you", news = "News", rankings = "Rankings", tools = "Tools", ideas = "Ideas"
+        case forYou = "For you", news = "News", rankings = "Rankings", tools = "Tools", ideas = "Ideas", saved = "Saved"
     }
 
+    /// The day to open on, from Search; nil is the latest.
+    let start: String?
     @State private var model: IntelligenceModel
     @State private var part = Part.forYou.rawValue
     @State private var page: WebPage?
     @State private var link: AppLink?
+    @State private var choosing = false
+    /// The last day read before this visit, for Catch up; nil until the first load.
+    @State private var since: String?
     /// The idea just put away, for Undo.
     @State private var dismissed: IntelIdea?
     @AppStorage(IntelligenceModel.readKey) private var read = ""
+    @AppStorage(SavedStory.key) private var savedData = Data()
+    @AppStorage(FollowedRank.key) private var followedData = Data()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var zoom
 
-    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
+    init(session: Session, day: String? = nil, onSessionEnded: @escaping @MainActor () -> Void) {
+        start = day
         _model = State(initialValue: IntelligenceModel(session: session, onSessionEnded: onSessionEnded))
         #if DEBUG
         if let part = UserDefaults.standard.string(forKey: "GSAMIntelPart") { _part = State(initialValue: part) }
@@ -35,25 +44,41 @@ struct IntelligenceView: View {
             case .loaded(false):
                 GSEmptyState(title: "Intelligence is off", symbol: "power.circle", message: "This company does not have Intelligence.")
             case .loaded:
-                WSChips(chips: chips, selection: $part).padding(.horizontal, -GS.Space.margin)
+                if model.choices.count > 1 {
+                    WSChips(chips: model.choices.map { .init(id: $0.id, label: $0.name) },
+                            selection: Binding(get: { model.company?.id ?? "" }, set: { id in Task { await model.choose(id) } }))
+                        .padding(.horizontal, -GS.Space.margin)
+                }
+                if chips.count > 1 { WSChips(chips: chips, selection: $part).padding(.horizontal, -GS.Space.margin) }
                 content
             }
         }
         .environment(\.intelCompany, model.company?.id)
         .refreshable { await model.open(day: model.day) }
         .task {
-            await model.open()
-            if let latest = model.latest { read = latest }
+            // Back from a story, the day on screen stays.
+            let first = since == nil
+            if first { since = read }
+            await model.open(day: first ? start : model.day)
+            if model.day == nil, let latest = model.latest, latest > read { read = latest }
         }
         .toolbar {
+            if model.topics != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Topics", systemImage: "slider.horizontal.3") { choosing = true }
+                }
+            }
             if model.days.count > 1 {
                 ToolbarItem(placement: .topBarTrailing) { days }
             }
         }
         .navigationDestination(for: IntelStory.self) { story in
-            IntelStoryView(story: story, companyId: model.company?.id ?? "")
+            IntelStoryView(story, companyId: model.company?.id ?? "", among: part == Part.saved.rawValue ? saved : model.stories + model.trends)
+                .navigationTransition(.zoom(sourceID: story, in: zoom))
         }
+        .navigationDestination(for: IntelRank.self) { IntelRankView(rank: $0, model: model) }
         .sheet(item: $page) { SafariView(url: $0.url).ignoresSafeArea() }
+        .sheet(isPresented: $choosing) { IntelTopicsView(model: model) }
         .appLink($link, session: model.session, onSessionEnded: {}, push: true)
         .alert("Not done", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
             Button("OK", role: .cancel) {}
@@ -69,6 +94,7 @@ struct IntelligenceView: View {
             case .rankings: !model.boards.isEmpty
             case .tools: !(model.pulse?.sections.tools ?? []).isEmpty
             case .ideas: !model.ideas.isEmpty
+            case .saved: !saved.isEmpty
             }
         }
         .map { .init(id: $0.rawValue, label: $0.rawValue, count: $0 == .ideas ? model.openIdeas.count : nil) }
@@ -81,7 +107,9 @@ struct IntelligenceView: View {
                 Button {
                     Task { await model.open(day: day) }
                 } label: {
-                    if day == (model.day ?? model.latest) { Label(IntelligenceModel.dayLabel(day), systemImage: "checkmark") } else { Text(IntelligenceModel.dayLabel(day)) }
+                    Text(IntelligenceModel.dayLabel(day))
+                    if let headline = model.headlines[day] { Text(headline) }
+                    if day == (model.day ?? model.latest) { Image(systemName: "checkmark") }
                 }
             }
         } label: { Label("Earlier days", systemImage: "calendar") }
@@ -93,11 +121,14 @@ struct IntelligenceView: View {
         switch chips.contains(where: { $0.id == part }) ? Part(rawValue: part) ?? .forYou : .forYou {
         case .forYou: forYou
         case .news: news
-        case .rankings: ForEach(model.boards) { IntelBoardCard(board: $0) { open($0) } }
+        case .rankings: ForEach(model.boards) { IntelBoardCard(board: $0) }
         case .tools: tools
         case .ideas: ideas
+        case .saved: ForEach(saved, id: \.self) { storyLink($0) }
         }
     }
+
+    private var saved: [IntelStory] { SavedStory.stories(savedData, companyId: model.company?.id) }
 
     // MARK: For you
 
@@ -117,15 +148,27 @@ struct IntelligenceView: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             if let script = model.script, let companyId = model.company?.id {
-                IntelListenBar(title: "Intelligence, \(IntelligenceModel.dayLabel(day))", script: script) {
+                IntelListenBar(title: "\(BriefingPlayer.newsTitle), \(IntelligenceModel.dayLabel(day))", script: script) {
                     BriefingPlayer.shared.read(script, title: $0, companyId: companyId, client: model.session.client)
                 }
             }
+        }
+        if model.day != nil {
+            Button { Task { await model.open() } } label: {
+                Label("Back to the latest", systemImage: "arrow.uturn.backward")
+                    .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary)
+                    .frame(minHeight: GS.Size.control).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } else {
+            catchUp
         }
         if let win = sections?.quickWin { quickWin(win) }
         if let lead = model.stories.first {
             section("Top story") { storyLink(lead, large: true) }
         }
+        // The rankings are always the latest, so they stay off earlier days.
+        if model.day == nil { following }
         if !model.trends.isEmpty {
             section("Worth knowing") { ForEach(model.trends) { storyLink($0) } }
         }
@@ -136,8 +179,64 @@ struct IntelligenceView: View {
             section("The week in review") { Text(review).intelBody().intelCard() }
         }
         if model.pulse == nil, model.briefing == nil {
+            nothingYet
+        }
+    }
+
+    /// The names followed on the rankings, wherever they stand today.
+    @ViewBuilder
+    private var following: some View {
+        let ranks = model.boards.flatMap(\.ranks).filter { FollowedRank.has($0, companyId: model.company?.id, in: followedData) }
+        if !ranks.isEmpty {
+            section("You follow") { GSGroupedCard { ForEach(ranks) { IntelRankRow(rank: $0, detail: $0.label) } } }
+        }
+    }
+
+    /// The days missed since the last visit, by headline.
+    @ViewBuilder
+    private var catchUp: some View {
+        let missed = model.missed(since: since ?? "").prefix(5)
+        if !missed.isEmpty {
+            section("Catch up") {
+                GSGroupedCard(dividerInset: GS.Space.l) {
+                    ForEach(missed, id: \.self) { day in
+                        Button { Task { await model.open(day: day) } } label: {
+                            HStack(spacing: GS.Space.m) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(IntelligenceModel.dayLabel(day)).font(GS.font(.caption, .semibold)).foregroundStyle(GS.mutedForeground)
+                                    Text(model.headlines[day] ?? "").font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
+                                        .multilineTextAlignment(.leading).lineLimit(2)
+                                }
+                                Spacer(minLength: GS.Space.xs)
+                                Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(GS.mutedForeground).accessibilityHidden(true)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityHint("Opens that day")
+                    }
+                }
+            }
+        }
+    }
+
+    /// The two steps to a first report: choose topics, then ask for it.
+    @ViewBuilder
+    private var nothingYet: some View {
+        if let topics = model.topics, !topics.topics.isEmpty, let companyId = model.company?.id {
             GSEmptyState(title: "Nothing to read yet", symbol: "newspaper",
-                         message: "Your agents have not published a report. Ask your lead to start a daily one.")
+                         message: "Your topics are ready. Ask your lead to write a report on them every morning.") {
+                IntelAskButton(item: .init(companyId: companyId, draft: topics.request))
+            }
+        } else if model.topics != nil, model.canManage {
+            GSEmptyState(title: "Choose what to follow", symbol: "newspaper",
+                         message: "Pick a few topics, such as your industry or your competitors. Your agents read up on them and write you a report.") {
+                Button("Choose topics") { choosing = true }.buttonStyle(GSPrimaryButtonStyle())
+            }
+        } else {
+            GSEmptyState(title: "Nothing to read yet", symbol: "newspaper",
+                         message: "Your agents have not published a report. An owner or admin can choose what they follow.")
         }
     }
 
@@ -156,7 +255,7 @@ struct IntelligenceView: View {
                     Button("Open it") { page = WebPage(url: url) }.buttonStyle(GSPrimaryButtonStyle())
                 }
                 if let companyId = model.company?.id {
-                    IntelAskButton(item: .init(companyId: companyId, draft: "About today's quick win \"\(win.title)\": "))
+                    IntelAskButton(item: .init(companyId: companyId, draft: "About the quick win \"\(win.title)\"\(model.day.map { " from \(IntelligenceModel.dayLabel($0))" } ?? ""): "))
                 }
             }
         }
@@ -306,7 +405,13 @@ struct IntelligenceView: View {
     }
 
     private func storyLink(_ story: IntelStory, large: Bool = false) -> some View {
-        NavigationLink(value: story) { IntelStoryCard(story: story, large: large) }.buttonStyle(.plain)
+        NavigationLink(value: story) { IntelStoryCard(story: story, large: large) }
+            .buttonStyle(.plain)
+            .matchedTransitionSource(id: story, in: zoom) { $0.clipShape(.rect(cornerRadius: GS.Radius.card)) }
+            .contextMenu {
+                if let companyId = model.company?.id { SaveStoryButton(story: story, companyId: companyId) }
+                if let url = story.url { ShareLink(item: url, subject: Text(story.title)) }
+            }
     }
 
     private func open(_ text: String?) { if let url = IntelligenceModel.web(text) { page = WebPage(url: url) } }
@@ -323,15 +428,15 @@ struct IntelligenceView: View {
 
 // MARK: - Cards
 
-private extension Text {
+extension Text {
     func intelBody() -> some View { font(GS.font(.subheadline)).foregroundStyle(GS.foreground).fixedSize(horizontal: false, vertical: true) }
 }
 
 private extension Label {
-    func intelBody() -> some View { font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground).fixedSize(horizontal: false, vertical: true) }
+    func intelBody() -> some View { labelStyle(CompactLabelStyle(iconWidth: 22)).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground).fixedSize(horizontal: false, vertical: true) }
 }
 
-private extension View {
+extension View {
     func intelCard(tint: Color? = nil) -> some View {
         padding(GS.Space.l).frame(maxWidth: .infinity, alignment: .leading).gsGlass(cornerRadius: GS.Radius.card, tint: tint)
     }
@@ -429,6 +534,8 @@ private struct IntelListenBar: View {
                         Group {
                             if preparing { ProgressView().tint(GS.primaryForeground) } else { Image(systemName: mine && player.phase == .playing ? "pause.fill" : "play.fill") }
                         }
+                        // Sized to its circle, not to the text.
+                        .font(.system(size: 18, weight: .bold))
                         .foregroundStyle(GS.primaryForeground)
                         .frame(width: GS.Size.control, height: GS.Size.control)
                         .background(Circle().fill(GS.primary))
@@ -448,7 +555,7 @@ private struct IntelListenBar: View {
                     }
                     Spacer(minLength: 0)
                     if active {
-                        Button { player.stop() } label: { Image(systemName: "xmark").font(GS.font(.footnote, .bold)).foregroundStyle(GS.mutedForeground).frame(width: GS.Size.control, height: GS.Size.control) }
+                        Button { player.stop() } label: { Image(systemName: "xmark").font(GS.font(.footnote, .bold)).foregroundStyle(GS.mutedForeground).gsIconButton() }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Stop")
                     }
@@ -476,52 +583,17 @@ private struct IntelListenBar: View {
 
 private struct IntelBoardCard: View {
     let board: IntelBoard
-    let open: (String?) -> Void
     @State private var all = false
 
     var body: some View {
-        let entries = board.entries ?? []
+        let ranks = board.ranks
         VStack(alignment: .leading, spacing: GS.Space.m) {
-            GSSectionHeader(board.label, actionTitle: entries.count > 5 ? (all ? "Show fewer" : "Show all \(entries.count)") : nil) {
+            GSSectionHeader(board.label, actionTitle: ranks.count > 5 ? (all ? "Show fewer" : "Show all \(ranks.count)") : nil) {
                 withAnimation(.snappy) { all.toggle() }
             }
             GSGroupedCard {
-                ForEach(all ? entries : Array(entries.prefix(5))) { entry in
-                    Button { open(entry.url) } label: {
-                        HStack(spacing: GS.Space.m) {
-                            Text("\(entry.rank)").font(GS.font(.headline, .bold)).monospacedDigit().foregroundStyle(GS.primary).frame(minWidth: 24)
-                            IntelLogo(domain: entry.domain, url: entry.url)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(entry.name).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
-                                if let maker = entry.maker { Text(maker).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground) }
-                            }
-                            Spacer(minLength: 0)
-                            VStack(alignment: .trailing, spacing: 2) {
-                                if let score = entry.score { Text(score.formatted(.number.precision(.fractionLength(0 ... 1)))).font(GS.font(.subheadline, .bold)).monospacedDigit().foregroundStyle(GS.foreground) }
-                                movement(entry.movement)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    // Without a source it is a plain row, not a greyed-out one.
-                    .allowsHitTesting(IntelligenceModel.web(entry.url) != nil)
-                    .accessibilityElement(children: .combine)
-                }
+                ForEach(all ? ranks : Array(ranks.prefix(5))) { IntelRankRow(rank: $0, detail: $0.entry.maker) }
             }
-        }
-    }
-
-    @ViewBuilder
-    private func movement(_ move: IntelBoard.Movement?) -> some View {
-        if move?.isNew == true {
-            Text("New").font(GS.font(.caption, .semibold)).foregroundStyle(GS.primary)
-        } else if let delta = move?.rankDelta, delta != 0 {
-            Label("\(abs(delta))", systemImage: delta > 0 ? "arrow.up" : "arrow.down")
-                .labelStyle(.titleAndIcon)
-                .font(GS.font(.caption, .semibold)).monospacedDigit()
-                .foregroundStyle(delta > 0 ? GS.primary : GS.destructive)
-                .accessibilityLabel(delta > 0 ? "Up \(delta)" : "Down \(-delta)")
         }
     }
 }
@@ -545,9 +617,18 @@ struct IntelAskButton: View {
 // MARK: - One story
 
 struct IntelStoryView: View {
-    let story: IntelStory
+    /// Starts as the one tapped; "Next" moves on without going back to the list.
+    @State private var story: IntelStory
     let companyId: String
+    /// As it was when the page opened, so taking a story out of Saved keeps the place.
+    @State private var list: [IntelStory]
     @State private var page: WebPage?
+
+    init(_ story: IntelStory, companyId: String, among list: [IntelStory] = []) {
+        _story = State(initialValue: story)
+        self.companyId = companyId
+        _list = State(initialValue: list)
+    }
 
     var body: some View {
         SettingsScroll(waves: true) {
@@ -579,12 +660,41 @@ struct IntelStoryView: View {
                 }
                 IntelAskButton(item: .init(companyId: companyId, draft: "About \"\(story.title)\"\(story.url.map { " (\($0.absoluteString))" } ?? ""): "))
             }
+            if list.count > 1 { onward }
         }
+        // Each story starts at its top.
+        .id(story)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { SaveStoryButton(story: story, companyId: companyId) }
             if let url = story.url { ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url, subject: Text(story.title)) } }
         }
         .sheet(item: $page) { SafariView(url: $0.url).ignoresSafeArea() }
+    }
+
+    @ViewBuilder
+    private var onward: some View {
+        if let next = IntelStory.next(after: story, in: list) {
+            Button {
+                withAnimation { story = next.story }
+                AccessibilityNotification.ScreenChanged().post()
+            } label: {
+                HStack(spacing: GS.Space.m) {
+                    VStack(alignment: .leading, spacing: GS.Space.xs) {
+                        Text("Next, \(next.place) of \(list.count)").font(GS.font(.footnote, .semibold)).foregroundStyle(GS.mutedForeground)
+                        Text(next.story.title).font(GS.font(.headline, .semibold)).foregroundStyle(GS.foreground).multilineTextAlignment(.leading)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "arrow.right").font(.headline).foregroundStyle(GS.primary).accessibilityHidden(true)
+                }
+                .intelCard()
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+        } else {
+            Text("That is the last story.").font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground).frame(maxWidth: .infinity)
+        }
     }
 
     private func part(_ title: String, tint: Color? = nil, @ViewBuilder _ content: () -> some View) -> some View {
@@ -593,6 +703,21 @@ struct IntelStoryView: View {
             content()
         }
         .intelCard(tint: tint)
+    }
+}
+
+/// Keeps a story to read later, or takes it out again.
+private struct SaveStoryButton: View {
+    let story: IntelStory
+    let companyId: String
+    @AppStorage(SavedStory.key) private var data = Data()
+
+    var body: some View {
+        let saved = SavedStory.has(story, companyId: companyId, in: data)
+        Button { data = SavedStory.toggle(story, companyId: companyId, in: data) } label: {
+            Label(saved ? "Remove from Saved" : "Save for later", systemImage: saved ? "bookmark.fill" : "bookmark")
+        }
+        .sensoryFeedback(.selection, trigger: saved)
     }
 }
 

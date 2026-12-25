@@ -14,35 +14,49 @@ struct MessagesView: View {
     @ScaledMetric(relativeTo: .body) private var buttonClearance: CGFloat = 72
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// The open chat when the list and the chat sit side by side (iPad, and
+    /// large iPhones in landscape). On a narrow screen the chat is pushed instead.
+    @State private var selection: Conversation?
+
     var body: some View {
-        NavigationStack(path: $path) {
-            content
-                // Search is the one control row: pinned under the title, so
-                // it is a thumb away however far the list has scrolled.
-                .gsScreen("Messages", subtitle: model.unreadCount > 0 ? "\(model.unreadCount) unread" : nil, controls: {
-                    SearchField(text: $model.search, prompt: "Search names and messages", focused: $searchFocused)
-                })
-                .navigationDestination(for: Conversation.self) { conversation in
-                    ChatView(
-                        model: ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded),
-                        showsCompany: session.companies.count > 1
-                    )
-                    .onAppear { model.markOpened(conversation.id) }
-                    .onDisappear { Task { await model.load() } }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    // Out of the way while searching, so it never covers results over the keyboard.
-                    if model.search.isEmpty, !searchFocused { newMessageButton }
-                }
-                .appLink($link, session: session, onSessionEnded: onSessionEnded, push: true)
-                .sheet(isPresented: $showingNewMessage) {
-                    NewMessageSheet(model: model) { conversation in
-                        showingNewMessage = false
-                        path.append(conversation)
+        Group {
+            if sizeClass == .regular {
+                NavigationSplitView {
+                    decorated(list(selection: $selection))
+                } detail: {
+                    NavigationStack {
+                        if let selection {
+                            chat(selection).id(selection.id)
+                        } else {
+                            GSEmptyState(
+                                title: "Pick a chat",
+                                symbol: "bubble.left.and.bubble.right",
+                                message: "Choose a chat on the left, or start a new message."
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(GS.background)
+                        }
                     }
                 }
+            } else {
+                NavigationStack(path: $path) {
+                    decorated(list(selection: nil))
+                        .navigationDestination(for: Conversation.self) { chat($0) }
+                }
+            }
         }
-        .onChange(of: model.pendingAgentId) { openPendingChat() }
+        // Keep the open chat open when a window is resized across the
+        // breakpoint (Split View, Stage Manager, rotating a Pro Max).
+        .onChange(of: sizeClass) { _, newValue in
+            if newValue == .regular {
+                if let open = path.last { selection = open }
+                path = []
+            } else if let open = selection {
+                path = [open]
+            }
+        }
+        .onChange(of: model.pendingAgentId) { Task { await openPendingChat() } }
         .alert("Pin not saved", isPresented: Binding(get: { model.pinError != nil }, set: { if !$0 { model.pinError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -50,16 +64,16 @@ struct MessagesView: View {
         }
         .task {
             await model.loadIfStale()
-            openPendingChat()
+            await openPendingChat()
             #if DEBUG
             if DemoMode.opensFirstChat, let first = model.visible.first {
                 DemoMode.opensFirstChat = false
-                path.append(first)
+                open(first)
             }
             if let id = DemoMode.opensAgentChat {
                 DemoMode.opensAgentChat = nil
                 model.pendingAgentId = id
-                openPendingChat()
+                await openPendingChat()
             }
             if DemoMode.opensNewMessage {
                 DemoMode.opensNewMessage = false
@@ -69,48 +83,106 @@ struct MessagesView: View {
         }
     }
 
+    private var isEmpty: Bool {
+        if case let .loaded(rows) = model.state { rows.isEmpty } else { false }
+    }
+
     /// Any agent to message, in any company.
     private var hasAgents: Bool { model.agents.contains { !$0.agents.isEmpty } }
 
+    private func open(_ conversation: Conversation) {
+        if sizeClass == .regular {
+            selection = conversation
+        } else {
+            path.append(conversation)
+        }
+    }
+
+    private func chat(_ conversation: Conversation) -> some View {
+        ChatView(
+            model: ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded),
+            showsCompany: session.companies.count > 1
+        )
+        .onAppear { model.markOpened(conversation.id) }
+        .onDisappear { Task { await model.load() } }
+    }
+
+    /// Title, toolbar, the New message button and its sheet: the same in both layouts.
+    private func decorated(_ list: some View) -> some View {
+        list
+            // Search is the one control row: pinned under the title, so
+            // it is a thumb away however far the list has scrolled.
+            .gsScreen("Messages", subtitle: model.unreadCount > 0 ? "\(model.unreadCount) unread" : nil, controls: {
+                SearchField(text: $model.search, prompt: "Search names and messages", focused: $searchFocused)
+            })
+            .overlay(alignment: .bottomTrailing) {
+                // Out of the way while searching, so it never covers results over the keyboard.
+                // An empty list has its own buttons.
+                if model.search.isEmpty, !searchFocused, !isEmpty { newMessageButton }
+            }
+            .appLink($link, session: session, onSessionEnded: onSessionEnded)
+            .sheet(isPresented: $showingNewMessage) {
+                NewMessageSheet(model: model) { conversation in
+                    showingNewMessage = false
+                    open(conversation)
+                }
+            }
+    }
+
+    /// With a selection, tapping a row selects it (side by side); without,
+    /// the row pushes its chat.
+    @ViewBuilder
+    private func list(selection: Binding<Conversation?>?) -> some View {
+        if let selection {
+            styled(List(selection: selection) { rows })
+        } else {
+            styled(List { rows })
+        }
+    }
+
     /// Opens the agent chat a widget asked for, over whatever was open.
-    private func openPendingChat() {
-        if let chat = model.takePendingChat() { path = [chat] }
+    private func openPendingChat() async {
+        guard let chat = await model.findPendingChat() else { return }
+        if sizeClass == .regular { selection = chat } else { path = [chat] }
     }
 
     /// One List from the first frame, with loading and errors laid over it.
     /// Search is the screen's control row rather than the bar's search
     /// drawer: on iOS 27 an always-shown drawer forces the small title.
-    private var content: some View {
-        List {
-            // Pinned chats on top (the lead first), then the rest; one list while searching.
-            let rows = model.visible
-            let pinned = model.search.isEmpty ? rows.filter(\.isPinned) : []
-            let others = pinned.isEmpty ? rows : rows.filter { !$0.isPinned }
-            if !pinned.isEmpty {
-                Section {
-                    ForEach(pinned, content: row)
-                } header: {
-                    GSSectionHeader("Pinned", symbol: "pin.fill")
-                }
-                Section {
-                    ForEach(others, content: row)
-                } header: {
-                    if !others.isEmpty { GSSectionHeader("All chats") }
-                }
-            } else {
-                ForEach(others, content: row)
+    @ViewBuilder
+    private var rows: some View {
+        // Pinned chats on top (the lead first), then the rest; one list while searching.
+        let all = model.visible
+        let pinned = model.search.isEmpty ? all.filter(\.isPinned) : []
+        let others = pinned.isEmpty ? all : all.filter { !$0.isPinned }
+        if !pinned.isEmpty {
+            Section {
+                ForEach(pinned, content: row)
+            } header: {
+                GSSectionHeader("Pinned", symbol: "pin.fill")
             }
-            // Room so the last row clears the New message button.
-            Color.clear.frame(height: buttonClearance)
-                .listRowBackground(GS.background)
-                .listRowSeparator(.hidden)
+            Section {
+                ForEach(others, content: row)
+            } header: {
+                if !others.isEmpty { GSSectionHeader("All chats") }
+            }
+        } else {
+            ForEach(others, content: row)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .gsScrollEdgeFade()
-        .animation(reduceMotion ? nil : .snappy, value: model.visible.map(\.id))
-        .refreshable { await model.load() }
-        .overlay { stateOverlay }
+        // Room so the last row clears the New message button.
+        Color.clear.frame(height: buttonClearance)
+            .listRowBackground(GS.background)
+            .listRowSeparator(.hidden)
+    }
+
+    private func styled(_ list: some View) -> some View {
+        list
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .gsScrollEdgeFade()
+            .animation(reduceMotion ? nil : .snappy, value: model.visible.map(\.id))
+            .refreshable { await model.load() }
+            .overlay { stateOverlay }
     }
 
     private func row(_ conversation: Conversation) -> some View {
@@ -180,7 +252,14 @@ struct MessagesView: View {
                             link = action.link(prefix: session.companies.first?.issuePrefix)
                         }
                         .buttonStyle(GSPrimaryButtonStyle())
+                        if model.people.contains(where: { !$0.people.isEmpty }) {
+                            Button("Message a person") { showingNewMessage = true }
+                                .font(GS.font(.body, .semibold))
+                                .foregroundStyle(GS.primary)
+                                .frame(minHeight: GS.Size.control)
+                        }
                     }
+                    .task { await model.loadPeople() }
                 } else {
                     GSEmptyState(
                         title: "No results for \u{201C}\(model.search)\u{201D}",

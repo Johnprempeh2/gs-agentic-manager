@@ -89,27 +89,12 @@ enum RemotePush {
         return (try? await client.postComment(issueId: issueId, body: body, clientRequestId: requestId)) != nil
     }
 
-    /// Where a push's web link opens in the app: tabs for lists, the
-    /// screen itself for a task, deal, project or goal.
+    /// Where a push's web link opens in the app, as any link in GSAM does.
+    /// Today when the app has no screen for it.
     static func deepLink(forWebPath path: String) -> URL {
-        let parts = path.split(separator: "/").map(String.init)
-        if parts.count > 2, ["issues", "pipelines", "projects", "goals", "organisations", "clients", "agents"].contains(parts[1]) {
-            return DeepLink.open(path).url
-        }
-        return tabLink(forWebPath: path)
-    }
-
-    private static func tabLink(forWebPath path: String) -> URL {
-        let parts = path.split(separator: "/").map(String.init)
-        let screen = parts.dropFirst().first ?? ""
-        let target = switch screen {
-        case "decisions": "decisions"
-        case "inbox": "inbox"
-        case "issues": "tasks"
-        case "messages", "chats": "messages"
-        default: "today"
-        }
-        return URL(string: "gsam://\(target)")!
+        let link = AppLink(href: path)
+        if case .web = link { return DeepLink.today.url }
+        return link.tabURL ?? DeepLink.open(path).url
     }
 }
 
@@ -151,12 +136,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 
     /// A silent push (`content-available`) runs the background refresh.
-    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
-        guard (userInfo["aps"] as? [String: Any])?["content-available"] as? Int == 1 else { return .noData }
-        switch await BackgroundRefresh.run() {
-        case .refreshed, .signedOut: return .newData
-        case .offline: return .failed
-        case nil: return .noData
+    /// The completion-handler form, so iOS gets its answer on the main thread (see NotificationRouter).
+    func application(
+        _ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler done: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        guard (userInfo["aps"] as? [String: Any])?["content-available"] as? Int == 1 else { return done(.noData) }
+        Task {
+            switch await BackgroundRefresh.run() {
+            case .refreshed, .signedOut: done(.newData)
+            case .offline: done(.failed)
+            case nil: done(.noData)
+            }
         }
     }
 

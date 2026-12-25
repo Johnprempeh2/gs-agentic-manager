@@ -1,12 +1,32 @@
-# GSAM for iPhone
+# GSAM for iPhone and iPad
 
 A native SwiftUI app that shows what needs John's approval and what work is
 blocked, across every GSAM company his login can see, and answers three Siri commands.
+
+## Devices and screen sizes
+
+One app for iPhone and iPad, iOS 18 or later. Screens lay out by width
+(size class), never by device model, so iPad Split View, Stage Manager
+windows and new screen sizes need no extra code:
+
+- **Narrow** (every iPhone in portrait, iPad Slide Over and 1/3 Split View):
+  tab bar at the bottom; a chat or task pushes full screen.
+- **Wide** (iPad, and Plus or Pro Max iPhones in landscape): the list and the
+  open chat or task sit side by side. On iPad the tabs can also open as a sidebar.
+- Text, cards and chat bubbles stop at a readable width (`Design/Adaptive.swift`),
+  so lines never run edge to edge on a 13-inch iPad.
+- Resizing a window across the breakpoint keeps the open chat or task open.
+
+CI takes screenshots on iPhone SE (with the largest text size), a Pro Max and
+an iPad Pro, in portrait and landscape (`-GSAMLandscape` in demo mode).
 
 ## How it reaches GSAM
 
 The phone talks to the same server as the browser, over Tailscale. John types
 the server's `https://` address once on the sign-in screen.
+
+Settings, Another device shows a QR code of `gsam://connect?server=<address>`. It
+only fills in the address on the sign-in screen; it never signs anyone in.
 
 ## How it signs in
 
@@ -46,7 +66,7 @@ itself read.
 
 ## Siri
 
-Three App Shortcuts, ready as soon as the app is installed (no setup in the
+App Shortcuts, ready as soon as the app is installed (no setup in the
 Shortcuts app). Apple needs the app name in every phrase.
 
 | Say                                  | Siri does                                             | Routes |
@@ -54,6 +74,9 @@ Shortcuts app). Apple needs the app name in every phrase.
 | "GSAM status"                        | Says how many items need you, how many tasks are blocked, and the longest wait | `attention?sort=decide`, `blocked-work` for each company |
 | "What needs my approval in GSAM"     | Reads the top three items of the attention feed, most severe first | `attention?sort=decide` for each company |
 | "Add a GSAM task"                    | Asks for the title and the company, then creates the task | `POST /api/companies/:id/issues` with `{ "title" }` |
+| "What's the news in GSAM"            | The day's headline from Intelligence                  | `GET /api/companies/:id/intelligence/reports` |
+
+The News widget shows the same headline and opens `gsam://intelligence`.
 
 The intents run in the background with the same Keychain token and server
 address as the app. With no saved sign-in, Siri says "Open GSAM and sign in

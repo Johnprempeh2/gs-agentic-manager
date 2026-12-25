@@ -85,7 +85,7 @@ final class WeekRecapModel {
             .flatMap { calendar.date(byAdding: .day, value: -1, to: $0.end) } ?? now.addingTimeInterval(14 * 86_400)
         let lastDue = WeekRecap.isoDay(lastDay, calendar: calendar)
 
-        var input = WeekInput(company: session.companies.count == 1 ? session.companies[0].name : "Greatstone")
+        var input = WeekInput(company: WeekRecap.place(session.companies.map(\.name)))
         try await withThrowingTaskGroup(of: WeekInput.self) { group in
             for company in session.companies {
                 group.addTask {

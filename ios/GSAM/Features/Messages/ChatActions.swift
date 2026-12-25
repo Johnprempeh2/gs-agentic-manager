@@ -58,6 +58,19 @@ final class ChatActionsModel {
     }
 
     func receipt(for decision: CompanyDecision) -> Receipt? { receipts[decision.id] }
+
+    /// The agent's last message is spoken for: its card waits under it, or you
+    /// answered one since. Suggested replies would answer the wrong thing.
+    func answers(messageAt date: Date) -> Bool {
+        // A card is raised a moment before or after the message that explains it.
+        shown.contains { receipts[$0.id].map { $0.at >= date } ?? ($0.card.waitingSinceOrActivity >= date.addingTimeInterval(-120)) }
+    }
+    /// The last one decided here, once it is sent and the agent can go on.
+    func isLatestAnswer(_ decision: CompanyDecision) -> Bool {
+        guard decided.last?.id == decision.id, let receipt = receipts[decision.id], !receipt.sending else { return false }
+        return ["answered", "approved"].contains(receipt.verb)
+    }
+
     func isHeld(_ decision: CompanyDecision) -> Bool { decisions.held?.decision.id == decision.id }
 
     /// A card is this chat's when this chat's agent raised it or recommends it,

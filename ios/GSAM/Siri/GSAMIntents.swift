@@ -68,6 +68,16 @@ struct BriefIntent: AppIntent {
     }
 }
 
+struct NewsIntent: AppIntent {
+    static let title: LocalizedStringResource = "GSAM news"
+    static let description = IntentDescription("Says the day's headline from Intelligence.")
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        let reply = try await SiriCommands.spoken { try await SiriCommands.live().news() }
+        return .result(value: reply, dialog: "\(reply)")
+    }
+}
+
 /// Opens GSAM and plays "Your briefing" in the lead agent's voice; it keeps
 /// playing with the screen locked.
 struct PlayBriefingIntent: AppIntent {
@@ -283,6 +293,15 @@ struct GSAMShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "GSAM brief",
             systemImageName: "sun.horizon"
+        )
+        AppShortcut(
+            intent: NewsIntent(),
+            phrases: [
+                "What's the news in \(.applicationName)",
+                "\(.applicationName) news",
+            ],
+            shortTitle: "GSAM news",
+            systemImageName: "newspaper"
         )
         AppShortcut(
             intent: ApproveTopIntent(),

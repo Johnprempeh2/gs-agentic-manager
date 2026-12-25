@@ -2,8 +2,8 @@ import MessageUI
 import SwiftUI
 
 /// What someone new tells Greatstone when they ask for their own GSAM.
-struct GSAMEnquiry: Equatable {
-    enum Purpose: Equatable {
+struct GSAMEnquiry: Codable, Equatable {
+    enum Purpose: String, Codable {
         /// A new company, from the sign-in screen.
         case newOffice
         /// A company that uses GSAM and has no plan recorded.
@@ -11,7 +11,7 @@ struct GSAMEnquiry: Equatable {
     }
 
     /// Jobs to hand over: the parts of GSAM that are sold, in plain words.
-    enum Area: String, CaseIterable, Identifiable {
+    enum Area: String, CaseIterable, Codable, Identifiable {
         case crm = "Sales and CRM", marketing = "Marketing and content", website = "Website", booking = "Booking",
              strategy = "Goals and reporting", knowledge = "Company knowledge", software = "Software development"
         var id: String { rawValue }
@@ -26,6 +26,26 @@ struct GSAMEnquiry: Equatable {
             case .software: "chevron.left.forwardslash.chevron.right"
             }
         }
+
+        /// The agent that would do it: an example, so roles and no names.
+        var agent: Agent {
+            switch self {
+            case .crm: Agent(role: "Sales agent", firstWeek: "Follows up the quotes nobody has answered", asks: "before an email goes out")
+            case .marketing: Agent(role: "Marketing agent", firstWeek: "Plans a month of posts in your voice", asks: "before anything is posted")
+            case .website: Agent(role: "Website agent", firstWeek: "Finds the broken links and slow pages", asks: "before a page changes")
+            case .booking: Agent(role: "Bookings agent", firstWeek: "Reads the bookings inbox and suggests times", asks: "before a booking is confirmed")
+            case .strategy: Agent(role: "Reporting agent", firstWeek: "Writes a one-page report every Friday", asks: "before a report is shared")
+            case .knowledge: Agent(role: "Knowledge agent", firstWeek: "Reads your files and answers questions about them", asks: "when two files disagree")
+            case .software: Agent(role: "Software agent", firstWeek: "Fixes small faults and tests each one", asks: "before anything goes live")
+            }
+        }
+    }
+
+    struct Agent: Equatable {
+        let role: String
+        let firstWeek: String
+        /// Finishes "Asks you ".
+        let asks: String
     }
 
     /// The website form's own choices.
@@ -34,6 +54,12 @@ struct GSAMEnquiry: Equatable {
     static let address = "dx@greatstonesoftware.co.uk"
     /// The same enquiry on the website, with GSAM already chosen.
     static let webForm = URL(string: "https://greatstoneint.com/contact#enquire/gs-agentic-manager")!
+    /// When someone new last asked from this phone; the sign-in screen shows it until they sign in.
+    static let askedKey = "gsam.enquiryAt"
+    /// An enquiry someone new began and has not sent, so a phone call does not cost them their answers.
+    static let draftKey = "gsam.enquiryDraft"
+    /// What they asked for, kept on this phone until their first agent has heard it.
+    static let sentKey = "gsam.enquirySent"
     static let privacy = URL(string: "https://greatstoneint.com/privacy")!
 
     var purpose = Purpose.newOffice
@@ -49,6 +75,43 @@ struct GSAMEnquiry: Equatable {
     var ready: Bool { !Self.trim(name).isEmpty && !Self.trim(company).isEmpty }
     var started: Bool { self != GSAMEnquiry(purpose: purpose) }
 
+    static func draft(in defaults: UserDefaults = .standard) -> GSAMEnquiry? {
+        defaults.data(forKey: draftKey).flatMap { try? JSONDecoder().decode(GSAMEnquiry.self, from: $0) }
+    }
+
+    /// Only a new company's enquiry is kept; an emptied one is forgotten.
+    func keep(in defaults: UserDefaults = .standard) {
+        guard purpose == .newOffice else { return }
+        if started, let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.draftKey) } else { defaults.removeObject(forKey: Self.draftKey) }
+    }
+
+    static func sent(in defaults: UserDefaults = .standard) -> GSAMEnquiry? {
+        defaults.data(forKey: sentKey).flatMap { try? JSONDecoder().decode(GSAMEnquiry.self, from: $0) }
+    }
+
+    /// Off to Greatstone: remembered for the sign-in screen and their first agent, and no longer a draft.
+    func handOver(in defaults: UserDefaults = .standard) {
+        guard purpose == .newOffice else { return }
+        defaults.set(Date.now.timeIntervalSince1970, forKey: Self.askedKey)
+        defaults.set(try? JSONEncoder().encode(self), forKey: Self.sentKey)
+        defaults.removeObject(forKey: Self.draftKey)
+    }
+
+    private var picked: [String] { Area.allCases.filter(areas.contains).map(\.rawValue) }
+
+    /// For their first agent: the work, not who they are, which it knows. Nil when they only left a name.
+    var brief: String? {
+        var parts: [String] = []
+        if !picked.isEmpty { parts.append("We want help with:\n" + picked.map { "- \($0)" }.joined(separator: "\n")) }
+        if !Self.trim(note).isEmpty { parts.append(Self.trim(note)) }
+        guard !parts.isEmpty else { return nil }
+        if !size.isEmpty { parts.append("Team size: \(size)") }
+        return parts.joined(separator: "\n\n")
+    }
+
+    /// "Sales and CRM, Booking", or their own words.
+    var gist: String { picked.isEmpty ? Self.trim(note) : picked.joined(separator: ", ") }
+
     var subject: String {
         purpose == .newOffice ? "GSAM for \(Self.trim(company))" : "GSAM plan for \(Self.trim(company))"
     }
@@ -58,7 +121,6 @@ struct GSAMEnquiry: Equatable {
         var lines = [purpose == .newOffice ? "I would like GSAM set up for my company." : "I would like to talk about a GSAM plan for my company.", "",
                      "Name: \(Self.trim(name))", "Company: \(Self.trim(company))"]
         if !size.isEmpty { lines.append("Team size: \(size)") }
-        let picked = Area.allCases.filter(areas.contains).map(\.rawValue)
         if !picked.isEmpty { lines += ["", "Work to hand over:"] + picked.map { "- \($0)" } }
         if !Self.trim(note).isEmpty { lines += ["", Self.trim(note)] }
         return (lines + ["", "Sent from the GSAM iPhone app."]).joined(separator: "\n")
@@ -82,32 +144,53 @@ struct NewToGSAMView: View {
     @State private var enquiry: GSAMEnquiry
     @State private var mail: Mail?
     @State private var web: WebPage?
-    @State private var handedOver = false
+    @State private var handedOver: Bool
     @State private var asksToLeave = false
+    @State private var sent = GSAMEnquiry.sent()
+    /// The form before anyone touched it.
+    private let blank: GSAMEnquiry
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(purpose: GSAMEnquiry.Purpose = .newOffice, company: String = "", name: String = "") {
-        _enquiry = State(initialValue: GSAMEnquiry(purpose: purpose, name: name, company: company))
+    init(purpose: GSAMEnquiry.Purpose = .newOffice, company: String = "", name: String = "", asked: Bool = false, areas: Set<GSAMEnquiry.Area> = []) {
+        blank = GSAMEnquiry(purpose: purpose, name: name, company: company)
+        let draft = purpose == .newOffice ? GSAMEnquiry.draft() : nil
+        // Agents picked while looking around join what they had begun.
+        var enquiry = draft ?? blank
+        enquiry.areas.formUnion(areas)
+        _handedOver = State(initialValue: asked && draft == nil && areas.isEmpty)
+        _enquiry = State(initialValue: enquiry)
     }
+
+    private var unsent: Bool { enquiry != blank && !handedOver }
 
     var body: some View {
         NavigationStack {
             Group { if handedOver { thanks } else { form } }
+                .gsHardTopEdge()
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button(handedOver ? "Done" : "Cancel") { if enquiry.started, !handedOver { asksToLeave = true } else { dismiss() } }
-                            .confirmationDialog("Leave without sending?", isPresented: $asksToLeave, titleVisibility: .visible) {
-                                Button("Leave", role: .destructive) { dismiss() }
+                        Button(handedOver ? "Done" : "Cancel") { if unsent { asksToLeave = true } else { dismiss() } }
+                            .confirmationDialog(enquiry.purpose == .newOffice ? "Keep this enquiry?" : "Leave without sending?", isPresented: $asksToLeave, titleVisibility: .visible) {
+                                if enquiry.purpose == .newOffice {
+                                    Button("Keep for later") { enquiry.keep(); dismiss() }
+                                    Button("Delete", role: .destructive) { blank.keep(); dismiss() }
+                                } else {
+                                    Button("Leave", role: .destructive) { dismiss() }
+                                }
+                            } message: {
+                                Text(enquiry.purpose == .newOffice ? "Nothing has been sent. If you keep it, it stays on this phone." : "Nothing has been sent.")
                             }
                     }
                 }
         }
         .font(GS.font(.body))
         .tint(GS.primary)
-        .interactiveDismissDisabled(enquiry.started && !handedOver)
+        .interactiveDismissDisabled(unsent)
+        .onChange(of: enquiry) { _, new in new.keep() }
         .sheet(item: $mail) { mail in
             MailComposer(mail: mail) { sent in
                 self.mail = nil
@@ -116,7 +199,12 @@ struct NewToGSAMView: View {
             .ignoresSafeArea()
         }
         .sheet(item: $web) { SafariView(url: $0.url).ignoresSafeArea() }
-        .sensoryFeedback(.success, trigger: handedOver)
+        .sensoryFeedback(.success, trigger: handedOver) { _, new in new }
+        .onChange(of: handedOver) { _, new in
+            guard new, enquiry.purpose == .newOffice else { return }
+            enquiry.handOver()
+            sent = enquiry
+        }
     }
 
     // MARK: The form
@@ -152,6 +240,10 @@ struct NewToGSAMView: View {
                 .sensoryFeedback(.selection, trigger: enquiry.areas)
             }
 
+            if enquiry.purpose == .newOffice, !enquiry.areas.isEmpty {
+                team(enquiry.areas, title: "The team you could have", note: "An example of a first week. You agree the real team with Greatstone.")
+            }
+
             SettingsSection("About you") {
                 SettingsField(title: "Your name", text: $enquiry.name).textContentType(.name)
                 SettingsField(title: "Company", text: $enquiry.company).textContentType(.organizationName)
@@ -183,10 +275,43 @@ struct NewToGSAMView: View {
         SettingsLabel(title: title, symbol: symbol, subtitle: detail).accessibilityElement(children: .combine)
     }
 
+    /// Grows as they pick: what each agent would do first, and where it stops to ask.
+    private func team(_ areas: Set<GSAMEnquiry.Area>, title: String, note: String) -> some View {
+        SettingsSection {
+            member("sparkles", "Lead agent", "Shares out the work, checks it and answers your questions", "when something needs a person")
+            ForEach(GSAMEnquiry.Area.allCases.filter(areas.contains)) { area in
+                member(area.symbol, area.agent.role, area.agent.firstWeek, area.agent.asks)
+            }
+        } header: {
+            Text(title)
+        } footer: {
+            Text(note)
+        }
+        .transition(.opacity)
+    }
+
+    private func member(_ symbol: String, _ role: String, _ does: String, _ asks: String) -> some View {
+        HStack(alignment: .top, spacing: GS.Space.m) {
+            Image(systemName: symbol)
+                .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary)
+                .frame(width: 40, height: 40).background(Circle().fill(GS.limeWash)).accessibilityHidden(true)
+                .settingsPicture(width: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(role).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
+                Text(does).font(GS.font(.subheadline)).foregroundStyle(GS.foreground)
+                Label("Asks you \(asks)", systemImage: "checkmark.seal")
+                    .font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     private func areaButton(_ area: GSAMEnquiry.Area) -> some View {
         let picked = enquiry.areas.contains(area)
         return Button {
-            if picked { enquiry.areas.remove(area) } else { enquiry.areas.insert(area) }
+            withAnimation(reduceMotion ? nil : .smooth) {
+                if picked { enquiry.areas.remove(area) } else { enquiry.areas.insert(area) }
+            }
         } label: {
             HStack(spacing: GS.Space.s) {
                 Image(systemName: picked ? "checkmark" : area.symbol).font(GS.font(.footnote, .semibold)).frame(width: 20)
@@ -224,11 +349,30 @@ struct NewToGSAMView: View {
                     .font(GS.font(.body)).foregroundStyle(GS.mutedForeground)
             }
             .padding(.horizontal, GS.Space.s)
-            SettingsSection {
-                promise("phone", "A free first talk", "Which work keeps coming back, and whether GSAM fits.")
-                promise("hammer", "Your GSAM is set up", "Your agents, your connections, your approval points.")
-                promise("person.badge.key", "You sign in here", "Greatstone sends your address. Type it on the first screen.")
+            if enquiry.purpose == .plan {
+                SettingsSection {
+                    promise("phone", "You talk it through", "What your company uses, and what it needs next.")
+                    promise("doc.text", "You agree a plan", "Nothing changes until you say yes.")
+                    promise("creditcard", "Your plan shows here", "In Settings, under Plan and billing.")
+                }
+            } else {
+                SettingsSection {
+                    promise("phone", "A free first talk", "Which work keeps coming back, and whether GSAM fits.")
+                    promise("hammer", "Your GSAM is set up", "Your agents, your connections, your approval points.")
+                    promise("person.badge.key", "You sign in here", "Greatstone sends your address. Type it on the first screen.")
+                }
+                SettingsSection("While you wait") {
+                    promise("list.bullet", "List the work that repeats", "Whatever comes back every week is a good first job.")
+                    promise("key", "Find your logins", "Email, calendar and files: what your agents work with.")
+                    promise("checkmark.seal", "Choose who says yes", "The person who approves, and what needs their yes.")
+                }
+                if let sent, !sent.areas.isEmpty {
+                    team(sent.areas, title: "What you asked for", note: "An example of a first week. Your first agent can start from this once you sign in on this phone.")
+                }
             }
+            Button("Ask again") { handedOver = false }
+                .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary)
+                .frame(maxWidth: .infinity, minHeight: GS.Size.control)
         }
     }
 }

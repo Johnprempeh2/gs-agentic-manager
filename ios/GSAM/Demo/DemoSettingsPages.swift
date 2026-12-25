@@ -48,6 +48,8 @@ enum DemoSettingsPages {
 
     private static let ticket = #"{"id":"tk1","kind":"support","title":"Reports arrive a day late","summary":"The Monday report came on Tuesday twice.","priority":"P2","status":"in_progress","hubOwner":"Robin","firstResponseAt":"\#(ago(7_200))","createdAt":"\#(ago(90_000))","replies":[{"id":"r1","body":"Thanks. We found the cause and are testing a fix.","sentAt":"\#(ago(7_200))"}],"attachments":[]}"#
 
+    private static let planTicket = #"{"id":"tk2","kind":"upgrade","title":"Change our plan","summary":"Add: Booking","priority":"P3","status":"open","createdAt":"\#(ago(90_000))","replies":[],"attachments":[]}"#
+
     private static let handover = #"{"items":[{"ref":"issue:1","kind":"issue","title":"Book the venue","detail":"Assigned task, moves to John."},{"ref":"issue:2","kind":"issue","title":"Send the sponsor pack","detail":"Assigned task, moves to John."},{"ref":"routine:1","kind":"routine","title":"Weekly numbers","detail":"Runs for Priya, moves to John.","warning":"It uses Priya's own Google account, so John needs to connect theirs."}],"blockers":[],"warnings":["Priya's personal AI account leaves with them."]}"#
 
     private static let pages: [String: String] = [
@@ -78,7 +80,7 @@ enum DemoSettingsPages {
         "/api/companies/c1/costs/by-provider": #"[{"provider":"anthropic","model":"claude-opus-5-5","costCents":131000},{"provider":"openai","model":"gpt-6-astra","costCents":37400}]"#,
         "/api/companies/c1/costs/by-project": #"[{"projectName":"Innovation Day","costCents":90300},{"projectName":"Website refresh","costCents":44100}]"#,
         "/api/instance/billing-account": #"{"account":{"planName":"Team","termKind":"annual","termStartsOn":"2026-09-01","currency":"GBP","serviceFeeCents":1200000,"modules":[{"key":"crm","feeCents":null},{"key":"website_analytics","feeCents":null},{"key":"marketing","feeCents":25000}]},"status":{"state":"active","renewsOn":"2027-09-01","currentPeriodEnd":"2027-08-31"},"invoices":[{"reference":"DEMO-004","periodStart":"2026-11-01","periodEnd":"2026-11-30","amountCents":120000,"currency":"GBP","status":"paid","url":"https://example.com/invoice"}],"usage":{"usedPercent":62,"forecastPercent":88,"daysElapsed":22,"daysInWindow":31}}"#,
-        "/api/companies/c1/client-support/tickets": "[\(ticket)]",
+        "/api/companies/c1/client-support/tickets": "[\(ticket),\(planTicket)]",
         "/api/companies/c1/me/user-secrets": #"[{"definition":{"id":"ud1","key":"DESIGN_TOOL_KEY","name":"Design tool key","description":"Lets agents open your drafts","usageGuidance":"In the design tool, open Account, then Access keys.","status":"active"},"secret":null},{"definition":{"id":"ud2","key":"CODE_HOST_KEY","name":"Code host key","description":"Pull requests in your name","status":"active"},"secret":{"id":"us2","status":"active"}}]"#,
         "/api/companies/c1/user-secret-definitions/ud1/coverage": #"{"configuredCount":1,"missingCount":2,"inactiveCount":0}"#,
         "/api/companies/c1/user-secret-definitions/ud2/coverage": #"{"configuredCount":3,"missingCount":0,"inactiveCount":0}"#,

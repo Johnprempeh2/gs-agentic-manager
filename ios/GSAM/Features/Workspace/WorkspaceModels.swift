@@ -48,6 +48,7 @@ final class WorkspaceListModel<Item: Equatable & Identifiable & Sendable> where 
 
     func load() async {
         if case .failed = state { state = .loading }
+        await SavedAnswers.first(if: state == .loading) { await load() }
         let client = session.client
         let fetch = fetch
         let filter = filter
@@ -201,6 +202,7 @@ final class PipelineBoardModel {
 
     func load() async {
         if case .failed = state { state = .loading }
+        await SavedAnswers.first(if: state == .loading) { await load() }
         let client = session.client
         let id = pipeline.id
         do {

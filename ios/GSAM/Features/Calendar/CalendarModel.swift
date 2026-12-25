@@ -447,6 +447,7 @@ final class CalendarModel {
     /// John's own, or everyone's when he shows his agents' work.
     func loadGSAM() async {
         guard let session, let request = gsamRequest, loaded != request else { return }
+        await SavedAnswers.first(if: loaded == nil) { await loadGSAM() }
         let window = request.window, scope = request.scope
         let from = CalendarMath.iso(window.start, calendar: calendar)
         let to = CalendarMath.iso(window.end.addingTimeInterval(-1), calendar: calendar)
@@ -461,7 +462,8 @@ final class CalendarModel {
                 return all
             }
             gsam = CalendarLayers.entries(pairs, calendar: calendar)
-            loaded = request
+            // From the saved copies, the server is still to be asked.
+            if !SavedAnswers.only { loaded = request }
             gsamFailed = false
         } catch is CancellationError {
         } catch {

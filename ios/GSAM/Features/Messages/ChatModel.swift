@@ -46,6 +46,11 @@ final class ChatModel {
         conversation.muted = chat.muted
     }
 
+    /// The session's tasks changed: its chat shows the cards of the new ones too.
+    func scopeChanged(_ ids: Set<String>) {
+        if conversation.scopeTaskIds != ids { conversation.scopeTaskIds = ids }
+    }
+
     private(set) var messages: [Message] = []
     private(set) var isLoading = true
     /// The last page was full, so there may be older messages (Find in chat loads them).
@@ -161,9 +166,17 @@ final class ChatModel {
             isLoading = false
             return
         }
+        // The last visit's messages while the new ones load; `isLoading` still waits for the server.
+        if messages.isEmpty, let saved = try? await SavedAnswers.read({ try await session.client.comments(issueId: issueId, limit: Self.pageSize) }) {
+            messages = saved.reversed().compactMap(message(from:))
+            await SavedAnswers.read { await attachFiles(issueId: issueId) }
+            syncOutbox()
+        }
         do {
             let comments = try await session.client.comments(issueId: issueId, limit: Self.pageSize)
-            messages = comments.reversed().compactMap(message(from:))
+            // What is written meanwhile stays, below the newest.
+            let writing = messages.filter { message in message.status != .sent && !comments.contains { $0.id == message.id } }
+            messages = comments.reversed().compactMap(message(from:)) + writing
             mayHaveOlder = comments.count >= Self.pageSize
             loadError = nil
             isLoading = false

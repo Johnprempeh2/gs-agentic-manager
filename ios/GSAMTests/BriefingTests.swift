@@ -113,3 +113,58 @@ import Testing
         ))
     }
 }
+
+@MainActor
+@Suite(.serialized) struct BriefingPlayerTests {
+    /// The server has no voice here, so the iPhone's own reads it.
+    private func playing() async throws -> BriefingPlayer {
+        let player = BriefingPlayer()
+        let client = GSAMClient(baseURL: Fixtures.baseURL, token: "board-token", transport: FakeTransport())
+        player.read("One thing needs you. Mica is working now. That's the news.", title: "Intelligence", companyId: "c1", client: client)
+        while player.phase == .preparing { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(player.phase == .playing)
+        return player
+    }
+
+    @Test func aPhoneCallPausesItAndItsEndStartsItAgain() async throws {
+        let player = try await playing()
+        player.interrupted(began: true)
+        #expect(player.phase == .paused)
+        player.interrupted(began: false, resumes: true)
+        #expect(player.phase == .playing)
+        player.stop()
+    }
+
+    @Test func aPhoneCallDoesNotStartWhatWasPaused() async throws {
+        let player = try await playing()
+        player.pause()
+        player.interrupted(began: true)
+        player.interrupted(began: false, resumes: true)
+        #expect(player.phase == .paused)
+        player.stop()
+    }
+
+    @Test func itWaitsWhenHeadphonesComeOutOrAnotherSoundStarts() async throws {
+        let player = try await playing()
+        player.headphonesRemoved()
+        #expect(player.phase == .paused)
+        player.resume()
+        player.giveWay()
+        #expect(player.phase == .paused)
+        player.stop()
+    }
+
+    @Test func theSpeedGoesRoundAndIsKept() async throws {
+        let before = UserDefaults.standard.object(forKey: BriefingPlayer.speedKey)
+        defer { UserDefaults.standard.set(before, forKey: BriefingPlayer.speedKey) }
+        UserDefaults.standard.removeObject(forKey: BriefingPlayer.speedKey)
+        let player = try await playing()
+        var seen = [player.speed]
+        for _ in 0 ..< 4 { player.nextSpeed(); seen.append(player.speed) }
+        #expect(seen == [1, 1.25, 1.5, 2, 1])
+        #expect(player.phase == .playing)
+        player.nextSpeed()
+        #expect(BriefingPlayer().speed == 1.25)
+        player.stop()
+    }
+}

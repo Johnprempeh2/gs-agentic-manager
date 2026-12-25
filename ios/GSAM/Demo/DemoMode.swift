@@ -42,7 +42,7 @@ import UserNotifications
 /// `projectdeliverables` scrolls Innovation Day to its Deliverables; `projectdeliverablesall` opens their See all list.
 /// `taskmapwide` is the task map of a project with 25 top tasks, one with 30 sub-tasks.
 /// `focusproject` is Innovation Day led by three focus sessions (add `-GSAMFocusNew "…"` to type in New session, `-GSAMFocusBackground` to open the background tasks);
-/// `focussession` opens the opening-deck session with its thread and two deliverables.
+/// `focussession` opens the opening-deck session with its thread, three tasks and two deliverables (`-GSAMWorkDone YES`: all three done).
 /// Add `-GSAMTodayClear YES` to Today (or `focustoday`) for no decisions: its hero is then the briefing (or the running session).
 /// `calendar` opens the Calendar tab on sample calendars (work, personal, Google) and GSAM due dates; no EventKit.
 /// Add `-GSAMCalendarMode day|threeDay|week|month|list` for the view, `-GSAMCalendarSheet` for the Calendars sheet,
@@ -65,7 +65,7 @@ struct DemoMode {
     static var botAppName: String { ["microsoft-teams": "Microsoft Teams", "github": "GitHub", "imessage-photon": "iMessage Photon"][botApp] ?? botApp.capitalized }
 
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, intelligence, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, reviewshots, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, projectdeliverables, projectdeliverablesall, taskmap, taskmapwide, calendar, settings, connectors, connectorDetail, connectorCatalog, connectGoogle, connectFields, connectKey, connectDraft, connectPermissions, connectAccess, connectBot, connectBotSetup, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting, chatsteer, chatfind, chatfindolder, desk, deskdeliverables, deskunlinked, focusproject, focussession, focustoday, focusnew, voicelong
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, intelligence, quickStarts, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, reviewshots, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, projectdeliverables, projectdeliverablesall, taskmap, taskmapwide, calendar, settings, connectors, connectorDetail, connectorCatalog, connectGoogle, connectFields, connectKey, connectDraft, connectPermissions, connectAccess, connectBot, connectBotSetup, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting, chatsteer, chatfind, chatfindolder, desk, deskdeliverables, deskunlinked, focusproject, focussession, focustoday, focusnew, voicelong
     }
 
     /// The chat screen opens the first conversation once Messages loads.
@@ -163,6 +163,13 @@ struct DemoMode {
 
     let screen: Screen
 
+    /// `-GSAMLandscape`: turns the window to landscape, for CI's landscape screenshots.
+    @MainActor static func turnsLandscapeIfAsked() {
+        guard ProcessInfo.processInfo.arguments.contains("-GSAMLandscape"),
+              let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape)) { _ in }
+    }
+
     static func fromLaunchArguments(_ arguments: [String] = ProcessInfo.processInfo.arguments) -> DemoMode? {
         guard let index = arguments.firstIndex(of: "-GSAMDemo"), arguments.indices.contains(index + 1),
               let screen = Screen(rawValue: arguments[index + 1])
@@ -170,9 +177,10 @@ struct DemoMode {
         return DemoMode(screen: screen)
     }
 
-    /// Tasks is not a tab: these screens open it over Today.
+    /// Tasks is not a tab: these screens open it over Today. `-GSAMLink gsam://…` opens any screen over the sample, such as a new company's empty Clients.
     var link: DeepLink? {
-        switch screen {
+        if let url = UserDefaults.standard.string(forKey: "GSAMLink").flatMap(URL.init(string:)) { return DeepLink(url: url) }
+        return switch screen {
         case .blocked, .tasks, .board, .taskdetail, .taskedit: .tasks
         case .newTask: .newTask
         case .inbox: .inbox
@@ -189,7 +197,7 @@ struct DemoMode {
         case .agents, .orgChart, .team, .agentProfile, .watch, .watchlive, .search, .searchEmpty: .today
         case .settings, .connectors, .connectorDetail, .connectorCatalog, .connectGoogle, .connectFields, .connectKey, .connectDraft, .connectPermissions, .connectAccess, .connectBot, .connectBotSetup, .updatelog, .notifications, .newProject, .deal, .applock, .applocksettings: .today
         case .focustoday, .focusnew: .today
-        case .today, .newcompany, .newcompanydone, .feedback, .report, .reportagent, .reportcustomer, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .intelligence, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
+        case .today, .newcompany, .newcompanydone, .feedback, .report, .reportagent, .reportcustomer, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .intelligence, .quickStarts, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
         default: .messages
         }
     }
@@ -328,7 +336,8 @@ struct DemoMode {
         UserDefaults.standard.set(screen == .timeline ? "timeline" : "list", forKey: WSLayout.projectsKey)
         UserDefaults.standard.set("list", forKey: WSLayout.goalsKey)
         let defaults = UserDefaults(suiteName: "gsam.demo") ?? .standard
-        defaults.set("https://gsam.example.ts.net:3100", forKey: SessionStore.serverAddressKey)
+        // `-GSAMFirst YES`: a phone that has never signed in.
+        defaults.set(UserDefaults.standard.bool(forKey: "GSAMFirst") ? "" : "https://gsam.example.ts.net:3100", forKey: SessionStore.serverAddressKey)
         let cache = ResponseCache(directory: ResponseCache.shared.directory.deletingLastPathComponent().appending(path: "gsam-demo-responses"))
         if screen == .error { cache.clear() }
         return SessionStore(
@@ -384,6 +393,9 @@ struct DemoTransport: HTTPTransport {
     func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
         let path = request.url?.path() ?? ""
         let body: String
+        // `-GSAMSlow 6`: a server that takes that many seconds, to see how screens open.
+        let slow = UserDefaults.standard.integer(forKey: "GSAMSlow")
+        if slow > 0 { try await Task.sleep(for: .seconds(slow)) }
         if path == DemoSettings.fernwayLogoPath {
             return (DemoSettings.fernwayLogo, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
@@ -393,20 +405,37 @@ struct DemoTransport: HTTPTransport {
         if path.hasPrefix("/api/assets/") {
             return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
-        if DemoFirstRun.covers(screen), let data = DemoFirstRun.response(screen: screen, path: path, method: request.httpMethod ?? "GET") {
+        if request.httpMethod ?? "GET" == "GET", let data = DemoFocus.workItem(path: path) {
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if DemoFirstRun.covers(screen), let data = DemoFirstRun.response(screen: screen, path: path, method: request.httpMethod ?? "GET", query: request.url?.query() ?? "") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if DemoSettingsPages.refuses(path: path) {
             return (Data("{}".utf8), HTTPURLResponse(url: request.url!, statusCode: 403, httpVersion: nil, headerFields: nil)!)
         }
+        // `-GSAMPlan overdue` or `ending`: the plan needs its owner.
+        if path == "/api/instance/billing-account", let plan = UserDefaults.standard.string(forKey: "GSAMPlan") {
+            let day = Date.now.addingTimeInterval(12 * 86_400).formatted(.iso8601.year().month().day())
+            let status = plan == "ending" ? #""state":"cancel_pending","accessEndsOn":"\#(day)""# : #""state":"active","renewsOn":"2027-09-01""#
+            let body = #"{"account":{"planName":"Team","currency":"GBP","serviceFeeCents":1200000,"termKind":"annual"},"status":{\#(status)},"invoices":[{"reference":"DEMO-004","periodStart":"2026-11-01","periodEnd":"2026-11-30","amountCents":120000,"currency":"GBP","status":"\#(plan == "overdue" ? "overdue" : "paid")"}]}"#
+            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
         if let data = DemoSettings.response(path: path, method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if let query = request.url?.query(), query.contains("descendantOf=") {
+            return (Data(DemoFocus.work(query: query).utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if let data = DemoChatFind.response(screen: screen, path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if let data = DemoChatSteer.response(screen: screen, path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        // A company that has not chosen its topics has no reports.
+        if UserDefaults.standard.bool(forKey: "GSAMIntelNew"), path.contains("/intelligence/reports/") {
+            return (Data("{}".utf8), HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!)
         }
         if let (data, status) = DemoVoiceLong.response(screen: screen, path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
@@ -459,7 +488,10 @@ struct DemoTransport: HTTPTransport {
             body = #"{"user":{"id":"u1","name":"John","email":"john@example.com"},"userId":"u1","companyIds":["c1"]}"#
         } else if path.hasSuffix("/api/companies") {
             // A customer's company, on a server that is not Greatstone's.
+            // `-GSAMTwoCompanies YES`: one login, two companies.
             body = screen == .reportcustomer ? #"[{"id":"c1","name":"Northwind Logistics","issuePrefix":"NWL"}]"#
+                : UserDefaults.standard.bool(forKey: "GSAMTwoCompanies")
+                ? #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"},{"id":"c2","name":"Northwind Logistics","issuePrefix":"NWL"}]"#
                 : #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"}]"#
         } else if path.hasSuffix("/calendar"), screen != .error, screen != .offline {
             body = DemoCalendarTab.gsamJSON(mine: (request.url?.query() ?? "").contains("scope=mine"))
@@ -482,6 +514,8 @@ struct DemoTransport: HTTPTransport {
         } else if path.hasSuffix("/agents") {
             // In the chat, Everest is at work, so the header names its task.
             body = screen == .chat || screen == .chatsteer ? Self.agents.replacingOccurrences(of: #""role":"ceo","status":"idle""#, with: #""role":"ceo","status":"running""#) : Self.agents
+        } else if path.contains("/chats/"), request.httpMethod == "POST" {
+            body = #"{"id":"chat1"}"#
         } else if path.hasSuffix("/chats") {
             body = blank ? "[]" : Self.agentChats
         } else if path.hasSuffix("/team-chats") {
@@ -499,7 +533,8 @@ struct DemoTransport: HTTPTransport {
             let isNewer = request.url?.query()?.contains("after=") ?? false
             body = isNewer ? "[]" : Self.comments
         } else if path.hasSuffix("/issues"), request.httpMethod == "GET" {
-            body = blank ? "[]" : screen == .board ? Self.boardTasks(query: request.url?.query() ?? "")
+            body = blank ? "[]" : screen == .settings && request.url?.query()?.contains("status=done") == true ? DemoWeek.body(path: path, query: "status=done") ?? "[]"
+                : screen == .board ? Self.boardTasks(query: request.url?.query() ?? "")
                 : screen == .chat ? Self.tasks.replacingOccurrences(of: "[{", with: #"[{"id":"t5","companyId":"c1","identifier":"GRE-4240","title":"Verify the December invoices","description":null,"status":"in_progress","priority":"high","assigneeAgentId":"ag1","assigneeUserId":null,"executionRunId":"run3","updatedAt":"\#(Self.ago(120))","lastActivityAt":"\#(Self.ago(60))","isUnreadForMe":false},{"#, options: .anchored)
                 : Self.tasks
         } else if path.hasPrefix("/api/issues/"), !path.hasSuffix("/comments"), !path.hasSuffix("/read") {

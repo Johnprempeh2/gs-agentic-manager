@@ -126,6 +126,14 @@ struct LiveServerTests {
         var draft = HireDraft(name: " Sage ", title: "Researcher", account: accounts[0].binding)
         let first = try await client.hireAgent(companyId: company, draft, team: [])
         #expect(!first.waits)
+        // The first conversation, from the server: a greeting, one question the app can answer, and the same task when asked again.
+        let talk = try #require(try await client.firstConversation(companyId: company, leadId: first.agent.id))
+        #expect(talk.assigneeAgentId == first.agent.id && talk.projectId != nil && talk.executionRunId == nil)
+        #expect(try await client.interactions(issueId: talk.id).filter(\.isAnswerableHere).count == 1)
+        #expect(try await client.decisionsFeed(companyId: company).cards.contains { $0.kind == "question" && $0.questionRef?.issueId == talk.id })
+        #expect(try await client.firstConversation(companyId: company, leadId: first.agent.id)?.id == talk.id)
+        let told = try await client.instructionsFile(agentId: first.agent.id, path: try await client.instructionsBundle(agentId: first.agent.id).entryFile)
+        #expect(told.contains("chief of staff"))
         let lead = try await client.agentSetup(id: first.agent.id)
         #expect(lead.name == "Sage" && lead.title == "Researcher" && lead.role == "ceo")
         #expect(lead.adapterType == "claude_local" && lead.aiBinding == accounts[0].binding)
@@ -458,6 +466,14 @@ struct LiveServerTests {
         #expect(try await client.companyDetail(id: id).status == "paused")
         try await client.resumeCompany(id: id, person: "Pat", reason: "Done")
         #expect(try await client.companyDetail(id: id).status == "active")
+
+        // A session finds the tasks under it, all the way down, and nothing else.
+        var line: [String] = []
+        for title in ["Session", "Child", "Grandchild", "Other"] {
+            line.append(try await client.createTask(companyId: id, title: title, description: nil, assigneeAgentId: nil, projectId: nil).id)
+        }
+        for index in [1, 2] { try await client.updateTask(id: line[index], fields: ["parentId": .string(line[index - 1])]) }
+        #expect(Set(try await client.tasksUnder(line[0], companyId: id).map(\.id)) == [line[1], line[2]])
 
         let policy = InboxTidyPolicy(mode: "disabled", allowedAgentIds: [])
         try await client.setInboxTidyPolicy(companyId: id, policy)

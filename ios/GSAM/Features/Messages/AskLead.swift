@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// "Ask Everest…": the lead agent one tap away on every tab, in the glass
-/// strip above the tab bar (iOS 26+). Opens the lead's chat in a sheet.
+/// "Ask Everest…": the lead agent one tap away on Today, above the tab bar.
+/// Opens the lead's chat in a sheet.
 struct AskLeadAccessory: View {
     let messages: ConversationsModel
     let session: Session
@@ -17,8 +17,16 @@ struct AskLeadAccessory: View {
         return nil
     }
 
+    private var hasAgents: Bool { messages.agents.contains { !$0.agents.isEmpty } }
+    /// The chats are in and nobody leads: the bar is the way to get a lead.
+    private var needsLead: Bool {
+        if case .loaded = messages.state { lead == nil } else { false }
+    }
+    private var leadStep: String { hasAgents ? "Choose your lead agent" : "Hire your first agent" }
+
     var body: some View {
         Button {
+            if needsLead { return FirstRun.openLeadStep(hasAgents: hasAgents) }
             // A long press already opened it; its release is no second tap.
             if chat == nil { open(listening: false) }
         } label: {
@@ -31,12 +39,13 @@ struct AskLeadAccessory: View {
                         .foregroundStyle(GS.foreground)
                 } else {
                     Avatar(name: "?", symbol: "sparkles", size: 26)
-                    Text("Ask your lead agent…")
+                    Text(needsLead ? leadStep : "Ask your lead agent…")
                         .font(GS.font(.subheadline, .semibold))
-                        .foregroundStyle(GS.mutedForeground)
+                        .lineLimit(2)
+                        .foregroundStyle(needsLead ? GS.foreground : GS.mutedForeground)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "arrow.up.circle.fill")
+                Image(systemName: needsLead ? "arrow.right.circle.fill" : "arrow.up.circle.fill")
                     .font(.title3)
                     .foregroundStyle(GS.primary)
                     .accessibilityHidden(true)
@@ -47,9 +56,9 @@ struct AskLeadAccessory: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(lead == nil)
-        .accessibilityLabel(lead.map { "Ask \($0.0.name)" } ?? "Ask your agents")
-        .accessibilityHint("Opens a chat with your lead agent. Touch and hold to speak.")
+        .disabled(lead == nil && !needsLead)
+        .accessibilityLabel(lead.map { "Ask \($0.0.name)" } ?? (needsLead ? leadStep : "Ask your agents"))
+        .accessibilityHint(needsLead ? "Opens Settings" : "Opens a chat with your lead agent. Touch and hold to speak.")
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in open(listening: true) })
         .accessibilityAction(named: "Speak") { open(listening: true) }
         .sensoryFeedback(.impact(weight: .medium), trigger: listens) { _, new in new }
@@ -98,15 +107,11 @@ struct AskLeadSheet: View {
 }
 
 extension View {
-    /// The glass strip above the tab bar, on iOS 26 and later.
+    /// Masks what scrolls under the top buttons, for a page whose bar has no title.
     @ViewBuilder
-    func gsBottomAccessory<Accessory: View>(@ViewBuilder _ accessory: () -> Accessory) -> some View {
+    func gsHardTopEdge() -> some View {
         #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            tabViewBottomAccessory { accessory() }
-        } else {
-            self
-        }
+        if #available(iOS 26.0, *) { scrollEdgeEffectStyle(.hard, for: .top) } else { self }
         #else
         self
         #endif

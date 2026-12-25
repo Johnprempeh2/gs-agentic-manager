@@ -91,16 +91,9 @@ struct IntelReport: Decodable, Equatable, Sendable {
     let sections: Sections
 }
 
-struct IntelReportSummary: Decodable, Equatable, Sendable {
-    let reportDate: String
-    let kind: String
-    var status: String?
-    var headline: String?
-}
-
 struct IntelBoard: Decodable, Equatable, Identifiable, Sendable {
-    struct Movement: Decodable, Equatable, Sendable { var rankDelta: Int?; var isNew: Bool? }
-    struct Entry: Decodable, Equatable, Identifiable, Sendable {
+    struct Movement: Decodable, Hashable, Sendable { var rankDelta: Int?; var isNew: Bool? }
+    struct Entry: Decodable, Hashable, Identifiable, Sendable {
         let name: String
         let rank: Int
         var score: Double?
@@ -114,6 +107,8 @@ struct IntelBoard: Decodable, Equatable, Identifiable, Sendable {
     let board: String
     let label: String
     var scoreLabel: String?
+    /// The day the movement is measured from.
+    var comparedTo: String?
     var entries: [Entry]?
     var id: String { board }
 }
@@ -139,7 +134,7 @@ struct IntelIdea: Decodable, Equatable, Identifiable, Sendable {
 }
 
 /// One story to read: a news item or a trend, told the same way.
-struct IntelStory: Identifiable, Hashable, Sendable {
+struct IntelStory: Identifiable, Hashable, Codable, Sendable {
     let id: String
     var tag: String?
     let title: String
@@ -182,6 +177,43 @@ struct IntelStory: Identifiable, Hashable, Sendable {
         url = IntelligenceModel.web(trend.url)
         domain = trend.domain ?? url?.host()
     }
+
+    /// The story to read after this one, and its place in the list from 1.
+    static func next(after story: IntelStory, in list: [IntelStory]) -> (story: IntelStory, place: Int)? {
+        guard let index = list.firstIndex(of: story), index + 1 < list.count else { return nil }
+        return (list[index + 1], index + 2)
+    }
+}
+
+/// Stories kept to read later: on this phone only, gone at sign-out.
+struct SavedStory: Codable, Equatable, Sendable {
+    static let key = "gsam.intelligence.saved"
+    /// The oldest go when there are more.
+    static let limit = 100
+
+    let companyId: String
+    let story: IntelStory
+
+    /// A story's place in the day changes its `id`; its source does not.
+    private func isSame(_ other: IntelStory) -> Bool { story.url == other.url && story.title == other.title }
+
+    static func all(_ data: Data) -> [SavedStory] { (try? JSONDecoder().decode([SavedStory].self, from: data)) ?? [] }
+
+    /// This company's, newest first.
+    static func stories(_ data: Data, companyId: String?) -> [IntelStory] { all(data).filter { $0.companyId == companyId }.map(\.story) }
+
+    static func has(_ story: IntelStory, companyId: String?, in data: Data) -> Bool {
+        all(data).contains { $0.companyId == companyId && $0.isSame(story) }
+    }
+
+    /// The new list, with the story added at the top or taken out.
+    static func toggle(_ story: IntelStory, companyId: String, in data: Data) -> Data {
+        var list = all(data)
+        let count = list.count
+        list.removeAll { $0.companyId == companyId && $0.isSame(story) }
+        if list.count == count { list.insert(.init(companyId: companyId, story: story), at: 0) }
+        return (try? JSONEncoder().encode(Array(list.prefix(limit)))) ?? data
+    }
 }
 
 extension GSAMClient {
@@ -191,6 +223,12 @@ extension GSAMClient {
         struct Body: Decodable { var reports: [IntelReportSummary]? }
         let body: Body = try await send("GET", intelligence(companyId) + "/reports", query: ["limit": "\(limit)"])
         return body.reports ?? []
+    }
+
+    /// Today's or yesterday's headline; nil without Intelligence, or when it is older.
+    func latestHeadline(companyId: String, now: Date = .now) async -> String? {
+        guard let reports = try? await intelReports(companyId: companyId, limit: 6) else { return nil }
+        return IntelReportSummary.headline(reports, since: IntelReportSummary.yesterday(now))
     }
 
     /// Nil when there is no report of this kind that day.
@@ -203,6 +241,12 @@ extension GSAMClient {
         struct Body: Decodable { var boards: [IntelBoard]? }
         let body: Body = try await send("GET", intelligence(companyId) + "/boards")
         return body.boards ?? []
+    }
+
+    func intelBoardHistory(companyId: String) async throws -> [IntelBoardHistory] {
+        struct Body: Decodable { var history: [IntelBoardHistory]? }
+        let body: Body = try await send("GET", intelligence(companyId) + "/boards/history", query: ["limit": "90"])
+        return body.history ?? []
     }
 
     func intelIdeas(companyId: String) async throws -> [IntelIdea] {
@@ -232,13 +276,23 @@ final class IntelligenceModel: FreshLoading {
     @ObservationIgnored var freshness = Freshness()
     /// The company whose Intelligence this is; nil when none has it.
     private(set) var company: Company?
+    /// Every company with Intelligence, once `open()` has asked; the person picks when there are two.
+    private(set) var choices: [Company] = []
+    static let companyKey = "gsam.intelligence.company"
     private(set) var days: [String] = []
+    /// Each day's headline, for the days menu and Catch up.
+    private(set) var headlines: [String: String] = [:]
     private(set) var headline: String?
     private(set) var state: LoadState<Bool> = .loading
     private(set) var pulse: IntelReport?
     private(set) var briefing: IntelReport?
     private(set) var boards: [IntelBoard] = []
+    /// The rankings' scores by day; nil until a name is opened.
+    private(set) var history: [IntelBoardHistory]?
     private(set) var ideas: [IntelIdea] = []
+    /// What the company follows; nil until read.
+    private(set) var topics: IntelTopics?
+    private(set) var canManage = false
     /// The day on screen; nil is the latest.
     private(set) var day: String?
     private(set) var busy: Set<String> = []
@@ -262,16 +316,22 @@ final class IntelligenceModel: FreshLoading {
     var trends: [IntelStory] { (pulse?.sections.trends ?? []).enumerated().map { IntelStory($0.element, index: $0.offset) } }
     var openIdeas: [IntelIdea] { ideas.filter { $0.status == "new" } }
 
-    // ponytail: the first company that has it; a company picker when one login has two.
+    /// The days after `read` (the last one opened) that are not the latest, newest first.
+    func missed(since read: String) -> [String] {
+        read.isEmpty ? [] : days.dropFirst().filter { $0 > read && headlines[$0] != nil }
+    }
+
+    /// The company picked last time, else the first that has it.
     func load() async {
         do {
-            for company in session.companies {
+            let picked = UserDefaults.standard.string(forKey: Self.companyKey)
+            for company in session.companies.filter({ $0.id == picked }) + session.companies.filter({ $0.id != picked }) {
                 do {
                     let reports = try await session.client.intelReports(companyId: company.id, limit: 60).filter { $0.status != "draft" }
                     self.company = company
                     days = Array(Set(reports.map(\.reportDate))).sorted(by: >)
-                    let today = reports.filter { $0.reportDate == days.first }
-                    headline = (today.first { $0.kind == "daily_pulse" && $0.headline != nil } ?? today.first { $0.headline != nil })?.headline
+                    headline = IntelReportSummary.headline(reports)
+                    headlines = Dictionary(grouping: reports, by: \.reportDate).compactMapValues { IntelReportSummary.headline($0) }
                     freshness.mark()
                     return
                 } catch let error as GSAMError where error.isFeatureOff { continue }
@@ -287,12 +347,31 @@ final class IntelligenceModel: FreshLoading {
         }
     }
 
+    /// Shows another company's Intelligence, and remembers it.
+    func choose(_ id: String) async {
+        guard id != company?.id, choices.contains(where: { $0.id == id }) else { return }
+        UserDefaults.standard.set(id, forKey: Self.companyKey)
+        (pulse, briefing, topics, day) = (nil, nil, nil, nil)
+        (boards, history, ideas, canManage, state) = ([], nil, [], false, .loading)
+        await open()
+    }
+
+    private func findChoices(besides company: Company) async {
+        guard choices.isEmpty, session.companies.count > 1 else { return }
+        var found: Set<String> = [company.id]
+        for other in session.companies where other.id != company.id {
+            if (try? await session.client.intelReports(companyId: other.id, limit: 1)) != nil { found.insert(other.id) }
+        }
+        choices = session.companies.filter { found.contains($0.id) }
+    }
+
     /// Reads one day (nil: the latest) with the rankings and ideas.
     func open(day: String? = nil) async {
         if case .failed = state { state = .loading }
+        await SavedAnswers.first(if: state == .loading) { await open(day: day) }
         await load()
         guard let company else {
-            if case .loading = state { state = .loaded(false) }
+            if case .loading = state, !SavedAnswers.only { state = .loaded(false) }
             return
         }
         let client = session.client
@@ -303,18 +382,41 @@ final class IntelligenceModel: FreshLoading {
             // The day's reading matters most: rankings or ideas that fail leave the rest up.
             async let boards = try? client.intelBoards(companyId: company.id)
             async let ideas = try? client.intelIdeas(companyId: company.id)
+            async let topics = try? client.intelTopics(companyId: company.id)
+            async let access = try? client.settingsAccess()
             let read = try await (pulse, briefing)
+            let rest = await (boards, ideas, topics, access)
+            // Another company was picked while this one loaded.
+            guard company.id == self.company?.id else { return }
             (self.pulse, self.briefing) = read
-            if let boards = await boards { self.boards = boards }
-            if let ideas = await ideas { self.ideas = ideas }
-            self.day = day
+            if let boards = rest.0, boards != self.boards { (self.boards, history) = (boards, nil) }
+            if let ideas = rest.1 { self.ideas = ideas }
+            if let topics = rest.2 { self.topics = topics }
+            if let access = rest.3 { canManage = access.canManageCompany(company.id) }
+            self.day = day == latest ? nil : day
             state = .loaded(true)
+            await findChoices(besides: company)
         } catch GSAMError.signedOut {
             onSessionEnded()
         } catch is CancellationError {
         } catch {
             if pulse == nil, briefing == nil { state = .failed(message: error.localizedDescription) } else { problem = error.localizedDescription }
         }
+    }
+
+    /// Reads the rankings' scores by day, once. False when they did not load.
+    func loadHistory() async -> Bool {
+        guard history == nil, let company else { return true }
+        let read = try? await session.client.intelBoardHistory(companyId: company.id)
+        // Another company was picked while this one loaded.
+        guard company.id == self.company?.id else { return true }
+        history = read
+        return read != nil || Task.isCancelled
+    }
+
+    /// One name's scores, oldest first; nil until they are read.
+    func scores(of rank: IntelRank) -> [IntelScore]? {
+        history.map { all in all.first { $0.board == rank.board }?.scores(of: rank.entry.name) ?? [] }
     }
 
     /// The day on screen, as it is read aloud; nil when there is nothing to read.
@@ -325,13 +427,14 @@ final class IntelligenceModel: FreshLoading {
     /// About two minutes of speech; the server reads up to 4000 characters.
     nonisolated static let maxSpoken = 1800
 
+    /// One spoken sentence: no web addresses, and it ends.
+    nonisolated static func say(_ text: String?) -> String? {
+        guard let text = text?.replacing(/https?:\/\/\S+/, with: "").replacing(/\s+/, with: " ").trimmingCharacters(in: .whitespaces),
+              let last = text.last else { return nil }
+        return ".!?".contains(last) ? text : text + "."
+    }
+
     nonisolated static func script(headline: String?, stories: [IntelStory], trends: [IntelStory], quickWin: IntelReport.QuickWin?) -> String? {
-        /// One spoken sentence: no web addresses, and it ends.
-        func say(_ text: String?) -> String? {
-            guard let text = text?.replacing(/https?:\/\/\S+/, with: "").replacing(/\s+/, with: " ").trimmingCharacters(in: .whitespaces),
-                  let last = text.last else { return nil }
-            return ".!?".contains(last) ? text : text + "."
-        }
         func tell(_ story: IntelStory) -> String? {
             say(story.title).map { ([story.rumoured ? "Not confirmed." : nil, $0, say(story.summary)]).compactMap(\.self).joined(separator: " ") }
         }
@@ -350,6 +453,13 @@ final class IntelligenceModel: FreshLoading {
             spoken += " " + item
         }
         return spoken + " " + closing
+    }
+
+    /// Owners and admins; the server checks again.
+    func save(_ new: IntelTopics) async throws {
+        guard let company else { return }
+        try await session.client.saveIntelTopics(companyId: company.id, new)
+        topics = IntelTopics(configured: true, topics: new.topics, sectionTitles: new.sectionTitles)
     }
 
     func dismiss(_ idea: IntelIdea) async { await act(on: idea) { try await $0.setIntelIdea(id: idea.id, status: "dismissed") } }

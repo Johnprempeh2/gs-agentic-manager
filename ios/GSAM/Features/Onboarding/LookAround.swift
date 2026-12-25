@@ -23,7 +23,7 @@ enum LookAround {
             switch self {
             case .decide: "Your agents worked while you slept. One thing needs you."
             case .ask: "\(lead) leads your agents and knows your company's work."
-            case .team: "Tap an agent to see what it does."
+            case .team: "Tap an agent to see what it does. Pick the ones you would want."
             case .result: "You made one decision. The rest went on without you."
             }
         }
@@ -67,20 +67,28 @@ enum LookAround {
         let now: String
         let detail: String
         var isWorking = true
+        /// What to ask for in the enquiry to get one like it. None for the lead: every company has one.
+        var area: GSAMEnquiry.Area?
     }
 
     static let team: [Agent] = [
         .init(name: "Ada", role: "Lead", now: "Planning the day", detail: "Splits the work between agents, checks it, and brings you only what needs a person."),
-        .init(name: "Noah", role: "Sales", now: "Writing a follow-up", detail: "Drafts proposals and follow-ups from your client records. You approve before anything is sent."),
-        .init(name: "Iris", role: "Bookings", now: "Answering an email", detail: "Reads the bookings mailbox, finds a time and drafts the reply."),
-        .init(name: "Theo", role: "Website", now: "Checking 40 pages", detail: "Looks for broken links and slow pages every night, and fixes what you allow."),
-        .init(name: "Maya", role: "Reports", now: "Waiting for Friday", detail: "Writes the weekly report from finished work, every Friday at 4 pm.", isWorking: false),
+        .init(name: "Noah", role: "Sales", now: "Writing a follow-up", detail: "Drafts proposals and follow-ups from your client records. You approve before anything is sent.", area: .crm),
+        .init(name: "Iris", role: "Bookings", now: "Answering an email", detail: "Reads the bookings mailbox, finds a time and drafts the reply.", area: .booking),
+        .init(name: "Theo", role: "Website", now: "Checking 40 pages", detail: "Looks for broken links and slow pages every night, and fixes what you allow.", area: .website),
+        .init(name: "Maya", role: "Reports", now: "Waiting for Friday", detail: "Writes the weekly report from finished work, every Friday at 4 pm.", isWorking: false, area: .strategy),
     ]
+
+    /// "Sales and Website", in the team's order.
+    static func roles(_ picked: Set<GSAMEnquiry.Area>) -> String {
+        team.filter { $0.area.map(picked.contains) == true }.map(\.role).formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
+    }
 }
 
 struct LookAroundView: View {
-    /// "Ask for your own": closes this and opens the enquiry.
-    let onAsk: () -> Void
+    /// "Ask for your own": closes this and opens the enquiry, with the agents they picked.
+    let onAsk: (Set<GSAMEnquiry.Area>) -> Void
+    @State private var picked: Set<GSAMEnquiry.Area> = []
     @State private var step = LookAround.Step.decide
     @State private var approved: Bool?
     @State private var shown = 0
@@ -114,7 +122,6 @@ struct LookAroundView: View {
                     }
                     .transition(.opacity)
                 }
-                .gsScrollEdgeFade()
                 .onChange(of: step) { reader.scrollTo("top", anchor: .top) }
                 .onChange(of: answered) { withAnimation(motion) { reader.scrollTo("last", anchor: .bottom) } }
             }
@@ -123,9 +130,12 @@ struct LookAroundView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Text("Sample").font(GS.font(.caption, .bold)).foregroundStyle(GS.mutedForeground)
-                        .accessibilityLabel("This company is a sample")
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 0) {
+                        Text(LookAround.company).font(GS.font(.headline, .semibold)).foregroundStyle(GS.foreground)
+                        Text("Sample company").font(GS.font(.caption)).foregroundStyle(GS.mutedForeground)
+                    }
+                    .accessibilityElement(children: .combine)
                 }
             }
         }
@@ -141,8 +151,8 @@ struct LookAroundView: View {
             switch step {
             case .decide: answer(true)
             case .ask: put(LookAround.questions[0])
-            case .team: agent = "Noah"
-            case .result: break
+            case .team: agent = "Noah"; picked = [.crm]
+            case .result: picked = [.crm, .website]
             }
         }
         #endif
@@ -272,35 +282,64 @@ struct LookAroundView: View {
     private var team: some View {
         GSGroupedCard {
             ForEach(LookAround.team) { item in
-                Button { withAnimation(motion) { agent = agent == item.id ? nil : item.id } } label: {
-                    VStack(alignment: .leading, spacing: GS.Space.s) {
-                        HStack(spacing: GS.Space.m) {
-                            Avatar(name: item.name, size: 40, live: item.isWorking)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("\(item.name) · \(item.role)").font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
-                                Text(item.now).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
-                            }
-                            Spacer(minLength: 0)
-                            Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(GS.mutedForeground)
-                                .rotationEffect(.degrees(agent == item.id ? 180 : 0)).accessibilityHidden(true)
-                        }
-                        if agent == item.id {
-                            Text(item.detail).font(GS.font(.subheadline)).foregroundStyle(GS.foreground).multilineTextAlignment(.leading)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .combine)
-                .accessibilityHint(agent == item.id ? "" : "Says what it does")
+                member(item)
             }
         }
+        .sensoryFeedback(.selection, trigger: picked)
+    }
+
+    private func member(_ item: LookAround.Agent) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { withAnimation(motion) { agent = agent == item.id ? nil : item.id } } label: {
+                VStack(alignment: .leading, spacing: GS.Space.s) {
+                    HStack(spacing: GS.Space.m) {
+                        Avatar(name: item.name, size: 40, live: item.isWorking)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(item.name) · \(item.role)").font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
+                            Text(item.now).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
+                        }
+                        Spacer(minLength: 0)
+                        if let area = item.area, picked.contains(area) {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(GS.primary).accessibilityLabel("On your list")
+                        }
+                        Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(GS.mutedForeground)
+                            .rotationEffect(.degrees(agent == item.id ? 180 : 0)).accessibilityHidden(true)
+                    }
+                    if agent == item.id {
+                        Text(item.detail).font(GS.font(.subheadline)).foregroundStyle(GS.foreground).multilineTextAlignment(.leading)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint(agent == item.id ? "" : "Says what it does")
+            if agent == item.id, let area = item.area { pick(area, role: item.role) }
+        }
+    }
+
+    private func pick(_ area: GSAMEnquiry.Area, role: String) -> some View {
+        let isPicked = picked.contains(area)
+        return Button {
+            withAnimation(motion) { if isPicked { picked.remove(area) } else { picked.insert(area) } }
+        } label: {
+            Label(isPicked ? "On your list" : "I want one like this", systemImage: isPicked ? "checkmark.circle.fill" : "plus.circle")
+                .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary)
+                .frame(minHeight: GS.Size.control)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isPicked ? "\(role) agent, on your list" : "I want a \(role) agent like this")
+        .accessibilityAddTraits(isPicked ? .isSelected : [])
     }
 
     // MARK: 4. The end
 
     private var result: some View {
         SettingsSection {
+            if !picked.isEmpty {
+                SettingsLabel(title: "On your list: \(LookAround.roles(picked))", symbol: "checklist", subtitle: "Filled in for you when you ask for your own.")
+            }
             SettingsLabel(title: "You stay in charge", symbol: "checkmark.seal", subtitle: "Agents stop and ask where you say they should.")
             SettingsLabel(title: "It fits your company", symbol: "person.3", subtitle: "Greatstone sets up the agents and connections you need.")
             SettingsLabel(title: "It runs from your phone", symbol: "iphone", subtitle: "Decisions, chats, calls and a daily briefing.")
@@ -312,7 +351,7 @@ struct LookAroundView: View {
     private var footer: some View {
         VStack(spacing: GS.Space.xs) {
             if step == .result {
-                Button(action: onAsk) { Text("Ask for your own GSAM").frame(maxWidth: .infinity) }.buttonStyle(GSPrimaryButtonStyle())
+                Button { onAsk(picked) } label: { Text("Ask for your own GSAM").frame(maxWidth: .infinity) }.buttonStyle(GSPrimaryButtonStyle())
                 quiet("Start again") { restart() }
             } else {
                 Button { next() } label: { Text("Next").frame(maxWidth: .infinity) }
@@ -337,6 +376,6 @@ struct LookAroundView: View {
     }
 
     private func restart() {
-        withAnimation(motion) { step = .decide; approved = nil; shown = 0; asked = []; answered = 0; agent = nil }
+        withAnimation(motion) { step = .decide; approved = nil; shown = 0; asked = []; answered = 0; agent = nil; picked = [] }
     }
 }

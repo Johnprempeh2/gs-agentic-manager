@@ -8,7 +8,8 @@ struct WSPipelinesView: View {
     @State private var model: WorkspaceListModel<WSPipeline>
     @State private var needsYou: [WSNeedsYou] = []
     #if DEBUG
-    @State private var demoBoard: (WSLink<WSPipeline>, String)?
+    private struct DemoBoard: Hashable { let link: WSLink<WSPipeline>, deal: String }
+    @State private var demoBoard: DemoBoard?
     #endif
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
@@ -49,11 +50,13 @@ struct WSPipelinesView: View {
             .padding(.top, 8)
             .padding(.bottom, 24)
         }
+        .gsScrollEdgeFade()
         .refreshable { await load() }
         .overlay {
             WSListOverlay(
                 model: model, noun: "pipelines", isEmpty: model.sections.isEmpty, isFiltered: false,
-                emptySymbol: "rectangle.split.3x1", emptyMessage: "Ask your lead agent to set up a pipeline to track deals here."
+                emptySymbol: "rectangle.split.3x1", emptyMessage: "A pipeline follows each deal from the first call to the signature.",
+                ask: .pipeline(session)
             )
         }
         .task {
@@ -61,7 +64,7 @@ struct WSPipelinesView: View {
             #if DEBUG
             if let deal = DemoMode.opensDeal, let first = model.sections.first, let pipeline = first.items.first {
                 DemoMode.opensDeal = nil
-                demoBoard = (WSLink(company: first.company, item: pipeline), deal)
+                demoBoard = DemoBoard(link: WSLink(company: first.company, item: pipeline), deal: deal)
             }
             #endif
         }
@@ -69,10 +72,8 @@ struct WSPipelinesView: View {
             WSPipelineBoardView(link: link, session: session, onSessionEnded: onSessionEnded)
         }
         #if DEBUG
-        .navigationDestination(isPresented: Binding(get: { demoBoard != nil }, set: { if !$0 { demoBoard = nil } })) {
-            if let demoBoard {
-                WSPipelineBoardView(link: demoBoard.0, session: session, onSessionEnded: onSessionEnded, dealId: demoBoard.1)
-            }
+        .opens($demoBoard) {
+            WSPipelineBoardView(link: $0.link, session: session, onSessionEnded: onSessionEnded, dealId: $0.deal)
         }
         #endif
     }
@@ -282,7 +283,7 @@ struct WSPipelineBoardView: View {
         .navigationDestination(for: WSDealRef.self) { ref in
             WSDealDetailView(dealId: ref.id, model: model)
         }
-        .navigationDestination(item: $openDeal) { ref in
+        .opens($openDeal) { ref in
             WSDealDetailView(dealId: ref.id, model: model)
         }
         .toolbar {
@@ -418,6 +419,7 @@ private struct WSStageColumnView: View {
             .padding(.bottom, 24)
             .animation(.snappy, value: column.deals.map(\.id))
         }
+        .gsScrollEdgeFade()
         .scrollIndicators(.hidden)
         .refreshable { await model.load() }
     }

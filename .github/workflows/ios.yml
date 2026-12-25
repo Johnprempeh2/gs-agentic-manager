@@ -143,7 +143,8 @@ jobs:
     needs: release
     if: github.event_name != 'pull_request'
     runs-on: macos-26
-    timeout-minutes: 30
+    # Longer than the iPhone branch: three more simulators boot for screenshots.
+    timeout-minutes: 50
     defaults:
       run:
         working-directory: ios
@@ -161,6 +162,24 @@ jobs:
             exit 1
           fi
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
+
+      - name: Start the other simulators (they warm up during the build)
+        # A first boot takes several minutes on a hosted runner, so the
+        # iPhone SE, Pro Max and iPad boot now, alongside the build and tests.
+        id: devices
+        run: |
+          pick() {
+            xcrun simctl list devices available --json \
+              | jq -r --arg re "$1" '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test($re))] | last | .udid // empty'
+          }
+          se=$(pick "^iPhone SE")
+          promax=$(pick "^iPhone [0-9]+ Pro Max$")
+          ipad=$(pick "^iPad Pro 13"); [ -n "$ipad" ] || ipad=$(pick "^iPad Pro")
+          for udid in $se $promax $ipad; do
+            xcrun simctl list devices available | grep "$udid" || true
+            xcrun simctl boot "$udid" 2>/dev/null || true
+          done
+          echo "list=iphone-se:$se iphone-pro-max:$promax ipad-pro-13:$ipad" >> "$GITHUB_OUTPUT"
 
       - name: Build for the simulator
         run: |
@@ -206,6 +225,48 @@ jobs:
           done
           stamp "done"
           ls -l screenshots
+
+      - name: Screenshots on other devices (iPhone SE, Pro Max, iPad; portrait and landscape)
+        # One build runs on every device: the app lays out by width, so these
+        # show the phone layout, the side-by-side layout and the largest text size.
+        run: |
+          set -euo pipefail
+          app=$(find build/Build/Products -path "*iphonesimulator/GSAM.app" -maxdepth 3 | head -1)
+          shoot() { # udid name orientation screens...
+            local udid=$1 name=$2 orientation=$3; shift 3
+            for screen in "$@"; do
+              xcrun simctl terminate "$udid" com.greatstone.gsam 2>/dev/null || true
+              if [ "$orientation" = landscape ]; then
+                xcrun simctl launch "$udid" com.greatstone.gsam -GSAMDemo "$screen" -GSAMLandscape
+              else
+                xcrun simctl launch "$udid" com.greatstone.gsam -GSAMDemo "$screen"
+              fi
+              sleep 5
+              xcrun simctl io "$udid" screenshot "screenshots/devices/${name}-${orientation}-${screen}.png"
+            done
+          }
+          mkdir -p screenshots/devices
+          for entry in ${{ steps.devices.outputs.list }}; do
+            name=${entry%%:*}; udid=${entry#*:}
+            if [ -z "$udid" ]; then echo "No simulator for $name"; continue; fi
+            echo "== $name ($udid)"
+            xcrun simctl boot "$udid" 2>/dev/null || true
+            xcrun simctl bootstatus "$udid" -b
+            xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 || true
+            xcrun simctl ui "$udid" appearance light
+            xcrun simctl install "$udid" "$app"
+            shoot "$udid" "$name" portrait messages chat decisions tasks agents
+            if [ "$name" = iphone-se ]; then
+              # Largest accessibility text size: nothing may clip or overlap.
+              xcrun simctl ui "$udid" content_size accessibility-extra-extra-extra-large
+              shoot "$udid" "$name-largest-text" portrait messages chat decisions
+              xcrun simctl ui "$udid" content_size large
+            else
+              shoot "$udid" "$name" landscape messages chat decisions tasks agents
+            fi
+            xcrun simctl shutdown "$udid" || true
+          done
+          ls -l screenshots/devices
 
       - name: Upload screenshots
         if: always()

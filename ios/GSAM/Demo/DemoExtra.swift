@@ -268,6 +268,7 @@ enum DemoExtra {
         case "/api/companies/c1/projects": return echo(["id": "pr-new", "taskCount": 0])
         case "/api/companies/c1/goals": return echo(["id": "g-new", "status": "planned"])
         case "/api/companies/c1/organisations": return echo(["id": "o-new"])
+        case let contacts where contacts.hasPrefix("/api/companies/c1/organisations/") && contacts.hasSuffix("/contacts"): return echo(["id": "ct-new"])
         case "/api/pipelines/p1/cases/batch":
             let item = (sent["items"] as? [[String: Any]])?.first ?? [:]
             var deal = item.merging(["id": "d-new", "version": 1, "caseKey": "DEAL-NEW"]) { _, new in new }

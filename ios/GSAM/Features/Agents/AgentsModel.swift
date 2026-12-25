@@ -33,6 +33,7 @@ struct AgentRow: Equatable, Hashable, Identifiable, Sendable {
 final class AgentsModel: FreshLoading {
     /// When the last load landed, so a screen coming back skips a fresh one.
     @ObservationIgnored var freshness = Freshness()
+    var opensFromSaved: Bool { true }
     private(set) var state: LoadState<[AgentRow]> = .loading
     private(set) var working: Set<String> = []
     var actionError: String?
@@ -47,6 +48,11 @@ final class AgentsModel: FreshLoading {
         companies = session.companies
         self.onSessionEnded = onSessionEnded
         freshness = Freshness(now: session.client.now)
+    }
+
+    /// Loaded, and nobody is there: a brand-new company.
+    var noneYet: Bool {
+        if case let .loaded(rows) = state { rows.isEmpty } else { false }
     }
 
     var workingCount: Int {

@@ -63,6 +63,7 @@ final class InboxModel: FreshLoading {
     @ObservationIgnored private var loadedFilter: Filter?
     /// When the last load landed, so a screen coming back skips a fresh one.
     @ObservationIgnored var freshness = Freshness()
+    var opensFromSaved: Bool { true }
     var freshnessKey: String { "\(filter)" }
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}, defaults: UserDefaults = .standard) {

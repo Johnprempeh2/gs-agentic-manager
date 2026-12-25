@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// An agent's profile: who it is and where it sits, Chat, Call and Make
-/// lead, its budget, what it is on now, its week and its recent runs.
+/// An agent's profile: who it is and where it sits, Chat, Call, Give work
+/// and Make lead, its budget, what it is on now, its week and its recent runs.
 struct AgentDetailView: View {
     let row: AgentRow
     let model: AgentsModel
@@ -14,7 +14,11 @@ struct AgentDetailView: View {
     @State private var leadError: String?
     @State private var callStatus: VoiceCallStatus?
     @State private var calling = false
-    @State private var watching = false
+    @State private var watching: RunWatchRoute?
+    @State private var tasks: TasksModel
+    @State private var giving = false
+    /// The task just given, opened.
+    @State private var given: TaskRow?
     @Environment(\.motion) private var motion
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -25,6 +29,7 @@ struct AgentDetailView: View {
         self.session = session
         self.onSessionEnded = onSessionEnded
         _profile = State(initialValue: AgentProfileModel(session: session, onSessionEnded: onSessionEnded))
+        _tasks = State(initialValue: TasksModel(session: session, onSessionEnded: onSessionEnded))
     }
 
     private var current: AgentRow { model.row(id: row.id) ?? row }
@@ -48,12 +53,9 @@ struct AgentDetailView: View {
             .padding(.horizontal, GS.Space.margin)
             .padding(.bottom, GS.Space.xxl)
         }
-        .background(alignment: .top) {
-            AuroraBackground()
-                .frame(height: 380)
-                .mask(LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .center, endPoint: .bottom))
-        }
-        .background(GS.background)
+        .gsReadableWidth()
+        .gsScrollEdgeFade()
+        .gsTopGlow(height: 480)
         .navigationTitle(row.agent.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
@@ -65,12 +67,22 @@ struct AgentDetailView: View {
         }
         .task(id: row.id) {
             #if DEBUG
-            if DemoMode.opensWatch { DemoMode.opensWatch = false; watching = true }
+            if DemoMode.opensWatch { DemoMode.opensWatch = false; watching = RunWatchRoute(row: row) }
             #endif
             await profile.load(row)
         }
-        .navigationDestination(isPresented: $watching) {
-            RunWatchView(row: current, messages: messages, session: session, onSessionEnded: onSessionEnded)
+        .opens($watching) {
+            RunWatchView(row: model.row(id: $0.row.id) ?? $0.row, messages: messages, session: session, onSessionEnded: onSessionEnded)
+        }
+        .navigationDestination(item: $given) {
+            TaskDetailView(row: $0, model: tasks, session: session, onSessionEnded: onSessionEnded)
+        }
+        // Back from the new task: "Now" may have it already.
+        .onChange(of: given) { _, open in
+            if open == nil { Task { await model.load() } }
+        }
+        .sheet(isPresented: $giving) {
+            NewTaskSheet(model: tasks, session: session, to: current) { giving = false; given = $0 }
         }
         .task(id: row.company.id) {
             callStatus = try? await session.client.voiceCallStatus(companyId: row.company.id)
@@ -176,7 +188,7 @@ struct AgentDetailView: View {
 
     private func actions(_ row: AgentRow) -> some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-        let canLead = !row.isLead && !row.isPaused && row.agent.status != "pending_approval"
+        let canLead = !row.isPaused && row.agent.status != "pending_approval"
         return layout {
             NavigationLink(value: messages.conversation(for: row.agent, in: row.company)) {
                 ProfileAction(title: "Chat", symbol: "bubble.left.and.bubble.right.fill", prominent: true)
@@ -193,16 +205,25 @@ struct AgentDetailView: View {
                 .accessibilityHint("Starts a voice call")
             }
 
-            Button {
-                Task { await makeLead(row) }
-            } label: {
-                ProfileAction(title: row.isLead ? "Lead" : "Make lead", symbol: row.isLead ? "star.fill" : "star", busy: makingLead)
+            if row.agent.status != "pending_approval" {
+                Button { giving = true } label: { ProfileAction(title: "Give work", symbol: "square.and.pencil") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Give \(row.agent.name) work")
+                    .accessibilityHint("Starts a new task for \(row.agent.name)")
             }
-            .buttonStyle(.plain)
-            .disabled(!canLead || makingLead)
-            .opacity(canLead || row.isLead ? 1 : 0.5)
-            .accessibilityLabel(row.isLead ? "\(row.agent.name) is the lead" : "Make lead")
-            .accessibilityHint(canLead ? "New chats, Ask, the widget and Siri go to \(row.agent.name)" : "")
+
+            // The badge above says who already leads.
+            if !row.isLead {
+                Button {
+                    Task { await makeLead(row) }
+                } label: {
+                    ProfileAction(title: "Make lead", symbol: "star", busy: makingLead)
+                }
+                .buttonStyle(.plain)
+                .disabled(!canLead || makingLead)
+                .opacity(canLead ? 1 : 0.5)
+                .accessibilityHint(canLead ? "New chats, Ask, the widget and Siri go to \(row.agent.name)" : "")
+            }
         }
     }
 
@@ -237,7 +258,7 @@ struct AgentDetailView: View {
         let now = row.tasks.filter { $0.task.status == "in_progress" || $0.isWorking }
         return ProfileSection(title: "Now", symbol: "bolt.fill") {
             if row.agent.isWorking {
-                Button { watching = true } label: {
+                Button { watching = RunWatchRoute(row: row) } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "dot.radiowaves.left.and.right")
                             .font(.subheadline.weight(.bold))

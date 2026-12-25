@@ -10,6 +10,8 @@ final class FakeTransport: HTTPTransport, @unchecked Sendable {
         var headers: [String: String]?
         /// The server takes this long to answer (cancellable).
         var delay: Duration?
+        /// Answers only once this stream finishes, however slow the machine.
+        var hold: AsyncStream<Void>?
         /// Raw bytes (audio) instead of `body`.
         var data: Data?
     }
@@ -46,6 +48,7 @@ final class FakeTransport: HTTPTransport, @unchecked Sendable {
             return replies[0]
         }
         if let delay = reply.delay { try await Task.sleep(for: delay) }
+        if let hold = reply.hold { for await _ in hold {} }
         if let error = reply.error { throw error }
         let response = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: nil, headerFields: reply.headers)!
         return (reply.data ?? Data(reply.body.utf8), response)

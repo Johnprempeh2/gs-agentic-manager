@@ -12,8 +12,8 @@ struct WeekRecapView: View {
     @State private var model: WeekRecapModel
     @State private var index = 0
     @State private var progress: Double = 0
-    @State private var holding = false
-    @State private var drag: CGFloat = 0
+    /// A finger is down. iOS resets it when its own pull-down takes the touch over.
+    @GestureState private var holding = false
     @State private var plan: Conversation?
     @State private var shareImage: Image?
     @Environment(\.dismiss) private var dismiss
@@ -47,7 +47,6 @@ struct WeekRecapView: View {
             }
             if case .loaded = model.state {} else { closeButton.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(16) }
         }
-        .offset(y: max(0, drag))
         .environment(\.colorScheme, .dark)
         .statusBarHidden()
         .task {
@@ -80,7 +79,7 @@ struct WeekRecapView: View {
                         ShareLink(item: shareImage, preview: SharePreview("Your week at \(stats.company)", image: shareImage)) {
                             Image(systemName: "square.and.arrow.up")
                                 .font(.body.weight(.semibold))
-                                .frame(width: 44, height: 44)
+                                .gsIconButton()
                         }
                         .foregroundStyle(GS.foreground)
                         .gsGlass(cornerRadius: 22, interactive: true)
@@ -98,7 +97,8 @@ struct WeekRecapView: View {
                 .padding(.horizontal, 24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
-                .gesture(press(cards: cards))
+                // Beside, not instead of, the zoom's own pull-down.
+                .simultaneousGesture(press(cards: cards))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(WeekRecap.spoken(card, stats))
                 .accessibilityHint("Swipe up or down for the next or previous card")
@@ -118,6 +118,8 @@ struct WeekRecapView: View {
                     .padding(.bottom, 12)
             }
         }
+        // A phone-shaped story on iPad; the backdrop still fills the screen.
+        .frame(maxWidth: 520)
         .task(id: index) { shareImage = render(card, stats) }
         .task(id: TimerKey(index: index, holding: holding || plan != nil, voiceOver: voiceOver)) { await tick(cards: cards) }
     }
@@ -154,21 +156,15 @@ struct WeekRecapView: View {
     /// a longer one holds, a pull down closes.
     private func press(cards: [RecapCard]) -> some Gesture {
         DragGesture(minimumDistance: 0)
-            .onChanged { value in
-                if touchedAt == nil { touchedAt = value.time }
-                if !holding { holding = true }
-                drag = max(0, value.translation.height)
-            }
+            .updating($holding) { _, holding, _ in holding = true }
+            .onChanged { if $0.translation == .zero { touchedAt = $0.time } }
             .onEnded { value in
-                holding = false
                 let quick = value.time.timeIntervalSince(touchedAt ?? value.time) < 0.25
-                touchedAt = nil
                 if value.translation.height > 120 {
                     dismiss()
                 } else if quick, abs(value.translation.width) < 12, abs(value.translation.height) < 12 {
                     step(value.startLocation.x < 120 ? -1 : 1, cards: cards)
                 }
-                withAnimation(.snappy) { drag = 0 }
             }
     }
 
@@ -178,7 +174,7 @@ struct WeekRecapView: View {
         Button { dismiss() } label: {
             Image(systemName: "xmark")
                 .font(.body.weight(.semibold))
-                .frame(width: 44, height: 44)
+                .gsIconButton()
         }
         .foregroundStyle(GS.foreground)
         .gsGlass(cornerRadius: 22, interactive: true)
@@ -292,7 +288,8 @@ struct WeekCardView: View {
     var body: some View {
         ViewThatFits(in: .vertical) {
             content
-            ScrollView { content }.scrollIndicators(.hidden)
+            // Room at the sides inside the scroll view, so a glow is not cut at its edge.
+            ScrollView { content.padding(.horizontal, 24) }.scrollIndicators(.hidden).padding(.horizontal, -24)
         }
     }
 
@@ -321,10 +318,7 @@ struct WeekCardView: View {
     }
 
     private func headline(_ text: String) -> some View {
-        Text(text)
-            .font(GS.font(size: 34, .bold, relativeTo: .largeTitle))
-            .foregroundStyle(GS.foreground)
-            .fixedSize(horizontal: false, vertical: true)
+        GSBigTitle(text, size: 34).foregroundStyle(GS.foreground)
     }
 
     private func big(_ value: Int, format: @escaping (Int) -> String = { $0.formatted() }) -> some View {
@@ -348,25 +342,30 @@ struct WeekCardView: View {
         VStack(alignment: .leading, spacing: 22) {
             if !typeSize.isAccessibilitySize { GreatstoneMark(height: 72).shadow(color: GS.primary.opacity(0.5), radius: 30) }
             eyebrow("Your week", "calendar")
-            Text("Your week at\n\(stats.company)")
-                .font(GS.font(size: 44, .bold, relativeTo: .largeTitle))
-                .foregroundStyle(GS.foreground)
-                .fixedSize(horizontal: false, vertical: true)
+            GSBigTitle("Your week at\n\(stats.company)", size: 44).foregroundStyle(GS.foreground)
             Text(WeekRecap.range(stats, calendar: .current))
                 .font(GS.font(.headline, .semibold))
                 .foregroundStyle(GS.foreground)
                 .padding(.horizontal, 16).padding(.vertical, 10)
                 .gsGlass(cornerRadius: 20)
-            HStack(spacing: 10) {
-                chip("\(stats.shipped)", "shipped")
-                chip("\(stats.decisions)", stats.decisions == 1 ? "decision" : "decisions")
-                chip("\(stats.team.count)", stats.team.count == 1 ? "agent" : "agents")
+            if stats.isQuiet {
+                sub(WeekRecap.quiet)
+            } else {
+                GSAdaptiveStack(spacing: 10) {
+                    if stats.shipped > 0 { chip("\(stats.shipped)", "shipped") }
+                    if stats.decisions > 0 { chip("\(stats.decisions)", stats.decisions == 1 ? "decision" : "decisions") }
+                    if !stats.team.isEmpty { chip("\(stats.team.count)", stats.team.count == 1 ? "agent" : "agents") }
+                }
             }
         }
     }
 
     private func chip(_ value: String, _ label: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        // One line each where the chips are stacked, so the card stays short.
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+        return layout {
             Text(value).font(GS.font(.title2, .bold)).foregroundStyle(GS.primary)
             Text(label).font(GS.font(.footnote, .medium)).foregroundStyle(GS.mutedForeground)
         }
@@ -387,12 +386,13 @@ struct WeekCardView: View {
                             Text("\(i + 1)")
                                 .font(GS.font(.subheadline, .bold))
                                 .foregroundStyle(GS.primaryForeground)
+                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                                 .frame(width: 30, height: 30)
                                 .background(Circle().fill(GS.primary))
                             Text(title)
                                 .font(GS.font(.body, .semibold))
                                 .foregroundStyle(GS.foreground)
-                                .lineLimit(2)
+                                .gsLineLimit(2)
                             Spacer(minLength: 0)
                         }
                         .padding(12)
@@ -407,11 +407,12 @@ struct WeekCardView: View {
         VStack(alignment: .leading, spacing: 18) {
             eyebrow("Your team", "person.2.fill")
             if let busiest = stats.busiest {
-                HStack(spacing: 16) {
+                GSAdaptiveStack(spacing: 16) {
                     Avatar(name: busiest.name, imagePath: busiest.avatarPath, size: 84)
                         .overlay(alignment: .topTrailing) {
                             Image(systemName: "crown.fill")
                                 .font(.title3)
+                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                                 .foregroundStyle(GS.primary)
                                 .rotationEffect(.degrees(18))
                                 .offset(x: 8, y: -10)
@@ -446,9 +447,6 @@ struct WeekCardView: View {
                 }
                 .padding(16)
                 .gsGlass(cornerRadius: 22)
-            } else {
-                headline("A quiet week")
-                sub("No agent finished a task yet. Give them something to ship.")
             }
         }
     }
@@ -459,10 +457,11 @@ struct WeekCardView: View {
             big(stats.decisions)
             sub(stats.decisions == 1 ? "decision you made" : "decisions you made")
             if let median = stats.medianAnswer, let fastest = stats.fastestAnswer {
-                HStack(spacing: 10) {
+                GSAdaptiveStack(spacing: 10) {
                     tile(WeekRecap.duration(median), "median answer", "timer")
                     tile(WeekRecap.duration(fastest), "fastest", "bolt.fill")
                 }
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -473,7 +472,7 @@ struct WeekCardView: View {
             Text(value).font(GS.font(.title3, .bold)).foregroundStyle(GS.foreground).fixedSize(horizontal: false, vertical: true)
             Text(label).font(GS.font(.footnote, .medium)).foregroundStyle(GS.mutedForeground)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(16)
         .gsGlass(cornerRadius: 20)
     }
@@ -484,11 +483,12 @@ struct WeekCardView: View {
             eyebrow("Deals and clients", "briefcase.fill")
             big(deals.won)
             sub(deals.won == 1 ? "deal won" : "deals won")
-            HStack(spacing: 10) {
+            GSAdaptiveStack(spacing: 10) {
                 tile("\(deals.moved)", "moved stage", "arrow.right.circle.fill")
                 tile("\(deals.lost)", "lost", "xmark.circle.fill")
                 tile("\(deals.open)", "open", "tray.full.fill")
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -496,7 +496,7 @@ struct WeekCardView: View {
         let share = stats.budgetShare ?? 0
         return VStack(alignment: .leading, spacing: 20) {
             eyebrow("Spend", "dollarsign.circle.fill")
-            HStack(spacing: 22) {
+            GSAdaptiveStack(spacing: 22) {
                 ZStack {
                     Circle().stroke(GS.foreground.opacity(0.12), lineWidth: 16)
                     Circle()
@@ -507,6 +507,7 @@ struct WeekCardView: View {
                     Text(stats.budgetShare.map { "\(Int(($0 * 100).rounded()))%" } ?? "–")
                         .font(GS.font(size: 30, .bold, relativeTo: .title))
                         .foregroundStyle(GS.foreground)
+                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 }
                 .frame(width: 140, height: 140)
                 VStack(alignment: .leading, spacing: 4) {
@@ -518,7 +519,7 @@ struct WeekCardView: View {
                 }
             }
             if let week = stats.spentWeekCents {
-                tile(Money.dollars(week), "spent this week", "calendar")
+                tile(Money.dollars(week), "spent this week", "calendar").fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -535,8 +536,8 @@ struct WeekCardView: View {
                                 .font(GS.font(.caption, .bold))
                                 .textCase(.uppercase)
                                 .foregroundStyle(GS.primary)
-                                .frame(width: 40)
-                            Text(item.title).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground).lineLimit(2)
+                                .frame(minWidth: 40)
+                            Text(item.title).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground).gsLineLimit(2)
                             Spacer(minLength: 0)
                         }
                         .padding(12)

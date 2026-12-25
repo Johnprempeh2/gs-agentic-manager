@@ -129,12 +129,14 @@ struct WSDeliverablesView: View {
             }
             .padding(.bottom, 24)
         }
+        .gsScrollEdgeFade()
         .scrollDismissesKeyboard(.immediately)
         .refreshable { await model.load() }
         .overlay {
             WSListOverlay(
                 model: model, noun: "deliverables", isEmpty: visible.isEmpty, isFiltered: !query.isEmpty || !kind.isEmpty,
-                emptySymbol: "shippingbox", emptyMessage: "Reports, decks and proposals your agents finish show here."
+                emptySymbol: "shippingbox", emptyMessage: "Reports, decks and proposals your agents finish show here.",
+                ask: .deliverable(session)
             )
             .padding(.top, 120)
         }

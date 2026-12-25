@@ -72,6 +72,7 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				AgentActivityAttributes.swift,
+				NewsWidgetView.swift,
 				ProjectsWidgetView.swift,
 				WidgetShared.swift,
 				WidgetStyle.swift,
@@ -533,7 +534,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Config/GSAM.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 132;
+				CURRENT_PROJECT_VERSION = 170;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/GSAM-Info.plist";
@@ -541,7 +542,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "GSAM shows every calendar on this iPhone (iCloud, Google, Outlook and others) beside your agents' due dates, and your next meetings on Today. Your calendar stays on this iPhone unless you send a meeting to your lead.";
 				INFOPLIST_KEY_NSCalendarsWriteOnlyAccessUsageDescription = "GSAM adds the events you create to the calendar you choose.";
-				INFOPLIST_KEY_NSCameraUsageDescription = "GSAM uses the camera to take photos you send to your agents.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "GSAM uses the camera to take photos you send to your agents and to read business cards you scan.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "GSAM asks for Face ID to unlock, if you turn on the lock, and before it approves something important.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "GSAM uses the microphone for voice notes and calls with your agents.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "GSAM writes down your voice notes on this iPhone so your agents can read them.";
@@ -549,6 +550,7 @@
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = NO;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -558,7 +560,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -569,7 +571,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Config/GSAM.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 132;
+				CURRENT_PROJECT_VERSION = 170;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/GSAM-Info.plist";
@@ -577,7 +579,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "GSAM shows every calendar on this iPhone (iCloud, Google, Outlook and others) beside your agents' due dates, and your next meetings on Today. Your calendar stays on this iPhone unless you send a meeting to your lead.";
 				INFOPLIST_KEY_NSCalendarsWriteOnlyAccessUsageDescription = "GSAM adds the events you create to the calendar you choose.";
-				INFOPLIST_KEY_NSCameraUsageDescription = "GSAM uses the camera to take photos you send to your agents.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "GSAM uses the camera to take photos you send to your agents and to read business cards you scan.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "GSAM asks for Face ID to unlock, if you turn on the lock, and before it approves something important.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "GSAM uses the microphone for voice notes and calls with your agents.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "GSAM writes down your voice notes on this iPhone so your agents can read them.";
@@ -585,6 +587,7 @@
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = NO;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -594,7 +597,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -603,14 +606,14 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 132;
+				CURRENT_PROJECT_VERSION = 170;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.greatstone.gsam.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/GSAM.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/GSAM";
 			};
 			name = Debug;
@@ -620,14 +623,14 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 132;
+				CURRENT_PROJECT_VERSION = 170;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.greatstone.gsam.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/GSAM.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/GSAM";
 			};
 			name = Release;
@@ -638,7 +641,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = "";
 				CODE_SIGN_ENTITLEMENTS = Config/GSAMWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 132;
+				CURRENT_PROJECT_VERSION = 170;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/GSAMWidgets-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
@@ -663,7 +666,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = "";
 				CODE_SIGN_ENTITLEMENTS = Config/GSAMWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 132;
+				CURRENT_PROJECT_VERSION = 170;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/GSAMWidgets-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
@@ -687,7 +690,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Config/GSAMShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 132;
+				CURRENT_PROJECT_VERSION = 170;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/GSAMShare-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
@@ -711,7 +714,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Config/GSAMNotify.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 132;
+				CURRENT_PROJECT_VERSION = 170;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/GSAMNotify-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
@@ -735,7 +738,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Config/GSAMShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 132;
+				CURRENT_PROJECT_VERSION = 170;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/GSAMShare-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;
@@ -759,7 +762,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Config/GSAMNotify.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 132;
+				CURRENT_PROJECT_VERSION = 170;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/GSAMNotify-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = GSAM;

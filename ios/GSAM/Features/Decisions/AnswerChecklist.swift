@@ -300,6 +300,7 @@ struct QuestionAnswerSheet: View {
     var body: some View {
         NavigationStack(path: $path) {
             root
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(GS.background)
                 .navigationTitle("Answer")
                 .navigationBarTitleDisplayMode(.inline)
@@ -332,6 +333,8 @@ struct QuestionAnswerSheet: View {
                 path.removeAll()
             }
         }
+        // iPad: a form sheet; a phone is unaffected.
+        .presentationSizing(.form)
         .presentationDetents([.large])
         .interactiveDismissDisabled(model.hasUnsentEdits)
         .confirmationDialog("Close without sending your edits?", isPresented: $leaving, titleVisibility: .visible) {
@@ -446,6 +449,9 @@ struct AnswerPageContext {
 
     var payload: AgentQuestionSet.Payload { item.payload ?? AgentQuestionSet.Payload() }
     var sending: Bool { model.sending == item.id }
+    var document: AnswerDocument? {
+        AnswerDocument(item, issueId: decision.card.answerRefs.first { $0.interactionId == item.id }?.issueId)
+    }
     func send(_ answer: InteractionAnswer, label: String) { model.send(answer, for: item, label: label) }
 }
 
@@ -467,9 +473,11 @@ struct AnswerPage<Content: View, Footer: View>: View {
                         .foregroundStyle(GS.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
-                    if !instruction.isEmpty {
-                        Text(instruction).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
-                    }
+                    if context.document == nil { howTo }
+                }
+                if let document = context.document {
+                    AnswerDocumentRow(document: document, client: context.model.client)
+                    howTo
                 }
                 content
                 AnswerWhy(points: QuestionExplanation.points(context.item.whyText),
@@ -481,6 +489,68 @@ struct AnswerPage<Content: View, Footer: View>: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) { AnswerFooter { footer } }
+    }
+
+    /// "Choose one": right above what to choose from.
+    @ViewBuilder
+    private var howTo: some View {
+        if !instruction.isEmpty {
+            Text(instruction).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
+        }
+    }
+}
+
+/// The document an ask is about, such as the plan to approve.
+struct AnswerDocument: Equatable {
+    let issueId: String
+    let key: String
+    let title: String
+
+    init?(_ item: AgentQuestionSet, issueId: String?) {
+        guard let target = item.payload?.target, target.type == "issue_document", let key = target.key,
+              let issueId = target.issueId ?? issueId
+        else { return nil }
+        self.issueId = issueId
+        self.key = key
+        title = key == "plan" ? "Read the plan" : "Read \(target.label ?? key)"
+    }
+}
+
+/// Opens that document over the answer, so nobody approves what they have not read.
+private struct AnswerDocumentRow: View {
+    let document: AnswerDocument
+    let client: GSAMClient
+    @State private var reading = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        Button { reading = true } label: {
+            HStack(spacing: 12) {
+                Image(systemName: document.key == "plan" ? "list.bullet.clipboard" : "doc.text")
+                    .font(.title3)
+                    .foregroundStyle(GS.primary)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(document.title).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
+                    Text("What you are agreeing to").font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(GS.mutedForeground)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .background(shape.fill(GS.card))
+            .overlay(shape.strokeBorder(GS.border))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens it")
+        .sheet(isPresented: $reading) {
+            // The body comes when it opens, so it is always the newest one.
+            TaskDocumentSheet(document: TaskDocument(key: document.key), issueId: document.issueId, client: client)
+        }
     }
 }
 
@@ -600,7 +670,7 @@ private struct CheckboxPage: View {
         let max = payload.maxSelected
         let fits = chosen.count >= min && (max.map { chosen.count <= $0 } ?? true)
         let yes = payload.acceptLabel ?? "Confirm"
-        let instruction = max == 1 ? "Choose one" : min > 0 ? "Choose at least \(min)" : "Choose any that apply"
+        let instruction = max == 1 ? "Choose one" : min == 1 ? "Choose at least one" : min > 0 ? "Choose at least \(min)" : "Choose any that apply"
         AnswerPage(context: context, instruction: instruction) {
             VStack(spacing: 10) {
                 ForEach(options) { option in

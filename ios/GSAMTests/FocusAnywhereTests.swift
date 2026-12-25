@@ -68,9 +68,9 @@ import Testing
 
         let list = ProjectsListModel(session: session)
         list.publishWidget = { _ in }
-        #expect(list.takeLinkedSession(router: router) == nil) // still loading
+        #expect(await list.takeLinkedSession(router: router) == nil) // still loading
         await list.load()
-        let (project, link) = try #require(list.takeLinkedSession(router: router))
+        let (project, link) = try #require(await list.takeLinkedSession(router: router))
         #expect(project.item.id == "pr1")
         #expect(link.task.id == "s9")
         #expect(router.openSession == nil)
@@ -79,6 +79,20 @@ import Testing
         let page = ProjectModel(link: project, session: session, onSessionEnded: {})
         let route = page.route(for: link.task)
         #expect(route.conversation.id == "focus:s9")
+    }
+
+    @Test func aSessionInAProjectMadeAMomentAgoOpens() async throws {
+        transport.on("GET /api/companies/c1/projects", .init(body: "[]"), .init(body: "[\(Self.project("pr1", "Onboarding"))]"))
+        transport.on("GET /api/companies/c1/issues", json: "[]")
+        transport.on("GET /api/companies/c1/agents", json: Self.agents)
+        let router = NotificationRouter.shared
+        defer { router.openSession = nil }
+        let list = ProjectsListModel(session: session)
+        list.publishWidget = { _ in }
+        await list.load()
+        #expect(list.cards.isEmpty)
+        router.openSession = SessionLink(task: try GSAMClient.decoder.decode(TaskItem.self, from: Data(Self.task("s9").utf8)))
+        #expect(await list.takeLinkedSession(router: router)?.project.item.id == "pr1")
     }
 
     @Test func aLinkToAnyOtherTaskOpensTheTaskScreen() async throws {
@@ -122,6 +136,8 @@ import Testing
         #expect(model.shown[0].project.item.name == "Innovation Day")
         #expect(model.shown[0].session.isWorking)
         #expect(model.shown[0].session.preview == "Draft v2 attached")
+        // How far its tasks have come; the others have none.
+        #expect(model.shown.map(\.session.progress?.count) == ["0 of 1 done", nil, nil])
         let list = try #require(transport.sent.first { $0.url?.path() == "/api/companies/c1/issues" })
         let asked = query(list)
         #expect(asked["touchedByUserId"] == "me")
@@ -131,13 +147,25 @@ import Testing
         #expect(transport.sent.filter { $0.url?.path().hasSuffix("/comments") == true }.count == 3)
     }
 
+    /// A new customer finds the conversation that made their plan on Today.
+    @Test func pickUpHasANewCompanysFirstConversation() async {
+        let first = Self.task("f1").replacingOccurrences(of: #""originKind":"manual""#, with: #""originKind":"onboarding_first_task""#)
+        transport.on("GET /api/companies/c1/issues", .init(body: "[]"), .init(body: "[\(first)]"))
+        transport.on("GET /api/companies/c1/projects", json: "[\(Self.project("pr1", "Onboarding"))]")
+        transport.on("/comments", json: "[]")
+        let model = PickUpModel(session: session)
+        await model.load()
+        #expect(model.shown.map(\.id) == ["f1"])
+    }
+
     @Test func pickUpIsEmptyWithoutSessionsAndAsksNoMore() async {
         transport.on("GET /api/companies/c1/issues", json: "[\(Self.task("agents", by: nil))]")
         let model = PickUpModel(session: session)
         await model.load()
         #expect(model.loaded)
         #expect(model.shown.isEmpty)
-        #expect(transport.sent.count == 1)
+        // Its own sessions, then the first conversation of a new company.
+        #expect(transport.sent.map { query($0)["originKind"] } == ["manual", "onboarding_first_task"])
         // A session marked done since drops off the card.
         let done = try! GSAMClient.decoder.decode(TaskItem.self, from: Data(Self.task("x", status: "done").utf8))
         let row = PickUpModel.Row(session: FocusSession(task: done), project: WSLink(company: company, item: try! GSAMClient.decoder.decode(WSProject.self, from: Data(Self.project("pr1", "P").utf8))))

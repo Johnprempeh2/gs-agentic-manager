@@ -141,7 +141,7 @@ struct TeamEntry: TimelineEntry {
 
 struct TeamProvider: TimelineProvider {
     func placeholder(in context: Context) -> TeamEntry {
-        let names = ["Everest", "Ridge", "Summit"]
+        let names = ["Atlas", "Ridge", "Summit"]
         let members = names.enumerated().map { index, name in
             WMember(companyId: "", agent: WAgent(id: name, name: name, title: nil, status: "running", reportsTo: nil, avatarUrl: nil),
                     task: WTask(id: name, title: ["Planning the week", "Fixing the build", "Writing the release notes"][index],

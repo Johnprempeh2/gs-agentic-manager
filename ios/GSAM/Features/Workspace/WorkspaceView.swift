@@ -6,6 +6,7 @@ enum WorkspaceDestination: String, Hashable, CaseIterable, Identifiable {
     case clients, pipelines, projects, goals, deliverables
     /// Shown only where the company has it (`IntelligenceModel.isOn`).
     case intelligence
+    case quickStarts
 
     var id: String { rawValue }
 
@@ -17,6 +18,7 @@ enum WorkspaceDestination: String, Hashable, CaseIterable, Identifiable {
         case .goals: "Goals"
         case .deliverables: "Deliverables"
         case .intelligence: "Intelligence"
+        case .quickStarts: "Quick starts"
         }
     }
 
@@ -28,6 +30,7 @@ enum WorkspaceDestination: String, Hashable, CaseIterable, Identifiable {
         case .goals: "target"
         case .deliverables: "shippingbox"
         case .intelligence: "newspaper"
+        case .quickStarts: "wand.and.stars"
         }
     }
 
@@ -39,6 +42,7 @@ enum WorkspaceDestination: String, Hashable, CaseIterable, Identifiable {
         case .goals: "Targets and how they track"
         case .deliverables: "Reports, decks and proposals"
         case .intelligence: "News, rankings and ideas"
+        case .quickStarts: "Work to hand over now"
         }
     }
 }
@@ -64,6 +68,7 @@ struct WorkspaceDestinationView: View {
             case .goals: WSGoalsView(session: session, onSessionEnded: onSessionEnded)
             case .deliverables: WSDeliverablesView(session: session, onSessionEnded: onSessionEnded)
             case .intelligence: IntelligenceView(session: session, onSessionEnded: onSessionEnded)
+            case .quickStarts: QuickStartsView(session: session)
             }
         }
         .background(GS.background)
@@ -222,8 +227,12 @@ struct WSListOverlay: View {
     let isFiltered: Bool
     let emptySymbol: String
     let emptyMessage: String
+    /// What an empty list offers to ask the lead for, where the screen has no New button of its own.
+    var ask: AskAbout.Item?
+    @Environment(\.newItem) private var newItem
 
-    init<Item>(model: WorkspaceListModel<Item>, noun: String, isEmpty: Bool, isFiltered: Bool, emptySymbol: String, emptyMessage: String) {
+    init<Item>(model: WorkspaceListModel<Item>, noun: String, isEmpty: Bool, isFiltered: Bool, emptySymbol: String, emptyMessage: String, ask: AskAbout.Item? = nil) {
+        self.ask = ask
         phase = switch model.state {
         case .loading: .loading
         case let .failed(message): .failed(message)
@@ -244,7 +253,8 @@ struct WSListOverlay: View {
         (self.noun, self.isEmpty, self.emptySymbol, self.emptyMessage) = (noun, isEmpty, emptySymbol, emptyMessage)
     }
 
-    init(feed: DeliverablesFeed, noun: String, isEmpty: Bool, isFiltered: Bool, emptySymbol: String, emptyMessage: String) {
+    init(feed: DeliverablesFeed, noun: String, isEmpty: Bool, isFiltered: Bool, emptySymbol: String, emptyMessage: String, ask: AskAbout.Item? = nil) {
+        self.ask = ask
         phase = switch feed.state {
         case .loading: .loading
         case let .failed(message): .failed(message)
@@ -274,7 +284,13 @@ struct WSListOverlay: View {
                 if isFiltered {
                     GSEmptyState(title: "No \(noun) match", symbol: "magnifyingglass", message: "Try another word or filter.")
                 } else {
-                    GSEmptyState(title: "No \(noun) yet", symbol: emptySymbol, message: emptyMessage)
+                    GSEmptyState(title: "No \(noun) yet", symbol: emptySymbol, message: emptyMessage) {
+                        if let newItem {
+                            Button(newItem.label, action: newItem.open).buttonStyle(GSPrimaryButtonStyle())
+                        } else if let ask {
+                            AskLeadButton(item: ask)
+                        }
+                    }
                 }
             }
         }
@@ -392,6 +408,10 @@ enum WSContactLink {
         return URL(string: "tel:\(digits)")
     }
 
+    static func text(_ number: String?) -> URL? {
+        phone(number).flatMap { URL(string: $0.absoluteString.replacingOccurrences(of: "tel:", with: "sms:")) }
+    }
+
     static func email(_ address: String?) -> URL? {
         guard let address = address?.trimmingCharacters(in: .whitespaces), address.contains("@") else { return nil }
         return URL(string: "mailto:\(address)")
@@ -455,13 +475,14 @@ struct WSClientsView: View {
                 .wsRow()
             }
         }
+        .gsScrollEdgeFade()
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .refreshable { await model.load() }
         .overlay {
             WSListOverlay(
                 model: model, noun: "clients", isEmpty: model.sections.isEmpty,
-                emptySymbol: "building.2", emptyMessage: "Ask your lead agent to add an organisation and it shows here."
+                emptySymbol: "building.2", emptyMessage: "Add a company you work with. Its people, tasks and deals stay together here."
             )
         }
         .task(id: [model.status, model.search]) {
@@ -511,10 +532,10 @@ struct WSClientRow: View {
                         .lineLimit(big ? nil : 1)
                 }
                 if let deal = org.pipelines?.first, let stage = deal.stageName {
-                    Label {
+                    // Not a Label: a list gives those a wide icon column, which grows with the text.
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: "rectangle.split.3x1").accessibilityHidden(true)
                         Text("\(deal.pipelineName.map { "\($0) · " } ?? "")\(stage)")
-                    } icon: {
-                        Image(systemName: "rectangle.split.3x1")
                     }
                     .font(GS.font(size: 13, .medium, relativeTo: .footnote))
                     .foregroundStyle(GS.primary)
@@ -539,6 +560,8 @@ struct WSClientDetailView: View {
     let onSessionEnded: @MainActor () -> Void
     @State private var detail: WSOrganisationDetail?
     @State private var error: String?
+    @State private var addsContact = false
+    @Environment(AskAboutPresenter.self) private var askAbout: AskAboutPresenter?
 
     private var org: WSOrganisation { detail?.organisation ?? link.item }
     private var contacts: [WSContact] { detail?.contacts ?? org.keyContacts ?? [] }
@@ -560,6 +583,18 @@ struct WSClientDetailView: View {
                 .padding(.top, 8)
 
                 actions
+
+                if let askAbout, let (agent, _) = askAbout.lead(companyId: link.company.id) {
+                    WSCard {
+                        Button { askAbout.ask(AskAbout.client(link)) } label: {
+                            SettingsChevron { SettingsLabel(title: "Speaking to them soon?", symbol: "sparkles", subtitle: "Ask \(agent.name) to catch you up") }
+                                .font(GS.font(.body))
+                                .frame(minHeight: GS.Size.control)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
 
                 if let error {
                     Text(error)
@@ -591,9 +626,16 @@ struct WSClientDetailView: View {
                             .foregroundStyle(GS.mutedForeground)
                     }
                     ForEach(contacts) { contact in
-                        WSContactRow(contact: contact)
-                        if contact.id != contacts.last?.id { Divider().overlay(GS.border) }
+                        WSContactRow(contact: contact, company: org.name)
+                        Divider().overlay(GS.border)
                     }
+                    Button { addsContact = true } label: {
+                        Label("Add a contact", systemImage: "person.badge.plus")
+                            .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary)
+                            .frame(maxWidth: .infinity, minHeight: GS.Size.control, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
 
                 if let tags = org.tags, !tags.isEmpty {
@@ -607,11 +649,18 @@ struct WSClientDetailView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
+        .gsScrollEdgeFade()
         .background(GS.background)
         .navigationTitle(org.name)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }
+        .sheet(isPresented: $addsContact) {
+            NewContactSheet(link: link, session: session) {
+                addsContact = false
+                Task { await load() }
+            }
+        }
     }
 
     private var actions: some View {
@@ -665,19 +714,35 @@ private struct WSActionLink: View {
 
 private struct WSContactRow: View {
     let contact: WSContact
+    let company: String
+    @State private var saves = false
 
     var body: some View {
         HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(contact.name)
-                    .font(GS.font(.subheadline, .semibold))
-                    .foregroundStyle(GS.foreground)
-                if let role = contact.role, !role.isEmpty {
-                    Text(role).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
+            Menu {
+                Button("Save to your contacts", systemImage: "person.crop.circle.badge.plus") { saves = true }
+                if let url = WSContactLink.text(contact.phone) {
+                    Link(destination: url) { Label("Send a text", systemImage: "message") }
                 }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Text(contact.name)
+                            .font(GS.font(.subheadline, .semibold))
+                            .foregroundStyle(GS.foreground)
+                        Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(GS.mutedForeground)
+                            .accessibilityHidden(true)
+                    }
+                    if let role = contact.role, !role.isEmpty {
+                        Text(role).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: GS.Size.control, alignment: .leading)
+                .contentShape(Rectangle())
+                .accessibilityElement(children: .combine)
             }
-            .accessibilityElement(children: .combine)
-            Spacer(minLength: 0)
+            .buttonStyle(.plain)
             if let url = WSContactLink.phone(contact.phone) {
                 iconLink(url, symbol: "phone.fill", label: "Call \(contact.name)")
             }
@@ -685,6 +750,7 @@ private struct WSContactRow: View {
                 iconLink(url, symbol: "envelope.fill", label: "Email \(contact.name)")
             }
         }
+        .sheet(isPresented: $saves) { SaveContactView(card: contact.card(company: company)).ignoresSafeArea() }
     }
 
     private func iconLink(_ url: URL, symbol: String, label: String) -> some View {
@@ -757,7 +823,7 @@ struct WSProjectsView: View {
         .overlay {
             WSListOverlay(
                 model: model, noun: "projects", isEmpty: visible.isEmpty, isFiltered: !query.isEmpty,
-                emptySymbol: "folder", emptyMessage: "Ask your lead agent to start a project and it shows here."
+                emptySymbol: "folder", emptyMessage: "A project gives your agents a goal. Your lead plans the tasks and keeps them moving."
             )
         }
         .task { await model.load() }
@@ -792,6 +858,7 @@ struct WSProjectsView: View {
                 }
             }
         }
+        .gsScrollEdgeFade()
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
     }
@@ -886,6 +953,7 @@ struct WSProjectDetailView: View {
                 }
             }
         }
+        .gsScrollEdgeFade()
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(GS.background)
@@ -1012,7 +1080,7 @@ struct WSGoalsView: View {
         .overlay {
             WSListOverlay(
                 model: model, noun: "goals", isEmpty: visible.isEmpty, isFiltered: !query.isEmpty,
-                emptySymbol: "target", emptyMessage: "Ask your lead agent to set a goal and it shows here."
+                emptySymbol: "target", emptyMessage: "A goal tells your agents what to aim for. Projects and tasks can sit under it."
             )
         }
         .task { await model.load() }
@@ -1047,6 +1115,7 @@ struct WSGoalsView: View {
                 }
             }
         }
+        .gsScrollEdgeFade()
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
     }
@@ -1210,6 +1279,7 @@ struct WSGoalDetailView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
+        .gsScrollEdgeFade()
         .background(GS.background)
         .navigationTitle(goal.title)
         .navigationBarTitleDisplayMode(.inline)

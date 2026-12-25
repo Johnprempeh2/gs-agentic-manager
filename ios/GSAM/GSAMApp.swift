@@ -45,6 +45,9 @@ struct GSAMApp: App {
                 RootView(store: store, startTab: startTab)
                 #endif
             }
+                #if DEBUG
+                .task { DemoMode.turnsLandscapeIfAsked() }
+                #endif
                 .tint(GS.primary)
                 .preferredColorScheme(AppearanceChoice(rawValue: appearance)?.scheme)
                 // The lock and the app switcher cover, in a window above every sheet.
@@ -81,7 +84,7 @@ struct RootView: View {
                     HomeView(store: store, session: session, tab: startTab)
                         .askAboutHost(session: session, onSessionEnded: { store.sessionEnded() })
                 }
-                    .id(session.account.userId)
+                    .id(session.homeID)
                     .task(id: session.account.userId) { await RemotePush.start() }
                     .flushesOutbox(client: session.client)
                     // After an offline start, check the sign-in once the server answers.

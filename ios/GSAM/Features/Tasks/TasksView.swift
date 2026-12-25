@@ -19,57 +19,52 @@ struct TasksView: View {
     @ScaledMetric(relativeTo: .body) private var buttonClearance: CGFloat = 72
     @State private var statusChanges = 0
 
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// The open task when the list and the task sit side by side (iPad, and
+    /// large iPhones in landscape). On a narrow screen the task is pushed instead.
+    @State private var selection: TaskRow?
+
+    /// The list beside its task on a wide screen. The board always takes the
+    /// full width, so its columns sit side by side, and a card pushes its task.
+    private var split: Bool { sizeClass == .regular && model.layout == .list && section == .tasks }
+
     var body: some View {
-        NavigationStack(path: $path) {
-            Group {
-                if section == .updates, let inbox {
-                    InboxList(model: inbox, session: session)
-                } else if model.layout == .board {
-                    TaskBoardView(model: model, showsCompany: session.companies.count > 1, search: $searchFocused, onMove: move)
-                } else {
-                    content
+        Group {
+            if split {
+                NavigationSplitView {
+                    decorated(list(selection: $selection))
+                } detail: {
+                    NavigationStack {
+                        if let selection {
+                            detail(selection).id(selection.id)
+                        } else {
+                            GSEmptyState(
+                                title: "Pick a task",
+                                symbol: "checklist",
+                                message: "Choose a task on the left to see its card and comments."
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(GS.background)
+                        }
+                    }
+                }
+            } else {
+                NavigationStack(path: $path) {
+                    decorated(main)
+                        .navigationDestination(for: TaskRow.self) { detail($0) }
                 }
             }
-                .safeAreaInset(edge: .bottom) { undoBar }
-                .animation(.snappy, value: model.lastMove)
-                .task(id: model.lastMove) {
-                    guard model.lastMove != nil else { return }
-                    try? await Task.sleep(for: .seconds(5))
-                    if !Task.isCancelled { model.lastMove = nil }
-                }
-                .gsScreen(segment == nil ? "Tasks" : "Projects", trailing: {
-                    // New task is the button by the thumb; no second one up here.
-                    if section == .tasks {
-                        layoutMenu
-                            #if DEBUG
-                            .onAppear {
-                                if DemoMode.opensNewTask { DemoMode.opensNewTask = false; showingNewTask = true }
-                            }
-                            #endif
-                    }
-                }, controls: {
-                    if let segment, inbox != nil {
-                        ProjectsPicker(segment: segment, section: $section)
-                    }
-                })
-                .navigationDestination(for: TaskRow.self) { row in
-                    TaskDetailView(row: row, model: model, session: session, onSessionEnded: onSessionEnded)
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if section == .tasks, model.search.isEmpty, !searchFocused, model.lastMove == nil { newTaskButton }
-                }
-                .sheet(isPresented: $showingNewTask) {
-                    NewTaskSheet(model: model, session: session) { row in
-                        showingNewTask = false
-                        path.append(row)
-                    }
-                }
-                .sensoryFeedback(.warning, trigger: model.actionError) { _, new in new != nil }
-                .alert("Not done", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
-                    Button("OK", role: .cancel) {}
-                } message: {
-                    Text(model.actionError ?? "")
-                }
+        }
+        // Keep the open task open when a window is resized across the
+        // breakpoint, or the list is switched to the board.
+        .onChange(of: split) { _, newValue in
+            if newValue {
+                if let open = path.last { selection = open }
+                path = []
+            } else if section == .tasks, let open = selection {
+                path = [open]
+                selection = nil
+            }
         }
         .task(id: model.loadKey) { await model.loadIfStale() }
         // New task from a quick action (gsam://new-task).
@@ -83,57 +78,136 @@ struct TasksView: View {
         .onChange(of: model.visible.map(\.id)) { _, ids in
             if let id = DemoMode.opensTask, ids.contains(id), let row = model.row(id: id) {
                 DemoMode.opensTask = nil
-                path.append(row)
+                open(row)
             }
         }
         #endif
     }
 
-    private var content: some View {
+    @ViewBuilder
+    private var main: some View {
+        if section == .updates, let inbox {
+            InboxList(model: inbox, session: session)
+        } else if model.layout == .board {
+            TaskBoardView(model: model, showsCompany: session.companies.count > 1, search: $searchFocused, onMove: move)
+        } else {
+            list(selection: nil)
+        }
+    }
+
+    private func open(_ row: TaskRow) {
+        if split {
+            selection = row
+        } else {
+            path.append(row)
+        }
+    }
+
+    private func detail(_ row: TaskRow) -> some View {
+        TaskDetailView(row: row, model: model, session: session, onSessionEnded: onSessionEnded)
+    }
+
+    /// Title, toolbar, Undo, the New task button, its sheet and errors: the same in every layout.
+    private func decorated(_ content: some View) -> some View {
+        content
+            .safeAreaInset(edge: .bottom) { undoBar }
+            .animation(.snappy, value: model.lastMove)
+            .task(id: model.lastMove) {
+                guard model.lastMove != nil else { return }
+                try? await Task.sleep(for: .seconds(5))
+                if !Task.isCancelled { model.lastMove = nil }
+            }
+            .gsScreen(segment == nil ? "Tasks" : "Projects", trailing: {
+                // New task is the button by the thumb; no second one up here.
+                if section == .tasks {
+                    layoutMenu
+                        #if DEBUG
+                        .onAppear {
+                            if DemoMode.opensNewTask { DemoMode.opensNewTask = false; showingNewTask = true }
+                        }
+                        #endif
+                }
+            }, controls: {
+                if let segment, inbox != nil {
+                    ProjectsPicker(segment: segment, section: $section)
+                }
+            })
+            .overlay(alignment: .bottomTrailing) {
+                if section == .tasks, model.search.isEmpty, !searchFocused, model.lastMove == nil { newTaskButton }
+            }
+            .sheet(isPresented: $showingNewTask) {
+                NewTaskSheet(model: model, session: session) { row in
+                    showingNewTask = false
+                    open(row)
+                }
+            }
+            .sensoryFeedback(.warning, trigger: model.actionError) { _, new in new != nil }
+            .alert("Not done", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(model.actionError ?? "")
+            }
+    }
+
+    /// With a selection, tapping a row selects it (side by side); without,
+    /// the row pushes its task.
+    @ViewBuilder
+    private func list(selection: Binding<TaskRow?>?) -> some View {
+        if let selection {
+            styled(List(selection: selection) { rows })
+        } else {
+            styled(List { rows })
+        }
+    }
+
+    @ViewBuilder
+    private var rows: some View {
         // Worked out once per render, not once per row.
         let threads = model.threads
-        return List {
-            // Search, then the status filter as chips: one tap, and the
-            // chosen one always in sight (a menu would hide it).
-            VStack(spacing: GS.Space.s) {
-                SearchField(text: $model.search, prompt: "Search tasks", focused: $searchFocused)
-                    .padding(.horizontal, GS.Space.margin)
-                WSChips(chips: TasksModel.Filter.allCases.map { WSChips.Chip(id: $0.rawValue, label: $0.label) },
-                        selection: Binding(get: { model.filter.rawValue }, set: { model.filter = TasksModel.Filter(rawValue: $0) ?? .active }))
-                    .sensoryFeedback(.selection, trigger: model.filter)
-            }
-            .wsHeaderRow()
-
-            ForEach(threads.rows) { row in
-                NavigationLink(value: row) {
-                    TaskRowView(row: row, showsCompany: session.companies.count > 1, subtasks: threads.subtasks[row.id].map(TaskRowView.summary))
-                }
-                .gsHidesDisclosure()
-                .contextMenu { AskAboutButton(AskAbout.task(row)) }
-                .listRowSeparator(.hidden)
-                // One thumb: swipe left to finish a task without opening it.
-                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                    if row.task.status != "done" {
-                        Button {
-                            move(row, to: "done")
-                        } label: {
-                            Label("Done", systemImage: "checkmark")
-                        }
-                        .tint(GS.primary)
-                    }
-                }
-                .listRowBackground(GS.background)
-                .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
-            }
-            Color.clear.frame(height: buttonClearance)
-                .listRowBackground(GS.background)
-                .listRowSeparator(.hidden)
+        // Search, then the status filter as chips: one tap, and the
+        // chosen one always in sight (a menu would hide it).
+        VStack(spacing: GS.Space.s) {
+            SearchField(text: $model.search, prompt: "Search tasks", focused: $searchFocused)
+                .padding(.horizontal, GS.Space.margin)
+            WSChips(chips: TasksModel.Filter.allCases.map { WSChips.Chip(id: $0.rawValue, label: $0.label) },
+                    selection: Binding(get: { model.filter.rawValue }, set: { model.filter = TasksModel.Filter(rawValue: $0) ?? .active }))
+                .sensoryFeedback(.selection, trigger: model.filter)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .gsScrollEdgeFade()
-        .refreshable { await model.load() }
-        .overlay { stateOverlay }
+        .wsHeaderRow()
+
+        ForEach(threads.rows) { row in
+            NavigationLink(value: row) {
+                TaskRowView(row: row, showsCompany: session.companies.count > 1, subtasks: threads.subtasks[row.id].map(TaskRowView.summary))
+            }
+            .gsHidesDisclosure()
+            .contextMenu { AskAboutButton(AskAbout.task(row)) }
+            .listRowSeparator(.hidden)
+            // One thumb: swipe left to finish a task without opening it.
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                if row.task.status != "done" {
+                    Button {
+                        move(row, to: "done")
+                    } label: {
+                        Label("Done", systemImage: "checkmark")
+                    }
+                    .tint(GS.primary)
+                }
+            }
+            .listRowBackground(GS.background)
+            .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+        }
+        Color.clear.frame(height: buttonClearance)
+            .listRowBackground(GS.background)
+            .listRowSeparator(.hidden)
+    }
+
+    private func styled(_ list: some View) -> some View {
+        list
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .gsScrollEdgeFade()
+            .refreshable { await model.load() }
+            .overlay { stateOverlay }
     }
 
     /// Changes a task's status from a swipe or the board, with Undo.
@@ -681,27 +755,39 @@ struct NewTaskSheet: View {
     @State private var failure: String?
     let model: TasksModel
     let session: Session
+    /// The agent it was opened from, already chosen.
+    let agent: AgentRow?
     let onCreated: (TaskRow) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var details = ""
     @State private var companyId: String
-    @State private var agentId = ""
+    @State private var agentId: String
     @State private var priority = "medium"
     @State private var projectId = ""
     @State private var projects: [WSProject] = []
     @State private var saving = false
     @FocusState private var titleFocused: Bool
 
-    init(model: TasksModel, session: Session, onCreated: @escaping (TaskRow) -> Void) {
+    init(model: TasksModel, session: Session, to agent: AgentRow? = nil, onCreated: @escaping (TaskRow) -> Void) {
         self.model = model
         self.session = session
+        self.agent = agent
         self.onCreated = onCreated
-        _companyId = State(initialValue: session.companies.first?.id ?? "")
+        _companyId = State(initialValue: agent?.company.id ?? session.companies.first?.id ?? "")
+        _agentId = State(initialValue: agent?.agent.id ?? "")
     }
 
     private var company: Company? { session.companies.first { $0.id == companyId } }
-    private var agents: [Agent] { model.agents.first { $0.company.id == companyId }?.agents ?? [] }
+    /// The server refuses work for an agent that still waits for approval.
+    private var agents: [Agent] {
+        (model.agents.first { $0.company.id == companyId }?.agents ?? [agent?.agent].compactMap(\.self)).filter { $0.status != "pending_approval" }
+    }
+
+    private var whatHappens: String {
+        if agentId.isEmpty { return "It waits in the list until someone takes it." }
+        return agents.first { $0.id == agentId }?.status == "paused" ? "The agent is paused. It starts once you resume it." : "The agent starts on it right away."
+    }
 
     var body: some View {
         NavigationStack {
@@ -715,7 +801,7 @@ struct NewTaskSheet: View {
                         .font(GS.font(.body))
                         .lineLimit(3 ... 8)
                 }
-                if session.companies.count > 1 {
+                if session.companies.count > 1, agent == nil {
                     SettingsSection("Company") {
                         SettingsPicker("Company", selection: $companyId) {
                             ForEach(session.companies) { Text($0.name).tag($0.id) }
@@ -735,7 +821,7 @@ struct NewTaskSheet: View {
                         ForEach(agents) { Text($0.name).tag($0.id) }
                     }
                 } footer: {
-                    Text(agentId.isEmpty ? "It waits in the list until someone takes it." : "The agent starts on it right away.")
+                    Text(whatHappens)
                 }
                 SettingsSection {
                     SettingsPicker("Priority", selection: $priority) {

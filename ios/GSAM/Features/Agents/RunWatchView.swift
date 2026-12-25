@@ -38,8 +38,10 @@ struct RunWatchView: View {
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom)
+        .gsReadableWidth()
         // A short run sits under the header, not at the foot of the screen.
         .defaultScrollAnchor(.top, for: .alignment)
+        .gsScrollEdgeFade()
         .onScrollPhaseChange { _, phase in
             userScrolling = phase == .interacting || phase == .decelerating
         }
@@ -75,12 +77,7 @@ struct RunWatchView: View {
         }
         .animation(.smooth(duration: 0.3), value: follow.following)
         .gsBottomBar { footer }
-        .background(alignment: .top) {
-            AuroraBackground()
-                .frame(height: 300)
-                .mask(LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .center, endPoint: .bottom))
-        }
-        .background(GS.background)
+        .gsTopGlow(height: 400)
         .navigationTitle("Watch it work")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
@@ -188,6 +185,9 @@ struct RunWatchView: View {
         }
         .padding(10)
         .gsGlass(cornerRadius: 22)
+        // Lines up with the timeline's readable column on a wide screen.
+        .frame(maxWidth: Adaptive.readableWidth)
+        .frame(maxWidth: .infinity)
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
     }

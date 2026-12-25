@@ -50,175 +50,9 @@ struct ChatView: View {
     @State private var startsPoll = false
     @Environment(\.dismiss) private var dismiss
 
+    // In three parts: as one expression it is too long for a slower Mac to type-check.
     var body: some View {
-        ScrollViewReader { proxy in
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                if let header {
-                    header.padding(.bottom, 10)
-                }
-                if model.isLoading {
-                    ProgressView().padding(.top, 40)
-                } else if let error = model.loadError, model.messages.isEmpty {
-                    ContentUnavailableView {
-                        Label("Could not load this chat", systemImage: "wifi.exclamationmark")
-                    } description: {
-                        Text(error)
-                    } actions: {
-                        Button("Try again") { Task { await model.loadLatest() } }
-                            .buttonStyle(GSPrimaryButtonStyle())
-                    }
-                } else if model.messages.isEmpty {
-                    if header == nil {
-                        emptyChat
-                    } else {
-                        Text("No comments yet.")
-                            .font(GS.font(.subheadline))
-                            .foregroundStyle(GS.mutedForeground)
-                            .padding(.top, 12)
-                    }
-                }
-                ForEach(Array(model.messages.enumerated()), id: \.element.id) { index, message in
-                    row(index, message)
-                }
-                decisionCards(after: model.messages.last?.createdAt ?? .distantPast, before: .distantFuture)
-                // What the server says about the reply replaces the bare dots; with nothing to say, the dots stay.
-                if replyStatus.status == .unknown { ChatPresenceRows(model: model) }
-                if let pending = awaitingReply {
-                    ReplyStatusRow(status: replyStatus.status, sentAt: pending.createdAt, leadName: leadOffer?.name) {
-                        askAbout?.askLeadInstead(pending.body, from: model.conversation)
-                    }
-                }
-            }
-            .padding(.horizontal, ChatLayout.sideMargin)
-            .padding(.bottom, 8)
-            // Keyed on the count: a sent message swapping its local copy for the
-            // server's keeps the count, so it does not animate twice.
-            .animation(reduceMotion || !animatesArrivals ? nil : .spring(duration: 0.35, bounce: 0.2), value: model.messages.count)
-        }
-        .defaultScrollAnchor(header == nil ? .bottom : .top)
-        // The newest message stays in view as the keyboard rises or the composer grows.
-        .defaultScrollAnchor(header == nil ? .bottom : nil, for: .sizeChanges)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .scrollDismissesKeyboard(.interactively)
-        .background(GS.background)
-        .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.visibleRect.maxY >= geometry.contentSize.height - 60
-        } action: { _, atBottom in
-            isAtBottom = atBottom
-            if atBottom { unseenReply = false }
-        }
-        .onChange(of: model.isLoading) { _, loading in
-            if !loading { animatesArrivals = true }
-            #if DEBUG
-            // Screenshots: -GSAMChatScrollTo m4b opens at the top of that message.
-            if !loading, let id = UserDefaults.standard.string(forKey: "GSAMChatScrollTo") {
-                Task { try? await Task.sleep(for: .milliseconds(400)); scrollPosition.scrollTo(id: id, anchor: .top) }
-            }
-            #endif
-        }
-        .onChange(of: model.messages.last?.id) { oldID, _ in
-            // Never for the first load: that opens at the newest message.
-            guard oldID != nil, animatesArrivals,
-                  ChatRun.showsNewReplyPill(isAtBottom: isAtBottom, newest: model.messages.last) else { return }
-            unseenReply = true
-            AccessibilityNotification.Announcement("New reply").post()
-        }
-        .scrollPosition($scrollPosition)
-        // Messages fade into the background above the composer, not stop at its edge.
-        .gsScrollEdgeFade()
-        .onChange(of: findOpen ? find?.currentId : nil) { _, id in
-            guard let id else { return }
-            withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(id, anchor: .center) }
-            // Then to the words themselves, once an unfolded reply has its full height.
-            Task {
-                try? await Task.sleep(for: .milliseconds(350))
-                guard find?.currentId == id else { return }
-                // The message first, so a lazy row is built and its words have a place.
-                proxy.scrollTo(id, anchor: .center)
-                withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(ChatFind.anchor(id), anchor: .center) }
-            }
-        }
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if findOpen, let find {
-                ChatFindBar(find: find, focused: $findFocused) { closeFind() }
-                    .gsTransition(.move(edge: .top).combined(with: .opacity))
-            } else if let social {
-                ChatPinBar(pins: social.pins) { show($0) }
-            }
-        }
-        .sheet(isPresented: $startsPoll) {
-            NewPollView { question, options, multiple in
-                try await social?.startPoll(question: question, options: options, multiple: multiple)
-                await model.loadNewer()
-            }
-        }
-        .alert("That did not work", isPresented: Binding(get: { social?.error != nil }, set: { if !$0 { social?.error = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(social?.error ?? "")
-        }
-        .onChange(of: model.messages.count) { find?.refresh() }
-        .overlay(alignment: .bottom) {
-            ZStack {
-                if unseenReply {
-                    newReplyPill { jumpToLatest() }
-                        .padding(.bottom, 8)
-                        .gsTransition(.move(edge: .bottom).combined(with: .opacity))
-                }
-            }
-            .animation(reduceMotion ? nil : .snappy, value: unseenReply)
-        }
-        .safeAreaInset(edge: .bottom) { composer }
-        .chatCatchUp(model)
-        .navigationTitle(model.conversation.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                // The agent's gem (or a person's initials) beside the name, so you always see who you are talking to.
-                // On a narrow phone, with Find, Call and Catch me up beside it, a short name that
-                // would truncate drops the gem instead; a long name truncates either way.
-                if hasDetails {
-                    Button { showsDetails = true } label: { headerBar.contentShape(Rectangle()) }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("Shows who is here, and mute")
-                } else {
-                    headerBar
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { openFind() } label: {
-                    Image(systemName: "magnifyingglass").frame(minWidth: 44, minHeight: 44)
-                }
-                .accessibilityLabel("Find in chat")
-            }
-            if model.conversation.kind == .agent, !isTask, !model.conversation.isFocus {
-                ToolbarItem(placement: .topBarTrailing) {
-                    VoiceCallButton(session: model.session, conversation: model.conversation)
-                }
-            }
-        }
-        .sheet(isPresented: $showsDetails) {
-            if let id = model.conversation.issueId {
-                ChatDetailsView(
-                    model: ChatDetailsModel(client: model.session.client, chatId: id, companyId: model.conversation.company.id, me: model.session.account.userId),
-                    title: model.conversation.name, onChange: { model.membersChanged($0) }, onLeft: { dismiss() }
-                )
-            }
-        }
-        .sensoryFeedback(.warning, trigger: recorder.error) { _, new in new != nil }
-        .alert("Voice note", isPresented: Binding(get: { recorder.error != nil }, set: { if !$0 { recorder.error = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(recorder.error ?? "")
-        }
-        .sensoryFeedback(.warning, trigger: dictation.error) { _, new in new != nil }
-        .alert("Dictation", isPresented: Binding(get: { dictation.error != nil }, set: { if !$0 { dictation.error = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(dictation.error ?? "")
-        }
+        screen
         .task {
             #if DEBUG
             if let draft = DemoMode.chatDraft { DemoMode.chatDraft = nil; model.draft = draft }
@@ -289,6 +123,186 @@ struct ChatView: View {
         }
         // A new message often comes with a new card.
         .onChange(of: model.messages.last?.id) { Task { await actions?.refresh() } }
+        .onChange(of: model.conversation.scopeTaskIds) { actions?.conversation.scopeTaskIds = model.conversation.scopeTaskIds }
+    }
+
+    /// The thread with its bars, sheets and alerts.
+    private var screen: some View {
+        thread
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if findOpen, let find {
+                ChatFindBar(find: find, focused: $findFocused) { closeFind() }
+                    .gsTransition(.move(edge: .top).combined(with: .opacity))
+            } else if let social {
+                ChatPinBar(pins: social.pins) { show($0) }
+            }
+        }
+        .sheet(isPresented: $startsPoll) {
+            NewPollView { question, options, multiple in
+                try await social?.startPoll(question: question, options: options, multiple: multiple)
+                await model.loadNewer()
+            }
+        }
+        .alert("That did not work", isPresented: Binding(get: { social?.error != nil }, set: { if !$0 { social?.error = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(social?.error ?? "")
+        }
+        .onChange(of: model.messages.count) { find?.refresh() }
+        .overlay(alignment: .bottom) {
+            ZStack {
+                if unseenReply {
+                    newReplyPill { jumpToLatest() }
+                        .padding(.bottom, 8)
+                        .gsTransition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(reduceMotion ? nil : .snappy, value: unseenReply)
+        }
+        // The composer sits in the thread's centred column; a phone is narrower, so no change there.
+        .safeAreaInset(edge: .bottom) { composer.frame(maxWidth: ChatLayout.columnWidth).frame(maxWidth: .infinity) }
+        .chatCatchUp(model)
+        .navigationTitle(model.conversation.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                // The agent's gem (or a person's initials) beside the name, so you always see who you are talking to.
+                // On a narrow phone, with Find, Call and Catch me up beside it, a short name that
+                // would truncate drops the gem instead; a long name truncates either way.
+                if hasDetails {
+                    Button { showsDetails = true } label: { headerBar.contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Shows who is here, and mute")
+                } else {
+                    headerBar
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { openFind() } label: {
+                    Image(systemName: "magnifyingglass").frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("Find in chat")
+            }
+            if model.conversation.kind == .agent, !isTask, !model.conversation.isFocus {
+                ToolbarItem(placement: .topBarTrailing) {
+                    VoiceCallButton(session: model.session, conversation: model.conversation)
+                }
+            }
+        }
+        .sheet(isPresented: $showsDetails) {
+            if let id = model.conversation.issueId {
+                ChatDetailsView(
+                    model: ChatDetailsModel(client: model.session.client, chatId: id, companyId: model.conversation.company.id, me: model.session.account.userId),
+                    title: model.conversation.name, onChange: { model.membersChanged($0) }, onLeft: { dismiss() }
+                )
+            }
+        }
+        .sensoryFeedback(.warning, trigger: recorder.error) { _, new in new != nil }
+        .alert("Voice note", isPresented: Binding(get: { recorder.error != nil }, set: { if !$0 { recorder.error = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(recorder.error ?? "")
+        }
+        .sensoryFeedback(.warning, trigger: dictation.error) { _, new in new != nil }
+        .alert("Dictation", isPresented: Binding(get: { dictation.error != nil }, set: { if !$0 { dictation.error = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(dictation.error ?? "")
+        }
+    }
+
+    private var thread: some View {
+        ScrollViewReader { proxy in
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                if let header {
+                    header.padding(.bottom, 10)
+                }
+                if model.isLoading, model.messages.isEmpty {
+                    ProgressView().padding(.top, 40)
+                } else if let error = model.loadError, model.messages.isEmpty {
+                    ContentUnavailableView {
+                        Label("Could not load this chat", systemImage: "wifi.exclamationmark")
+                    } description: {
+                        Text(error)
+                    } actions: {
+                        Button("Try again") { Task { await model.loadLatest() } }
+                            .buttonStyle(GSPrimaryButtonStyle())
+                    }
+                } else if model.messages.isEmpty {
+                    if header == nil {
+                        emptyChat
+                    } else {
+                        Text("No comments yet.")
+                            .font(GS.font(.subheadline))
+                            .foregroundStyle(GS.mutedForeground)
+                            .padding(.top, 12)
+                    }
+                }
+                ForEach(Array(model.messages.enumerated()), id: \.element.id) { index, message in
+                    row(index, message)
+                }
+                decisionCards(after: model.messages.last?.createdAt ?? .distantPast, before: .distantFuture)
+                // What the server says about the reply replaces the bare dots; with nothing to say, the dots stay.
+                if replyStatus.status == .unknown { ChatPresenceRows(model: model) }
+                if let pending = awaitingReply {
+                    ReplyStatusRow(status: replyStatus.status, sentAt: pending.createdAt, leadName: leadOffer?.name) {
+                        askAbout?.askLeadInstead(pending.body, from: model.conversation)
+                    }
+                }
+            }
+            .padding(.horizontal, ChatLayout.sideMargin)
+            .padding(.bottom, 8)
+            // Keyed on the count: a sent message swapping its local copy for the
+            // server's keeps the count, so it does not animate twice.
+            .animation(reduceMotion || !animatesArrivals ? nil : .spring(duration: 0.35, bounce: 0.2), value: model.messages.count)
+        }
+        .defaultScrollAnchor(header == nil ? .bottom : .top)
+        // The newest message stays in view as the keyboard rises or the composer grows.
+        .defaultScrollAnchor(header == nil ? .bottom : nil, for: .sizeChanges)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        // A centred column on iPad: a full reply (680pt) plus the side margins.
+        .gsReadableWidth(ChatLayout.columnWidth)
+        .scrollDismissesKeyboard(.interactively)
+        .background(GS.background)
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.visibleRect.maxY >= geometry.contentSize.height - 60
+        } action: { _, atBottom in
+            isAtBottom = atBottom
+            if atBottom { unseenReply = false }
+        }
+        .onChange(of: model.isLoading) { _, loading in
+            if !loading { animatesArrivals = true }
+            #if DEBUG
+            // Screenshots: -GSAMChatScrollTo m4b opens at the top of that message.
+            if !loading, let id = UserDefaults.standard.string(forKey: "GSAMChatScrollTo") {
+                Task { try? await Task.sleep(for: .milliseconds(400)); scrollPosition.scrollTo(id: id, anchor: .top) }
+            }
+            #endif
+        }
+        .onChange(of: model.messages.last?.id) { oldID, _ in
+            // Never for the first load: that opens at the newest message.
+            guard oldID != nil, animatesArrivals,
+                  ChatRun.showsNewReplyPill(isAtBottom: isAtBottom, newest: model.messages.last) else { return }
+            unseenReply = true
+            AccessibilityNotification.Announcement("New reply").post()
+        }
+        .scrollPosition($scrollPosition)
+        // Messages fade into the background above the composer, not stop at its edge.
+        .gsScrollEdgeFade()
+        .onChange(of: findOpen ? find?.currentId : nil) { _, id in
+            guard let id else { return }
+            withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(id, anchor: .center) }
+            // Then to the words themselves, once an unfolded reply has its full height.
+            Task {
+                try? await Task.sleep(for: .milliseconds(350))
+                guard find?.currentId == id else { return }
+                // The message first, so a lazy row is built and its words have a place.
+                proxy.scrollTo(id, anchor: .center)
+                withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(ChatFind.anchor(id), anchor: .center) }
+            }
+        }
+        }
     }
 
     /// Approvals and questions raised between two messages, in time order.
@@ -428,8 +442,20 @@ struct ChatView: View {
         .accessibilityElement(children: headerTask == nil ? .combine : .contain)
     }
 
+    /// The agent this chat is with: its face and name open its page.
+    @ViewBuilder
+    private func opensAgent(_ label: some View) -> some View {
+        if model.conversation.kind == .agent, !isTask, !model.conversation.isFocus, let id = model.conversation.agentId {
+            Button { link = .agent(prefix: model.conversation.company.issuePrefix, id: id) } label: { label.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens \(model.conversation.name)'s page")
+        } else {
+            label
+        }
+    }
+
     private var headerAvatar: some View {
-        Avatar(
+        opensAgent(Avatar(
             name: model.conversation.name,
             symbol: isTask ? (model.conversation.avatarPath == nil ? "checklist" : nil)
                 : model.conversation.kind == .group ? "person.2" : nil,
@@ -437,13 +463,13 @@ struct ChatView: View {
             size: 32,
             live: model.conversation.isWorking
         )
-        .dynamicTypeSize(.large)
+        .dynamicTypeSize(.large))
         .accessibilityHidden(true)
     }
 
     private var headerTitle: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(model.conversation.name).font(GS.font(.headline, .bold)).lineLimit(1)
+            opensAgent(Text(model.conversation.name).font(GS.font(.headline, .bold)).lineLimit(1))
             if let task = headerTask {
                 // What it is on: tap to open the task.
                 Button { link = .task(prefix: task.company.issuePrefix, id: task.task.id) } label: {
@@ -539,7 +565,7 @@ struct ChatView: View {
 
     private var showsQuickReplies: Bool {
         model.conversation.kind == .agent && model.draft.isEmpty && model.pending.isEmpty
-            && (model.messages.last.map { !$0.fromMe } ?? false)
+            && (model.messages.last.map { !$0.fromMe && actions?.answers(messageAt: $0.createdAt) != true } ?? false)
     }
 
     /// The website's composer: a floating card over the page, not a system bar.
@@ -1014,6 +1040,12 @@ struct MessageBubble: View {
 enum ChatLayout {
     /// The thread's side margins.
     static let sideMargin: CGFloat = 16
+
+    /// A reply never runs wider than a comfortable line on a big screen.
+    static let readingWidth: CGFloat = 680
+
+    /// The thread's column on iPad: a full-width reply and its margins, centred.
+    static let columnWidth: CGFloat = readingWidth + sideMargin * 2
 
     /// About four fifths of the chat, as in Messages, and no wider than a
     /// comfortable line on a big screen. Unknown width (first layout): no cap.

@@ -21,6 +21,14 @@ struct Meeting: Identifiable, Equatable, Sendable {
     /// The phone calendar it is in (EventKit's calendar identifier).
     var calendarId: String? = nil
 
+    /// The calendar on this device.
+    static var source: CalendarSource {
+        #if DEBUG
+        if DemoMode.meetingsDemo { return DemoCalendar() }
+        #endif
+        return EventKitCalendar()
+    }
+
     /// How many meetings Today shows, and how far ahead it looks.
     static let shown = 3
     static let window: TimeInterval = 24 * 3600
@@ -34,6 +42,22 @@ struct Meeting: Identifiable, Equatable, Sendable {
             .prefix(shown)
             .map { $0 }
     }
+
+    /// How long after a meeting Today still offers to write it up.
+    static let writeUpWindow: TimeInterval = 3 * 3600
+
+    /// Held with other people, so something may have been agreed.
+    var canWriteUp: Bool { !isAllDay && !declined && !attendees.isEmpty }
+
+    /// The meeting with other people that finished last, if that was recent.
+    static func justFinished(_ events: [Meeting], now: Date) -> Meeting? {
+        events
+            .filter { $0.canWriteUp && $0.end <= now && $0.end > now.addingTimeInterval(-writeUpWindow) }
+            .max { $0.end < $1.end }
+    }
+
+    /// One date of a repeating meeting: they all share an id.
+    var occurrence: String { "\(id) \(Int(start.timeIntervalSince1970))" }
 
     // MARK: Meeting links
 
@@ -80,6 +104,12 @@ struct Meeting: Identifiable, Equatable, Sendable {
         let cut = String(notes.prefix(500)).trimmingCharacters(in: CharacterSet(charactersIn: ".").union(.whitespacesAndNewlines))
         if !cut.isEmpty { text += " Notes: \(cut)." }
         return text + " Give me a short brief: who they are, what we last discussed, open items, and two questions to ask."
+    }
+
+    /// Starts the note to the lead agent after a meeting; John adds what was agreed.
+    var writeUpMessage: String {
+        let people = attendees.isEmpty ? "" : " with \(attendees.formatted(.list(type: .and)))"
+        return "My meeting \"\(title)\"\(people) has finished. Please make a task for each follow-up, and ask me if anything is unclear.\n\nWhat we agreed: "
     }
 
     /// "30 minutes", "1 hour", "1 hour 30 minutes".
@@ -178,10 +208,27 @@ final class MeetingsModel {
     enum State: Equatable { case notAsked, denied, loaded([Meeting]) }
 
     private(set) var state: State = .notAsked
+    /// Finished a short while ago, and not written up yet.
+    private(set) var finished: Meeting?
     @ObservationIgnored let source: CalendarSource
 
     /// The Settings switch; on until John turns it off.
     static let showKey = "meetings.showOnToday"
+    /// The last meeting written up or put away.
+    static let writtenUpKey = "meetings.writtenUp"
+    /// Words that did not send from an alert: the meeting, then what was said. Its write-up starts with them.
+    static let unsentKey = "meetings.unsent"
+
+    /// It is with the lead agent, or not needed.
+    static func done(_ occurrence: String, defaults: UserDefaults = .standard) {
+        defaults.set(occurrence, forKey: writtenUpKey)
+        if defaults.stringArray(forKey: unsentKey)?.first == occurrence { defaults.removeObject(forKey: unsentKey) }
+    }
+
+    static func unsent(_ occurrence: String, defaults: UserDefaults = .standard) -> String {
+        guard let saved = defaults.stringArray(forKey: unsentKey), saved.count == 2, saved[0] == occurrence else { return "" }
+        return saved[1]
+    }
 
     init(source: CalendarSource) {
         self.source = source
@@ -197,7 +244,16 @@ final class MeetingsModel {
     }
 
     private func load(now: Date) {
-        state = .loaded(Meeting.upcoming(source.events(from: now, to: now.addingTimeInterval(Meeting.window)), now: now))
+        let events = source.events(from: now.addingTimeInterval(-Meeting.writeUpWindow), to: now.addingTimeInterval(Meeting.window))
+        state = .loaded(Meeting.upcoming(events, now: now))
+        let last = Meeting.justFinished(events, now: now)
+        finished = last?.occurrence == UserDefaults.standard.string(forKey: Self.writtenUpKey) ? nil : last
+    }
+
+    /// Written up, or not needed: Today stops offering it.
+    func putAway(_ meeting: Meeting) {
+        Self.done(meeting.occurrence)
+        finished = nil
     }
 
     /// Asks for calendar access (John tapped "Show my meetings"), then reads it.
@@ -219,21 +275,16 @@ struct MeetingsCard: View {
     let agents: AgentsModel
     /// Opens the Calendar tab.
     var openCalendar: () -> Void = {}
-    @State private var model = MeetingsModel(source: Self.source)
+    @State private var model = MeetingsModel(source: Meeting.source)
     @AppStorage(MeetingsModel.showKey) private var shows = true
     @State private var prepping: Prep?
+    @State private var writingUp: Meeting?
     @State private var note: String?
     @State private var failure: String?
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
 
     struct Prep: Identifiable { let id: String; var text: String }
-
-    private static var source: CalendarSource {
-        #if DEBUG
-        if DemoMode.meetingsDemo { return DemoCalendar() }
-        #endif
-        return EventKitCalendar()
-    }
 
     private var leadName: String {
         guard case let .loaded(rows) = agents.state, let lead = rows.first(where: \.isLead) else { return "your lead" }
@@ -248,12 +299,45 @@ struct MeetingsCard: View {
                 .sheet(item: $prepping) { prep in
                     PrepSheet(text: prep.text, lead: leadName) { text in await send(text) }
                 }
+                .sheet(item: $writingUp) { meeting in
+                    PrepSheet(writeUp: meeting, lead: leadName) { text in
+                        guard await send(text) else { return false }
+                        model.putAway(meeting)
+                        return true
+                    }
+                }
+                .onChange(of: scenePhase) { _, phase in if phase == .active { model.refresh() } }
+                .onChange(of: NotificationRouter.shared.meetingToWriteUp, initial: true) { openWriteUp() }
+                .onChange(of: AppLock.shared.isLocked) { openWriteUp() }
         }
+    }
+
+    /// The reminder was tapped: straight to its note, once GSAM is unlocked.
+    private func openWriteUp() {
+        guard !AppLock.shared.isLocked, let wanted = NotificationRouter.shared.meetingToWriteUp else { return }
+        NotificationRouter.shared.meetingToWriteUp = nil
+        model.refresh()
+        if let meeting = model.finished, meeting.occurrence == wanted { writingUp = meeting }
     }
 
     /// One row on Today's grouped card; the meetings, when there are any, under it.
     private var content: some View {
         VStack(alignment: .leading, spacing: GS.Space.s) {
+            if let meeting = model.finished {
+                TodayRow(symbol: "square.and.pencil", title: meeting.title,
+                         detail: "Finished at \(meeting.end.formatted(date: .omitted, time: .shortened))") {
+                    action("Write up") { writingUp = meeting }
+                        .accessibilityLabel("Write up \(meeting.title)")
+                        .accessibilityHint("Sends what was agreed to \(leadName)")
+                    Button { withAnimation { model.putAway(meeting) } } label: {
+                        Image(systemName: "xmark").font(GS.font(.footnote, .semibold)).foregroundStyle(GS.mutedForeground)
+                            .gsIconButton().contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Nothing to write up")
+                }
+                Divider().overlay(GS.border).padding(.leading, GS.Size.icon + GS.Space.m)
+            }
             switch model.state {
             case .notAsked:
                 TodayRow(symbol: "calendar", title: "Meetings", detail: "So \(leadName) can prep you") {
@@ -304,11 +388,14 @@ struct MeetingsCard: View {
 
     /// The row's one action, in words.
     private func action(_ title: String, run: @escaping () -> Void) -> some View {
-        Button(title, action: run)
-            .font(GS.font(.subheadline, .semibold))
-            .foregroundStyle(GS.primary)
-            .frame(minHeight: GS.Size.control)
-            .buttonStyle(.plain)
+        Button(action: run) {
+            Text(title)
+                .font(GS.font(.subheadline, .semibold))
+                .foregroundStyle(GS.primary)
+                .frame(minHeight: GS.Size.control)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func row(_ meeting: Meeting) -> some View {
@@ -371,29 +458,57 @@ struct MeetingsCard: View {
     }
 }
 
-/// Shows exactly what Prep sends, editable, before any calendar detail leaves the phone.
+/// Shows exactly what Prep or a write-up sends, editable, before any calendar detail leaves the phone.
 struct PrepSheet: View {
-    @State var text: String
-    let lead: String
-    let send: (String) async -> Bool
+    @State private var text: String
+    private let title: String
+    private let intro: String
+    /// A write-up's opening words: nothing to send until something is added.
+    private let opening: String?
+    private let send: (String) async -> Bool
     @State private var sending = false
+    @State private var failed = false
+    @FocusState private var focused: Bool
     @Environment(\.dismiss) private var dismiss
+
+    init(text: String, lead: String, send: @escaping (String) async -> Bool) {
+        _text = State(initialValue: text)
+        (title, opening, self.send) = ("Prep with \(lead)", nil, send)
+        intro = "This sends these meeting details to \(lead) on your GSAM server. Change anything first."
+    }
+
+    init(writeUp meeting: Meeting, lead: String, send: @escaping (String) async -> Bool) {
+        _text = State(initialValue: meeting.writeUpMessage + MeetingsModel.unsent(meeting.occurrence))
+        (title, opening, self.send) = ("Write up", meeting.writeUpMessage, send)
+        intro = "Type or dictate what was agreed. All of this goes to \(lead) on your GSAM server, with a request to make the follow-up tasks."
+    }
+
+    private var isReady: Bool {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !words.isEmpty && words != opening?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
-                Text("This sends these meeting details to \(lead) on your GSAM server. Change anything first.")
+                Text(intro)
                     .font(GS.font(.footnote))
                     .foregroundStyle(GS.mutedForeground)
                 TextEditor(text: $text)
                     .font(GS.font(.body))
+                    .focused($focused)
                     .scrollContentBackground(.hidden)
                     .padding(8)
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(GS.card))
                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(GS.border))
+                if opening != nil { MeetingReminderToggle().font(GS.font(.subheadline)).tint(GS.primary) }
+                if failed {
+                    Text("Not sent. Check your connection and try again.").font(GS.font(.footnote)).foregroundStyle(GS.destructive)
+                }
             }
             .padding(16)
-            .navigationTitle("Prep with \(lead)")
+            .navigationTitle(title)
+            .onAppear { focused = opening != nil }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -401,15 +516,18 @@ struct PrepSheet: View {
                     Button("Send") {
                         sending = true
                         Task {
-                            if await send(text) { dismiss() }
+                            failed = false
+                            if await send(text) { dismiss() } else { failed = true }
                             sending = false
                         }
                     }
-                    .disabled(sending || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(sending || !isReady)
                 }
             }
         }
         .presentationDetents([.medium, .large])
+        // A swipe never throws a written note away; Cancel does.
+        .interactiveDismissDisabled(opening != nil && isReady)
     }
 }
 
@@ -419,19 +537,26 @@ struct MeetingsSettingsToggle: View {
 
     var body: some View {
         Toggle(isOn: $shows) { Label("Show meetings on Today", systemImage: "calendar") }
+        MeetingReminderToggle()
     }
 }
 
 #if DEBUG
 /// `-GSAMDemo meetings`: a calendar with a busy afternoon, already allowed.
 struct DemoCalendar: CalendarSource {
+    /// `-GSAMMeetingEnds YES`: one more meeting, over a minute or two after launch, for the reminder.
+    private static let soon = Date(timeIntervalSince1970: (Date.now.timeIntervalSince1970 / 60).rounded(.down) * 60 + 120)
+
     var access: CalendarAccess { .granted }
     func requestAccess() async -> Bool { true }
 
     func events(from: Date, to: Date) -> [Meeting] {
-        let base = Calendar.current.nextDate(after: from, matching: DateComponents(minute: 0), matchingPolicy: .nextTime) ?? from
+        let ending = UserDefaults.standard.bool(forKey: "GSAMMeetingEnds")
+            ? [Meeting(id: "d8", title: "Call with Accra office", start: Self.soon.addingTimeInterval(-1800), end: Self.soon, attendees: ["Ama Owusu"])] : []
+        let base = Calendar.current.nextDate(after: .now, matching: DateComponents(minute: 0), matchingPolicy: .nextTime) ?? .now
         func at(_ hours: Double) -> Date { base.addingTimeInterval(hours * 3600) }
-        return [
+        return ending + [
+            Meeting(id: "d9", title: "Meridian check-in", start: at(-1.75), end: at(-1), attendees: ["Sarah Okafor", "James Whitfield"]),
             Meeting(id: "d0", title: "Company offsite", start: at(-2), end: at(20), isAllDay: true),
             Meeting(
                 id: "d1", title: "Northwind pricing review", start: at(0.5), end: at(1.25),

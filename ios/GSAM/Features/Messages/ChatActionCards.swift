@@ -7,13 +7,23 @@ struct ChatDecisionCardView: View {
     let decision: CompanyDecision
     let model: ChatActionsModel
     @State private var isExpanded = false
+    @State private var askAlerts = false
 
     var body: some View {
         Group {
             if let receipt = model.receipt(for: decision) {
-                ChatDecisionReceipt(title: decision.card.title, receipt: receipt,
-                                    onUndo: model.isHeld(decision) ? { model.undo() } : nil)
-                    .gsTransition(.opacity.combined(with: .scale(scale: 0.96)))
+                VStack(spacing: GS.Space.m) {
+                    // An answer names the question: several on one task would all read the same.
+                    ChatDecisionReceipt(title: receipt.verb == "answered" ? decision.card.decision : decision.card.title, receipt: receipt,
+                                        onUndo: model.isHeld(decision) ? { model.undo() } : nil)
+                    // The agent works now: the moment an alert is worth having.
+                    if askAlerts, model.isLatestAnswer(decision) {
+                        AlertsPrompt(title: "Know when \(decision.card.waiting?.name ?? "your agent") needs you",
+                                     message: "You can close the app while it works.") { askAlerts = false }
+                    }
+                }
+                .task { askAlerts = await FirstRun.alertStatus() == .notDetermined }
+                .gsTransition(.opacity.combined(with: .scale(scale: 0.96)))
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     // The card shows its own pictures and files.

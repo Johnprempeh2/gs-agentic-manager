@@ -74,7 +74,7 @@ import UserNotifications
 
     @Test func registersReplyAndServerDecisionCategories() {
         let categories = Dictionary(uniqueKeysWithValues: DecisionAlerts.allCategories.map { ($0.identifier, $0) })
-        #expect(Set(categories.keys) == ["DECISION:Approve", "GSAM_DECISION", "GSAM_DECISION_REVIEW", "GSAM_AGENT_MESSAGE"])
+        #expect(Set(categories.keys) == ["DECISION:Approve", "GSAM_DECISION", "GSAM_DECISION_REVIEW", "GSAM_AGENT_MESSAGE", MeetingReminder.categoryId])
         #expect(categories["GSAM_DECISION"]?.actions.map(\.identifier) == ["APPROVE", "NOT_NOW", "OPEN"])
         #expect(categories["GSAM_DECISION"]?.actions.first?.options.contains(.authenticationRequired) == true)
         let reply = categories["GSAM_AGENT_MESSAGE"]?.actions.first as? UNTextInputNotificationAction
@@ -141,5 +141,17 @@ import UserNotifications
         #expect(RemotePush.deepLink(forWebPath: "/GRE/decisions").absoluteString == "gsam://decisions")
         #expect(DeepLink(url: RemotePush.deepLink(forWebPath: "/GRE/pipelines/p1/cases/c1")) == .open("/GRE/pipelines/p1/cases/c1"))
         #expect(RemotePush.deepLink(forWebPath: "/GRE/today").absoluteString == "gsam://today")
+    }
+
+    /// Every link the server puts in an alert, and the app's own screen for it.
+    @Test func everyAlertHasItsScreen() {
+        for (path, link) in [
+            "/GRE/morning": DeepLink.today, "/GRE/morning?window=day": .today, "/GRE/weekly-report": .week,
+            "/GRE/chats/everest#comment-c1": .agent("everest"), "/GRE/approvals/ap1": .open("/GRE/approvals/ap1"),
+            "/GRE/billing": .open("/GRE/billing"), "/GRE/costs": .open("/GRE/costs"), "/GRE/settings/access": .open("/GRE/settings/access"),
+            "/GRE/apps/x1": .open("/GRE/apps/x1"), "/GRE/agents/a1/runs/r1": .open("/GRE/agents/a1/runs/r1"),
+            // No screen in the app: Today, not a website that asks for a sign-in.
+            "/": .today, "/GRE/something-new": .today,
+        ] { #expect(DeepLink(url: RemotePush.deepLink(forWebPath: path)) == link, "\(path)") }
     }
 }

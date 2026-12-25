@@ -17,6 +17,8 @@ import Testing
 
     @Test func briefReadsAsOneSentence() {
         #expect(TodayBrief.sentence(decisions: 0, working: 0, blocked: 0, unread: 0) == "All quiet. Your agents have nothing for you.")
+        #expect(TodayBrief.sentence(decisions: 0, working: 0, blocked: 0, unread: 0, hasAgents: false) == "Hire your first agent, and its work shows here.")
+        #expect(TodayBrief.sentence(decisions: 1, working: 0, blocked: 0, unread: 0, hasAgents: false) == "1 decision waits on you.")
         #expect(TodayBrief.sentence(decisions: 1, working: 0, blocked: 0, unread: 0) == "1 decision waits on you.")
         #expect(TodayBrief.sentence(decisions: 2, working: 1, blocked: 3, unread: 0)
             == "2 decisions wait on you, 1 agent is working and 3 tasks are blocked.")

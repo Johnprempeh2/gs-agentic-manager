@@ -42,6 +42,15 @@ import UserNotifications
 
     // MARK: The "new company" rule
 
+    @Test func quickStartsNeverSendAnythingUnseen() {
+        let all = QuickStart.groups.flatMap(\.items)
+        #expect(all.count == 12)
+        #expect(Set(all.map(\.id)).count == all.count)
+        for item in all where item.message.contains("raft") || item.message.contains("posts") {
+            #expect(item.message.contains("before anything goes out"), "\(item.title)")
+        }
+    }
+
     @Test func theRuleForANewCompany() {
         #expect(FirstRun.isNewCompany(Self.facts(), isOwnCompany: false))
         #expect(FirstRun.isNewCompany(Self.facts(agents: 1, lead: true), isOwnCompany: false))
@@ -205,6 +214,53 @@ import UserNotifications
         #expect(next.phase == .hidden)
     }
 
+    // MARK: The first conversation
+
+    static func task(_ status: String = "todo", agent: String = "ag1") -> String {
+        #"{"id":"t1","companyId":"c1","identifier":"NWL-1","title":"GS Agentic Manager onboarding","status":"\#(status)","assigneeAgentId":"\#(agent)","updatedAt":"2026-12-25T10:00:00.000Z"}"#
+    }
+
+    @Test func startingAProjectBeginsWithTheLeadsQuestions() async throws {
+        serve(agents: "[\(Self.ceo)]")
+        transport.on("GET /api/companies/c1/issues", json: "[]")
+        transport.on("POST /api/companies/c1/projects", json: #"{"id":"p1","name":"Onboarding"}"#)
+        transport.on("POST /api/companies/c1/issues", json: Self.task())
+        let model = model()
+        await model.load()
+        #expect(FirstRunStep.project.action(liveAgents: 1, hasLead: model.facts?.lead != nil) == .firstConversation)
+        #expect(await model.startConversation()?.id == "t1")
+        // As the website asks for it (ui/src/lib/onboarding-launch.ts).
+        let sent = try #require(transport.sent.last { $0.httpMethod == "POST" }?.httpBody)
+        let body = try JSONDecoder().decode([String: JSONValue].self, from: sent)
+        #expect(body["onboardingFirstTask"] == .bool(true) && body["assigneeAgentId"] == .string("ag1") && body["projectId"] == .string("p1"))
+    }
+
+    @Test func theConversationIsOpenedAgainAndNeverStartedInABusyCompany() async throws {
+        let client = session().client
+        transport.on("GET /api/companies/c1/issues",
+                     .init(body: "[\(Self.task())]"), .init(body: "[\(Self.task("done"))]"), .init(body: "[\(Self.task(agent: "gone"))]"),
+                     .init(body: "[]"), .init(body: "[\(Self.task())]"))
+        #expect(try await client.firstConversation(companyId: "c1", leadId: "ag1")?.id == "t1")
+        #expect(try await client.firstConversation(companyId: "c1", leadId: "ag1") == nil, "finished")
+        #expect(try await client.firstConversation(companyId: "c1", leadId: "ag1") == nil, "another agent's")
+        #expect(try await client.firstConversation(companyId: "c1", leadId: "ag1") == nil, "other work")
+        #expect(transport.sent.allSatisfy { $0.httpMethod == "GET" })
+    }
+
+    @Test func anOpenQuestionDoesNotEndGetStarted() async {
+        func feed(_ kind: String) -> String {
+            #"{"count":1,"assignableAgents":[],"cards":[{"id":"q","kind":"\#(kind)","title":"T","decision":"D","why":{"text":"w","waitingSince":null},"recommendation":null,"questions":[],"reason":"r","waiting":null,"nextStep":"n","severity":"medium","activityAt":"2026-12-25T10:00:00.000Z","actions":[],"items":[]}]}"#
+        }
+        serve(agents: "[\(Self.ceo)]", feed: feed("question"))
+        serve("c2", feed: feed("approval"))
+        let asked = model()
+        await asked.load()
+        #expect(asked.phase == .steps)
+        let decided = model([Company(id: "c2", name: "Harbour Foods", issuePrefix: "HAR")])
+        await decided.load()
+        #expect(decided.phase == .hidden)
+    }
+
     // MARK: Where the buttons go
 
     @Test func stepsAndEmptyScreensRouteToTheRightPlaces() {
@@ -217,6 +273,7 @@ import UserNotifications
         #expect(FirstRunAction.chooseLead.link(prefix: "NWL") == .lead)
         #expect(FirstRunAction.hireAgent.link(prefix: "NWL") == .settings("hire"))
         #expect(FirstRunAction.addConnector.link(prefix: "NWL") == .settings("add-connector"))
+        #expect(FirstRunAction.invite.link(prefix: "NWL") == .settings("invites"))
         #expect(FirstRunAction.newProject.link(prefix: "NWL") == nil)
 
         // Messages: hire with no agents, else pick the lead.

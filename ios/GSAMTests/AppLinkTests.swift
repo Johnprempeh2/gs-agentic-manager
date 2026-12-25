@@ -32,15 +32,31 @@ struct AppLinkTests {
         #expect(AppLink(href: "/GRE/dashboard") == .tab("today"))
         #expect(AppLink(href: "/GRE") == .tab("today"))
         #expect(AppLink(href: "/GRE/issues") == .tab("tasks"))
+        #expect(AppLink(href: "/GRE/projects") == .tab("projects"))
+        #expect(AppLink(href: "/calendar") == .tab("calendar"))
+        #expect(AppLink(href: "/GRE/intelligence") == .tab("intelligence"))
+        #expect(AppLink(href: "/GRE/chats/my agent").tabURL == URL(string: "gsam://agent/my%20agent"))
         #expect(AppLink(href: "/GRE/decisions").tabURL == URL(string: "gsam://decisions"))
         #expect(AppLink(href: "/GRE/goals/g1").tabURL == nil)
     }
 
+    /// The Desk's plan, budget and join request cards.
+    @Test func settingsPagesOpenInTheApp() {
+        for (href, section) in ["/GRE/billing": "billing", "/billing": "billing", "/GRE/costs": "budgets", "/GRE/settings/access": "members",
+                                "/GRE/apps/x1": "connectors", "/apps": "connectors", "/GRE/apps/mailboxes": "mailboxes", "/GRE/apps/connect/slack": "addConnector",
+                                "/GRE/apps/access": "agentAccess", "/GRE/budgets": "budgets", "/GRE/routines/r1": "routines",
+                                "/company/settings/invites": "invites", "/GRE/company/settings/secrets": "secrets",
+                                "/company/settings/integrations": "integrations", "/company/settings/pipelines-access": "pipelineAccess",
+                                "/company/settings/get-help": "support", "/company/settings/instance/environments": "environments"] {
+            #expect(AppLink(href: href) == .settings(section), "\(href)")
+            #expect(SettingsView.path(forSection: section).count == 1, "\(section)")
+        }
+    }
+
     @Test func keepsTheRestOnTheWeb() {
-        #expect(AppLink(href: "/GRE/settings/access") == .web("/GRE/settings/access"))
         #expect(AppLink(href: "/agents/ag3/runtime") == .web("/agents/ag3/runtime"))
-        #expect(AppLink(href: "/GRE/apps/x1") == .web("/GRE/apps/x1"))
-        #expect(!AppLink(href: "/GRE/costs").isScreen)
+        #expect(AppLink(href: "/GRE/appstore") == .web("/GRE/appstore"))
+        #expect(!AppLink(href: "/GRE/weekly-report").isScreen)
     }
 
     @Test func fullURLsOnlyOnThisServer() {

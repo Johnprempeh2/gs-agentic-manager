@@ -47,7 +47,7 @@ struct HomeView: View {
         case .projects, .project: Route(tab: .projects, projects: .projects)
         case .decisions, .decision: Route(tab: .needsYou)
         case .messages, .agent, .chat: Route(tab: .messages)
-        case .today, .briefing, .week: Route(tab: .today)
+        case .today, .briefing, .intelligence, .week: Route(tab: .today)
         case .calendar: Route(tab: .calendar)
         case let .open(href): href.contains("/projects/") ? Route(tab: .projects, projects: .projects) : Route(tab: current)
         }
@@ -98,18 +98,26 @@ struct HomeView: View {
         #if DEBUG
         let _ = LaunchProbe.homeBody()
         #endif
+        // A tab bar on iPhone; on iPad the same tabs can open as a sidebar.
         TabView(selection: $tab) {
+            // SwiftUI.Tab (not .tabItem) so the iPad sidebar lists the same
+            // five destinations, in order, with the same badges.
             ForEach(Tab.allCases) { tab in
-                Group {
+                SwiftUI.Tab(value: tab) {
                     if opened.contains(tab) || tab == self.tab { screen(tab) } else { Color.clear }
+                } label: {
+                    Label(tab.title, systemImage: tab.symbol).environment(\.symbolVariants, .none)
                 }
-                    .tabItem { Label(tab.title, systemImage: tab.symbol).environment(\.symbolVariants, .none) }
-                    .badge(badge(tab))
-                    .tag(tab)
+                .badge(badge(tab))
             }
         }
+        .tabViewStyle(.sidebarAdaptable)
+        // Outline tab icons from the first frame, as on the website (explicit
+        // ".fill" names inside screens are unaffected).
+        .environment(\.symbolVariants, .none)
         .tint(GS.primary)
         .gsMinimizesTabBar()
+        .gsMiniPlayer(open: openPlaying)
         .sensoryFeedback(.selection, trigger: tab)
         .onChange(of: tab, initial: true) { opened.insert(tab) }
         .onChange(of: NotificationRouter.shared.openDecisions) { tab = .needsYou }
@@ -119,19 +127,29 @@ struct HomeView: View {
         }
         .onChange(of: decisions.count) { WidgetBridge.refresh() }
         .onChange(of: NotificationRouter.shared.decided) { Task { await decisions.load() } }
+        .onChange(of: NotificationRouter.shared.teamChanged) {
+            Task {
+                async let a: Void = agents.load()
+                async let m: Void = messages.load()
+                _ = await (a, m)
+            }
+        }
         .task { WidgetBridge.publish(server: session.client.baseURL, token: session.client.token) }
         .task { await Spotlight.indexProjects(session) }
         // A link or quick action, including one that came in while signing in (RootView takes the URLs).
         // Held while locked, and opened after Unlock.
         .onChange(of: NotificationRouter.shared.pendingLink, initial: true) { openPendingLink() }
+        // Already signed in: an address link must not wait for the next sign-out.
+        .onChange(of: NotificationRouter.shared.offeredServer, initial: true) { NotificationRouter.shared.offeredServer = nil }
         .onChange(of: AppLock.shared.isLocked) { openPendingLink() }
         // A GSAM result tapped in iPhone search: its id is the same link.
         .onContinueUserActivity(CSSearchableItemActionType) { activity in
-            if let link = Spotlight.link(from: activity) { NotificationRouter.shared.pendingLink = link }
+            if let link = Spotlight.link(from: activity) { NotificationRouter.shared.openFromOutside(link) }
         }
         .appLink($link, session: session, onSessionEnded: { store.sessionEnded() })
         // Back from the background: what was decided or said elsewhere shows at once.
         .onChange(of: phase) { _, new in if new == .active { Task { await refresh() } } }
+        .task(id: phase) { if phase == .active { await MeetingReminder.sync() } }
         // While open, the counts that matter stay current.
         .task(id: phase) {
             while phase == .active {
@@ -198,11 +216,22 @@ struct HomeView: View {
         _ = await (d, i, m)
     }
 
+    /// Where what is being read came from; an agent's answer has no page.
+    private var openPlaying: (() -> Void)? {
+        switch BriefingPlayer.shared.title {
+        case BriefingPlayer.briefingTitle: { tab = .today }
+        case let title where title.hasPrefix(BriefingPlayer.newsTitle): { open(.intelligence) }
+        default: nil
+        }
+    }
+
     private func open(_ deepLink: DeepLink) {
         apply(Self.route(deepLink, from: tab))
         switch deepLink {
         case .briefing:
             BriefingPlayer.shared.start(client: session.client)
+        case .intelligence:
+            NotificationRouter.shared.opensIntelligence = true
         case .week:
             WeekRecapLauncher.shared.isPresented = true
         case .newTask:

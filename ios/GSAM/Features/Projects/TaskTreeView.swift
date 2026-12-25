@@ -235,7 +235,7 @@ private struct TaskMapSummary: View {
                 Image(systemName: "chevron.down")
                     .font(.footnote.weight(.bold))
                     .foregroundStyle(GS.mutedForeground)
-                    .frame(width: 44, height: 44)
+                    .gsIconButton()
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -261,7 +261,7 @@ private struct TaskMapSummary: View {
                     Image(systemName: "chevron.up")
                         .font(.footnote.weight(.bold))
                         .foregroundStyle(GS.mutedForeground)
-                        .frame(width: 44, height: 44)
+                        .gsIconButton()
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -835,6 +835,7 @@ private struct TaskMapOutline<Header: View>: View {
             }
             }
         }
+        .gsScrollEdgeFade()
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
     }

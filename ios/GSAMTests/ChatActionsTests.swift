@@ -173,17 +173,25 @@ import Testing
         let (model, decision) = try await loaded()
         let approve = try #require(decision.card.primaryAction)
 
+        // Suggested replies give way to a card under the last message, and to an answer
+        // given since; a newer message gets them back.
+        let raised = decision.card.waitingSinceOrActivity
+        #expect(model.answers(messageAt: raised) && !model.answers(messageAt: raised.addingTimeInterval(3_600)))
+
         await model.handle(approve, on: decision)?.value
+        #expect(model.answers(messageAt: raised.addingTimeInterval(3_600)) && !model.answers(messageAt: .now.addingTimeInterval(60)))
         // The same card again while held: never twice.
         await model.handle(approve, on: decision)?.value
 
         #expect(model.isHeld(decision))
         #expect(model.receipt(for: decision)?.sending == true)
         #expect(model.receipt(for: decision)?.line.hasPrefix("You approved · ") == true)
+        #expect(!model.isLatestAnswer(decision)) // still undoable: no offer of alerts yet
         #expect(model.shown.map(\.id) == [decision.id])
         await model.decisions.flush()?.value
         #expect(posts.count == 1)
         #expect(model.receipt(for: decision)?.sending == false)
+        #expect(model.isLatestAnswer(decision))
         #expect(!model.isHeld(decision))
     }
 

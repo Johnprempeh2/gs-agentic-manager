@@ -37,6 +37,11 @@ enum AskAbout {
         Item(companyId: decision.company.id, draft: reference(.decision, title: decision.card.title, id: decision.card.task?.identifier))
     }
 
+    /// Before a call or a meeting. The name is in quotes, as every reference is.
+    static func client(_ link: WSLink<WSOrganisation>) -> Item {
+        Item(companyId: link.company.id, draft: "Catch me up on the client \"\(link.item.name)\" before I speak to them: open deals, what was last agreed, what we owe them, and a good next step.")
+    }
+
     struct Item: Equatable { let companyId: String; let draft: String }
 }
 
@@ -94,6 +99,37 @@ struct AskAboutButton: View {
         if let presenter, let (agent, _) = presenter.lead(companyId: item.companyId) {
             Button("Ask \(agent.name) about this", systemImage: "sparkles") { presenter.ask(item) }
         }
+    }
+}
+
+/// An empty screen's way on: the lead's chat with the words written, or,
+/// before there is a lead, the page that gets one. Nothing is sent.
+struct AskLeadButton: View {
+    let item: AskAbout.Item
+    @Environment(AskAboutPresenter.self) private var presenter: AskAboutPresenter?
+
+    var body: some View {
+        if let presenter, case .loaded = presenter.messages.state {
+            Group {
+                if let (lead, company) = presenter.lead(companyId: item.companyId), company.id == item.companyId {
+                    Button("Ask \(lead.name)") { presenter.ask(item) }
+                } else {
+                    let hasAgents = presenter.messages.agents.contains { $0.company.id == item.companyId && !$0.agents.isEmpty }
+                    Button(hasAgents ? "Choose a lead" : "Hire an agent") { FirstRun.openLeadStep(hasAgents: hasAgents) }
+                }
+            }
+            .buttonStyle(GSPrimaryButtonStyle())
+        }
+    }
+}
+
+extension AskAbout.Item {
+    @MainActor static func pipeline(_ session: Session) -> Self {
+        .init(companyId: session.companies.first?.id ?? "", draft: "Please set up a pipeline to track our deals. Our stages are: ")
+    }
+
+    @MainActor static func deliverable(_ session: Session) -> Self {
+        .init(companyId: session.companies.first?.id ?? "", draft: "Please write me a one-page brief on ")
     }
 }
 

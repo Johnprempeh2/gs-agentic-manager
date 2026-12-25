@@ -358,7 +358,7 @@ private struct KindCard: View {
             Image(systemName: kind.symbol)
                 .font(GS.font(.title3, .semibold))
                 .foregroundStyle(GS.primary)
-                .frame(width: 44, height: 44)
+                .gsIconButton()
                 .background(GS.limeWash, in: Circle())
             VStack(alignment: .leading, spacing: 3) {
                 Text(kind.name)
