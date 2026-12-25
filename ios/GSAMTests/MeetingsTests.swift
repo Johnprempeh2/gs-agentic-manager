@@ -125,12 +125,15 @@ import UserNotifications
         #expect(onMain)
     }
 
-    /// A tapped alert closes an open sheet, but never one with typed words.
-    @Test @MainActor func sheetsWithTypedWordsStayOpen() {
-        let sheet = UIViewController(), field = UITextField(), notes = UITextView()
+    /// A tapped alert closes an open sheet, but asks first about typed words.
+    @Test @MainActor func sheetsWithTypedWordsAreAskedAbout() {
+        let sheet = UIViewController(), field = UITextField(), notes = UITextView(), search = UISearchTextField()
         sheet.view.addSubview(UIView())
         sheet.view.subviews[0].addSubview(field)
         sheet.view.addSubview(notes)
+        // A search is quick to type again.
+        search.text = "Ama"
+        sheet.view.addSubview(search)
         #expect(!OpenSheets.holdsWork(sheet))
         field.text = "Call Ama"
         #expect(OpenSheets.holdsWork(sheet))
@@ -141,6 +144,14 @@ import UserNotifications
         #expect(!OpenSheets.holdsWork(sheet))
         sheet.isModalInPresentation = true
         #expect(OpenSheets.holdsWork(sheet))
+        #expect(OpenSheets.question {}.actions.map(\.title) == ["Stay", "Leave"])
+    }
+
+    /// With nothing in the way, what an alert opens is there at once.
+    @Test @MainActor func opensAtOnceWithNoSheet() {
+        var opened = false
+        OpenSheets.close { opened = true }
+        #expect(opened)
     }
 
     // MARK: Meeting links

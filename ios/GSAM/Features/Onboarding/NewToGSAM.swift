@@ -125,11 +125,14 @@ struct NewToGSAMView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(purpose: GSAMEnquiry.Purpose = .newOffice, company: String = "", name: String = "", asked: Bool = false) {
+    init(purpose: GSAMEnquiry.Purpose = .newOffice, company: String = "", name: String = "", asked: Bool = false, areas: Set<GSAMEnquiry.Area> = []) {
         blank = GSAMEnquiry(purpose: purpose, name: name, company: company)
         let draft = purpose == .newOffice ? GSAMEnquiry.draft() : nil
-        _handedOver = State(initialValue: asked && draft == nil)
-        _enquiry = State(initialValue: draft ?? blank)
+        // Agents picked while looking around join what they had begun.
+        var enquiry = draft ?? blank
+        enquiry.areas.formUnion(areas)
+        _handedOver = State(initialValue: asked && draft == nil && areas.isEmpty)
+        _enquiry = State(initialValue: enquiry)
     }
 
     private var unsent: Bool { enquiry != blank && !handedOver }

@@ -208,8 +208,7 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
 
     /// A link from outside the app (a widget, Siri, search, an alert): over whatever is open.
     func openFromOutside(_ link: DeepLink) {
-        OpenSheets.close()
-        pendingLink = link
+        OpenSheets.close { self.pendingLink = link }
     }
 
     /// Takes the waiting link, once. While GSAM is locked it stays waiting,
@@ -245,9 +244,6 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
         // One branch per response: local and server alerts share the action ids, never a handler run twice.
         let info = PushInfo(response.notification.request.content.userInfo)
         let cardId = info.cardId, companyId = info.companyId
-        if [UNNotificationDefaultActionIdentifier, DecisionAlerts.reviewAction, "OPEN"].contains(response.actionIdentifier) {
-            await OpenSheets.close()
-        }
         if response.actionIdentifier == RemotePush.replyAction {
             let text = (response as? UNTextInputNotificationResponse)?.userText ?? ""
             guard await !RemotePush.reply(text, issueId: info.issueId) else { return }
@@ -282,29 +278,30 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
             note.body = label != nil ? response.notification.request.content.title : "Open GSAM to decide it."
             note.threadIdentifier = "decisions"
             try? await center.add(UNNotificationRequest(identifier: "result-\(cardId)", content: note, trigger: nil))
-        } else if response.actionIdentifier == DecisionAlerts.reviewAction {
-            await MainActor.run {
-                openCardId = cardId.isEmpty ? nil : cardId
-                openDecisions += 1
-            }
-        } else if let link = response.notification.request.content.userInfo["link"] as? String, let url = URL(string: link) {
-            // A daily rhythm alert: the briefing or Today.
-            let meeting = response.notification.request.content.userInfo["meeting"] as? String
-            await MainActor.run {
-                pendingLink = DeepLink(url: url)
-                if let meeting { meetingToWriteUp = meeting }
-            }
-        } else if !info.issueId.isEmpty {
-            // A chat message: straight to that chat.
-            await MainActor.run { pendingLink = .chat(info.issueId) }
-        } else if let path = info.url, !path.contains("/decisions") {
-            // A server push (task, chat, deal, summary): open the screen it is about.
-            await UIApplication.shared.open(RemotePush.deepLink(forWebPath: path))
         } else {
-            await MainActor.run {
-                openCardId = cardId.isEmpty ? nil : cardId
-                openDecisions += 1
-            }
+            let content = response.notification.request.content
+            let link = (content.userInfo["link"] as? String).flatMap(URL.init(string:)), meeting = content.userInfo["meeting"] as? String
+            let review = response.actionIdentifier == DecisionAlerts.reviewAction
+            // Not waited for: iOS wants its answer before a person decides to leave a page.
+            await OpenSheets.close { self.open(info, link: review ? nil : link, meeting: meeting, review: review) }
+        }
+    }
+
+    /// The screen a tapped alert is about.
+    private func open(_ info: PushInfo, link: URL?, meeting: String?, review: Bool) {
+        if let link {
+            // A daily rhythm alert: the briefing or Today.
+            pendingLink = DeepLink(url: link)
+            if let meeting { meetingToWriteUp = meeting }
+        } else if !review, !info.issueId.isEmpty {
+            // A chat message: straight to that chat.
+            pendingLink = .chat(info.issueId)
+        } else if !review, let path = info.url, !path.contains("/decisions") {
+            // A server push (task, chat, deal, summary): open the screen it is about.
+            UIApplication.shared.open(RemotePush.deepLink(forWebPath: path))
+        } else {
+            openCardId = info.cardId.isEmpty ? nil : info.cardId
+            openDecisions += 1
         }
     }
 

@@ -399,6 +399,9 @@ import WidgetKit
             #expect(!source.contains(name), "\(name)")
         }
         #expect(Set(LookAround.team.map(\.id)).count == LookAround.team.count)
+        // Everyone but the lead can be asked for, in the order they are shown.
+        #expect(LookAround.team.filter { $0.area == nil }.map(\.name) == [LookAround.lead])
+        #expect(LookAround.roles([.website, .crm]) == "Sales and Website")
         #expect(Set(LookAround.questions.map(\.id)).count == LookAround.questions.count)
     }
 }

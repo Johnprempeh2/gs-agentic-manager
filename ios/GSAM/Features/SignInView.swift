@@ -1,13 +1,19 @@
 import SafariServices
 import SwiftUI
 
+/// Part of what opens the form, so the picks always arrive with it.
+private struct NewEnquiry: Identifiable {
+    let id = UUID()
+    var areas: Set<GSAMEnquiry.Area> = []
+}
+
 struct SignInView: View {
     @Bindable var store: SessionStore
     @State private var isStarting = false
-    @State private var isNew = false
+    @State private var enquiry: NewEnquiry?
     @State private var looksAround = false
-    /// Ask for a GSAM once "Look around" has closed.
-    @State private var asksNext = false
+    /// Opens once the sample company has closed, with the agents they picked there.
+    @State private var asksNext: NewEnquiry?
     /// The address a scanned code filled in.
     @State private var scanned: String?
     /// When they asked Greatstone for a GSAM from this phone; 0 is never.
@@ -53,7 +59,7 @@ struct SignInView: View {
         #if DEBUG
         .task {
             if let server = UserDefaults.standard.string(forKey: "GSAMConnect") { NotificationRouter.shared.offeredServer = server }
-            if UserDefaults.standard.bool(forKey: "GSAMNew") { isNew = true }
+            if UserDefaults.standard.bool(forKey: "GSAMNew") { enquiry = NewEnquiry() }
             if UserDefaults.standard.object(forKey: "GSAMLookStep") != nil { looksAround = true }
         }
         #endif
@@ -65,9 +71,9 @@ struct SignInView: View {
             store.serverAddress = offered
             scanned = offered
         }
-        .sheet(isPresented: $isNew) { NewToGSAMView(asked: asked != nil) }
-        .fullScreenCover(isPresented: $looksAround, onDismiss: { if asksNext { asksNext = false; isNew = true } }) {
-            LookAroundView { asksNext = true; looksAround = false }
+        .sheet(item: $enquiry) { NewToGSAMView(asked: asked != nil, areas: $0.areas) }
+        .fullScreenCover(isPresented: $looksAround, onDismiss: { enquiry = asksNext; asksNext = nil }) {
+            LookAroundView { asksNext = NewEnquiry(areas: $0); looksAround = false }
         }
         .sheet(isPresented: approvalSheetBinding) {
             if case let .waitingForApproval(url) = store.state {
@@ -135,7 +141,7 @@ struct SignInView: View {
 
     private var newcomer: some View {
         SettingsSection {
-            Button { isNew = true } label: {
+            Button { enquiry = NewEnquiry() } label: {
                 SettingsChevron { enquiryLabel }
                     .font(GS.font(.body))
             }
