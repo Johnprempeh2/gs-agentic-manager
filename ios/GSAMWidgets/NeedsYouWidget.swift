@@ -43,7 +43,11 @@ struct NeedsYouProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<NeedsYouEntry>) -> Void) {
         let approvals = approvals
         Task {
-            let data = await WidgetAPI.load(approvalsOnly: approvals)
+            var data = await WidgetAPI.load(approvalsOnly: approvals)
+            #if DEBUG && targetEnvironment(simulator)
+            // Nobody signs in on a simulator: the sample shows how it looks on a real Home Screen.
+            if !data.signedIn { data = .preview }
+            #endif
             var entries = [NeedsYouEntry(date: Date(), data: data, approvals: approvals)]
             // Just tapped: "Done" first, then the next decision.
             if let end = WidgetDone.until() {
@@ -110,6 +114,7 @@ struct NeedsYouView: View {
     let entry: NeedsYouEntry
     @Environment(\.widgetFamily) private var family
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.widgetRenderingMode) private var mode
 
     private var accent: Color { scheme == .dark ? W.lime : W.emerald }
     private var data: NeedsYou { entry.data }
@@ -275,8 +280,9 @@ struct NeedsYouView: View {
             .minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 7)
-            .foregroundStyle(filled ? (scheme == .dark ? Color.black : Color.white) : accent)
-            .background(filled ? accent : accent.opacity(0.15), in: Capsule())
+            // A tinted or clear Home Screen paints the words and the shape one colour, so the shape stays see-through there.
+            .foregroundStyle(filled && mode == .fullColor ? (scheme == .dark ? Color.black : Color.white) : accent)
+            .background(accent.opacity(!filled ? 0.15 : mode == .fullColor ? 1 : 0.35), in: Capsule())
     }
 
     private var subtitle: String {

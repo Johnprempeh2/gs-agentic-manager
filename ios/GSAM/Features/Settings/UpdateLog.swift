@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 165...165, date: "2026-12-25", headline: "Find your widgets, and read them on any Home Screen",
+              changes: ["Settings has a Widgets page: every widget, how to add one, and which are already on your screens.",
+                        "When you pick a widget, Needs you now shows a sample decision with its Approve button. It used to show an empty card.",
+                        "On a tinted or clear Home Screen, the buttons on a widget stay readable.",
+                        "There, a project's dot has its own shape for on track, at risk, late or done, as colour can't tell them apart."],
+              tags: [.widgets, .settings, .accessibility, .fixes]),
         Build(builds: 164...164, date: "2026-12-25", headline: "Your first agent knows what you asked for",
               changes: ["If you asked for GSAM from this phone, your first agent can start from your enquiry. One tap fills in what you asked for, to check before you send it.",
                         "While you wait for your GSAM, see what you asked for and three things to get ready.",

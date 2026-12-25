@@ -174,6 +174,14 @@ struct WCard: Decodable, Sendable {
     var items: [Item]? = nil
     var task: AnyJSON? = nil
 
+    /// The widget gallery's decision, so it shows the buttons it promises.
+    static let sample = try? JSONDecoder().decode(WCard.self, from: Data("""
+        {"id":"sample","kind":"approval","title":"Send the spring newsletter","severity":"low",
+         "recommendation":{"text":"Copy and links are checked.","actionId":"approve"},
+         "actions":[{"id":"approve","label":"Approve","type":"request","requests":[{"method":"POST","path":"/"}]},
+                    {"id":"not_now","label":"Not now","type":"request","requests":[{"method":"POST","path":"/"}]}]}
+        """.utf8))
+
     /// A review card: Review opens the app, as DecisionCard.opensReview.
     var opensReview: Bool {
         ReviewCard.opensReview(

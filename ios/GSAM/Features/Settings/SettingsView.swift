@@ -392,6 +392,7 @@ struct SettingsView: View {
         case .profile: ProfileSettingsView(context: context)
         case .notifications: NotificationSettingsView()
         case .appearance: AppearanceSettingsView()
+        case .widgets: WidgetsSettingsView()
         case .anotherDevice: AnotherDeviceView(context: context)
         case .problems: ProblemsSettingsView()
         case .whatsNew: WhatsNewList { dismiss() }
