@@ -139,7 +139,7 @@ struct IntelIdea: Decodable, Equatable, Identifiable, Sendable {
 }
 
 /// One story to read: a news item or a trend, told the same way.
-struct IntelStory: Identifiable, Hashable, Sendable {
+struct IntelStory: Identifiable, Hashable, Codable, Sendable {
     let id: String
     var tag: String?
     let title: String
@@ -184,6 +184,37 @@ struct IntelStory: Identifiable, Hashable, Sendable {
     }
 }
 
+/// Stories kept to read later: on this phone only, gone at sign-out.
+struct SavedStory: Codable, Equatable, Sendable {
+    static let key = "gsam.intelligence.saved"
+    /// The oldest go when there are more.
+    static let limit = 100
+
+    let companyId: String
+    let story: IntelStory
+
+    /// A story's place in the day changes its `id`; its source does not.
+    private func isSame(_ other: IntelStory) -> Bool { story.url == other.url && story.title == other.title }
+
+    static func all(_ data: Data) -> [SavedStory] { (try? JSONDecoder().decode([SavedStory].self, from: data)) ?? [] }
+
+    /// This company's, newest first.
+    static func stories(_ data: Data, companyId: String?) -> [IntelStory] { all(data).filter { $0.companyId == companyId }.map(\.story) }
+
+    static func has(_ story: IntelStory, companyId: String?, in data: Data) -> Bool {
+        all(data).contains { $0.companyId == companyId && $0.isSame(story) }
+    }
+
+    /// The new list, with the story added at the top or taken out.
+    static func toggle(_ story: IntelStory, companyId: String, in data: Data) -> Data {
+        var list = all(data)
+        let count = list.count
+        list.removeAll { $0.companyId == companyId && $0.isSame(story) }
+        if list.count == count { list.insert(.init(companyId: companyId, story: story), at: 0) }
+        return (try? JSONEncoder().encode(Array(list.prefix(limit)))) ?? data
+    }
+}
+
 extension GSAMClient {
     private func intelligence(_ companyId: String) -> String { "/api/companies/\(companyId)/intelligence" }
 
@@ -191,6 +222,12 @@ extension GSAMClient {
         struct Body: Decodable { var reports: [IntelReportSummary]? }
         let body: Body = try await send("GET", intelligence(companyId) + "/reports", query: ["limit": "\(limit)"])
         return body.reports ?? []
+    }
+
+    /// Today's or yesterday's headline; nil without Intelligence, or when it is older.
+    func latestHeadline(companyId: String, now: Date = .now) async -> String? {
+        guard let reports = try? await intelReports(companyId: companyId, limit: 6) else { return nil }
+        return IntelligenceModel.headline(reports, since: YourDayModel.isoDay(now.addingTimeInterval(-86400)))
     }
 
     /// Nil when there is no report of this kind that day.
@@ -270,8 +307,7 @@ final class IntelligenceModel: FreshLoading {
                     let reports = try await session.client.intelReports(companyId: company.id, limit: 60).filter { $0.status != "draft" }
                     self.company = company
                     days = Array(Set(reports.map(\.reportDate))).sorted(by: >)
-                    let today = reports.filter { $0.reportDate == days.first }
-                    headline = (today.first { $0.kind == "daily_pulse" && $0.headline != nil } ?? today.first { $0.headline != nil })?.headline
+                    headline = Self.headline(reports)
                     freshness.mark()
                     return
                 } catch let error as GSAMError where error.isFeatureOff { continue }
@@ -325,13 +361,22 @@ final class IntelligenceModel: FreshLoading {
     /// About two minutes of speech; the server reads up to 4000 characters.
     nonisolated static let maxSpoken = 1800
 
+    /// The newest day's headline, the pulse's first; nil when that day is before `day`.
+    nonisolated static func headline(_ reports: [IntelReportSummary], since day: String = "") -> String? {
+        let live = reports.filter { $0.status != "draft" }
+        guard let latest = live.map(\.reportDate).max(), latest >= day else { return nil }
+        let today = live.filter { $0.reportDate == latest && $0.headline != nil }
+        return (today.first { $0.kind == "daily_pulse" } ?? today.first)?.headline
+    }
+
+    /// One spoken sentence: no web addresses, and it ends.
+    nonisolated static func say(_ text: String?) -> String? {
+        guard let text = text?.replacing(/https?:\/\/\S+/, with: "").replacing(/\s+/, with: " ").trimmingCharacters(in: .whitespaces),
+              let last = text.last else { return nil }
+        return ".!?".contains(last) ? text : text + "."
+    }
+
     nonisolated static func script(headline: String?, stories: [IntelStory], trends: [IntelStory], quickWin: IntelReport.QuickWin?) -> String? {
-        /// One spoken sentence: no web addresses, and it ends.
-        func say(_ text: String?) -> String? {
-            guard let text = text?.replacing(/https?:\/\/\S+/, with: "").replacing(/\s+/, with: " ").trimmingCharacters(in: .whitespaces),
-                  let last = text.last else { return nil }
-            return ".!?".contains(last) ? text : text + "."
-        }
         func tell(_ story: IntelStory) -> String? {
             say(story.title).map { ([story.rumoured ? "Not confirmed." : nil, $0, say(story.summary)]).compactMap(\.self).joined(separator: " ") }
         }

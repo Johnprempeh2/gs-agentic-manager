@@ -61,6 +61,11 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 133...133, date: "2026-12-25", headline: "Save stories for later",
+              changes: [
+                  "Intelligence: save a story with the bookmark, or hold its card. Your saved stories have their own tab, on this phone only.",
+                  "Your morning briefing and its alert now include the day's headline.",
+              ], tags: [.today, .alerts], tryIt: nil),
         Build(builds: 132...132, date: "2026-12-25", headline: "Listen to the news",
               changes: [
                   "Intelligence: tap Listen to hear the day in about two minutes. It carries on with the phone locked and in your AirPods.",

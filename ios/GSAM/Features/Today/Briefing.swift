@@ -29,6 +29,8 @@ struct BriefingFacts: Equatable, Sendable {
     var working: [String] = []
     /// Where John left off.
     var focus: String?
+    /// The day's Intelligence headline.
+    var news: String?
 }
 
 enum BriefingScript {
@@ -84,6 +86,8 @@ enum BriefingScript {
         if let focus = facts.focus.map(clean), !focus.isEmpty {
             body.append("You left off on \(focus).")
         }
+        // Not `clean`: it takes a name like "GPT-6" for a task ID.
+        if let news = IntelligenceModel.say(facts.news) { body.append("In the news: \(news)") }
 
         // Keep under the cap: drop whole sentences from the end of the body.
         var lines = opening + body + [closing]
@@ -149,11 +153,14 @@ struct BriefingSource: Sendable {
             async let feed = try? client.decisionsFeed(companyId: company.id)
             async let summary = try? client.morningSummary(companyId: company.id)
             async let agents = try? client.agents(companyId: company.id)
+            async let news = client.latestHeadline(companyId: company.id)
             let live = (await agents ?? []).filter { $0.status != "terminated" }
             if source.lead == nil, let lead = live.lead(preferring: company.defaultChatAgentId) {
                 source.lead = lead
                 source.companyId = company.id
             }
+            let headline = await news
+            source.facts.news = source.facts.news ?? headline
             source.facts.working += live.filter(\.isWorking).map(\.name)
             cards += (await feed)?.cards.filter { $0.atDesk == nil }.map { CompanyDecision(company: company, card: $0, agents: []) } ?? []
             if let summary = await summary {

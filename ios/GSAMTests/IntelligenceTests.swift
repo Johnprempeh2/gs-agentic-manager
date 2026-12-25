@@ -83,6 +83,37 @@ import Testing
         #expect(capped.hasSuffix("That is all."))
     }
 
+    @Test func aStoryIsSavedOnceForItsCompany() {
+        let first = IntelStory(IntelReport.News(headline: "A", url: "https://example.com/a"), index: 0)
+        let moved = IntelStory(IntelReport.News(headline: "A", url: "https://example.com/a"), index: 3)
+        let other = IntelStory(IntelReport.News(headline: "B"), index: 1)
+        var data = SavedStory.toggle(first, companyId: "c1", in: Data())
+        data = SavedStory.toggle(other, companyId: "c1", in: data)
+        #expect(SavedStory.stories(data, companyId: "c1").map(\.title) == ["B", "A"])
+        #expect(SavedStory.stories(data, companyId: "c2").isEmpty)
+        // The same story in another place that day is the same story.
+        #expect(SavedStory.has(moved, companyId: "c1", in: data))
+        data = SavedStory.toggle(moved, companyId: "c1", in: data)
+        #expect(SavedStory.stories(data, companyId: "c1") == [other])
+        for index in 0 ..< 120 { data = SavedStory.toggle(.init(IntelReport.News(headline: "S\(index)"), index: 0), companyId: "c1", in: data) }
+        #expect(SavedStory.stories(data, companyId: "c1").count == SavedStory.limit)
+        #expect(SavedStory.stories(data, companyId: "c1").first?.title == "S119")
+    }
+
+    @Test func theHeadlineIsTheNewestDaysAndNeverOld() {
+        let reports = [
+            IntelReportSummary(reportDate: "2026-12-25", kind: "daily_pulse", status: "draft", headline: "Not out yet"),
+            IntelReportSummary(reportDate: "2026-12-24", kind: "ai_briefing", status: "published", headline: "Briefing"),
+            IntelReportSummary(reportDate: "2026-12-24", kind: "daily_pulse", status: "published", headline: "Pulse"),
+            IntelReportSummary(reportDate: "2026-12-23", kind: "daily_pulse", status: "published", headline: "Old"),
+        ]
+        #expect(IntelligenceModel.headline(reports) == "Pulse")
+        #expect(IntelligenceModel.headline(reports, since: "2026-12-24") == "Pulse")
+        #expect(IntelligenceModel.headline(reports, since: "2026-12-25") == nil)
+        // The briefing keeps a model's name; its task-ID cleaner would drop it.
+        #expect(BriefingScript.build(.init(news: "GPT-6 is here"), hour: 8).contains("In the news: GPT-6 is here."))
+    }
+
     @Test func onlyRealHttpsAddressesOpen() {
         #expect(IntelligenceModel.web("https://example.com/x") != nil)
         for bad in ["http://example.com", "javascript:alert(1)", "file:///etc/passwd", "https://", ""] {
