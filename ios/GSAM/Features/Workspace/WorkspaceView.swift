@@ -544,6 +544,8 @@ struct WSClientDetailView: View {
     let onSessionEnded: @MainActor () -> Void
     @State private var detail: WSOrganisationDetail?
     @State private var error: String?
+    @State private var addsContact = false
+    @Environment(AskAboutPresenter.self) private var askAbout: AskAboutPresenter?
 
     private var org: WSOrganisation { detail?.organisation ?? link.item }
     private var contacts: [WSContact] { detail?.contacts ?? org.keyContacts ?? [] }
@@ -565,6 +567,18 @@ struct WSClientDetailView: View {
                 .padding(.top, 8)
 
                 actions
+
+                if let askAbout, let (agent, _) = askAbout.lead(companyId: link.company.id) {
+                    WSCard {
+                        Button { askAbout.ask(AskAbout.client(link)) } label: {
+                            SettingsChevron { SettingsLabel(title: "Speaking to them soon?", symbol: "sparkles", subtitle: "Ask \(agent.name) to catch you up") }
+                                .font(GS.font(.body))
+                                .frame(minHeight: GS.Size.control)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
 
                 if let error {
                     Text(error)
@@ -597,8 +611,15 @@ struct WSClientDetailView: View {
                     }
                     ForEach(contacts) { contact in
                         WSContactRow(contact: contact)
-                        if contact.id != contacts.last?.id { Divider().overlay(GS.border) }
+                        Divider().overlay(GS.border)
                     }
+                    Button { addsContact = true } label: {
+                        Label("Add a contact", systemImage: "person.badge.plus")
+                            .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary)
+                            .frame(maxWidth: .infinity, minHeight: GS.Size.control, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
 
                 if let tags = org.tags, !tags.isEmpty {
@@ -617,6 +638,12 @@ struct WSClientDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }
+        .sheet(isPresented: $addsContact) {
+            NewContactSheet(link: link, session: session) {
+                addsContact = false
+                Task { await load() }
+            }
+        }
     }
 
     private var actions: some View {

@@ -328,7 +328,8 @@ struct DemoMode {
         UserDefaults.standard.set(screen == .timeline ? "timeline" : "list", forKey: WSLayout.projectsKey)
         UserDefaults.standard.set("list", forKey: WSLayout.goalsKey)
         let defaults = UserDefaults(suiteName: "gsam.demo") ?? .standard
-        defaults.set("https://gsam.example.ts.net:3100", forKey: SessionStore.serverAddressKey)
+        // `-GSAMFirst YES`: a phone that has never signed in.
+        defaults.set(UserDefaults.standard.bool(forKey: "GSAMFirst") ? "" : "https://gsam.example.ts.net:3100", forKey: SessionStore.serverAddressKey)
         let cache = ResponseCache(directory: ResponseCache.shared.directory.deletingLastPathComponent().appending(path: "gsam-demo-responses"))
         if screen == .error { cache.clear() }
         return SessionStore(
@@ -513,7 +514,8 @@ struct DemoTransport: HTTPTransport {
             let isNewer = request.url?.query()?.contains("after=") ?? false
             body = isNewer ? "[]" : Self.comments
         } else if path.hasSuffix("/issues"), request.httpMethod == "GET" {
-            body = blank ? "[]" : screen == .board ? Self.boardTasks(query: request.url?.query() ?? "")
+            body = blank ? "[]" : screen == .settings && request.url?.query()?.contains("status=done") == true ? DemoWeek.body(path: path, query: "status=done") ?? "[]"
+                : screen == .board ? Self.boardTasks(query: request.url?.query() ?? "")
                 : screen == .chat ? Self.tasks.replacingOccurrences(of: "[{", with: #"[{"id":"t5","companyId":"c1","identifier":"GRE-4240","title":"Verify the December invoices","description":null,"status":"in_progress","priority":"high","assigneeAgentId":"ag1","assigneeUserId":null,"executionRunId":"run3","updatedAt":"\#(Self.ago(120))","lastActivityAt":"\#(Self.ago(60))","isUnreadForMe":false},{"#, options: .anchored)
                 : Self.tasks
         } else if path.hasPrefix("/api/issues/"), !path.hasSuffix("/comments"), !path.hasSuffix("/read") {

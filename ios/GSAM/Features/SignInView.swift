@@ -12,6 +12,14 @@ struct SignInView: View {
     @State private var scanned: String?
     /// When they asked Greatstone for a GSAM from this phone; 0 is never.
     @AppStorage(GSAMEnquiry.askedKey) private var askedAt = 0.0
+    @AppStorage(GSAMEnquiry.draftKey) private var draft: Data?
+    /// Settled when the screen opens, so nothing moves while they type.
+    @State private var neverSignedIn: Bool
+
+    init(store: SessionStore) {
+        self.store = store
+        _neverSignedIn = State(initialValue: store.serverAddress.isEmpty)
+    }
 
     var body: some View {
         NavigationStack {
@@ -32,70 +40,10 @@ struct SignInView: View {
                 }
                 .padding(.horizontal, 8)
 
-                SettingsSection {
-                    TextField("Your GSAM address", text: $store.serverAddress)
-                        .font(GS.font(.body))
-                        .keyboardType(.URL)
-                        .textContentType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .accessibilityLabel("GSAM server address")
-                } header: {
-                    Text("Server")
-                } footer: {
-                    if let scanned, scanned == store.serverAddress {
-                        // In full: the field cuts off a long address at its end, the part that says whose it is.
-                        Text("Filled in from your link: \(scanned.replacingOccurrences(of: "https://", with: "")). Check it is your company's address before you sign in.")
-                    } else {
-                        Text("The address you open GSAM at in the browser. A signed-in device can show it as a code to scan: Settings, Another device. If your company uses Tailscale, turn it on first.")
-                    }
-                }
-
-                if case let .signedOut(message?) = store.state {
-                    SettingsSection {
-                        Label(message, systemImage: "exclamationmark.triangle.fill")
-                            .font(GS.font(.subheadline, .medium))
-                            .foregroundStyle(GS.destructive)
-                            .accessibilityLabel("Error: \(message)")
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Button {
-                        Task {
-                            isStarting = true
-                            await store.startSignIn()
-                            isStarting = false
-                        }
-                    } label: {
-                        HStack(spacing: 8) {
-                            if isStarting, !isWaiting {
-                                ProgressView().tint(GS.primaryForeground)
-                            }
-                            Text("Sign in with GSAM")
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(GSPrimaryButtonStyle())
-                    .disabled(isStarting || store.serverAddress.trimmingCharacters(in: .whitespaces).isEmpty)
-                    Text("GSAM opens its sign-in page. Sign in with your GSAM login and tap Approve.")
-                        .font(GS.font(.caption))
-                        .foregroundStyle(GS.mutedForeground)
-                        .padding(.horizontal, 8)
-                }
-
-                SettingsSection {
-                    Button { isNew = true } label: {
-                        SettingsChevron { SettingsLabel(title: asked == nil ? "New to GSAM?" : "Your GSAM enquiry", symbol: "sparkles", subtitle: asked.map { "Started \($0.formatted(.dateTime.day().month())). See what happens next" } ?? "Ask for your own digital office") }
-                            .font(GS.font(.body))
-                    }
-                    .buttonStyle(.plain)
-                    Button { looksAround = true } label: {
-                        SettingsChevron { SettingsLabel(title: "Look around first", symbol: "eye", subtitle: "Try a sample company, no sign-in") }
-                            .font(GS.font(.body))
-                    }
-                    .buttonStyle(.plain)
-                }
+                // Someone new has no address to type, so their way in comes first.
+                if newcomerFirst { newcomer }
+                signIn
+                if !newcomerFirst { newcomer }
             }
             .tint(GS.primary)
             // An empty bar keeps the logo clear of an iPad window's buttons; with nothing in it, it takes no room.
@@ -127,6 +75,83 @@ struct SignInView: View {
                     .ignoresSafeArea()
             }
         }
+    }
+
+    private var newcomerFirst: Bool { neverSignedIn && scanned == nil }
+
+    @ViewBuilder private var signIn: some View {
+        SettingsSection {
+            TextField("Your GSAM address", text: $store.serverAddress)
+                .font(GS.font(.body))
+                .keyboardType(.URL)
+                .textContentType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .accessibilityLabel("GSAM server address")
+        } header: {
+            Text(newcomerFirst ? "Already have GSAM?" : "Server")
+        } footer: {
+            if let scanned, scanned == store.serverAddress {
+                // In full: the field cuts off a long address at its end, the part that says whose it is.
+                Text("Filled in from your link: \(scanned.replacingOccurrences(of: "https://", with: "")). Check it is your company's address before you sign in.")
+            } else {
+                Text("The address you open GSAM at in the browser. A signed-in device can show it as a code to scan: Settings, Another device. If your company uses Tailscale, turn it on first.")
+            }
+        }
+
+        if case let .signedOut(message?) = store.state {
+            SettingsSection {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .font(GS.font(.subheadline, .medium))
+                    .foregroundStyle(GS.destructive)
+                    .accessibilityLabel("Error: \(message)")
+            }
+        }
+
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                Task {
+                    isStarting = true
+                    await store.startSignIn()
+                    isStarting = false
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    if isStarting, !isWaiting {
+                        ProgressView().tint(GS.primaryForeground)
+                    }
+                    Text("Sign in with GSAM")
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(GSPrimaryButtonStyle())
+            .disabled(isStarting || store.serverAddress.trimmingCharacters(in: .whitespaces).isEmpty)
+            Text("GSAM opens its sign-in page. Sign in with your GSAM login and tap Approve.")
+                .font(GS.font(.caption))
+                .foregroundStyle(GS.mutedForeground)
+                .padding(.horizontal, 8)
+        }
+    }
+
+    private var newcomer: some View {
+        SettingsSection {
+            Button { isNew = true } label: {
+                SettingsChevron { enquiryLabel }
+                    .font(GS.font(.body))
+            }
+            .buttonStyle(.plain)
+            Button { looksAround = true } label: {
+                SettingsChevron { SettingsLabel(title: "Look around first", symbol: "eye", subtitle: "Try a sample company, no sign-in") }
+                    .font(GS.font(.body))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var enquiryLabel: SettingsLabel {
+        if draft != nil { return SettingsLabel(title: "Finish your enquiry", symbol: "square.and.pencil", subtitle: "Your answers are saved on this phone") }
+        if let asked { return SettingsLabel(title: "Your GSAM enquiry", symbol: "sparkles", subtitle: "Started \(asked.formatted(.dateTime.day().month())). See what happens next") }
+        return SettingsLabel(title: "New to GSAM?", symbol: "sparkles", subtitle: "Ask for your own digital office")
     }
 
     private var asked: Date? { askedAt > 0 ? Date(timeIntervalSince1970: askedAt) : nil }

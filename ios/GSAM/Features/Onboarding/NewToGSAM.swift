@@ -2,8 +2,8 @@ import MessageUI
 import SwiftUI
 
 /// What someone new tells Greatstone when they ask for their own GSAM.
-struct GSAMEnquiry: Equatable {
-    enum Purpose: Equatable {
+struct GSAMEnquiry: Codable, Equatable {
+    enum Purpose: String, Codable {
         /// A new company, from the sign-in screen.
         case newOffice
         /// A company that uses GSAM and has no plan recorded.
@@ -11,7 +11,7 @@ struct GSAMEnquiry: Equatable {
     }
 
     /// Jobs to hand over: the parts of GSAM that are sold, in plain words.
-    enum Area: String, CaseIterable, Identifiable {
+    enum Area: String, CaseIterable, Codable, Identifiable {
         case crm = "Sales and CRM", marketing = "Marketing and content", website = "Website", booking = "Booking",
              strategy = "Goals and reporting", knowledge = "Company knowledge", software = "Software development"
         var id: String { rawValue }
@@ -56,6 +56,8 @@ struct GSAMEnquiry: Equatable {
     static let webForm = URL(string: "https://greatstoneint.com/contact#enquire/gs-agentic-manager")!
     /// When someone new last asked from this phone; the sign-in screen shows it until they sign in.
     static let askedKey = "gsam.enquiryAt"
+    /// An enquiry someone new began and has not sent, so a phone call does not cost them their answers.
+    static let draftKey = "gsam.enquiryDraft"
     static let privacy = URL(string: "https://greatstoneint.com/privacy")!
 
     var purpose = Purpose.newOffice
@@ -70,6 +72,16 @@ struct GSAMEnquiry: Equatable {
     /// Their reply address is the one the email comes from.
     var ready: Bool { !Self.trim(name).isEmpty && !Self.trim(company).isEmpty }
     var started: Bool { self != GSAMEnquiry(purpose: purpose) }
+
+    static func draft(in defaults: UserDefaults = .standard) -> GSAMEnquiry? {
+        defaults.data(forKey: draftKey).flatMap { try? JSONDecoder().decode(GSAMEnquiry.self, from: $0) }
+    }
+
+    /// Only a new company's enquiry is kept; an emptied one is forgotten.
+    func keep(in defaults: UserDefaults = .standard) {
+        guard purpose == .newOffice else { return }
+        if started, let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.draftKey) } else { defaults.removeObject(forKey: Self.draftKey) }
+    }
 
     var subject: String {
         purpose == .newOffice ? "GSAM for \(Self.trim(company))" : "GSAM plan for \(Self.trim(company))"
@@ -106,15 +118,21 @@ struct NewToGSAMView: View {
     @State private var web: WebPage?
     @State private var handedOver: Bool
     @State private var asksToLeave = false
+    /// The form before anyone touched it.
+    private let blank: GSAMEnquiry
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(purpose: GSAMEnquiry.Purpose = .newOffice, company: String = "", name: String = "", asked: Bool = false) {
-        _handedOver = State(initialValue: asked)
-        _enquiry = State(initialValue: GSAMEnquiry(purpose: purpose, name: name, company: company))
+        blank = GSAMEnquiry(purpose: purpose, name: name, company: company)
+        let draft = purpose == .newOffice ? GSAMEnquiry.draft() : nil
+        _handedOver = State(initialValue: asked && draft == nil)
+        _enquiry = State(initialValue: draft ?? blank)
     }
+
+    private var unsent: Bool { enquiry != blank && !handedOver }
 
     var body: some View {
         NavigationStack {
@@ -123,16 +141,24 @@ struct NewToGSAMView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button(handedOver ? "Done" : "Cancel") { if enquiry.started, !handedOver { asksToLeave = true } else { dismiss() } }
-                            .confirmationDialog("Leave without sending?", isPresented: $asksToLeave, titleVisibility: .visible) {
-                                Button("Leave", role: .destructive) { dismiss() }
+                        Button(handedOver ? "Done" : "Cancel") { if unsent { asksToLeave = true } else { dismiss() } }
+                            .confirmationDialog(enquiry.purpose == .newOffice ? "Keep this enquiry?" : "Leave without sending?", isPresented: $asksToLeave, titleVisibility: .visible) {
+                                if enquiry.purpose == .newOffice {
+                                    Button("Keep for later") { enquiry.keep(); dismiss() }
+                                    Button("Delete", role: .destructive) { blank.keep(); dismiss() }
+                                } else {
+                                    Button("Leave", role: .destructive) { dismiss() }
+                                }
+                            } message: {
+                                Text(enquiry.purpose == .newOffice ? "Nothing has been sent. If you keep it, it stays on this phone." : "Nothing has been sent.")
                             }
                     }
                 }
         }
         .font(GS.font(.body))
         .tint(GS.primary)
-        .interactiveDismissDisabled(enquiry.started && !handedOver)
+        .interactiveDismissDisabled(unsent)
+        .onChange(of: enquiry) { _, new in new.keep() }
         .sheet(item: $mail) { mail in
             MailComposer(mail: mail) { sent in
                 self.mail = nil
@@ -143,7 +169,9 @@ struct NewToGSAMView: View {
         .sheet(item: $web) { SafariView(url: $0.url).ignoresSafeArea() }
         .sensoryFeedback(.success, trigger: handedOver) { _, new in new }
         .onChange(of: handedOver) { _, new in
-            if new, enquiry.purpose == .newOffice { UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: GSAMEnquiry.askedKey) }
+            guard new, enquiry.purpose == .newOffice else { return }
+            UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: GSAMEnquiry.askedKey)
+            blank.keep()
         }
     }
 

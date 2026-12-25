@@ -61,6 +61,32 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 148...148, date: "2026-12-25", headline: "See the work behind your plan",
+              changes: [
+                  "On Plan and billing, tap Tasks finished to see what each agent finished in the last 30 days.",
+                  "Share a short summary with whoever approves the bill. It has the counts and leaves out the task names.",
+              ], tags: [.settings]),
+        Build(builds: 147...147, date: "2026-12-25", headline: "Ready for your next client call",
+              changes: [
+                  "A client\u{2019}s page can ask your lead agent to catch you up before you speak to them: open deals, what was last agreed and a good next step. You check the message before it goes.",
+                  "A client\u{2019}s page has \u{201C}Add a contact\u{201D}: scan a business card or type the details.",
+              ], tags: [.workspace]),
+        Build(builds: 146...146, date: "2026-12-25", headline: "Scan a business card",
+              changes: [
+                  "Clients, then +, can read a business card: take a photo and GSAM fills in the company, the person, their job title, email and phone for you to check.",
+                  "The card is read on your device. The photo is not sent or kept.",
+                  "You can add a contact while you add a client.",
+              ], tags: [.workspace]),
+        Build(builds: 145...145, date: "2026-12-25", headline: "A better start for someone new",
+              changes: [
+                  "On a phone that has never signed in, \u{201C}New to GSAM?\u{201D} and \u{201C}Look around first\u{201D} now come before the address box.",
+                  "Someone new who starts asking for their own GSAM can close the form and come back to it: their answers stay on the phone until they send or delete them.",
+                  "Asking about a plan no longer checks before closing when nothing was typed.",
+              ], tags: [.settings, .fixes]),
+        Build(builds: 144...144, date: "2026-12-25", headline: "See what your plan gets you",
+              changes: [
+                  "Plan and billing now shows what your agents did in the last 30 days: the tasks they finished, how many agents did the work, and the busiest one.",
+              ], tags: [.settings]),
         Build(builds: 143...143, date: "2026-12-25", headline: "Meet the team you could have",
               changes: [
                   "New to GSAM? Pick the work you want off your hands, and see the agents that would do it: what each one does in its first week, and when it stops to ask you.",

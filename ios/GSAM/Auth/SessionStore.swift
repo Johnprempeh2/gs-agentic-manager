@@ -165,6 +165,7 @@ final class SessionStore {
         defaults.set(try? JSONEncoder().encode(account), forKey: Self.savedAccountKey)
         // They have their GSAM now.
         defaults.removeObject(forKey: GSAMEnquiry.askedKey)
+        defaults.removeObject(forKey: GSAMEnquiry.draftKey)
     }
 
     private func savedAccount() -> Account? {

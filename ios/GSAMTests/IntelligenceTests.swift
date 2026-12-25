@@ -311,6 +311,22 @@ import WidgetKit
         #expect(url.absoluteString.contains("Brook%20%26%20Sons%20%2B%20Co"))
     }
 
+    @Test func anUnsentEnquiryIsKeptUntilItIsEmptied() throws {
+        let defaults = try #require(UserDefaults(suiteName: "enquiry-draft-test"))
+        defer { defaults.removePersistentDomain(forName: "enquiry-draft-test") }
+        #expect(GSAMEnquiry.draft(in: defaults) == nil)
+        let begun = GSAMEnquiry(areas: [.website, .crm], size: "Under 10", name: "Ada", note: "Quotes")
+        begun.keep(in: defaults)
+        #expect(GSAMEnquiry.draft(in: defaults) == begun)
+        // A plan request belongs to a signed-in company and never touches it.
+        GSAMEnquiry(purpose: .plan, company: "Brook").keep(in: defaults)
+        #expect(GSAMEnquiry.draft(in: defaults) == begun)
+        GSAMEnquiry().keep(in: defaults)
+        #expect(defaults.object(forKey: GSAMEnquiry.draftKey) == nil)
+        defaults.set(Data("old".utf8), forKey: GSAMEnquiry.draftKey)
+        #expect(GSAMEnquiry.draft(in: defaults) == nil)
+    }
+
     @Test func thePlanSaysWhenItCanBeCancelled() {
         #expect(BillingView.Status(state: "active").canCancel)
         #expect(!BillingView.Status(state: "cancel_pending").canCancel)
