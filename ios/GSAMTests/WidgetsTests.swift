@@ -96,6 +96,10 @@ import Testing
         #expect(model.takePendingChat()?.issueId == "chat2")
         #expect(model.pendingAgentId == nil)
 
+        model.pendingAgentId = "everest"
+        #expect(model.takePendingChat()?.name == "Everest", "the website's link to a chat")
+        #expect(ConversationsModel.urlKey(" Data & Ops (EU) ") == "data-ops-eu")
+
         model.pendingAgentId = "chat:chat2"
         #expect(model.takePendingChat()?.agentId == "ag2", "a message alert knows only the chat's task")
 

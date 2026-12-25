@@ -359,10 +359,14 @@ struct WeekCardView: View {
                 .foregroundStyle(GS.foreground)
                 .padding(.horizontal, 16).padding(.vertical, 10)
                 .gsGlass(cornerRadius: 20)
-            HStack(spacing: 10) {
-                chip("\(stats.shipped)", "shipped")
-                chip("\(stats.decisions)", stats.decisions == 1 ? "decision" : "decisions")
-                chip("\(stats.team.count)", stats.team.count == 1 ? "agent" : "agents")
+            if stats.isQuiet {
+                sub(WeekRecap.quiet)
+            } else {
+                HStack(spacing: 10) {
+                    if stats.shipped > 0 { chip("\(stats.shipped)", "shipped") }
+                    if stats.decisions > 0 { chip("\(stats.decisions)", stats.decisions == 1 ? "decision" : "decisions") }
+                    if !stats.team.isEmpty { chip("\(stats.team.count)", stats.team.count == 1 ? "agent" : "agents") }
+                }
             }
         }
     }
@@ -448,9 +452,6 @@ struct WeekCardView: View {
                 }
                 .padding(16)
                 .gsGlass(cornerRadius: 22)
-            } else {
-                headline("A quiet week")
-                sub("No agent finished a task yet. Give them something to ship.")
             }
         }
     }
