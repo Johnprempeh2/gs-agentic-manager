@@ -110,6 +110,7 @@ struct HomeView: View {
         }
         .tint(GS.primary)
         .gsMinimizesTabBar()
+        .gsMiniPlayer(open: openPlaying)
         .sensoryFeedback(.selection, trigger: tab)
         .onChange(of: tab, initial: true) { opened.insert(tab) }
         .onChange(of: NotificationRouter.shared.openDecisions) { tab = .needsYou }
@@ -206,6 +207,15 @@ struct HomeView: View {
             _ = await (a, b)
         }
         _ = await (d, i, m)
+    }
+
+    /// Where what is being read came from; an agent's answer has no page.
+    private var openPlaying: (() -> Void)? {
+        switch BriefingPlayer.shared.title {
+        case BriefingPlayer.briefingTitle: { tab = .today }
+        case let title where title.hasPrefix(BriefingPlayer.newsTitle): { open(.intelligence) }
+        default: nil
+        }
     }
 
     private func open(_ deepLink: DeepLink) {

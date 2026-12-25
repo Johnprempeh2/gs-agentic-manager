@@ -173,10 +173,16 @@ final class VoiceNotePlayer: NSObject, AVAudioPlayerDelegate {
         guard clips.indices.contains(clip) else { return }
         if Self.current !== self { Self.current?.stop() }
         Self.current = self
+        BriefingPlayer.shared.giveWay()
         // Plays out loud in silent mode, as a voice message should.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
         try? AVAudioSession.sharedInstance().setActive(true)
         isPlaying = clips[clip].play()
+    }
+
+    /// The headphones came out, or something else plays.
+    static func pauseCurrent() {
+        if let current, current.isPlaying { current.toggle(client: nil) }
     }
 
     func stop() {
@@ -333,6 +339,7 @@ final class VoiceNoteRecorder {
             error = "GSAM cannot use the microphone. Turn it on in Settings › GSAM."
             return
         }
+        BriefingPlayer.shared.giveWay()
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
@@ -546,6 +553,7 @@ final class Dictation {
             error = "Dictation is not available right now. Try again later."
             return
         }
+        BriefingPlayer.shared.giveWay()
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.record, mode: .measurement, options: .duckOthers)
