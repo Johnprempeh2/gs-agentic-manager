@@ -51,6 +51,15 @@ extension GSAMClient {
         return try await send("POST", "/api/companies/\(companyId)/organisations", body: body)
     }
 
+    /// Someone at a client.
+    func createContact(companyId: String, organisationId: String, name: String, role: String?, email: String?, phone: String?) async throws -> WSContact {
+        var body = ["name": name]
+        body["role"] = role
+        body["email"] = email
+        body["phone"] = phone
+        return try await send("POST", "/api/companies/\(companyId)/organisations/\(organisationId)/contacts", body: body)
+    }
+
     /// A deal in a pipeline, through the website's Add items (a batch of one).
     /// Every deal needs its client; with no stage it starts in the first one.
     func createDeal(pipelineId: String, title: String, organisationId: String, stageKey: String?, summary: String?) async throws -> WSCase {
