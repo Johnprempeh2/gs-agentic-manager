@@ -14,11 +14,12 @@ import {
 let dir: string;
 let scriptPath: string;
 let findPatternKill: (command: string) => string | null;
+let findBacktickBody: (command: string) => string | null;
 
 beforeAll(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), "kill-command-hook-"));
   scriptPath = await writeKillCommandHook(dir);
-  ({ findPatternKill } = createRequire(import.meta.url)(scriptPath));
+  ({ findPatternKill, findBacktickBody } = createRequire(import.meta.url)(scriptPath));
 });
 
 afterAll(async () => {
@@ -76,6 +77,43 @@ describe("kill command hook", () => {
     "git log --grep pkill",
     "ls -la",
   ])("allows %s", (command) => {
+    expect(findPatternKill(command)).toBeNull();
+    const result = runHook(command);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+  });
+
+  const api = '"$GSAM_API_BASE/api/issues/1/comments"';
+
+  it.each([
+    `curl -s -X POST -H "Content-Type: application/json" -d "{\\"body\\":\\"Fixed \`server/src/x.ts\`\\"}" ${api}`,
+    `curl -X POST --data "{\\"body\\":\\"see \`x.ts\`\\"}" ${api}`,
+    `curl -X POST --data-raw "{\\"body\\":\\"see \`x.ts\`\\"}" ${api}`,
+    `curl -X POST -d"{\\"body\\":\\"see \`x.ts\`\\"}" ${api}`,
+    `curl -s -X POST \\\n  -H "Content-Type: application/json" \\\n  -d "{\\"body\\":\\"see \`x.ts\`\\"}" \\\n  ${api}`,
+    `curl -X POST -H "Content-Type: application/json" --data @- ${api} <<EOF\n{"body":"see \`x.ts\`"}\nEOF`,
+    `curl -X POST --data-binary @- ${api} <<-MD\n\t{"body":"see \`x.ts\`"}\n\tMD`,
+  ])("refuses an API call whose body runs backticks: %s", (command) => {
+    expect(findBacktickBody(command)).not.toBeNull();
+    const result = runHook(command);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("GSAM refused this command");
+    expect(result.stderr).toContain("<<'MD' (quoted heredoc) or --rawfile");
+  });
+
+  it.each([
+    `curl -X POST -d '{"body":"see \`x.ts\`"}' ${api}`,
+    `curl -X POST -H "Content-Type: application/json" --data @- ${api} <<'MD'\n{"body":"see \`x.ts\`"}\nMD`,
+    `curl -X POST --data @- ${api} <<"MD"\n{"body":"see \`x.ts\`"}\nMD`,
+    `jq -n --rawfile body /tmp/c.md '{body: $body}' | curl -X POST -d @- ${api}`,
+    `curl -X POST -d "$(cat /tmp/body.json)" ${api}`,
+    `jq -n --arg body "$(cat <<'MD'\nsee \`x.ts\`\nMD\n)" '{body: $body}' | curl -X POST -d @- ${api}`,
+    `curl -X POST -d "{\\"body\\":\\"see \\\`x.ts\\\`\\"}" ${api}`,
+    'git commit -m "fix `x.ts`"',
+    'curl -X POST -d "see `x.ts`" https://example.com/v1/notes',
+    "cat <<EOF\nsee `x.ts`\nEOF",
+  ])("allows %s", (command) => {
+    expect(findBacktickBody(command)).toBeNull();
     expect(findPatternKill(command)).toBeNull();
     const result = runHook(command);
     expect(result.status).toBe(0);
