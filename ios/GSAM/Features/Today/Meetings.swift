@@ -21,6 +21,14 @@ struct Meeting: Identifiable, Equatable, Sendable {
     /// The phone calendar it is in (EventKit's calendar identifier).
     var calendarId: String? = nil
 
+    /// The calendar on this device.
+    static var source: CalendarSource {
+        #if DEBUG
+        if DemoMode.meetingsDemo { return DemoCalendar() }
+        #endif
+        return EventKitCalendar()
+    }
+
     /// How many meetings Today shows, and how far ahead it looks.
     static let shown = 3
     static let window: TimeInterval = 24 * 3600
@@ -38,10 +46,13 @@ struct Meeting: Identifiable, Equatable, Sendable {
     /// How long after a meeting Today still offers to write it up.
     static let writeUpWindow: TimeInterval = 3 * 3600
 
+    /// Held with other people, so something may have been agreed.
+    var canWriteUp: Bool { !isAllDay && !declined && !attendees.isEmpty }
+
     /// The meeting with other people that finished last, if that was recent.
     static func justFinished(_ events: [Meeting], now: Date) -> Meeting? {
         events
-            .filter { !$0.isAllDay && !$0.declined && !$0.attendees.isEmpty && $0.end <= now && $0.end > now.addingTimeInterval(-writeUpWindow) }
+            .filter { $0.canWriteUp && $0.end <= now && $0.end > now.addingTimeInterval(-writeUpWindow) }
             .max { $0.end < $1.end }
     }
 
@@ -205,6 +216,19 @@ final class MeetingsModel {
     static let showKey = "meetings.showOnToday"
     /// The last meeting written up or put away.
     static let writtenUpKey = "meetings.writtenUp"
+    /// Words that did not send from an alert: the meeting, then what was said. Its write-up starts with them.
+    static let unsentKey = "meetings.unsent"
+
+    /// It is with the lead agent, or not needed.
+    static func done(_ occurrence: String, defaults: UserDefaults = .standard) {
+        defaults.set(occurrence, forKey: writtenUpKey)
+        if defaults.stringArray(forKey: unsentKey)?.first == occurrence { defaults.removeObject(forKey: unsentKey) }
+    }
+
+    static func unsent(_ occurrence: String, defaults: UserDefaults = .standard) -> String {
+        guard let saved = defaults.stringArray(forKey: unsentKey), saved.count == 2, saved[0] == occurrence else { return "" }
+        return saved[1]
+    }
 
     init(source: CalendarSource) {
         self.source = source
@@ -228,7 +252,7 @@ final class MeetingsModel {
 
     /// Written up, or not needed: Today stops offering it.
     func putAway(_ meeting: Meeting) {
-        UserDefaults.standard.set(meeting.occurrence, forKey: Self.writtenUpKey)
+        Self.done(meeting.occurrence)
         finished = nil
     }
 
@@ -251,7 +275,7 @@ struct MeetingsCard: View {
     let agents: AgentsModel
     /// Opens the Calendar tab.
     var openCalendar: () -> Void = {}
-    @State private var model = MeetingsModel(source: Self.source)
+    @State private var model = MeetingsModel(source: Meeting.source)
     @AppStorage(MeetingsModel.showKey) private var shows = true
     @State private var prepping: Prep?
     @State private var writingUp: Meeting?
@@ -261,13 +285,6 @@ struct MeetingsCard: View {
     @Environment(\.scenePhase) private var scenePhase
 
     struct Prep: Identifiable { let id: String; var text: String }
-
-    private static var source: CalendarSource {
-        #if DEBUG
-        if DemoMode.meetingsDemo { return DemoCalendar() }
-        #endif
-        return EventKitCalendar()
-    }
 
     private var leadName: String {
         guard case let .loaded(rows) = agents.state, let lead = rows.first(where: \.isLead) else { return "your lead" }
@@ -290,7 +307,17 @@ struct MeetingsCard: View {
                     }
                 }
                 .onChange(of: scenePhase) { _, phase in if phase == .active { model.refresh() } }
+                .onChange(of: NotificationRouter.shared.meetingToWriteUp, initial: true) { openWriteUp() }
+                .onChange(of: AppLock.shared.isLocked) { openWriteUp() }
         }
+    }
+
+    /// The reminder was tapped: straight to its note, once GSAM is unlocked.
+    private func openWriteUp() {
+        guard !AppLock.shared.isLocked, let wanted = NotificationRouter.shared.meetingToWriteUp else { return }
+        NotificationRouter.shared.meetingToWriteUp = nil
+        model.refresh()
+        if let meeting = model.finished, meeting.occurrence == wanted { writingUp = meeting }
     }
 
     /// One row on Today's grouped card; the meetings, when there are any, under it.
@@ -451,7 +478,7 @@ struct PrepSheet: View {
     }
 
     init(writeUp meeting: Meeting, lead: String, send: @escaping (String) async -> Bool) {
-        _text = State(initialValue: meeting.writeUpMessage)
+        _text = State(initialValue: meeting.writeUpMessage + MeetingsModel.unsent(meeting.occurrence))
         (title, opening, self.send) = ("Write up", meeting.writeUpMessage, send)
         intro = "Type or dictate what was agreed. All of this goes to \(lead) on your GSAM server, with a request to make the follow-up tasks."
     }
@@ -474,6 +501,7 @@ struct PrepSheet: View {
                     .padding(8)
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(GS.card))
                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(GS.border))
+                if opening != nil { MeetingReminderToggle().font(GS.font(.subheadline)).tint(GS.primary) }
                 if failed {
                     Text("Not sent. Check your connection and try again.").font(GS.font(.footnote)).foregroundStyle(GS.destructive)
                 }
@@ -509,19 +537,25 @@ struct MeetingsSettingsToggle: View {
 
     var body: some View {
         Toggle(isOn: $shows) { Label("Show meetings on Today", systemImage: "calendar") }
+        MeetingReminderToggle()
     }
 }
 
 #if DEBUG
 /// `-GSAMDemo meetings`: a calendar with a busy afternoon, already allowed.
 struct DemoCalendar: CalendarSource {
+    /// `-GSAMMeetingEnds YES`: one more meeting, over a minute or two after launch, for the reminder.
+    private static let soon = Date(timeIntervalSince1970: (Date.now.timeIntervalSince1970 / 60).rounded(.down) * 60 + 120)
+
     var access: CalendarAccess { .granted }
     func requestAccess() async -> Bool { true }
 
     func events(from: Date, to: Date) -> [Meeting] {
+        let ending = UserDefaults.standard.bool(forKey: "GSAMMeetingEnds")
+            ? [Meeting(id: "d8", title: "Call with Accra office", start: Self.soon.addingTimeInterval(-1800), end: Self.soon, attendees: ["Ama Owusu"])] : []
         let base = Calendar.current.nextDate(after: .now, matching: DateComponents(minute: 0), matchingPolicy: .nextTime) ?? .now
         func at(_ hours: Double) -> Date { base.addingTimeInterval(hours * 3600) }
-        return [
+        return ending + [
             Meeting(id: "d9", title: "Meridian check-in", start: at(-1.75), end: at(-1), attendees: ["Sarah Okafor", "James Whitfield"]),
             Meeting(id: "d0", title: "Company offsite", start: at(-2), end: at(20), isAllDay: true),
             Meeting(

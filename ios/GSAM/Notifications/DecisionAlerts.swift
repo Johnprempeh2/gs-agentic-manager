@@ -50,7 +50,7 @@ enum DecisionAlerts {
     /// button says Approve and the card is checked again when it is pressed;
     /// GSAMNotify switches a review card's push to the review category.
     static var allCategories: Set<UNNotificationCategory> {
-        [category(for: "Approve"), category(for: "Approve", identifier: remoteCategory), reviewCategory(), RemotePush.replyCategory()]
+        [category(for: "Approve"), category(for: "Approve", identifier: remoteCategory), reviewCategory(), RemotePush.replyCategory(), MeetingReminder.category()]
     }
 
     @MainActor
@@ -194,6 +194,8 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     var opensIntelligence = false
     /// A focus session to open: Home switches to Projects, whose list opens its project, then it. Cleared there.
     var openSession: SessionLink?
+    /// The finished meeting (`Meeting.occurrence`) whose reminder was tapped; Today opens its write-up and clears it.
+    var meetingToWriteUp: String?
     /// Counts decisions taken off the Decisions list (the review screen), so its count reloads.
     var decided = 0
     /// A link from a URL (widget, Control Center, Shortcuts) or a quick action;
@@ -210,10 +212,28 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
         return link
     }
 
+    /// The completion-handler form, not the async one: iOS wants its answer on the
+    /// main thread, and the async form gives it from another, which ends the app.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler done: @escaping () -> Void
+    ) {
+        nonisolated(unsafe) let response = response
+        nonisolated(unsafe) let center = center
+        Self.run({ await self.respond(to: response, center: center) }, then: done)
+    }
+
+    /// Does the work, then calls `done` on the main thread.
+    nonisolated static func run(_ work: @escaping @Sendable () async -> Void, then done: @escaping () -> Void) {
+        nonisolated(unsafe) let done = done
+        Task { @MainActor in
+            await work()
+            done()
+        }
+    }
+
+    private nonisolated func respond(to response: UNNotificationResponse, center: UNUserNotificationCenter) async {
         // One branch per response: local and server alerts share the action ids, never a handler run twice.
         let info = PushInfo(response.notification.request.content.userInfo)
         let cardId = info.cardId, companyId = info.companyId
@@ -225,6 +245,17 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
             note.body = "Could not send your reply. Open GSAM to try again."
             note.userInfo = info.url.map { ["url": $0] } ?? [:]
             try? await center.add(UNNotificationRequest(identifier: "reply-failed-\(info.issueId)", content: note, trigger: nil))
+        } else if response.actionIdentifier == MeetingReminder.writeUpAction {
+            let content = response.notification.request.content
+            let text = (response as? UNTextInputNotificationResponse)?.userText ?? ""
+            let opening = content.userInfo["opening"] as? String ?? "", meeting = content.userInfo["meeting"] as? String ?? ""
+            guard await !MeetingReminder.answer(text, opening: opening, occurrence: meeting) else { return }
+            // The words wait in its write-up.
+            let note = UNMutableNotificationContent()
+            note.title = "Not sent. Tap to send it again"
+            note.body = text
+            note.userInfo = content.userInfo
+            try? await center.add(UNNotificationRequest(identifier: "meeting-failed-\(meeting)", content: note, trigger: nil))
         } else if response.actionIdentifier == DecisionAlerts.notNowAction {
             let done = await DecisionAlerts.approve(cardId: cardId, companyId: companyId, notNow: true) != nil
             let note = UNMutableNotificationContent()
@@ -247,7 +278,11 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
             }
         } else if let link = response.notification.request.content.userInfo["link"] as? String, let url = URL(string: link) {
             // A daily rhythm alert: the briefing or Today.
-            await MainActor.run { pendingLink = DeepLink(url: url) }
+            let meeting = response.notification.request.content.userInfo["meeting"] as? String
+            await MainActor.run {
+                pendingLink = DeepLink(url: url)
+                if let meeting { meetingToWriteUp = meeting }
+            }
         } else if let path = info.url, !path.contains("/decisions") {
             // A server push (task, chat, deal, summary): open the screen it is about.
             await UIApplication.shared.open(RemotePush.deepLink(forWebPath: path))
@@ -261,8 +296,9 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        willPresent notification: UNNotification,
+        withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        done([.banner, .list, .sound])
     }
 }

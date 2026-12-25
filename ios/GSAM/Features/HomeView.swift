@@ -134,6 +134,7 @@ struct HomeView: View {
         .appLink($link, session: session, onSessionEnded: { store.sessionEnded() })
         // Back from the background: what was decided or said elsewhere shows at once.
         .onChange(of: phase) { _, new in if new == .active { Task { await refresh() } } }
+        .task(id: phase) { if phase == .active { await MeetingReminder.sync() } }
         // While open, the counts that matter stay current.
         .task(id: phase) {
             while phase == .active {
