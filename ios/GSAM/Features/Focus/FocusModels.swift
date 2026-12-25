@@ -365,6 +365,7 @@ final class FocusSessionModel {
         stale.formUnion(fresh.filter { before[$0.id] != $0 }.map(\.id))
         if heard { stale.insert(session.id) }
         work = Self.inOrder(fresh)
+        FollowedPlan.note(session, progress: progress, prefix: route.project.company.issuePrefix, opened: true)
         await loadAgents()
         await loadDeliverables()
     }
@@ -414,6 +415,7 @@ final class FocusSessionModel {
         session = session.with(status: status)
         do {
             try await appSession.client.setTaskStatus(id: session.id, status: status)
+            if done { FollowedPlan.forget(session.id) }
         } catch GSAMError.signedOut {
             onSessionEnded()
         } catch {

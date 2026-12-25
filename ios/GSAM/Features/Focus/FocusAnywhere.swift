@@ -127,6 +127,9 @@ final class PickUpModel: FreshLoading {
             return row
         }
         all = Self.ordered(rows)
+        for row in shown where row.session.progress != nil {
+            FollowedPlan.note(row.session.task, progress: row.session.progress, prefix: row.project.company.issuePrefix, opened: false)
+        }
         loaded = true
         freshness.mark()
     }

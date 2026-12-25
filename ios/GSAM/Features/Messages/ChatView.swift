@@ -540,7 +540,7 @@ struct ChatView: View {
 
     private var showsQuickReplies: Bool {
         model.conversation.kind == .agent && model.draft.isEmpty && model.pending.isEmpty
-            && (model.messages.last.map { !$0.fromMe } ?? false)
+            && (model.messages.last.map { !$0.fromMe && actions?.answers(messageAt: $0.createdAt) != true } ?? false)
     }
 
     /// The website's composer: a floating card over the page, not a system bar.

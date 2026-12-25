@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 159...159, date: "2026-12-25", headline: "Your plan on the Lock Screen",
+              changes: [
+                  "The Lock Screen and Dynamic Island show how far your plan is, beside who is working.",
+                  "Suggested replies stay away while an agent's card waits for you, and after you answer it.",
+                  "Finished set-up steps take less room, so the work under them shows.",
+              ], tags: [.widgets, .chat, .today]),
         Build(builds: 158...158, date: "2026-12-25", headline: "See how far your work has got",
               changes: [
                   "Today and each project show how many of a session's tasks are done, without opening it.",

@@ -300,6 +300,7 @@ struct QuestionAnswerSheet: View {
     var body: some View {
         NavigationStack(path: $path) {
             root
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(GS.background)
                 .navigationTitle("Answer")
                 .navigationBarTitleDisplayMode(.inline)

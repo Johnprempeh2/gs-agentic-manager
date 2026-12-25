@@ -36,6 +36,8 @@ enum DemoFocus {
 
     /// One of a session's tasks by its path, so a tap on it opens.
     static func workItem(path: String) -> Data? {
+        // A link names a session by its number.
+        if let session = sessions.first(where: { json in path.hasPrefix("/api/issues/GRE-") && json.contains("\"\(path.dropFirst("/api/issues/".count))\"") }) { return Data(session.utf8) }
         let lists = [work(query: "descendantOf=s1"), DemoFirstRun.work]
         let all = lists.flatMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [[String: Any]] ?? [] }
         guard let task = all.first(where: { path.hasPrefix("/api/issues/\($0["id"] ?? "")") }), let id = task["id"] as? String else { return nil }

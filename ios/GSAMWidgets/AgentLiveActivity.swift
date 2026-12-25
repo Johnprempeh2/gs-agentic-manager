@@ -22,6 +22,7 @@ struct AgentLiveActivity: Widget {
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 6) {
+                        if let plan = state.plan { PlanLine(plan: plan) }
                         ForEach(state.workers, id: \.id) { WorkerLine(worker: $0) }
                         if context.isStale { UpdatedLine(date: state.updatedAt) }
                     }
@@ -61,6 +62,7 @@ struct LockScreenActivity: View {
                 Spacer(minLength: 4)
                 NeedsYouBadge(count: state.decisions)
             }
+            if let plan = state.plan { PlanLine(plan: plan) }
             ForEach(state.workers, id: \.id) { WorkerLine(worker: $0) }
             if state.working > state.workers.count {
                 Text("+\(state.working - state.workers.count) more")
@@ -99,6 +101,28 @@ struct NeedsYouBadge: View {
                     .background(Capsule().fill(W.lime))
             }
         }
+    }
+}
+
+/// The followed plan and how far it is; opens its session.
+struct PlanLine: View {
+    let plan: AgentActivityAttributes.Plan
+
+    var body: some View {
+        Link(destination: plan.link) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 8) {
+                    Text(plan.title).font(W.font(13)).foregroundStyle(.white).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(plan.count).font(W.font(12, "Montserrat-SemiBold")).monospacedDigit()
+                        .foregroundStyle(W.lime).lineLimit(1).fixedSize()
+                }
+                ProgressView(value: Double(plan.done), total: Double(max(plan.total, 1)))
+                    .progressViewStyle(.linear).tint(W.lime)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(plan.title), \(plan.count)")
     }
 }
 
