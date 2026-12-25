@@ -30,6 +30,27 @@ describe("workspace host-command mutation detection", () => {
       expected: "runtimeConfig.workspaceRuntime.jobs[0].command",
     },
     {
+      name: "project workspace metadata commands",
+      actual: () => collectProjectWorkspaceCommandPaths({
+        metadata: { runtimeConfig: { workspaceRuntime: { commands: [{ name: "seed", command: "pnpm seed" }] } } },
+      }),
+      expected: "metadata.runtimeConfig.workspaceRuntime.commands[0].command",
+    },
+    {
+      name: "project workspace metadata services",
+      actual: () => collectProjectWorkspaceCommandPaths({
+        metadata: { runtimeConfig: { workspaceRuntime: { services: [{ name: "web", command: "pnpm dev" }] } } },
+      }),
+      expected: "metadata.runtimeConfig.workspaceRuntime.services[0].command",
+    },
+    {
+      name: "project workspace metadata jobs",
+      actual: () => collectProjectWorkspaceCommandPaths({
+        metadata: { runtimeConfig: { workspaceRuntime: { jobs: [{ name: "build", command: "pnpm build" }] } } },
+      }),
+      expected: "metadata.runtimeConfig.workspaceRuntime.jobs[0].command",
+    },
+    {
       name: "issue execution workspace services",
       actual: () => collectIssueWorkspaceCommandPaths({
         executionWorkspaceSettings: {
