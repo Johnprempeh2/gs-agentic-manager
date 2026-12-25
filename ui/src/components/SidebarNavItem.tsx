@@ -164,7 +164,7 @@ export function SidebarNavItem({
               className={cn(
                 "absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full shadow-(--shadow-sidebar-icon-badge)",
                 badgeTone === "danger"
-                  ? "bg-red-600"
+                  ? "bg-status-danger"
                   : badgeTone === "warning"
                     ? "bg-amber-500"
                     : badgeTone === "quiet"

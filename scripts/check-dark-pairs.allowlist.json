@@ -1,98 +1,20 @@
 [
   {
-    "file": "ui/src/components/IssueDocumentsSection.tsx",
-    "class": "text-amber-600",
-    "count": 1,
-    "reason": "Pre-existing before the check (GRE-9899); icon tint, cleared in GRE-9902."
-  },
-  {
-    "file": "ui/src/components/RoutineRunVariablesDialog.tsx",
-    "class": "text-amber-600",
-    "count": 3,
-    "reason": "Pre-existing before the check (GRE-9899); 4.8:1 on the dark secondary surface, cleared in GRE-9902."
-  },
-  {
-    "file": "ui/src/components/SidebarNavItem.tsx",
-    "class": "bg-red-600",
-    "count": 1,
-    "reason": "Badge dot on the rail, which is always dark (gs-rail dark); no text on it. Confirm in GRE-9902."
-  },
-  {
     "file": "ui/src/components/SidebarNavItem.tsx",
     "class": "bg-red-600/90",
     "count": 1,
-    "reason": "Count pill that carries its own foreground (text-red-50), so the theme does not change its contrast. Confirm in GRE-9902."
+    "reason": "Count pill that carries its own foreground (text-red-50), so the theme does not change its contrast. Confirmed as a real exception in GRE-9902."
   },
   {
     "file": "ui/src/components/SwipeToArchive.tsx",
     "class": "bg-emerald-600",
     "count": 1,
-    "reason": "Solid swipe-action surface with its own text-white; the same in both themes. Confirm in GRE-9902."
-  },
-  {
-    "file": "ui/src/components/environment-variables-editor/SecretPicker.tsx",
-    "class": "text-amber-600",
-    "count": 2,
-    "reason": "Pre-existing before the check (GRE-9899); cleared in GRE-9902."
-  },
-  {
-    "file": "ui/src/pages/CompanyEnvironments.tsx",
-    "class": "text-green-600",
-    "count": 1,
-    "reason": "Pre-existing before the check (GRE-9899); 4.7:1 on the dark secondary surface, cleared in GRE-9902."
-  },
-  {
-    "file": "ui/src/pages/InstanceAccess.tsx",
-    "class": "text-emerald-600",
-    "count": 1,
-    "reason": "Pre-existing before the check (GRE-9899); icon tint, cleared in GRE-9902."
-  },
-  {
-    "file": "ui/src/pages/InstanceExperimentalSettings.tsx",
-    "class": "text-emerald-600",
-    "count": 1,
-    "reason": "Pre-existing before the check (GRE-9899); icon tint, cleared in GRE-9902."
-  },
-  {
-    "file": "ui/src/pages/PluginManager.tsx",
-    "class": "bg-green-600",
-    "count": 2,
-    "reason": "Badge background with the default variant's own foreground; pre-existing before the check (GRE-9899), reviewed in GRE-9902."
-  },
-  {
-    "file": "ui/src/pages/PluginManager.tsx",
-    "class": "text-green-600",
-    "count": 1,
-    "reason": "Pre-existing before the check (GRE-9899); icon tint, cleared in GRE-9902."
-  },
-  {
-    "file": "ui/src/pages/apps/app-detail/TestPanel.tsx",
-    "class": "text-emerald-600",
-    "count": 1,
-    "reason": "Pre-existing before the check (GRE-9899); icon tint, cleared in GRE-9902."
-  },
-  {
-    "file": "ui/src/pages/tools/PasteConfigTab.tsx",
-    "class": "text-amber-600",
-    "count": 2,
-    "reason": "Pre-existing before the check (GRE-9899); cleared in GRE-9902."
-  },
-  {
-    "file": "ui/src/pages/tools/PasteConfigTab.tsx",
-    "class": "text-emerald-600",
-    "count": 2,
-    "reason": "Pre-existing before the check (GRE-9899); icon tint, cleared in GRE-9902."
-  },
-  {
-    "file": "ui/src/pages/tools/profiles/WizardToolsStep.tsx",
-    "class": "text-amber-600",
-    "count": 1,
-    "reason": "Pre-existing before the check (GRE-9899); cleared in GRE-9902."
+    "reason": "Solid swipe-action surface with its own text-white; the same in both themes. Confirmed as a real exception in GRE-9902."
   },
   {
     "file": "ui/src/plugins/bridge-init.ts",
     "class": "text-slate-600",
     "count": 1,
-    "reason": "Status pill that sets its own light background (bg-slate-50), so the text sits on the same surface in both themes. Confirm in GRE-9902."
+    "reason": "Status pill that sets its own light background (bg-slate-50), so the text sits on the same surface in both themes. Confirmed as a real exception in GRE-9902."
   }
 ]
