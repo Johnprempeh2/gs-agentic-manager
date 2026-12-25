@@ -96,6 +96,9 @@ import Testing
         #expect(model.takePendingChat()?.issueId == "chat2")
         #expect(model.pendingAgentId == nil)
 
+        model.pendingAgentId = "chat:chat2"
+        #expect(model.takePendingChat()?.agentId == "ag2", "a message alert knows only the chat's task")
+
         model.pendingAgentId = DeepLink.lead
         #expect(model.takePendingChat()?.name == "Everest")
     }

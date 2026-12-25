@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 import UserNotifications
 @testable import GSAM
 
@@ -122,6 +123,24 @@ import UserNotifications
             NotificationRouter.run({ await Task.detached { try? await Task.sleep(for: .milliseconds(20)) }.value }, then: { answer.resume(returning: Thread.isMainThread) })
         }
         #expect(onMain)
+    }
+
+    /// A tapped alert closes an open sheet, but never one with typed words.
+    @Test @MainActor func sheetsWithTypedWordsStayOpen() {
+        let sheet = UIViewController(), field = UITextField(), notes = UITextView()
+        sheet.view.addSubview(UIView())
+        sheet.view.subviews[0].addSubview(field)
+        sheet.view.addSubview(notes)
+        #expect(!OpenSheets.holdsWork(sheet))
+        field.text = "Call Ama"
+        #expect(OpenSheets.holdsWork(sheet))
+        field.text = ""
+        notes.text = "Agreed"
+        #expect(OpenSheets.holdsWork(sheet))
+        notes.isEditable = false
+        #expect(!OpenSheets.holdsWork(sheet))
+        sheet.isModalInPresentation = true
+        #expect(OpenSheets.holdsWork(sheet))
     }
 
     // MARK: Meeting links

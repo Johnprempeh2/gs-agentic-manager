@@ -204,6 +204,12 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     /// A server address from a `gsam://connect` link; the sign-in screen fills it in.
     var offeredServer: String?
 
+    /// A link from outside the app (a widget, Siri, search, an alert): over whatever is open.
+    func openFromOutside(_ link: DeepLink) {
+        OpenSheets.close()
+        pendingLink = link
+    }
+
     /// Takes the waiting link, once. While GSAM is locked it stays waiting,
     /// so it opens after Unlock and never under the lock screen.
     func takeLink(locked: Bool) -> DeepLink? {
@@ -237,13 +243,16 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
         // One branch per response: local and server alerts share the action ids, never a handler run twice.
         let info = PushInfo(response.notification.request.content.userInfo)
         let cardId = info.cardId, companyId = info.companyId
+        if [UNNotificationDefaultActionIdentifier, DecisionAlerts.reviewAction, "OPEN"].contains(response.actionIdentifier) {
+            await OpenSheets.close()
+        }
         if response.actionIdentifier == RemotePush.replyAction {
             let text = (response as? UNTextInputNotificationResponse)?.userText ?? ""
             guard await !RemotePush.reply(text, issueId: info.issueId) else { return }
             let note = UNMutableNotificationContent()
-            note.title = "Reply not sent"
-            note.body = "Could not send your reply. Open GSAM to try again."
-            note.userInfo = info.url.map { ["url": $0] } ?? [:]
+            note.title = "Reply not sent. Tap to open the chat"
+            note.body = text
+            note.userInfo = ["issueId": info.issueId]
             try? await center.add(UNNotificationRequest(identifier: "reply-failed-\(info.issueId)", content: note, trigger: nil))
         } else if response.actionIdentifier == MeetingReminder.writeUpAction {
             let content = response.notification.request.content
@@ -283,6 +292,9 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
                 pendingLink = DeepLink(url: url)
                 if let meeting { meetingToWriteUp = meeting }
             }
+        } else if !info.issueId.isEmpty {
+            // A chat message: straight to that chat.
+            await MainActor.run { pendingLink = .chat(info.issueId) }
         } else if let path = info.url, !path.contains("/decisions") {
             // A server push (task, chat, deal, summary): open the screen it is about.
             await UIApplication.shared.open(RemotePush.deepLink(forWebPath: path))

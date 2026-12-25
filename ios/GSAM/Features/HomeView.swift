@@ -129,7 +129,7 @@ struct HomeView: View {
         .onChange(of: AppLock.shared.isLocked) { openPendingLink() }
         // A GSAM result tapped in iPhone search: its id is the same link.
         .onContinueUserActivity(CSSearchableItemActionType) { activity in
-            if let link = Spotlight.link(from: activity) { NotificationRouter.shared.pendingLink = link }
+            if let link = Spotlight.link(from: activity) { NotificationRouter.shared.openFromOutside(link) }
         }
         .appLink($link, session: session, onSessionEnded: { store.sessionEnded() })
         // Back from the background: what was decided or said elsewhere shows at once.
