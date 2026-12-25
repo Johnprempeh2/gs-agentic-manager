@@ -27,6 +27,11 @@ struct FirstRunCard: View {
         .gsClearCard(cornerRadius: 20, stroke: GS.primary.opacity(0.35))
         .animation(reduceMotion ? nil : .snappy, value: model.doneCount)
         .animation(reduceMotion ? nil : .snappy, value: model.phase)
+        .alert("Could not start", isPresented: Binding(get: { model.startError != nil }, set: { if !$0 { model.startError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.startError ?? "")
+        }
     }
 
     private var header: some View {
@@ -78,7 +83,9 @@ struct FirstRunCard: View {
     private func row(_ step: FirstRunStep) -> some View {
         let done = model.isDone(step)
         let agents = model.facts?.liveAgents ?? 0
-        return Button { if !done { perform(step.action(liveAgents: agents)) } } label: {
+        let lead = model.facts?.lead
+        let starting = step == .project && model.isStarting
+        return Button { if !done, !starting { perform(step.action(liveAgents: agents, hasLead: lead != nil)) } } label: {
             HStack(spacing: 12) {
                 ZStack {
                     Circle().fill(done ? GS.primary : GS.limeWash)
@@ -96,14 +103,16 @@ struct FirstRunCard: View {
                         .foregroundStyle(done ? GS.mutedForeground : GS.foreground)
                         .strikethrough(done, color: GS.mutedForeground)
                     if !done {
-                        Text(step.detail(liveAgents: agents))
+                        Text(step.detail(liveAgents: agents, lead: lead?.name))
                             .font(GS.font(.footnote))
                             .foregroundStyle(GS.mutedForeground)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 4)
-                if !done {
+                if starting {
+                    ProgressView()
+                } else if !done {
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(GS.mutedForeground)

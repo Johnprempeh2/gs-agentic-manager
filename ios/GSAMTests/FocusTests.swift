@@ -111,12 +111,13 @@ import Testing
             Self.task("agent"),
             Self.task("routine", by: "u1", origin: "routine_execution"),
             Self.task("someoneElse", by: "u2"),
+            Self.task("first", by: "u1", origin: "onboarding_first_task", age: 5),
         ])
         let sessions = ProjectFocus.ordered(all.filter { ProjectFocus.isSession($0, me: "u1") }.map { FocusSession(task: $0) })
-        #expect(sessions.map(\.id) == ["new", "old", "done"])
-        #expect(sessions[0].isUnread)
-        #expect(sessions[0].isWorking)
-        #expect(!sessions[1].isUnread)
+        #expect(sessions.map(\.id) == ["first", "new", "old", "done"])
+        #expect(sessions[1].isUnread)
+        #expect(sessions[1].isWorking)
+        #expect(!sessions[2].isUnread)
     }
 
     @Test func aNewerMessageMovesASessionUpAndPreviewsReadPlain() {
