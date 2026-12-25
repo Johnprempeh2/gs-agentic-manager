@@ -117,7 +117,7 @@ import Testing
         #expect(!BillingView.Status(state: "cancel_pending").canCancel)
         #expect(BillingView.Status(state: "cancel_pending").canAskToRenew)
         #expect(BillingView.Status(state: "cancel_pending").title == "Cancelled")
-        #expect(BillingSettingsView.cancelMessage(.init(currentPeriodEnd: "2027-08-31")).contains("31 Aug 2027"))
+        #expect(BillingSettingsView.cancelMessage(.init(currentPeriodEnd: "2027-08-31")).contains(BillingSettingsView.day("2027-08-31")))
         #expect(BillingView.Account.Module(key: "crm_write_back").title == "CRM write-back")
         #expect(BillingView.Account.Module(key: "software_development").title == "Software development")
     }
