@@ -550,6 +550,9 @@ struct InvitesSettingsView: View {
                     } footer: {
                         Text(role.summary)
                     }
+                    SettingsSection {
+                        SettingsLink(value: .anotherDevice) { SettingsLabel(title: "Get them on the app", symbol: "qrcode", subtitle: "Once they have joined") }
+                    }
                     list(invites.filter { $0.state == "active" }, title: "Waiting to be used", client: client, reload: reload)
                     list(invites.filter { $0.state != "active" }, title: "Used or ended", client: client, reload: reload)
                 }

@@ -8,6 +8,10 @@ struct SignInView: View {
     @State private var looksAround = false
     /// Ask for a GSAM once "Look around" has closed.
     @State private var asksNext = false
+    /// The address a scanned code filled in.
+    @State private var scanned: String?
+    /// When they asked Greatstone for a GSAM from this phone; 0 is never.
+    @AppStorage(GSAMEnquiry.askedKey) private var askedAt = 0.0
 
     var body: some View {
         NavigationStack {
@@ -27,7 +31,6 @@ struct SignInView: View {
                         .foregroundStyle(GS.mutedForeground)
                 }
                 .padding(.horizontal, 8)
-                .padding(.top, 24)
 
                 SettingsSection {
                     TextField("Your GSAM address", text: $store.serverAddress)
@@ -40,7 +43,12 @@ struct SignInView: View {
                 } header: {
                     Text("Server")
                 } footer: {
-                    Text("The address you open GSAM at in the browser; your admin can send it. If your company uses Tailscale, turn it on first.")
+                    if let scanned, scanned == store.serverAddress {
+                        // In full: the field cuts off a long address at its end, the part that says whose it is.
+                        Text("Filled in from your link: \(scanned.replacingOccurrences(of: "https://", with: "")). Check it is your company's address before you sign in.")
+                    } else {
+                        Text("The address you open GSAM at in the browser. A signed-in device can show it as a code to scan: Settings, Another device. If your company uses Tailscale, turn it on first.")
+                    }
                 }
 
                 if case let .signedOut(message?) = store.state {
@@ -78,7 +86,7 @@ struct SignInView: View {
 
                 SettingsSection {
                     Button { isNew = true } label: {
-                        SettingsChevron { SettingsLabel(title: "New to GSAM?", symbol: "sparkles", subtitle: "Ask for your own digital office") }
+                        SettingsChevron { SettingsLabel(title: asked == nil ? "New to GSAM?" : "Your GSAM enquiry", symbol: "sparkles", subtitle: asked.map { "Started \($0.formatted(.dateTime.day().month())). See what happens next" } ?? "Ask for your own digital office") }
                             .font(GS.font(.body))
                     }
                     .buttonStyle(.plain)
@@ -90,15 +98,26 @@ struct SignInView: View {
                 }
             }
             .tint(GS.primary)
-            .toolbar(.hidden, for: .navigationBar)
+            // An empty bar keeps the logo clear of an iPad window's buttons; with nothing in it, it takes no room.
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) } }
         }
         #if DEBUG
         .task {
+            if let server = UserDefaults.standard.string(forKey: "GSAMConnect") { NotificationRouter.shared.offeredServer = server }
             if UserDefaults.standard.bool(forKey: "GSAMNew") { isNew = true }
             if UserDefaults.standard.object(forKey: "GSAMLookStep") != nil { looksAround = true }
         }
         #endif
-        .sheet(isPresented: $isNew) { NewToGSAMView() }
+        // Only fills the address in, and never during a sign-in: they check it and tap Sign in.
+        .onChange(of: NotificationRouter.shared.offeredServer, initial: true) { _, offered in
+            guard let offered else { return }
+            NotificationRouter.shared.offeredServer = nil
+            guard !isStarting, !isWaiting else { return }
+            store.serverAddress = offered
+            scanned = offered
+        }
+        .sheet(isPresented: $isNew) { NewToGSAMView(asked: asked != nil) }
         .fullScreenCover(isPresented: $looksAround, onDismiss: { if asksNext { asksNext = false; isNew = true } }) {
             LookAroundView { asksNext = true; looksAround = false }
         }
@@ -109,6 +128,8 @@ struct SignInView: View {
             }
         }
     }
+
+    private var asked: Date? { askedAt > 0 ? Date(timeIntervalSince1970: askedAt) : nil }
 
     private var isWaiting: Bool {
         if case .waitingForApproval = store.state { return true }

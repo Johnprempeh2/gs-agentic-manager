@@ -2,7 +2,7 @@ import Foundation
 
 /// Where a settings row goes inside the app.
 enum SettingsRoute: Hashable {
-    case profile, personalKeys, notifications, appearance, problems, whatsNew
+    case profile, personalKeys, notifications, appearance, anotherDevice, problems, whatsNew
     case company, stopCompany, exportCompany, importCompany, deleteCompany, members, member(String), invites, secrets, integrations
     case skills, skill(String), skillText(String, String, editable: Bool)
     case agents, agentSetup(String), agentInstructions(String), agentFile(String, String, editable: Bool), hire
@@ -121,6 +121,9 @@ enum SettingsCatalog {
                      destination: .page(.notifications)),
         SettingsItem(id: "appearance", group: .you, title: "Appearance", symbol: "circle.lefthalf.filled",
                      keywords: ["theme", "dark", "light", "system", "meetings", "today", "calendar"], destination: .page(.appearance)),
+        SettingsItem(id: "anotherDevice", group: .you, title: "Another device", symbol: "qrcode",
+                     subtitle: "A code that fills in your GSAM address",
+                     keywords: ["qr", "scan", "new phone", "second phone", "colleague", "server address", "share", "device"], destination: .page(.anotherDevice)),
         SettingsItem(id: "report", group: .you, title: "Report a problem", symbol: "ladybug",
                      keywords: ["bug", "feedback", "screenshot", "help"], destination: .action(.reportProblem)),
         SettingsItem(id: "shake", group: .you, title: "Shake to report", symbol: "iphone.gen3.radiowaves.left.and.right",

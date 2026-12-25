@@ -99,6 +99,7 @@ All paths are under `/api`. The "Who" column names the check the server runs. Th
 | Daily rhythm, Lock Screen Live Activity | Notifications |
 | What's new (highlights), Update log (full history) | You / About |
 | Show the tour | You |
+| Another device (QR code with the server address, `gsam://connect?server=…`) | You / Invite someone |
 
 ## Still on the website
 

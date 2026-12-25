@@ -62,7 +62,7 @@ import UIKit
                             "add agent": "hire", "by model": "costs", "invoice": "billing", "new password": "password", "permissions owner": "members",
                             "two-step everyone": "serverSecurity", "most agents": "serverRuns", "sandbox": "environments", "missing key": "keysNeeded", "cases administer": "pipelineAccess",
                             "restore": "skills", "npm": "plugins", "claude codex": "adapters", "board secretary": "experimental", "promote": "instanceAccess", "retention": "serverBackups",
-                            "share zip": "export", "upload package": "import", "erase": "deleteCompany"] {
+                            "share zip": "export", "upload package": "import", "erase": "deleteCompany", "qr": "anotherDevice", "new phone": "anotherDevice"] {
             #expect(SettingsCatalog.search(words, in: all).map(\.id).contains(id), "\(words)")
         }
     }

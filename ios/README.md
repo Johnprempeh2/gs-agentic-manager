@@ -8,6 +8,9 @@ blocked, across every GSAM company his login can see, and answers three Siri com
 The phone talks to the same server as the browser, over Tailscale. John types
 the server's `https://` address once on the sign-in screen.
 
+Settings, Another device shows a QR code of `gsam://connect?server=<address>`. It
+only fills in the address on the sign-in screen; it never signs anyone in.
+
 ## How it signs in
 
 The app uses the sign-in challenge the `gsam` CLI uses (no server change):

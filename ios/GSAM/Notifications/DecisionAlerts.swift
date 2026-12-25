@@ -199,6 +199,8 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     /// A link from a URL (widget, Control Center, Shortcuts) or a quick action;
     /// HomeView opens it once it shows, so one picked while signing in still lands.
     var pendingLink: DeepLink?
+    /// A server address from a `gsam://connect` link; the sign-in screen fills it in.
+    var offeredServer: String?
 
     /// Takes the waiting link, once. While GSAM is locked it stays waiting,
     /// so it opens after Unlock and never under the lock screen.
