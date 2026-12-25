@@ -74,7 +74,7 @@ struct AgentWidget: Widget {
                 .widgetURL(DeepLink.agent(entry.member?.agent.id ?? DeepLink.lead).url)
         }
         .configurationDisplayName("Agent")
-        .description("One agent, such as Everest: what it is working on and what it last said.")
+        .description("One agent: what it is working on and what it last said.")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
     }
 }
@@ -231,7 +231,7 @@ struct AskLeadControl: ControlWidget {
             }
         }
         .displayName("Ask your lead agent")
-        .description("Opens a chat with your lead agent, such as Everest.")
+        .description("Opens a chat with your lead agent.")
     }
 }
 

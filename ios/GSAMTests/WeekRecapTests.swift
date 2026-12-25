@@ -76,6 +76,15 @@ import Testing
         #expect(stats.budgetShare == nil)
         #expect(stats.dueNextWeek.isEmpty)
         #expect(stats.start == date("2026-12-11T00:00:00Z"))
+        #expect(stats.isQuiet)
+        #expect(WeekRecap.cards(for: stats) == [.intro, .spend, .next], "no cards of zeros")
+        #expect(WeekRecap.spoken(.intro, stats).hasSuffix(WeekRecap.quiet))
+    }
+
+    @Test func theWeekIsNamedAfterTheCustomersOwnCompanies() {
+        #expect(WeekRecap.place(["Acme"]) == "Acme")
+        #expect(WeekRecap.place(["Acme", "Beacon"]) == "Acme and Beacon")
+        #expect(WeekRecap.place(["Acme", "Beacon", "Cove"]) == "your 3 companies")
     }
 
     @Test func aBusyWeekCountsShipsAndRanksTheTeam() {
@@ -165,10 +174,11 @@ import Testing
     // MARK: Cards
 
     @Test func theDealsCardShowsOnlyWithPipelines() {
-        let without = WeekRecap.stats(WeekInput(deals: WeekDeals(won: 2)), now: now, calendar: calendar())
+        let done = [task("t1", completed: "2026-12-16T09:00:00Z")]
+        let without = WeekRecap.stats(WeekInput(finished: done, agents: team, decisions: [decision(60)], deals: WeekDeals(won: 2)), now: now, calendar: calendar())
         #expect(WeekRecap.cards(for: without) == [.intro, .shipped, .team, .decisions, .spend, .next])
 
-        let with = WeekRecap.stats(WeekInput(pipelines: 1), now: now, calendar: calendar())
+        let with = WeekRecap.stats(WeekInput(finished: done, agents: team, decisions: [decision(60)], pipelines: 1), now: now, calendar: calendar())
         #expect(WeekRecap.cards(for: with) == [.intro, .shipped, .team, .decisions, .deals, .spend, .next])
         #expect(with.deals == WeekDeals())
     }
