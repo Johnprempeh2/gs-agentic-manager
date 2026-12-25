@@ -138,12 +138,13 @@ import Testing
         #expect(LookAround.outcome(approved: false).count >= 2)
     }
 
-    /// The sample is made up: no real client or agent of Greatstone's in it.
-    @Test func theSampleUsesNoRealNames() throws {
+    /// The sample is made up: no agent of ours, no server, nothing saved.
+    /// (The repo's hygiene check keeps client names out of every file.)
+    @Test func theSampleIsMadeUp() throws {
         let file = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appending(path: "GSAM/Features/Onboarding/LookAround.swift")
         let source = try String(contentsOf: file, encoding: .utf8)
-        for name in ["Everest", "Quartz", "Keystone", "John", "Hult", "Proviso", "GSAMClient", "UserDefaults.standard.set"] {
+        for name in ["Everest", "GSAMClient", "UserDefaults.standard.set"] {
             #expect(!source.contains(name), "\(name)")
         }
         #expect(Set(LookAround.team.map(\.id)).count == LookAround.team.count)
