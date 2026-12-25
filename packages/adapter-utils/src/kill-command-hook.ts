@@ -16,6 +16,11 @@ import { shellQuote } from "./ssh.js";
  * The check is a plain scan of the command text, not a shell parser. It errs
  * towards refusing: a refused command tells the agent how to stop a process
  * safely.
+ *
+ * The same hook refuses an `/api/` call whose double-quoted `-d`/`--data` body,
+ * or unquoted heredoc body, holds a backtick: the shell runs the backticked
+ * words as commands and the comment loses them (GRE-9907; rules 46 and 90).
+ * `$(cat file)` stays allowed, as do single-quoted bodies and `<<'MD'`.
  */
 export const KILL_COMMAND_HOOK_FILE_NAME = "gsam-kill-command-hook.cjs";
 
@@ -121,11 +126,179 @@ function checkKillArgs(args) {
   return null;
 }
 
+const BACKTICK = "\x60";
+const DATA_FLAGS = new Set(["-d", "--data", "--data-raw", "--data-binary"]);
+
+// Returns why an API call is refused, or null when it may run.
+function findBacktickBody(command) {
+  if (typeof command !== "string" || !command.includes("/api/") || !command.includes(BACKTICK)) return null;
+  const { lists, heredocs } = scanCommand(command);
+  if (heredocs.some((doc) => !doc.quoted && hasLiveBacktick(doc.body))) {
+    return "an unquoted heredoc body in this API call holds a backtick";
+  }
+  for (const words of lists) {
+    for (let i = 0; i < words.length; i += 1) {
+      const word = words[i];
+      const body = DATA_FLAGS.has(word.text)
+        ? words[i + 1]
+        : /^(-d|--data(-raw|-binary)?=)./.test(word.text)
+          ? word
+          : null;
+      if (body && body.live) return "the double-quoted body of this API call holds a backtick";
+    }
+  }
+  return null;
+}
+
+function hasLiveBacktick(text) {
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === "\\") i += 1;
+    else if (text[i] === BACKTICK) return true;
+  }
+  return false;
+}
+
+// Splits a command into words, marking each word that holds a backtick the
+// shell would run, and collects heredoc bodies. Each $(...) gets its own word
+// list, since quoting starts afresh inside it.
+function scanCommand(command) {
+  const lists = [];
+  const heredocs = [];
+  const pending = [];
+  let i = 0;
+
+  function readHeredocBodies() {
+    while (pending.length > 0) {
+      const doc = pending.shift();
+      const lines = [];
+      while (i < command.length) {
+        let next = command.indexOf("\n", i);
+        if (next === -1) next = command.length;
+        const line = command.slice(i, next);
+        i = next + 1;
+        if ((doc.strip ? line.replace(/^\t+/, "") : line) === doc.delimiter) break;
+        lines.push(line);
+      }
+      heredocs.push({ quoted: doc.quoted, body: lines.join("\n") });
+    }
+  }
+
+  // Scans to the end, or, when nested, to the ")" that closes the $(.
+  function scan(nested) {
+    const words = [];
+    let text = "";
+    let live = false;
+    let inWord = false;
+    let depth = 0;
+    const end = () => {
+      if (inWord) words.push({ text, live });
+      text = "";
+      live = false;
+      inWord = false;
+    };
+    while (i < command.length) {
+      const ch = command[i];
+      if (ch === "'") {
+        let close = command.indexOf("'", i + 1);
+        if (close === -1) close = command.length;
+        text += command.slice(i + 1, close);
+        inWord = true;
+        i = close + 1;
+      } else if (ch === '"') {
+        inWord = true;
+        i += 1;
+        while (i < command.length && command[i] !== '"') {
+          const c = command[i];
+          if (c === "\\") {
+            text += command.slice(i, i + 2);
+            i += 2;
+          } else if (c === "$" && command[i + 1] === "(") {
+            text += "$()";
+            i += 2;
+            scan(true);
+          } else {
+            if (c === BACKTICK) live = true;
+            text += c;
+            i += 1;
+          }
+        }
+        i += 1;
+      } else if (ch === "\\") {
+        if (command[i + 1] !== "\n") {
+          text += command[i + 1] || "";
+          inWord = true;
+        }
+        i += 2;
+      } else if (ch === "$" && command[i + 1] === "(") {
+        text += "$()";
+        inWord = true;
+        i += 2;
+        scan(true);
+      } else if (ch === BACKTICK) {
+        live = true;
+        text += ch;
+        inWord = true;
+        i += 1;
+      } else if (ch === "#" && !inWord) {
+        while (i < command.length && command[i] !== "\n") i += 1;
+      } else if (command.startsWith("<<<", i)) {
+        text += "<<<";
+        inWord = true;
+        i += 3;
+      } else if (command.startsWith("<<", i) && /^<<-?[ \t]*[A-Za-z_'"\\]/.test(command.slice(i, i + 64))) {
+        end();
+        i += 2;
+        const strip = command[i] === "-";
+        if (strip) i += 1;
+        while (command[i] === " " || command[i] === "\t") i += 1;
+        const start = i;
+        while (i < command.length && !/[\s;&|()<>]/.test(command[i])) i += 1;
+        const raw = command.slice(start, i);
+        pending.push({ delimiter: raw.replace(/['"\\]/g, ""), quoted: /['"\\]/.test(raw), strip });
+      } else if (ch === "\n") {
+        end();
+        words.push({ text: ch, live: false });
+        i += 1;
+        readHeredocBodies();
+      } else if (ch === ")" && nested && depth === 0) {
+        i += 1;
+        break;
+      } else if (/[;&|()]/.test(ch)) {
+        end();
+        if (ch === "(") depth += 1;
+        if (ch === ")" && depth > 0) depth -= 1;
+        words.push({ text: ch, live: false });
+        i += 1;
+      } else if (ch === " " || ch === "\t") {
+        end();
+        i += 1;
+      } else {
+        text += ch;
+        inWord = true;
+        i += 1;
+      }
+    }
+    end();
+    lists.push(words);
+  }
+
+  scan(false);
+  return { lists, heredocs };
+}
+
 function refuse(reason) {
   process.stderr.write(
     "GSAM refused this command: " + reason + ".\n" +
       "Agents run as the same user as the live GS Agentic Manager server, so a name or pattern can stop live.\n" +
       "Stop a process by the PID you recorded when you started it (kill <pid>), or stop your sandbox with pnpm dev:stop.\n",
+  );
+  process.exit(2);
+}
+
+function refuseBacktickBody(reason) {
+  process.stderr.write(
+    "GSAM refused this command: " + reason + ".\n" +
+      "Backticks in a double-quoted body run as commands. Use <<'MD' (quoted heredoc) or --rawfile.\n",
   );
   process.exit(2);
 }
@@ -146,10 +319,12 @@ if (require.main === module) {
     const command = event && event.tool_input ? event.tool_input.command : null;
     const reason = findPatternKill(command);
     if (reason) refuse(reason);
+    const bodyReason = findBacktickBody(command);
+    if (bodyReason) refuseBacktickBody(bodyReason);
     process.exit(0);
   });
 } else {
-  module.exports = { findPatternKill };
+  module.exports = { findPatternKill, findBacktickBody };
 }
 `;
 
