@@ -132,7 +132,11 @@
 # Upstream-Commit or Upstream-PR line with no taken|partial word and exits 1,
 # or prints "ok: ..." and exits 0. A commit with no Upstream line passes. The
 # taken and skip files do not excuse a line here: a new commit must be right.
-# Needs no upstream ref.
+# When the upstream ref exists (GRE-10036), it also prints "not on upstream
+# master: <commit> <sha>" and exits 1 for each Upstream-Commit sha that is not
+# an ancestor of it (for example the head sha of an open upstream PR; a port of
+# an open PR uses only "Upstream-PR: #<PR> taken|partial"). With no upstream
+# ref, that check is skipped.
 set -euo pipefail
 
 BASE="01d9a1218"
@@ -177,7 +181,7 @@ while [ "$#" -gt 0 ]; do
     --sort-issue) SORT_ISSUE="$2"; shift 2 ;;
     --sort-key) SORT_KEY="$2"; shift 2 ;;
     --check-range) CHECK_RANGE="$2"; shift 2 ;;
-    -h|--help) sed -n '2,135p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,139p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -283,20 +287,45 @@ bare_trailers() {
     }'
 }
 
-# --check-range: the bare-line check on <range> only, with no exceptions.
+# "<our full sha> <upstream sha>" for each Upstream-Commit line in range $1.
+commit_trailer_shas() {
+  git log --format='%x1e%H%n%B' "$1" | awk '
+    /^\036/ { c = substr($0, 2); next }
+    match($0, /^[[:space:]]*Upstream-Commit:[[:space:]]+[0-9a-fA-F]+/) {
+      s = substr($0, 1, RLENGTH); sub(/^[[:space:]]*Upstream-Commit:[[:space:]]+/, "", s); print c, s
+    }'
+}
+
+# --check-range: the bare-line check on <range> only, with no exceptions, and
+# (when the upstream ref exists) the Upstream-Commit sha ancestor check.
 if [ -n "$CHECK_RANGE" ]; then
   if ! lines="$(bare_trailers "$CHECK_RANGE")"; then
     echo "error: --check-range $CHECK_RANGE is not a commit range here." >&2
     exit 2
   fi
-  if [ -z "$lines" ]; then
+  off=""
+  if git rev-parse --verify --quiet "$UPSTREAM^{commit}" >/dev/null; then
+    while read -r ours sha; do
+      [ -n "$ours" ] || continue
+      git merge-base --is-ancestor "$sha" "$UPSTREAM" 2>/dev/null || off+="$ours $sha$NL"
+    done <<< "$(commit_trailer_shas "$CHECK_RANGE")"
+  fi
+  if [ -z "$lines" ] && [ -z "$off" ]; then
     echo "ok: no Upstream-Commit or Upstream-PR line in $CHECK_RANGE lacks taken|partial."
     exit 0
   fi
-  while read -r ours line; do
-    echo "no taken|partial word: $(git rev-parse --short "$ours") $line"
-  done <<< "$lines"
-  echo "Each Upstream-Commit or Upstream-PR line must end in taken or partial (doc/GREATSTONE-WAY-OF-WORKING.md, \"Taking upstream code\")." >&2
+  if [ -n "$lines" ]; then
+    while read -r ours line; do
+      echo "no taken|partial word: $(git rev-parse --short "$ours") $line"
+    done <<< "$lines"
+    echo "Each Upstream-Commit or Upstream-PR line must end in taken or partial (doc/GREATSTONE-WAY-OF-WORKING.md, \"Taking upstream code\")." >&2
+  fi
+  if [ -n "$off" ]; then
+    while read -r ours sha; do
+      [ -z "$ours" ] || echo "not on upstream master: $(git rev-parse --short "$ours") $sha"
+    done <<< "$off"
+    echo "Each Upstream-Commit sha must be on $UPSTREAM. A port of an open upstream PR uses only \"Upstream-PR: #<PR> taken|partial\"." >&2
+  fi
   exit 1
 fi
 

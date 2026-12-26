@@ -99,6 +99,41 @@ test("--check-range fails on a bare Upstream line in the range only; correct or 
   }
 });
 
+test("--check-range fails on an Upstream-Commit sha that is not on upstream master; skipped with no upstream ref", () => {
+  const { dir, up } = fixture();
+  try {
+    const checkRange = (range) => spawnSync("bash", [SCRIPT, "--check-range", range], { cwd: dir, encoding: "utf8" });
+    const commit = (name, msg) => {
+      writeFileSync(join(dir, name), `${name}\n`);
+      git(dir, "add", name);
+      git(dir, "commit", "--quiet", "-m", msg);
+      return git(dir, "rev-parse", "--short", "HEAD");
+    };
+    // The head of an open upstream PR: a commit off upstream master.
+    git(dir, "checkout", "--quiet", "-b", "pr-head", "upstream");
+    commit("pr", "fix: open upstream PR (#44)");
+    const prSha = git(dir, "rev-parse", "HEAD").slice(0, 10);
+    git(dir, "checkout", "--quiet", "main");
+    const start = git(dir, "rev-parse", "HEAD");
+    commit("on-master", `port: right\n\nUpstream-Commit: ${up.plain.slice(0, 10)} taken`);
+    const ok = checkRange(`${start}..HEAD`);
+    assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+    assert.match(ok.stdout, /^ok: /);
+    const bad = commit("off-master", `port: open PR\n\nUpstream-Commit: ${prSha} taken\nUpstream-PR: #44 taken`);
+    const r = checkRange(`${start}..HEAD`);
+    assert.equal(r.status, 1, r.stderr);
+    assert.equal(r.stdout, `not on upstream master: ${bad} ${prSha}\n`);
+    assert.match(r.stderr, /Upstream-PR: #<PR> taken\|partial/);
+    // No upstream ref: the same range passes, as before.
+    git(dir, "update-ref", "-d", "refs/upstream/master");
+    const none = checkRange(`${start}..HEAD`);
+    assert.equal(none.status, 0, none.stdout + none.stderr);
+    assert.match(none.stdout, /^ok: /);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("--check lists a port that names an upstream PR URL with no Upstream line until the taken file covers it", () => {
   const { dir, base } = fixture();
   try {
