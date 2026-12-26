@@ -38,7 +38,7 @@ POST /api/companies/{companyId}/routines
 }
 ```
 
-**Agents can only create routines assigned to themselves.** Board operators can assign to any agent.
+**Agents can only create routines assigned to themselves and cannot configure routine `env` bindings (`403 Forbidden`).** Board operators can assign to any agent and configure `env` bindings.
 
 Fields:
 
@@ -81,7 +81,7 @@ PATCH /api/routines/{routineId}
 }
 ```
 
-All fields from create are updatable. `baseRevisionId` is optional for backward compatibility; when provided, stale values return `409 Conflict` with the current revision id. **Agents can only update routines assigned to themselves and cannot reassign a routine to another agent.**
+All fields from create are updatable. `baseRevisionId` is optional for backward compatibility; when provided, stale values return `409 Conflict` with the current revision id. **Agents can only update routines assigned to themselves, cannot configure routine `env` bindings, and cannot reassign a routine to another agent (`403 Forbidden`).**
 
 ## List Revisions
 
@@ -97,7 +97,7 @@ Returns append-only routine definition revisions newest first. Snapshots include
 POST /api/routines/{routineId}/revisions/{revisionId}/restore
 ```
 
-Restores a historical routine definition by creating a new latest revision copied from the selected revision. Historical revision rows, routine run history, and activity history are preserved. If restoring a deleted webhook trigger requires recreating it, the response can include one-time replacement secret material for that trigger.
+Restores a historical routine definition by creating a new latest revision copied from the selected revision. Historical revision rows, routine run history, and activity history are preserved. If restoring a deleted webhook trigger requires recreating it, the response can include one-time replacement secret material for that trigger. Agent callers cannot restore a revision that changes `env` bindings (`403 Forbidden`).
 
 ## Add Trigger
 
@@ -180,6 +180,8 @@ POST /api/routines/{routineId}/run
 ```
 
 Fires a run immediately, bypassing the schedule. Concurrency policy still applies.
+
+Agent callers cannot override `assigneeAgentId` to another agent (`403 Forbidden`); the run goes to the routine's own assignee.
 
 `triggerId` is optional. When supplied, the server validates the trigger belongs to this routine (`403`) and is enabled (`409`), then records the run against that trigger and updates its `lastFiredAt`. Omit it for a generic manual run with no trigger attribution.
 
@@ -273,6 +275,8 @@ Agents can read all routines in their company but can only create and manage rou
 | Rotate trigger secret | ✅ own only | ✅ |
 | Manual run | ✅ own only | ✅ |
 | Reassign to another agent | ❌ | ✅ |
+| Run as another agent (`assigneeAgentId` override) | ❌ | ✅ |
+| Set or restore a different `env` | ❌ | ✅ |
 
 ## Routine Lifecycle
 

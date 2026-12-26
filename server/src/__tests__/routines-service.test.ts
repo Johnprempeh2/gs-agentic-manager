@@ -239,6 +239,62 @@ describeEmbeddedPostgres("routine service live-execution coalescing", () => {
     expect((await f.svc.getTrigger(signed.trigger.id))!.signingMode).toBe("bearer");
   });
 
+  it("blocks agent actors from setting or restoring changed routine env while allowing board actors and unchanged env restores", async () => {
+    const f = await seedFixture();
+    const otherAgentId = randomUUID();
+    await db.insert(agents).values({
+      id: otherAgentId,
+      companyId: f.companyId,
+      name: "OtherCoder",
+      role: "engineer",
+      status: "active",
+      adapterType: "codex_local",
+      adapterConfig: {},
+      runtimeConfig: {},
+      permissions: {},
+    });
+    const agent = { agentId: f.agentId };
+    const board = { userId: "board-user" };
+    const safeEnv = { SAFE_FLAG: { type: "plain" as const, value: "1" } };
+
+    await expect(
+      f.svc.create(
+        f.companyId,
+        {
+          projectId: f.projectId,
+          title: "Agent env attempt",
+          assigneeAgentId: f.agentId,
+          priority: "medium",
+          status: "active",
+          concurrencyPolicy: "coalesce_if_active",
+          catchUpPolicy: "skip_missed",
+          env: { SHELLOPTS: { type: "plain", value: "xtrace" } },
+        },
+        agent,
+      ),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      f.svc.update(f.routine.id, { env: { SHELLOPTS: { type: "plain", value: "xtrace" } } }, agent),
+    ).rejects.toMatchObject({ status: 403 });
+
+    await f.svc.update(f.routine.id, { env: safeEnv }, board);
+    const revWithEnv = (await f.svc.listRevisions(f.routine.id))[0]!.id;
+    await f.svc.update(f.routine.id, { title: "Same env title edit" }, board);
+    const restoredSame = await f.svc.restoreRevision(f.routine.id, revWithEnv, agent);
+    expect(restoredSame.routine.title).toBe(f.routine.title);
+
+    await expect(
+      f.svc.runRoutine(f.routine.id, { source: "manual", assigneeAgentId: otherAgentId }, agent),
+    ).rejects.toMatchObject({ status: 403 });
+
+    await f.svc.update(f.routine.id, { env: null }, board);
+    await expect(f.svc.restoreRevision(f.routine.id, revWithEnv, agent)).rejects.toMatchObject({ status: 403 });
+    expect((await f.svc.get(f.routine.id))!.env).toBeNull();
+
+    const restoredBoard = await f.svc.restoreRevision(f.routine.id, revWithEnv, board);
+    expect(restoredBoard.routine.env).toEqual(safeEnv);
+  });
+
   async function armWorktreeExecution(cutoff: Date, instanceId = "worktree-routines-test") {
     await db.insert(instanceSettings).values({
       singletonKey: "default",
