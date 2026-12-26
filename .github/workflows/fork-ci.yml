@@ -94,13 +94,41 @@ jobs:
   # commit. A re-run by hand (attempt 2 or later) never skips for a newer run:
   # it is how Keystone finds the bad merge after a red newest run. Anything
   # else runs in full; if GitHub cannot be asked, it runs in full.
+  #
+  # GRE-10071 (register row 964): a pull request whose files are all under
+  # ios/ (old names of renamed files included) skips typecheck, build, the
+  # server, UI, e2e and runner test jobs: ios.yml tests those files, and PR
+  # #1743 (25 iOS files) spent 211 job-minutes here for nothing. The guard,
+  # the licence check and the Fork CI result still run. Pushes to main, the
+  # nightly run and manual runs never skip for this; if the file list cannot
+  # be read, or is cut off at GitHub's 3000 file limit, the run is full. The
+  # release gate does not count such a run (its Tests lanes are skipped), so
+  # the merge gets its own full main run.
   dedupe:
     name: Already tested
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       skip: ${{ steps.gate.outputs.skip }}
+      ios_only: ${{ steps.paths.outputs.ios_only }}
     steps:
+      - id: paths
+        name: iOS-only pull request?
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          CHANGED: ${{ github.event.pull_request.changed_files }}
+        run: |
+          # One line per file: its name, then its old name if it was renamed.
+          if rows="$(gh api --paginate "repos/${{ github.repository }}/pulls/$PR/files?per_page=100" --jq '.[] | [.filename, .previous_filename // empty] | join("\t")')" \
+            && count="$(grep -c . <<< "$rows")" && [ "$count" -eq "$CHANGED" ] \
+            && ! tr '\t' '\n' <<< "$rows" | grep -qv '^ios/'; then
+            echo "ios_only=true" >> "$GITHUB_OUTPUT"
+            echo "All $count changed files are under ios/: typecheck, build, server, UI, e2e and runner jobs are skipped (ios.yml tests them, GRE-10071)." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "ios_only=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
         if: github.event_name == 'push'
         with:
@@ -361,7 +389,7 @@ jobs:
   typecheck:
     name: Typecheck
     needs: dedupe
-    if: needs.dedupe.outputs.skip != 'true'
+    if: needs.dedupe.outputs.skip != 'true' && needs.dedupe.outputs.ios_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -454,7 +482,7 @@ jobs:
   build:
     name: Build
     needs: dedupe
-    if: needs.dedupe.outputs.skip != 'true'
+    if: needs.dedupe.outputs.skip != 'true' && needs.dedupe.outputs.ios_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -522,7 +550,7 @@ jobs:
   runner-typescript:
     name: Tests (runner TypeScript)
     needs: dedupe
-    if: needs.dedupe.outputs.skip != 'true'
+    if: needs.dedupe.outputs.skip != 'true' && needs.dedupe.outputs.ios_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -594,7 +622,7 @@ jobs:
   server-security:
     name: Tests (server security)
     needs: dedupe
-    if: github.event_name != 'workflow_dispatch' && needs.dedupe.outputs.skip != 'true'
+    if: github.event_name != 'workflow_dispatch' && needs.dedupe.outputs.skip != 'true' && needs.dedupe.outputs.ios_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -623,7 +651,7 @@ jobs:
   journeys:
     name: Core journeys (e2e)
     needs: dedupe
-    if: needs.dedupe.outputs.skip != 'true'
+    if: needs.dedupe.outputs.skip != 'true' && needs.dedupe.outputs.ios_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -654,7 +682,7 @@ jobs:
   test:
     name: Tests (${{ matrix.label }})
     needs: dedupe
-    if: needs.dedupe.outputs.skip != 'true'
+    if: needs.dedupe.outputs.skip != 'true' && needs.dedupe.outputs.ios_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
