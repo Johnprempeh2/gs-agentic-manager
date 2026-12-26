@@ -168,3 +168,5 @@ front and drops the arguments, so you see the real sign-in screen.
 - Apple frameworks only. No third-party package without Harbor's licence check.
 - No tokens, keys, certificates or provisioning profiles in git. TestFlight
   signing uses the App Store Connect API key in GitHub secrets only.
+
+<!-- GRE-10071 test: iOS-only Fork CI run. Do not merge. -->
