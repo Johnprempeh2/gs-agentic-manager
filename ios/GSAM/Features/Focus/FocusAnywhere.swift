@@ -296,7 +296,7 @@ struct NewSessionSheet: View {
     }
 
     var body: some View {
-        CreateSheet(title: "New focus session", problem: model.problem, failure: model.failure, saving: model.creating) {
+        CreateSheet(title: "New focus session", problem: model.problem, failure: model.failure, saving: model.creating, unsaved: CancelButton.typed(model.text)) {
             if let link = await model.start() { onStarted(link) }
         } fields: {
             SettingsSection {

@@ -9,9 +9,10 @@ struct CreateSheet<Fields: View>: View {
     let problem: String?
     let failure: String?
     let saving: Bool
+    /// Something was typed: leaving asks first.
+    let unsaved: Bool
     let onCreate: () async -> Void
     @ViewBuilder let fields: () -> Fields
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
@@ -30,9 +31,7 @@ struct CreateSheet<Fields: View>: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(unsaved: unsaved) }
                 ToolbarItem(placement: .confirmationAction) {
                     if saving {
                         ProgressView()
@@ -45,6 +44,7 @@ struct CreateSheet<Fields: View>: View {
             }
         }
         .presentationDetents([.large])
+        .interactiveDismissDisabled(unsaved || saving)
     }
 }
 
@@ -110,7 +110,7 @@ struct NewProjectSheet: View {
     private var problem: String? { CreateCheck.problem([("a name", name)]) }
 
     var body: some View {
-        CreateSheet(title: "New project", problem: problem, failure: failure, saving: saving, onCreate: create) {
+        CreateSheet(title: "New project", problem: problem, failure: failure, saving: saving, unsaved: CancelButton.typed(name, details), onCreate: create) {
             SettingsSection {
                 TextField("Name", text: $name)
                     .font(GS.font(.body, .semibold))
@@ -168,7 +168,7 @@ struct NewGoalSheet: View {
     private var problem: String? { CreateCheck.problem([("a title", title)]) }
 
     var body: some View {
-        CreateSheet(title: "New goal", problem: problem, failure: failure, saving: saving, onCreate: create) {
+        CreateSheet(title: "New goal", problem: problem, failure: failure, saving: saving, unsaved: CancelButton.typed(title, details), onCreate: create) {
             SettingsSection {
                 TextField("What do you want to achieve?", text: $title, axis: .vertical)
                     .font(GS.font(.body, .semibold))
@@ -224,7 +224,7 @@ struct NewClientSheet: View {
     }
 
     var body: some View {
-        CreateSheet(title: "New client", problem: problem, failure: failure, saving: saving, onCreate: create) {
+        CreateSheet(title: "New client", problem: problem, failure: failure, saving: saving, unsaved: CancelButton.typed(name, website) || contact != BusinessCard(), onCreate: create) {
             SettingsSection { ScanCardButton(onCard: fill) }
             SettingsSection {
                 TextField("Organisation name", text: $name)
@@ -310,7 +310,7 @@ struct NewContactSheet: View {
     private var problem: String? { CreateCheck.problem([("the contact's name", contact.name)]) }
 
     var body: some View {
-        CreateSheet(title: "New contact", problem: problem, failure: failure, saving: saving) {
+        CreateSheet(title: "New contact", problem: problem, failure: failure, saving: saving, unsaved: contact != BusinessCard()) {
             if await attempt($saving, $failure, { try await session.client.createContact(contact, at: link) }) != nil { onCreated() }
         } fields: {
             SettingsSection { ScanCardButton { contact = $0.person } }
@@ -344,7 +344,7 @@ struct ClientPickerSheet: View {
                     .padding(.horizontal, 16)
                     .wsHeaderRow()
                 ForEach(model.sections.flatMap(\.items)) { org in
-                    Button { onPick(org); dismiss() } label: { WSClientRow(org: org) }
+                    Button { onPick(org); dismiss() } label: { WSClientRow(org: org, showsStatus: model.status.isEmpty) }
                         .wsRow()
                 }
                 if model.hasMore {
@@ -394,7 +394,7 @@ struct NewDealSheet: View {
     }
 
     var body: some View {
-        CreateSheet(title: "New deal", problem: problem, failure: failure, saving: saving, onCreate: create) {
+        CreateSheet(title: "New deal", problem: problem, failure: failure, saving: saving, unsaved: CancelButton.typed(title, summary), onCreate: create) {
             SettingsSection {
                 TextField("Deal title", text: $title, axis: .vertical)
                     .font(GS.font(.body, .semibold))

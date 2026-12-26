@@ -637,6 +637,8 @@ struct SettingsScroll<Content: View>: View {
                 .padding(.horizontal, GS.Space.margin)
                 .padding(.top, GS.Space.s)
                 .padding(.bottom, GS.Space.xxl)
+                // A row that sets no font of its own would fall back to the system's.
+                .font(GS.font(.body))
         }
         .scrollDismissesKeyboard(.interactively)
         // Several of these pages sit above the tab bar: nothing may read through it.
@@ -764,10 +766,13 @@ struct SettingsChevron<Label: View>: View {
 struct SettingsPicker<Value: Hashable, Options: View>: View {
     let title: String
     @Binding var selection: Value
+    /// The chosen value's word, for options with an icon: iOS jams that icon against it.
+    let current: String?
     @ViewBuilder var options: Options
 
-    init(_ title: String, selection: Binding<Value>, @ViewBuilder options: () -> Options) {
+    init(_ title: String, selection: Binding<Value>, current: String? = nil, @ViewBuilder options: () -> Options) {
         self.title = title
+        self.current = current
         _selection = selection
         self.options = options()
     }
@@ -785,8 +790,14 @@ struct SettingsPicker<Value: Hashable, Options: View>: View {
     private var name: some View { Text(title).accessibilityHidden(true) }
 
     private var picker: some View {
-        Picker(title, selection: $selection) { options }
-            .labelsHidden()
-            .pickerStyle(.menu)
+        Group {
+            if let current {
+                Picker(selection: $selection) { options } label: { Text(title) } currentValueLabel: { Text(current) }
+            } else {
+                Picker(title, selection: $selection) { options }
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
     }
 }

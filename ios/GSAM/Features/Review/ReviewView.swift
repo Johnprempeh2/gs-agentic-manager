@@ -299,7 +299,6 @@ struct RequestChangesSheet: View {
     let description: String
     let isSending: Bool
     let onSend: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
     @State private var note = ""
     @State private var dictation = Dictation()
     @FocusState private var focused: Bool
@@ -338,7 +337,7 @@ struct RequestChangesSheet: View {
             .navigationTitle("Request changes")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(unsaved: CancelButton.typed(note)) }
                 ToolbarItem(placement: .confirmationAction) {
                     if isSending {
                         ProgressView()
@@ -363,7 +362,7 @@ struct RequestChangesSheet: View {
             .onChange(of: focused) { _, isFocused in if isFocused { dictation.stop() } }
         }
         .presentationDetents([.medium, .large])
-        .interactiveDismissDisabled(isSending)
+        .interactiveDismissDisabled(isSending || CancelButton.typed(note))
     }
 
     private func dictate() {

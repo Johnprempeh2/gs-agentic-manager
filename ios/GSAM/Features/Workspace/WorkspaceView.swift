@@ -60,6 +60,23 @@ struct WorkspaceDestinationView: View {
     }
 
     var body: some View {
+        page
+            .navigationTitle(destination.title)
+            .navigationBarTitleDisplayMode(.large)
+            .environment(\.gsamClient, session.client)
+    }
+
+    @ViewBuilder
+    private var page: some View {
+        switch destination {
+        // These two draw their own page.
+        case .intelligence: IntelligenceView(session: session, onSessionEnded: onSessionEnded).background(GS.background)
+        case .quickStarts: QuickStartsView(session: session).background(GS.background)
+        default: list.gsTopGlow(height: 420)
+        }
+    }
+
+    private var list: some View {
         Group {
             switch destination {
             case .clients: WSClientsView(session: session, onSessionEnded: onSessionEnded)
@@ -67,14 +84,9 @@ struct WorkspaceDestinationView: View {
             case .projects: WSProjectsView(session: session, onSessionEnded: onSessionEnded)
             case .goals: WSGoalsView(session: session, onSessionEnded: onSessionEnded)
             case .deliverables: WSDeliverablesView(session: session, onSessionEnded: onSessionEnded)
-            case .intelligence: IntelligenceView(session: session, onSessionEnded: onSessionEnded)
-            case .quickStarts: QuickStartsView(session: session)
+            case .intelligence, .quickStarts: EmptyView()
             }
         }
-        .background(GS.background)
-        .navigationTitle(destination.title)
-        .navigationBarTitleDisplayMode(.large)
-        .environment(\.gsamClient, session.client)
     }
 }
 
@@ -318,13 +330,13 @@ enum WSDay {
 /// A list row's standard look.
 extension View {
     func wsRow() -> some View {
-        listRowBackground(GS.background)
+        listRowBackground(Color.clear)
             .listRowSeparatorTint(GS.border)
             .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
     }
 
     func wsHeaderRow() -> some View {
-        listRowBackground(GS.background)
+        listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 6, trailing: 0))
     }
@@ -450,7 +462,7 @@ struct WSClientsView: View {
                 Section {
                     ForEach(section.items) { org in
                         NavigationLink(value: WSLink(company: section.company, item: org)) {
-                            WSClientRow(org: org)
+                            WSClientRow(org: org, showsStatus: model.status.isEmpty)
                         }
                         .gsHidesDisclosure()
                         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
@@ -504,6 +516,8 @@ struct WSClientsView: View {
 
 struct WSClientRow: View {
     let org: WSOrganisation
+    /// Off in a list that is already only clients, or only prospects.
+    var showsStatus = true
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -523,7 +537,7 @@ struct WSClientRow: View {
                         .lineLimit(big ? nil : 2)
                         .fixedSize(horizontal: false, vertical: big)
                     if !big { Spacer(minLength: 0) }
-                    WSPill(text: org.statusLabel, symbol: org.statusSymbol, color: org.statusColor)
+                    if showsStatus { WSPill(text: org.statusLabel, symbol: org.statusSymbol, color: org.statusColor) }
                 }
                 if let place = org.place {
                     Text(place)
@@ -650,8 +664,8 @@ struct WSClientDetailView: View {
             .padding(.bottom, 24)
         }
         .gsScrollEdgeFade()
-        .background(GS.background)
-        .navigationTitle(org.name)
+        .gsTopGlow(height: 420)
+        .gsTitleAfterScroll(org.name, past: 60)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }
@@ -920,7 +934,7 @@ struct WSProjectDetailView: View {
             .frame(maxWidth: .infinity)
             .padding(20)
             .gsGlass(cornerRadius: 24)
-            .listRowBackground(GS.background)
+            .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 12, trailing: 16))
 
@@ -956,8 +970,8 @@ struct WSProjectDetailView: View {
         .gsScrollEdgeFade()
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(GS.background)
-        .navigationTitle(project.name)
+        .gsTopGlow(height: 420)
+        .gsTitleAfterScroll(project.name, past: 60)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }
@@ -1280,8 +1294,8 @@ struct WSGoalDetailView: View {
             .padding(.bottom, 24)
         }
         .gsScrollEdgeFade()
-        .background(GS.background)
-        .navigationTitle(goal.title)
+        .gsTopGlow(height: 420)
+        .gsTitleAfterScroll(goal.title, past: 60)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }
