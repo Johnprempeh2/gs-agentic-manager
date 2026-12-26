@@ -229,6 +229,35 @@ export const AGENT_UNAUTHENTICATED_WEBHOOK_ERROR =
 function assertAgentWebhookAuthenticated(actor: Actor, signingMode: string | null | undefined) {
   if (actor.agentId && signingMode === "none") throw forbidden(AGENT_UNAUTHENTICATED_WEBHOOK_ERROR);
 }
+
+function canonicalizeJsonValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalizeJsonValue);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, entry]) => [key, canonicalizeJsonValue(entry)]),
+    );
+  }
+  return value ?? null;
+}
+
+function hasNonEmptyRoutineEnv(env: unknown): boolean {
+  return Boolean(env && typeof env === "object" && !Array.isArray(env) && Object.keys(env).length > 0);
+}
+
+function areRoutineEnvsEqual(a: unknown, b: unknown): boolean {
+  const normA = hasNonEmptyRoutineEnv(a) ? a : null;
+  const normB = hasNonEmptyRoutineEnv(b) ? b : null;
+  return JSON.stringify(canonicalizeJsonValue(normA)) === JSON.stringify(canonicalizeJsonValue(normB));
+}
+
+// Routine env reaches the assignee's run, so only the board may set it.
+function assertAgentMayNotConfigureRoutineEnv(actor: Actor, env: unknown) {
+  if (actor.agentId && env !== undefined) {
+    throw forbidden("Agents cannot configure routine environment variables");
+  }
+}
 type RoutineRow = typeof routines.$inferSelect;
 type RoutineTriggerRow = typeof routineTriggers.$inferSelect;
 
@@ -2405,6 +2434,7 @@ export function routineService(
       await assertAssignableAgent(db, companyId, input.assigneeAgentId ?? null, { kind: "routine" });
       if (input.goalId) await assertGoal(companyId, input.goalId);
       if (input.parentIssueId) await assertParentIssue(companyId, input.parentIssueId);
+      assertAgentMayNotConfigureRoutineEnv(actor, input.env);
       const env = input.env === undefined || input.env === null
         ? null
         : await secretsSvc.normalizeEnvBindingsForPersistence(companyId, input.env, {
@@ -2478,6 +2508,7 @@ export function routineService(
       const nextAssigneeAgentId = patch.assigneeAgentId === undefined ? existing.assigneeAgentId : patch.assigneeAgentId;
       const nextTitle = patch.title ?? existing.title;
       const nextDescription = patch.description === undefined ? existing.description : patch.description;
+      assertAgentMayNotConfigureRoutineEnv(actor, patch.env);
       const nextEnv = patch.env === undefined
         ? undefined
         : patch.env === null
@@ -2946,6 +2977,9 @@ export function routineService(
             currentRevisionId: locked.latestRevisionId,
           });
         }
+        if (actor.agentId && !areRoutineEnvsEqual(locked.env, routineSnapshot.env)) {
+          throw forbidden("Agents cannot modify routine environment variables by restoring a revision");
+        }
 
         const currentTriggers = await txDb
           .select({ id: routineTriggers.id, signingMode: routineTriggers.signingMode })
@@ -3089,6 +3123,9 @@ export function routineService(
       if (companyStatus !== "active") throw conflict(`Company is ${companyStatus}`, { status: companyStatus });
       await assertProject(routine.companyId, input.projectId ?? null);
       const assigneeAgentId = input.assigneeAgentId ?? routine.assigneeAgentId ?? null;
+      if (actor?.agentId && assigneeAgentId !== routine.assigneeAgentId && hasNonEmptyRoutineEnv(routine.env)) {
+        throw forbidden("Agents cannot override assigneeAgentId on routines with environment variables");
+      }
       await assertAssignableAgent(db, routine.companyId, assigneeAgentId, { kind: "routine" });
       const trigger = input.triggerId ? await getTriggerById(input.triggerId) : null;
       if (trigger && trigger.routineId !== routine.id) throw forbidden("Trigger does not belong to routine");

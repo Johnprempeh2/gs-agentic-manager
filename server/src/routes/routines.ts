@@ -185,6 +185,9 @@ export function routineRoutes(
     const companyId = req.params.companyId as string;
     await assertBoardCanAssignTasks(req, companyId);
     assertCanManageCompanyRoutine(req, companyId, req.body.assigneeAgentId);
+    if (req.actor.type === "agent" && req.body.env !== undefined) {
+      throw forbidden("Agents cannot configure routine environment variables");
+    }
     const created = await svc.create(companyId, req.body, {
       agentId: req.actor.type === "agent" ? req.actor.agentId : null,
       userId: req.actor.type === "board" ? req.actor.userId ?? "board" : null,
@@ -413,6 +416,9 @@ export function routineRoutes(
       req.body.assigneeAgentId !== req.actor.agentId
     ) {
       throw forbidden("Agents can only assign routines to themselves");
+    }
+    if (req.actor.type === "agent" && req.body.env !== undefined) {
+      throw forbidden("Agents cannot configure routine environment variables");
     }
     const responsibleWillChange =
       req.body.responsibleUserId !== undefined &&
@@ -675,6 +681,15 @@ export function routineRoutes(
       return;
     }
     await assertBoardCanAssignTasks(req, routine.companyId);
+    // Overriding the assignee starts another agent's work, with this routine's env.
+    if (
+      req.actor.type === "agent" &&
+      req.body.assigneeAgentId !== undefined &&
+      req.body.assigneeAgentId !== null &&
+      req.body.assigneeAgentId !== req.actor.agentId
+    ) {
+      throw forbidden("Agents can only run routines as themselves");
+    }
     const run = await svc.runRoutine(routine.id, req.body, {
       agentId: req.actor.type === "agent" ? req.actor.agentId : null,
       userId: req.actor.type === "board" ? req.actor.userId ?? null : null,
