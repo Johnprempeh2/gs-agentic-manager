@@ -27,6 +27,12 @@ function extractHostname(req: Request): string | null {
   const hostHeader = req.header("host")?.trim();
   const raw = forwardedHost || hostHeader;
   if (!raw) return null;
+  // `new URL("http://evil@localhost")` parses as `localhost`, so a Host with
+  // userinfo or URL delimiters would get past the allow-list. Keep it raw;
+  // it then matches nothing.
+  if (raw.includes("@") || /[\s/\\?#]/.test(raw)) {
+    return raw.toLowerCase();
+  }
 
   try {
     return new URL(`http://${raw}`).hostname.trim().toLowerCase();

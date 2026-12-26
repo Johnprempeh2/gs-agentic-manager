@@ -127,3 +127,27 @@ describe("privateHostnameGuard and X-Forwarded-Host", () => {
     expect(blocked.status).toBe(403);
   });
 });
+
+describe("privateHostnameGuard and Host userinfo", () => {
+  it("rejects Host headers containing URL userinfo smuggling", async () => {
+    const app = createApp({ enabled: true });
+    const res = await request(app)
+      .get("/api/health")
+      .set("Host", "evil.example@localhost:3100");
+    expect(res.status).toBe(403);
+  });
+
+  it("rejects userinfo smuggling in X-Forwarded-Host from a trusted proxy", async () => {
+    const app = express();
+    app.set("trust proxy", "loopback");
+    app.use(privateHostnameGuard({ enabled: true, allowedHostnames: ["gsam.example.com"], bindHost: "127.0.0.1" }));
+    app.get("/api/health", (_req, res) => {
+      res.status(200).json({ status: "ok" });
+    });
+    const res = await request(app)
+      .get("/api/health")
+      .set("Host", "127.0.0.1:3100")
+      .set("X-Forwarded-Host", "evil.example@gsam.example.com");
+    expect(res.status).toBe(403);
+  });
+});
