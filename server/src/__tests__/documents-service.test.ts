@@ -9,6 +9,7 @@ import {
   issues,
 } from "@greatstone/db";
 import { ISSUE_CONTINUATION_SUMMARY_DOCUMENT_KEY } from "@greatstone/shared";
+import { sql } from "drizzle-orm";
 import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
@@ -146,6 +147,157 @@ describeEmbeddedPostgres("documentService system issue documents", () => {
       body: saved.document.body,
       latestRevisionId: saved.document.latestRevisionId,
     });
+  });
+
+  async function waitForLockWaiter(count = 1) {
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      const rows = await db.execute<{ waiting: number }>(sql`
+        select count(*)::int as waiting from pg_stat_activity
+        where datname = current_database() and wait_event_type = 'Lock'`);
+      if (Number(rows[0]?.waiting ?? 0) >= count) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error(`expected ${count} writer(s) to wait for a row lock`);
+  }
+
+  /**
+   * Tracks the writes and lock holds a concurrency test starts. `settle()`
+   * releases every hold and waits for every write, so a failing step never
+   * leaves a transaction holding a row lock into `afterEach`.
+   */
+  function concurrentWrites() {
+    const started: Promise<unknown>[] = [];
+    const releases: Array<() => void> = [];
+    return {
+      track<T>(write: Promise<T>) {
+        write.catch(() => undefined);
+        started.push(write);
+        return write;
+      },
+      hold() {
+        let release!: () => void;
+        const released = new Promise<void>((resolve) => { release = resolve; });
+        releases.push(release);
+        return { released, release };
+      },
+      async settle() {
+        for (const release of releases) release();
+        await Promise.allSettled(started);
+      },
+    };
+  }
+
+  /**
+   * Holds the "plan" document row in a separate transaction until released.
+   * Writers started meanwhile read the same unlocked revision head and then
+   * queue on the row, in the order they started.
+   */
+  async function holdPlanDocumentRow(writes: ReturnType<typeof concurrentWrites>, issueId: string) {
+    const { released, release } = writes.hold();
+    let markHeld!: () => void;
+    const held = new Promise<void>((resolve) => { markHeld = resolve; });
+    const hold = writes.track(db.transaction(async (tx) => {
+      await tx.execute(sql`
+        select d.id from documents d
+        join issue_documents i on i.document_id = d.id
+        where i.issue_id = ${issueId} and i.key = 'plan'
+        for update of d`);
+      markHeld();
+      await released;
+    }));
+    await Promise.race([
+      held,
+      hold.then(() => { throw new Error("the document hold finished before it locked the row"); }),
+    ]);
+    return { release: async () => { release(); await hold; } };
+  }
+
+  it("returns a 409 instead of a duplicate revision when two writers update from the same base revision", async () => {
+    const { issueId } = await createIssueWithDocuments();
+    const base = (await svc.getIssueDocumentByKey(issueId, "plan"))!;
+    const writes = concurrentWrites();
+
+    try {
+      const hold = await holdPlanDocumentRow(writes, issueId);
+      const first = writes.track(svc.upsertIssueDocument({
+        issueId, key: "plan", title: "Plan", format: "markdown", body: "# First writer",
+        baseRevisionId: base.latestRevisionId,
+      }));
+      await waitForLockWaiter(1);
+      const second = writes.track(svc.upsertIssueDocument({
+        issueId, key: "plan", title: "Plan", format: "markdown", body: "# Second writer",
+        baseRevisionId: base.latestRevisionId,
+      }));
+      await waitForLockWaiter(2);
+      await hold.release();
+
+      const [firstResult, secondResult] = await Promise.allSettled([first, second]);
+      expect(firstResult).toMatchObject({ status: "fulfilled", value: { document: { latestRevisionNumber: 2 } } });
+      expect(secondResult).toMatchObject({
+        status: "rejected",
+        reason: { status: 409, message: "Document was updated by someone else" },
+      });
+    } finally {
+      await writes.settle();
+    }
+    expect(await svc.getIssueDocumentByKey(issueId, "plan")).toMatchObject({ body: "# First writer", latestRevisionNumber: 2 });
+    expect((await svc.listIssueDocumentRevisions(issueId, "plan")).map((revision) => revision.revisionNumber)).toEqual([2, 1]);
+  });
+
+  it("numbers a restore after a concurrent update instead of colliding with its revision", async () => {
+    const { issueId } = await createIssueWithDocuments();
+    const original = (await svc.getIssueDocumentByKey(issueId, "plan"))!;
+    const second = await svc.upsertIssueDocument({
+      issueId, key: "plan", title: "Plan", format: "markdown", body: "# Second plan", baseRevisionId: original.latestRevisionId,
+    });
+    const writes = concurrentWrites();
+
+    try {
+      const hold = await holdPlanDocumentRow(writes, issueId);
+      const update = writes.track(svc.upsertIssueDocument({
+        issueId, key: "plan", title: "Plan", format: "markdown", body: "# Third plan",
+        baseRevisionId: second.document.latestRevisionId,
+      }));
+      await waitForLockWaiter(1);
+      const restore = writes.track(svc.restoreIssueDocumentRevision({
+        issueId, key: "plan", revisionId: original.latestRevisionId!,
+      }));
+      await waitForLockWaiter(2);
+      await hold.release();
+
+      const [updateResult, restoreResult] = await Promise.allSettled([update, restore]);
+      expect(updateResult).toMatchObject({ status: "fulfilled", value: { document: { latestRevisionNumber: 3 } } });
+      expect(restoreResult).toMatchObject({ status: "fulfilled", value: { document: { body: "# Plan", latestRevisionNumber: 4 } } });
+    } finally {
+      await writes.settle();
+    }
+    expect(await svc.getIssueDocumentByKey(issueId, "plan")).toMatchObject({ body: "# Plan", latestRevisionNumber: 4 });
+  });
+
+  it("rejects an update that waited behind a lock on the same document, without deadlock", async () => {
+    const { issueId } = await createIssueWithDocuments();
+    const base = (await svc.getIssueDocumentByKey(issueId, "plan"))!;
+    const writes = concurrentWrites();
+
+    try {
+      const hold = await holdPlanDocumentRow(writes, issueId);
+      const lock = writes.track(svc.lockIssueDocument({ issueId, key: "plan", lockedByUserId: "board-user" }));
+      await waitForLockWaiter(1);
+      // The update read the head before the lock committed, so it must re-check the lock under the row lock.
+      const update = writes.track(svc.upsertIssueDocument({
+        issueId, key: "plan", title: "Plan", format: "markdown", body: "# Late update",
+        baseRevisionId: base.latestRevisionId,
+      }));
+      await waitForLockWaiter(2);
+      await hold.release();
+
+      const [lockResult, updateResult] = await Promise.allSettled([lock, update]);
+      expect(lockResult).toMatchObject({ status: "fulfilled", value: { changed: true } });
+      expect(updateResult).toMatchObject({ status: "rejected", reason: { status: 409, message: "Document is locked" } });
+    } finally {
+      await writes.settle();
+    }
+    expect(await svc.getIssueDocumentByKey(issueId, "plan")).toMatchObject({ body: "# Plan", latestRevisionNumber: 1 });
   });
 
   it("returns the saved document from update and restore exactly as a fresh read returns it", async () => {
