@@ -554,6 +554,12 @@ scripts/client-instance.sh billing-archive --billing-config /etc/gsam/billing.en
   The retention end is the deletion day + the set years. The deletion record
   names the export file.
 
+Sandbox test: `scripts/client-instance/billing.sandbox-test.sh <empty scratch dir>`.
+It checks billing-export (same rows, a second run changes nothing, a stopped
+instance gives the same file), billing-archive (lists, removes nothing) and the
+AT-4.10 `delete` refusals (no billing config, no retention years, a failed
+export), then a `delete` that exports and names the export.
+
 ## Copy a drafted plan to the client (GRE-1190)
 
 The strategy plan is drafted in the practice (workshop) instance. This step
