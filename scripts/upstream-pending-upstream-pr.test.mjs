@@ -160,7 +160,7 @@ test("--check lists a port that names an upstream PR URL with no Upstream line u
   }
 });
 
-test("a trailer warning makes every run exit 2; a clean fixture exits 0", () => {
+test("a trailer warning makes every run but --adapt-only exit 2; a clean fixture exits 0", () => {
   const { dir, base } = fixture();
   try {
     const exit = (...args) => spawnSync("bash", [SCRIPT, "--base", base, "--main", "main", ...args], { cwd: dir, encoding: "utf8", env: BASE_ENV });
@@ -168,7 +168,9 @@ test("a trailer warning makes every run exit 2; a clean fixture exits 0", () => 
     writeFileSync(join(dir, "ours-u"), "ours-u\n");
     git(dir, "add", "ours-u");
     git(dir, "commit", "--quiet", "-m", "fix: port upstream #50\n\nUpstream: https://github.com/paperclipai/paperclip/pull/50");
-    for (const args of [[], ["--count"], ["--adapt-only"]]) {
+    // --adapt-only does not read the trailers (GRE-10055).
+    assert.equal(exit("--adapt-only").status, 0);
+    for (const args of [[], ["--count"]]) {
       const r = exit(...args);
       assert.equal(r.status, 2, `warned ${args}`);
       assert.match(r.stderr, /^warning: port with no trailer: \S+ #50$/m);
