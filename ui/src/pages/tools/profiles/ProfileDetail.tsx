@@ -233,7 +233,7 @@ export function ProfileDetail({
       ) : null}
 
       {archived ? (
-        <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+        <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900/70 dark:bg-amber-950/30 dark:text-amber-100">
           This profile is archived. It does not apply to agents until it is restored.
         </div>
       ) : null}
@@ -339,12 +339,12 @@ function NewToolsReviewBanner({
 }) {
   const appLabel = newToolsAppLabel(tools);
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900/70 dark:bg-amber-950/30 dark:text-amber-100">
       <div>
         <p className="font-medium">
           {loading ? "New tools need review" : `${appLabel} added ${count} new ${count === 1 ? "tool" : "tools"} since your last review`}
         </p>
-        <p className="text-amber-900/80">Choose which ones this profile should allow.</p>
+        <p className="text-amber-900/80 dark:text-amber-200/80">Choose which ones this profile should allow.</p>
       </div>
       <Button size="sm" onClick={onReview}>Review</Button>
     </div>
@@ -447,7 +447,7 @@ function NewToolsReviewDialog({
 function AllowList({ rows, total }: { rows: AllowRow[]; total: number }) {
   if (rows.length === 0) {
     return (
-      <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+      <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900/70 dark:bg-amber-950/30 dark:text-amber-100">
         This profile allows 0 tools. Agents with only this profile will not be able to use app tools.
       </div>
     );
@@ -484,7 +484,7 @@ function AllowList({ rows, total }: { rows: AllowRow[]; total: number }) {
               <TableCell className="text-muted-foreground">{row.capabilities}</TableCell>
               <TableCell>
                 {row.source.startsWith("added by rule") ? (
-                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-950">{row.source}</span>
+                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-950 dark:bg-amber-950/40 dark:text-amber-100">{row.source}</span>
                 ) : (
                   <span className="text-muted-foreground">{row.source}</span>
                 )}
