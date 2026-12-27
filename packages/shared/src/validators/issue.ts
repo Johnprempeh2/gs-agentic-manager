@@ -709,6 +709,10 @@ const ISSUE_FIELD_SUGGESTIONS: Record<string, string> = {
   parentIssueId: "parentId",
   labels: "labelIds",
   body: "description (or comment on update)",
+  // GRE-10119: the monitor lives inside executionPolicy, not at the top level.
+  monitor: "executionPolicy.monitor",
+  monitorNextCheckAt: "executionPolicy.monitor.nextCheckAt",
+  nextCheckAt: "executionPolicy.monitor.nextCheckAt",
 };
 
 /**
