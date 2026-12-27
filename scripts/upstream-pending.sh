@@ -608,6 +608,18 @@ for ref in "$UPSTREAM" "$MAIN" "$BASE"; do
   fi
 done
 
+# For each line on stdin, the full sha of its field $1, or "-" when one
+# `git cat-file --batch-check` for all the lines does not find a commit (it
+# answers one line per line). A loop reads it on fd 3, line for line with its
+# own input, and calls resolve only for a "-" (same result and warning). One
+# `git rev-parse` per row took over 2 minutes on the ~1,800 skip, taken and
+# trailer rows (GRE-10153).
+full_column() {
+  awk -v f="$1" '{ print (NF >= f ? $f : "-") "^{commit}" }' \
+    | git cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null \
+    | awk '{ print (NF == 2 && $2 == "commit") ? $1 : "-" }'
+}
+
 # Full sha of a recorded short sha, or empty with a warning.
 resolve() {
   local full
@@ -754,17 +766,20 @@ PR_KINDS=""
 # "Upstream-Commit: <sha> taken|partial" and "Upstream-PR: #<PR> taken|partial"
 # anywhere in a message, so the line still counts after a squash merge folds
 # it into the body.
+TRAILER_LINES="$(git log --format=%B "$BASE..$MAIN" \
+  | sed -nE 's/^[[:space:]]*Upstream-Commit:[[:space:]]+([0-9a-fA-F]{7,40})[[:space:]]+(taken|partial)[[:space:]]*$/SHA \1 \2/p
+      s/^[[:space:]]*Upstream-PR:[[:space:]]+#?([0-9]+)[[:space:]]+(taken|partial)[[:space:]]*$/PR \1 \2/p')"
 while read -r what id kind; do
+  read -r full <&3 || full="-"
+  [ -n "$what" ] || continue
   if [ "$what" = "PR" ]; then PR_KINDS="$PR_KINDS$kind $id$NL"; continue; fi
   sha="$id"
   [ "$kind" != "taken" ] || DECIDED="$DECIDED$sha$NL"
   [ "$CHECK" -eq 0 ] || continue
-  full="$(resolve "$sha" "an Upstream-Commit line on $MAIN")"
+  [ "$full" != "-" ] || full="$(resolve "$sha" "an Upstream-Commit line on $MAIN")"
   [ -n "$full" ] || continue
   if [ "$kind" = "taken" ]; then add TAKEN "$full"; else add PARTIAL "$full"; fi
-done < <(git log --format=%B "$BASE..$MAIN" \
-  | sed -nE 's/^[[:space:]]*Upstream-Commit:[[:space:]]+([0-9a-fA-F]{7,40})[[:space:]]+(taken|partial)[[:space:]]*$/SHA \1 \2/p
-      s/^[[:space:]]*Upstream-PR:[[:space:]]+#?([0-9]+)[[:space:]]+(taken|partial)[[:space:]]*$/PR \1 \2/p')
+done <<< "$TRAILER_LINES" 3< <([ "$CHECK" -eq 1 ] || printf '%s\n' "$TRAILER_LINES" | full_column 2)
 
 # doc/upstream-taken.txt: "<sha> taken|partial <our commit> <note>", or
 # "#<PR> taken|partial <our commit> <note>" for a port from an open upstream PR.
@@ -772,6 +787,7 @@ done < <(git log --format=%B "$BASE..$MAIN" \
 TAKEN_OURS=""
 if [ -f "$TAKEN_FILE" ]; then
   while read -r sha kind ours _; do
+    read -r full <&3 || full="-"
     if [[ "$sha" =~ ^#[0-9]+$ ]]; then
       TAKEN_OURS="$TAKEN_OURS$ours$NL"
       case "$kind" in
@@ -784,14 +800,14 @@ if [ -f "$TAKEN_FILE" ]; then
     TAKEN_OURS="$TAKEN_OURS$ours$NL"
     [ "$kind" != "taken" ] || DECIDED="$DECIDED$sha$NL"
     [ "$CHECK" -eq 0 ] || continue
-    full="$(resolve "$sha" "doc/upstream-taken.txt")"
+    [ "$full" != "-" ] || full="$(resolve "$sha" "doc/upstream-taken.txt")"
     [ -n "$full" ] || continue
     case "$kind" in
       taken) add TAKEN "$full" ;;
       partial) add PARTIAL "$full" ;;
       *) echo "warning: doc/upstream-taken.txt: $sha has kind '$kind', not taken|partial" >&2 ;;
     esac
-  done < "$TAKEN_FILE"
+  done < "$TAKEN_FILE" 3< <([ "$CHECK" -eq 1 ] || full_column 1 < "$TAKEN_FILE")
 fi
 
 # A port from an open upstream PR names the PR, not a sha: upstream merges it
@@ -815,12 +831,13 @@ fi
 SKIP_LINES=""
 if [ -f "$SKIP_FILE" ]; then
   while read -r sha reason; do
+    read -r full <&3 || full="-"
     case "$sha" in ''|'#'*) continue ;; esac
     DECIDED="$DECIDED$sha$NL"
     [ "$CHECK" -eq 0 ] || continue
-    full="$(resolve "$sha" "doc/upstream-skipped.txt")"
+    [ "$full" != "-" ] || full="$(resolve "$sha" "doc/upstream-skipped.txt")"
     if [ -n "$full" ]; then add SKIPPED "$full"; SKIP_LINES="$SKIP_LINES$full $sha $reason$NL"; fi
-  done < "$SKIP_FILE"
+  done < "$SKIP_FILE" 3< <([ "$CHECK" -eq 1 ] || full_column 1 < "$SKIP_FILE")
 fi
 
 # The shas a commit subject on $MAIN names as "upstream <sha>[, <sha>...]": a

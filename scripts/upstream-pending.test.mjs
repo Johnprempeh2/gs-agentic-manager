@@ -2,7 +2,7 @@
 // Fixtures in upstream-pending.fixture.mjs.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { SCRIPT, git, fixture, run, runEnv, stubGh, advisory } from "./upstream-pending.fixture.mjs";
@@ -160,6 +160,41 @@ test("full list and --count give the same output as before the one-pass walk", (
     );
     assert.equal(runEnv(dir, env, ...args, "--count").trim(), "7");
     assert.equal(runEnv(dir, env, ...args, "--count", "--clash", "--advisories").trim(), "7");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// GRE-10153: one `git rev-parse` per skip, taken and trailer row took over 2
+// minutes on ~1,800 rows. One `git cat-file --batch-check` per list resolves
+// them; only a row it does not find falls back to rev-parse, with the warning.
+test("resolves the skip, taken and trailer shas in one git call per list", () => {
+  const { dir, base, up } = fixture();
+  try {
+    writeFileSync(join(dir, "doc/upstream-skipped.txt"), `${up.skipped.slice(0, 9)} upstream release notes\nfeedbee12 gone\n`);
+    git(dir, "commit", "--quiet", "-am", "docs: a skip row with no commit");
+    const want = run(dir, "--base", base, "--main", "main");
+    const bin = join(dir, ".git-log");
+    mkdirSync(bin);
+    // The real binary, not a PATH shim that would find this wrapper again.
+    const real = join(spawnSync("git", ["--exec-path"], { encoding: "utf8" }).stdout.trim(), "git");
+    writeFileSync(join(bin, "git"), `#!/usr/bin/env bash\necho "$*" >> "${bin}/calls.txt"\nexec "${real}" "$@"\n`);
+    spawnSync("chmod", ["+x", join(bin, "git")]);
+    const { BASH_ENV: _, ...env } = process.env;
+    delete env.GSAM_API_URL;
+    delete env.GSAM_API_KEY;
+    const r = spawnSync("bash", [SCRIPT, "--base", base, "--main", "main"], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...env, PATH: `${bin}:${process.env.PATH}` },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, want, "same list as before the batch lookup");
+    assert.match(r.stderr, /warning: doc\/upstream-skipped\.txt names feedbee12, which is not a commit here/);
+    const calls = readFileSync(join(bin, "calls.txt"), "utf8").split("\n");
+    const verify = calls.filter((c) => /^rev-parse -q --verify [0-9a-f]{7,39}\^\{commit\}$/.test(c));
+    assert.deepEqual(verify, ["rev-parse -q --verify feedbee12^{commit}"], "rev-parse only for the row cat-file did not find");
+    assert.equal(calls.filter((c) => c.startsWith("cat-file --batch-check")).length, 3, "one cat-file per list");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
