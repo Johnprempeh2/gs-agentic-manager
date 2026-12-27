@@ -1850,13 +1850,6 @@
     "text-emerald-400": 4,
     "text-emerald-600": 4
   },
-  "ui/src/pages/tools/profiles/ProfileDetail.tsx": {
-    "bg-amber-100": 1,
-    "bg-amber-50": 3,
-    "border-amber-300": 3,
-    "text-amber-900/80": 1,
-    "text-amber-950": 4
-  },
   "ui/src/pages/tools/profiles/ProfilesIndex.tsx": {
     "bg-amber-500/10": 1,
     "border-amber-500/50": 1,
