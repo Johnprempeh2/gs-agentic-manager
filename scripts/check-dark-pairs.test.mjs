@@ -93,6 +93,28 @@ test("bg-* classes darker than 600 are deliberate dark surfaces, not candidates"
   assert.equal(findUnpaired("bg-zinc-700 bg-red-600").length, 1, "bg-*-600 is still checked");
 });
 
+test("a light bg-*-50 or bg-*-100 surface with no dark: pair is unpaired (row 970)", () => {
+  assert.deepEqual(findUnpaired("rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950"), [
+    { cls: "bg-amber-50", utility: "bg", suggestion: "dark:bg-amber-950/30" },
+  ]);
+  assert.deepEqual(findUnpaired("rounded bg-amber-100 px-1.5 text-xs text-amber-950"), [
+    { cls: "bg-amber-100", utility: "bg", suggestion: "dark:bg-amber-950/30" },
+  ]);
+  assert.deepEqual(findUnpaired("bg-emerald-50/80 text-emerald-950"), [
+    { cls: "bg-emerald-50/80", utility: "bg", suggestion: "dark:bg-emerald-950/30" },
+  ]);
+  assert.deepEqual(findUnpaired("bg-amber-50 text-amber-950 dark:bg-amber-950/30 dark:text-amber-100"), []);
+  assert.deepEqual(findUnpaired("bg-amber-50 dark:border-amber-900/70").length, 1, "a dark: border is not the pair");
+  assert.deepEqual(findUnpaired("bg-blue-200 bg-blue-300 bg-blue-500"), [], "steps between 100 and 600 are not candidates");
+});
+
+test("a hover:bg-*-50|100 tint on its own is not a candidate; hover:bg-*-600 still is (row 970)", () => {
+  assert.deepEqual(findUnpaired("hover:bg-zinc-100 text-foreground"), []);
+  assert.deepEqual(findUnpaired("group-hover:bg-amber-50"), []);
+  assert.equal(findUnpaired("hover:bg-blue-600").length, 1);
+  assert.equal(findUnpaired("bg-zinc-100 hover:bg-zinc-200").length, 1, "the base tint still needs a pair");
+});
+
 test("variant prefixes other than dark: still need a pair; opacity is kept in the class name", () => {
   assert.deepEqual(findUnpaired("hover:text-blue-600"), [
     { cls: "text-blue-600", utility: "text", suggestion: "dark:text-blue-400" },
@@ -137,7 +159,7 @@ test("passes once the dark: pair is in the same class string", (t) => {
   const f = fixture({ "Badge.tsx": `"text-blue-600 dark:text-blue-400 border-blue-400 dark:border-blue-400/50"` });
   t.after(f.cleanup);
   assert.equal(f.exec(), 0);
-  assert.match(f.lines.join("\n"), /Every text-\*-600\.\.900 \/ bg-\*-600 class has a dark: pair/);
+  assert.match(f.lines.join("\n"), /Every text-\*-600\.\.900 \/ bg-\*-600 \/ bg-\*-50\|100 class has a dark: pair/);
 });
 
 test("the pair must be in the same string literal", (t) => {
@@ -196,8 +218,13 @@ test("an allowlist entry without a reason is rejected", (t) => {
   assert.throws(() => f.exec(), /every entry needs file, class, count \(>= 1\) and reason/);
 });
 
-test("the fixed Adapters page and feedback buttons pass and the repo allowlist is well formed", () => {
-  for (const file of ["ui/src/pages/AdapterManager.tsx", "ui/src/components/OutputFeedbackButtons.tsx"]) {
+test("the fixed Adapters page, feedback buttons and Tools profile page pass and the repo allowlist is well formed", () => {
+  for (const file of [
+    "ui/src/pages/AdapterManager.tsx",
+    "ui/src/components/OutputFeedbackButtons.tsx",
+    "ui/src/pages/tools/profiles/ProfileDetail.tsx",
+    "ui/src/components/SourceResolvedFoldCallout.tsx",
+  ]) {
     const source = readFileSync(path.join(REPO_ROOT, file), "utf8");
     const unpaired = extractStringLiterals(source).flatMap((l) => findUnpaired(l.text));
     assert.deepEqual(unpaired, [], file);
