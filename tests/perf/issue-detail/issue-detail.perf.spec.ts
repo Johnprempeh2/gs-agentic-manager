@@ -64,6 +64,7 @@ type RunMetrics = {
   apiRequestCountBeforeContentPaint: number;
   apiPathsBeforeContentPaint: string[];
   pageCodeRequestsBeforeContentPaint: number;
+  pageCodePathsBeforeContentPaint: string[];
   bytesBeforeContentPaint: number;
   jsBytesBeforeContentPaint: number;
   issueApiTtfbMs: number | null;
@@ -313,6 +314,12 @@ function summarizeNetwork(records: Map<string, NetworkRecord>, seedData: Seed, c
   const api = completed.filter((record) => new URL(record.url).pathname.startsWith("/api/"));
   const isScript = (record: NetworkRecord) => record.type === "Script" || record.mimeType?.includes("javascript");
   const scripts = completed.filter(isScript);
+  // Script requests the open itself started. Counted by start, not bytes: lazily
+  // imported chunks can report 0 bytes. A warm open from a list should start none,
+  // because the list already fetched the task page (GRE-2761).
+  const pageCode = [...records.values()].filter((record) =>
+    isScript(record) && record.startedAtEpochMs !== undefined && record.startedAtEpochMs <= contentPaintEpochMs
+  );
   const issueApi = completed.find((record) => {
     const pathname = new URL(record.url).pathname;
     return record.method === "GET" && (pathname === `/api/issues/${seedData.issueId}` || pathname === `/api/issues/${seedData.identifier}`);
@@ -322,12 +329,9 @@ function summarizeNetwork(records: Map<string, NetworkRecord>, seedData: Seed, c
     apiRequestCountBeforeContentPaint: api.length,
     // Which API calls the first paint waited on, so a count change names its request.
     apiPathsBeforeContentPaint: api.map((record) => `${record.method} ${new URL(record.url).pathname}${new URL(record.url).search}`),
-    // Script requests the open itself started. Counted by start, not bytes: lazily
-    // imported chunks can report 0 bytes. A warm open from a list should start none,
-    // because the list already fetched the task page (GRE-2761).
-    pageCodeRequestsBeforeContentPaint: [...records.values()].filter((record) =>
-      isScript(record) && record.startedAtEpochMs !== undefined && record.startedAtEpochMs <= contentPaintEpochMs
-    ).length,
+    pageCodeRequestsBeforeContentPaint: pageCode.length,
+    // Which chunks those were, so a count change names its file (GRE-10170).
+    pageCodePathsBeforeContentPaint: pageCode.map((record) => new URL(record.url).pathname),
     bytesBeforeContentPaint: completed.reduce((sum, record) => sum + record.encodedDataLength, 0),
     jsBytesBeforeContentPaint: scripts.reduce((sum, record) => sum + record.encodedDataLength, 0),
     issueApiTtfbMs: issueApi?.ttfbMs ?? null,
