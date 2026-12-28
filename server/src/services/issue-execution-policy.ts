@@ -63,6 +63,7 @@ type TransitionInput = {
   commentBody?: string | null;
   reviewRequest?: IssueExecutionState["reviewRequest"] | null;
   monitorExplicitlyUpdated?: boolean;
+  forbidActorStageReselection?: boolean;
   /** Clock for monitor bounds; defaults to the current time. */
   now?: Date;
   /**
@@ -679,6 +680,20 @@ function stageHasParticipant(stage: IssueExecutionStage, participant: IssueExecu
   return stage.participants.some((candidate) => principalsEqual(candidate, participant));
 }
 
+export function stagesNewlyNamingAgent(
+  previous: IssueExecutionPolicy | null,
+  next: IssueExecutionPolicy | null,
+  agentId: string,
+): IssueExecutionStage[] {
+  if (!next) return [];
+  const self: IssueExecutionStagePrincipal = { type: "agent", agentId, userId: null };
+  return next.stages.filter((stage) => {
+    if (!stageHasParticipant(stage, self)) return false;
+    const before = previous ? findStageById(previous, stage.id) : null;
+    return !before || !stageHasParticipant(before, self);
+  });
+}
+
 /**
  * Issue statuses a pending stage may sit in. `blocked` lets the participant
  * wait on a dependency without giving up the stage (GRE-1179); the drift
@@ -951,6 +966,21 @@ function applyIssueExecutionStageTransition(input: TransitionInput): TransitionR
           returnAssignee: existingState?.returnAssignee ?? null,
         });
         return { patch };
+      }
+      // Only a request that removes the current participant is refused; a
+      // stage already left on someone outside its list is still repaired.
+      const previousStage = input.previousPolicy ? findStageById(input.previousPolicy, activeStage.id) : null;
+      if (
+        input.forbidActorStageReselection &&
+        actor?.type === "agent" &&
+        principalsEqual(participant, actor) &&
+        previousStage !== null &&
+        stageHasParticipant(previousStage, currentParticipant)
+      ) {
+        throw unprocessable(
+          `An agent cannot take over a pending ${activeStage.type} stage. ` +
+            "Keep the current participant in the stage, or ask the board to reassign it.",
+        );
       }
 
       buildPendingStagePatch({

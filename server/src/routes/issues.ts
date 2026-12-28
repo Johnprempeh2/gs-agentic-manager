@@ -420,6 +420,7 @@ import {
   parseIssueExecutionState,
   redactIssueMonitorExternalRef,
   setIssueExecutionPolicyMonitorScheduledBy,
+  stagesNewlyNamingAgent,
 } from "../services/issue-execution-policy.js";
 import type { PermissionKey } from "@greatstone/shared";
 import { isActiveCompanyOwner, userMatchesPrincipal, viewerPrincipalUserIds } from "../services/board-identity.js";
@@ -15507,6 +15508,19 @@ export function issueRoutes(
         updateFields.executionPolicy !== undefined
           ? (updateFields.executionPolicy as NormalizedExecutionPolicy | null)
           : previousExecutionPolicy;
+      if (
+        req.body.executionPolicy !== undefined &&
+        req.actor.type === "agent" &&
+        actor.agentId &&
+        existing.createdByAgentId !== actor.agentId &&
+        stagesNewlyNamingAgent(previousExecutionPolicy, nextExecutionPolicy, actor.agentId).length > 0
+      ) {
+        res.status(403).json({
+          error: "An agent cannot name itself as a reviewer or approver. Name a different participant, or ask the board.",
+          code: "execution_stage_self_participation",
+        });
+        return;
+      }
       if (normalizedAssigneeAgentId !== undefined) {
         updateFields.assigneeAgentId = normalizedAssigneeAgentId;
       }
@@ -15586,6 +15600,7 @@ export function issueRoutes(
         reviewRequest: reviewRequest === undefined ? undefined : reviewRequest,
         monitorExplicitlyUpdated:
           req.body.executionPolicy !== undefined && monitorChanged,
+        forbidActorStageReselection: req.actor.type === "agent",
       }));
       if (reviewOverride) {
         if (!transition.decision) {
