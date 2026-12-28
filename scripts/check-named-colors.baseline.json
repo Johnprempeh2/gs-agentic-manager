@@ -99,12 +99,17 @@
     "text-orange-600": 1,
     "text-orange-700": 1
   },
+  "ui/src/components/AttachmentPreviewPanel.tsx": {
+    "bg-white": 1
+  },
   "ui/src/components/BlockedInboxView.tsx": {
     "bg-amber-50/90": 1,
     "bg-amber-500/10": 1,
     "bg-amber-500/20": 1,
     "bg-emerald-100": 1,
     "bg-emerald-500/15": 1,
+    "bg-white/40": 1,
+    "bg-white/70": 1,
     "border-amber-300/70": 1,
     "border-amber-400/70": 1,
     "border-amber-500/40": 1,
@@ -157,11 +162,16 @@
     "bg-amber-500/95": 1,
     "bg-emerald-500/90": 1,
     "bg-red-500/90": 1,
-    "text-amber-950": 1
+    "text-amber-950": 1,
+    "text-white": 2
   },
   "ui/src/components/BuiltInBundlePanel.tsx": {
     "text-red-400": 1,
     "text-red-600": 1
+  },
+  "ui/src/components/CaseAttachmentsGallery.tsx": {
+    "from-black/60": 1,
+    "text-white/90": 1
   },
   "ui/src/components/CaseFieldsPanel.tsx": {
     "text-green-400": 1,
@@ -177,9 +187,9 @@
   },
   "ui/src/components/ChatComposer.tsx": {
     "bg-amber-50/50": 1,
-    "bg-amber-500": 1,
+    "bg-amber-500/[0.07]": 1,
     "bg-sky-50/50": 1,
-    "bg-sky-500": 1,
+    "bg-sky-500/[0.07]": 1,
     "border-amber-500/50": 1,
     "border-amber-500/55": 1,
     "border-amber-500/70": 1,
@@ -188,6 +198,9 @@
     "border-sky-500/70": 1,
     "text-green-400": 1,
     "text-green-600": 1
+  },
+  "ui/src/components/ChatReplyQuote.tsx": {
+    "bg-black/10": 1
   },
   "ui/src/components/ClaudeSubscriptionPanel.tsx": {
     "bg-zinc-700": 1
@@ -226,6 +239,9 @@
     "text-red-300": 2,
     "text-red-700": 2,
     "text-red-800": 1
+  },
+  "ui/src/components/CompanyPatternIcon.tsx": {
+    "text-white": 1
   },
   "ui/src/components/CompanySwitcher.tsx": {
     "bg-green-400": 2,
@@ -267,6 +283,9 @@
     "text-amber-300": 1,
     "text-amber-700": 1,
     "text-amber-800": 1
+  },
+  "ui/src/components/EmailHtmlPreview.tsx": {
+    "bg-white": 1
   },
   "ui/src/components/EnforcementBanner.tsx": {
     "bg-amber-50": 2,
@@ -317,12 +336,28 @@
     "text-amber-700": 1
   },
   "ui/src/components/FileViewerSheet.tsx": {
+    "bg-black": 2,
+    "border-white/10": 1,
     "text-amber-500": 7,
     "text-green-500": 2,
     "text-red-500": 2
   },
   "ui/src/components/FrontmatterPanel.tsx": {
     "text-amber-500": 3
+  },
+  "ui/src/components/ImageGalleryModal.tsx": {
+    "accent-white": 1,
+    "bg-black/60": 2,
+    "bg-black/90": 1,
+    "bg-white/10": 3,
+    "bg-white/20": 2,
+    "bg-white/80": 1,
+    "border-white/20": 1,
+    "text-white": 7,
+    "text-white/40": 1,
+    "text-white/50": 2,
+    "text-white/60": 2,
+    "text-white/80": 2
   },
   "ui/src/components/IssueAssignedBacklogNotice.tsx": {
     "bg-amber-100": 1,
@@ -338,6 +373,16 @@
     "text-amber-600": 1,
     "text-amber-800": 1,
     "text-amber-950": 2
+  },
+  "ui/src/components/IssueAttachmentsSection.tsx": {
+    "bg-black/0": 1,
+    "bg-black/30": 1,
+    "bg-black/50": 1,
+    "bg-black/60": 1,
+    "text-white": 3
+  },
+  "ui/src/components/IssueColumns.tsx": {
+    "shadow-black/10": 1
   },
   "ui/src/components/IssueDocumentsSection.tsx": {
     "bg-amber-500/5": 3,
@@ -504,8 +549,9 @@
     "text-violet-700": 2
   },
   "ui/src/components/LiveRunWidget.tsx": {
-    "bg-blue-500": 1,
-    "bg-red-500": 2,
+    "bg-blue-500/[0.04]": 1,
+    "bg-red-500/[0.06]": 1,
+    "bg-red-500/[0.12]": 1,
     "border-blue-500/25": 1,
     "border-blue-500/30": 2,
     "border-red-500/20": 1,
@@ -582,6 +628,7 @@
     "bg-amber-500": 1,
     "bg-amber-950/30": 1,
     "bg-amber-950/40": 1,
+    "bg-black/10": 1,
     "bg-indigo-100": 1,
     "bg-indigo-50": 1,
     "bg-indigo-500": 1,
@@ -597,6 +644,7 @@
     "bg-purple-500": 1,
     "bg-purple-950/30": 1,
     "bg-purple-950/40": 1,
+    "bg-white/10": 1,
     "border-amber-300": 2,
     "border-amber-900/70": 2,
     "border-indigo-300": 2,
@@ -626,6 +674,9 @@
     "text-purple-900": 1,
     "text-purple-950": 1
   },
+  "ui/src/components/ProjectTile.tsx": {
+    "text-white": 1
+  },
   "ui/src/components/ProjectWorkspaceSummaryCard.tsx": {
     "bg-emerald-500": 1,
     "bg-emerald-500/10": 1,
@@ -634,6 +685,9 @@
     "text-emerald-300": 2,
     "text-emerald-700": 2,
     "text-emerald-800": 1
+  },
+  "ui/src/components/PrototypeReview.tsx": {
+    "bg-black/60": 1
   },
   "ui/src/components/ReportsToPicker.tsx": {
     "bg-amber-500/5": 1,
@@ -730,6 +784,9 @@
     "fill-amber-500": 1,
     "text-amber-500": 1
   },
+  "ui/src/components/SkillCardIcon.tsx": {
+    "text-white": 1
+  },
   "ui/src/components/SmokeLabDashboardCard.tsx": {
     "bg-amber-500": 1,
     "bg-emerald-500": 1
@@ -780,7 +837,8 @@
     "text-red-500": 4
   },
   "ui/src/components/SwipeToArchive.tsx": {
-    "bg-emerald-600": 1
+    "bg-emerald-600": 1,
+    "text-white": 1
   },
   "ui/src/components/TrustPresetSection.tsx": {
     "bg-amber-500/10": 1,
@@ -814,10 +872,26 @@
   "ui/src/components/agent-config-primitives.tsx": {
     "bg-green-600": 1
   },
+  "ui/src/components/artifacts/ArtifactCard.tsx": {
+    "bg-black": 1,
+    "bg-black/55": 1,
+    "bg-black/80": 1,
+    "bg-white/15": 1,
+    "text-white": 2
+  },
+  "ui/src/components/decisions-focus/FocusQuestionCard.tsx": {
+    "text-white": 1
+  },
+  "ui/src/components/deliverables/DeliverableComments.tsx": {
+    "bg-white": 1
+  },
+  "ui/src/components/deliverables/DeliverableDocument.tsx": {
+    "bg-white": 3
+  },
   "ui/src/components/environment-variables-editor/Row.tsx": {
-    "bg-amber-500": 1,
     "bg-amber-500/10": 4,
     "bg-amber-500/15": 1,
+    "bg-amber-500/[0.06]": 1,
     "border-amber-500": 1,
     "border-amber-500/70": 2,
     "ring-amber-500/20": 1,
@@ -857,7 +931,8 @@
     "text-amber-300": 4,
     "text-amber-300/90": 1,
     "text-amber-700": 4,
-    "text-amber-700/90": 1
+    "text-amber-700/90": 1,
+    "text-white": 1
   },
   "ui/src/components/issue-chat/IssueChatAssistantMessage.tsx": {
     "text-amber-200": 1,
@@ -941,6 +1016,11 @@
     "text-red-700": 1,
     "text-red-800": 1
   },
+  "ui/src/components/issue-output/IssueOutputSection.tsx": {
+    "bg-black/65": 1,
+    "text-white": 1,
+    "text-white/65": 1
+  },
   "ui/src/components/issue-output/OutputFileTile.tsx": {
     "bg-amber-500/15": 1,
     "bg-emerald-500/15": 1,
@@ -953,6 +1033,12 @@
     "text-indigo-300": 1,
     "text-red-300": 1,
     "text-red-700": 1
+  },
+  "ui/src/components/issue-output/OutputPrimaryCard.tsx": {
+    "bg-black": 2
+  },
+  "ui/src/components/issue-output/OutputVideoPlayer.tsx": {
+    "bg-black": 1
   },
   "ui/src/components/routine-sections/editable-sections.production.tsx": {
     "bg-amber-500/5": 1,
@@ -1008,7 +1094,8 @@
     "bg-amber-500/5": 1,
     "border-amber-500/25": 1,
     "text-amber-200": 1,
-    "text-amber-800": 1
+    "text-amber-800": 1,
+    "text-white": 1
   },
   "ui/src/components/task-chat/TaskChatCompactInteractionCard.tsx": {
     "bg-emerald-500/10": 1,
@@ -1019,8 +1106,27 @@
     "text-emerald-300": 2,
     "text-emerald-700": 2
   },
+  "ui/src/components/task-chat/TaskChatDescriptionBubble.tsx": {
+    "text-white": 1
+  },
   "ui/src/components/task-chat/TaskChatLiveRunPill.tsx": {
     "bg-emerald-500/70": 1
+  },
+  "ui/src/components/team-chat/TeamChatPollCard.tsx": {
+    "bg-white/10": 1,
+    "bg-white/15": 1
+  },
+  "ui/src/components/team-chat/TeamChatThread.tsx": {
+    "bg-black/10": 1
+  },
+  "ui/src/components/ui/badge.tsx": {
+    "text-white": 1
+  },
+  "ui/src/components/ui/button.tsx": {
+    "text-white": 1
+  },
+  "ui/src/components/ui/filter-count-badge.tsx": {
+    "text-white": 1
   },
   "ui/src/features/connections/ConnectionSetupFlow.tsx": {
     "bg-emerald-500/10": 1,
@@ -1112,17 +1218,17 @@
   "ui/src/lib/work-mode-meta.ts": {
     "bg-amber-50/40": 1,
     "bg-amber-50/60": 1,
-    "bg-amber-500": 2,
     "bg-amber-500/10": 1,
     "bg-amber-500/15": 2,
     "bg-amber-500/25": 2,
+    "bg-amber-500/[0.07]": 2,
     "bg-sky-50": 1,
     "bg-sky-50/40": 1,
     "bg-sky-50/60": 1,
-    "bg-sky-500": 2,
     "bg-sky-500/10": 1,
     "bg-sky-500/15": 2,
     "bg-sky-500/25": 2,
+    "bg-sky-500/[0.07]": 2,
     "border-amber-500/40": 1,
     "border-amber-500/50": 2,
     "border-amber-500/60": 2,
@@ -1153,7 +1259,7 @@
     "bg-blue-500/20": 1,
     "text-amber-500": 2,
     "text-blue-400": 1,
-    "text-blue-600": 1
+    "text-blue-700": 1
   },
   "ui/src/pages/ApprovalDetail.tsx": {
     "bg-green-100": 1,
@@ -1271,7 +1377,7 @@
     "text-red-50": 1,
     "text-red-700": 1,
     "text-red-900": 1,
-    "text-red-900/70": 1,
+    "text-red-900/85": 1,
     "text-red-950": 1
   },
   "ui/src/pages/DesignGuide.tsx": {
@@ -1321,12 +1427,13 @@
     "border-emerald-500/30": 1
   },
   "ui/src/pages/InviteUxLab.tsx": {
-    "bg-amber-500": 1,
     "bg-amber-500/10": 1,
-    "bg-cyan-500": 2,
-    "bg-emerald-500": 1,
+    "bg-amber-500/[0.08]": 1,
+    "bg-cyan-500/[0.08]": 2,
     "bg-emerald-500/10": 1,
-    "bg-rose-500": 2,
+    "bg-emerald-500/[0.08]": 1,
+    "bg-rose-500/[0.07]": 1,
+    "bg-rose-500/[0.08]": 1,
     "bg-zinc-100": 2,
     "bg-zinc-800": 1,
     "bg-zinc-950": 5,
@@ -1358,7 +1465,7 @@
     "text-zinc-950": 2
   },
   "ui/src/pages/IssueChatUxLab.tsx": {
-    "bg-cyan-500": 1,
+    "bg-cyan-500/[0.08]": 1,
     "bg-emerald-500/70": 1,
     "border-cyan-500/25": 1,
     "text-cyan-300": 5,
@@ -1431,8 +1538,8 @@
   "ui/src/pages/PluginManager.tsx": {
     "bg-amber-500/10": 2,
     "bg-amber-500/5": 1,
-    "bg-red-500": 2,
     "bg-red-500/10": 1,
+    "bg-red-500/[0.06]": 2,
     "border-amber-500/30": 2,
     "border-red-500/25": 2,
     "border-red-500/30": 1,
@@ -1469,6 +1576,10 @@
     "text-yellow-400": 1,
     "text-yellow-600": 1
   },
+  "ui/src/pages/ProfileSettings.tsx": {
+    "bg-black/0": 1,
+    "bg-black/14": 2
+  },
   "ui/src/pages/ProjectDetail.tsx": {
     "bg-red-400": 1,
     "bg-red-500/10": 1,
@@ -1493,7 +1604,11 @@
     "text-red-600": 3
   },
   "ui/src/pages/RunTranscriptUxLab.tsx": {
-    "bg-cyan-500": 6,
+    "bg-cyan-500": 1,
+    "bg-cyan-500/[0.04]": 2,
+    "bg-cyan-500/[0.05]": 1,
+    "bg-cyan-500/[0.08]": 1,
+    "bg-cyan-500/[0.10]": 1,
     "border-cyan-500/20": 1,
     "border-cyan-500/25": 3,
     "border-cyan-500/35": 1,
@@ -1540,7 +1655,8 @@
     "text-green-300": 1,
     "text-green-700": 1,
     "text-red-300": 1,
-    "text-red-700": 1
+    "text-red-700": 1,
+    "text-white": 1
   },
   "ui/src/pages/StatusCards/StatusCardDetailDrawer.tsx": {
     "text-amber-500": 1
@@ -1557,7 +1673,7 @@
     "text-orange-500": 1
   },
   "ui/src/pages/SystemNoticeUxLab.tsx": {
-    "bg-amber-500": 1,
+    "bg-amber-500/[0.08]": 1,
     "bg-red-500/10": 1,
     "border-amber-500/25": 1,
     "border-red-500/35": 1,
@@ -1628,6 +1744,9 @@
     "text-emerald-300": 1,
     "text-emerald-700": 1
   },
+  "ui/src/pages/apps/AppLogo.tsx": {
+    "text-white": 3
+  },
   "ui/src/pages/apps/Browse.tsx": {
     "text-amber-400": 1,
     "text-amber-600": 1,
@@ -1635,9 +1754,9 @@
     "text-emerald-600": 1
   },
   "ui/src/pages/apps/Connections.tsx": {
-    "bg-amber-500": 1,
     "bg-amber-500/10": 2,
     "bg-amber-500/15": 1,
+    "bg-amber-500/[0.06]": 1,
     "bg-emerald-500/10": 1,
     "bg-red-500/10": 2,
     "bg-red-500/15": 1,
@@ -1873,5 +1992,8 @@
     "text-red-700": 1,
     "text-slate-600": 1,
     "text-slate-700": 1
+  },
+  "ui/src/plugins/launchers.tsx": {
+    "bg-black/45": 1
   }
 }

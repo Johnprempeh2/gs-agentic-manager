@@ -32,15 +32,40 @@ function fixture(files) {
 
 test("counts palette classes with variants and opacity, ignores tokens and lookalikes", () => {
   const counts = countNamedColors(
-    `<div className="bg-amber-100 dark:text-red-600 hover:border-zinc-800/50 border-t-sky-500 ` +
-      `bg-status-warning text-muted-foreground bg-white text-red-6000 my-bg-red-500 bg-red-500-x" />`,
+    `<div className="bg-amber-100 dark:text-red-600 hover:border-zinc-800/50 border-t-sky-500 bg-red-500/[0.12] ` +
+      `bg-status-warning text-muted-foreground text-red-6000 my-bg-red-500 bg-red-500-x" />`,
   );
   assert.deepEqual(counts, {
     "bg-amber-100": 1,
     "text-red-600": 1,
     "border-zinc-800/50": 1,
     "border-t-sky-500": 1,
+    "bg-red-500/[0.12]": 1,
   });
+});
+
+test("counts raw black and white tints, ignores token lookalikes", () => {
+  const counts = countNamedColors(
+    `<div className="bg-black/[0.18] bg-black/60 text-white hover:bg-white/20 border-white/10 shadow-black/10 ` +
+      `bg-background/50 text-foreground bg-blackish text-white-ish my-bg-black blacklist" />`,
+  );
+  assert.deepEqual(counts, {
+    "bg-black/[0.18]": 1,
+    "bg-black/60": 1,
+    "text-white": 1,
+    "bg-white/20": 1,
+    "border-white/10": 1,
+    "shadow-black/10": 1,
+  });
+});
+
+test("adding a raw black tint to a file fails the check", (t) => {
+  const f = fixture({ "A.tsx": `"bg-muted/40"` });
+  t.after(f.cleanup);
+  f.exec(["--init"]);
+  f.write("A.tsx", `"bg-black/[0.18]"`);
+  assert.equal(f.exec(), 1);
+  assert.match(f.lines.join("\n"), /bg-black\/\[0\.18\] \(0 → 1\)/);
 });
 
 test("same counts pass", (t) => {
