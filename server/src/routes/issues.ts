@@ -333,6 +333,7 @@ import {
   hasCompanyAccess,
   hasCompanyBoardRole,
   privateChatViewerUserId,
+  resolveBoardFormalApprovalAuthority,
 } from "./authz.js";
 import {
   assertNoAgentHostWorkspaceCommandMutation,
@@ -552,11 +553,16 @@ const queuedCommentMutationTargetSchema = z.object({
 });
 const queuedCommentSteeringTargetSchema =
   queuedCommentMutationTargetSchema.extend({
-    targetRunId: z.string().min(1),
+    targetRunId: z.string().uuid(),
   });
 const queuedCommentInterruptTargetSchema = queuedCommentMutationTargetSchema.extend({
-  targetRunId: z.string().min(1).nullable(),
+  targetRunId: z.string().uuid().nullable(),
 });
+function requireQueuedCommentIdParam(req: Request): string {
+  const commentId = z.string().uuid().safeParse(req.params.commentId);
+  if (!commentId.success) throw badRequest("Invalid queued message reference");
+  return commentId.data;
+}
 const editQueuedCommentSchema = queuedCommentMutationTargetSchema.extend({
   body: z
     .string()
@@ -4242,7 +4248,7 @@ export function issueRoutes(
       interactionId?: string;
       actionRequestId: string;
       reason?: string;
-      actor: { agentId?: string | null; userId?: string | null };
+      actor: { agentId?: string | null; userId?: string | null; canApproveFormalApproval?: boolean };
     }) => Promise<unknown>;
     approveToolActionRequest?: (input: {
       rememberAction?: boolean;
@@ -4250,7 +4256,7 @@ export function issueRoutes(
       issueId: string;
       interactionId: string;
       actionRequestId: string;
-      actor: { agentId?: string | null; userId?: string | null };
+      actor: { agentId?: string | null; userId?: string | null; canApproveFormalApproval?: boolean };
     }) => Promise<unknown>;
     approveSecretProposal?: (input: {
       companyId: string;
@@ -18243,7 +18249,7 @@ export function issueRoutes(
       assertBoard(req);
       if (!req.actor.userId) throw forbidden("Board user context required");
       const id = req.params.id as string;
-      const commentId = req.params.commentId as string;
+      const commentId = requireQueuedCommentIdParam(req);
       const issue = await getAccessibleResource(
         req,
         res,
@@ -18375,7 +18381,7 @@ export function issueRoutes(
       assertBoard(req);
       if (!req.actor.userId) throw forbidden("Board user context required");
       const id = req.params.id as string;
-      const commentId = req.params.commentId as string;
+      const commentId = requireQueuedCommentIdParam(req);
       const issue = await getAccessibleResource(
         req,
         res,
@@ -18683,7 +18689,7 @@ export function issueRoutes(
       assertBoard(req);
       if (!req.actor.userId) throw forbidden("Board user context required");
       const id = req.params.id as string;
-      const commentId = req.params.commentId as string;
+      const commentId = requireQueuedCommentIdParam(req);
       const issue = await getAccessibleResource(
         req,
         res,
@@ -19174,6 +19180,7 @@ export function issueRoutes(
           actor: {
             agentId: actor.agentId,
             userId: actor.actorType === "user" ? actor.actorId : null,
+            canApproveFormalApproval: resolveBoardFormalApprovalAuthority(req, issue.companyId),
           },
         });
         await markIssueReadByAnsweringUser(req, issue);
@@ -19303,6 +19310,7 @@ export function issueRoutes(
           actor: {
             agentId: actor.agentId,
             userId: actor.actorType === "user" ? actor.actorId : null,
+            canApproveFormalApproval: resolveBoardFormalApprovalAuthority(req, issue.companyId),
           },
         });
         const approval = readObject(approvalResult);
@@ -19598,6 +19606,7 @@ export function issueRoutes(
           actor: {
             agentId: actor.agentId,
             userId: actor.actorType === "user" ? actor.actorId : null,
+            canApproveFormalApproval: resolveBoardFormalApprovalAuthority(req, issue.companyId),
           },
         });
         await markIssueReadByAnsweringUser(req, issue);
