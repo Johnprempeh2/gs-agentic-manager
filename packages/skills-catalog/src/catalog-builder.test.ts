@@ -302,6 +302,83 @@ describe("skills catalog manifest", () => {
     expect(result.manifest.skills[0]?.files.map((file) => file.path)).toEqual(["SKILL.md"]);
   });
 
+  it("retries a pinned GitHub file after a transient 503", async () => {
+    const packageDir = await createCatalogPackage();
+    await writeReference(packageDir, "optional", "research", "remote-research", REMOTE_RESEARCH_REFERENCE);
+    const fetchMock = vi.fn(remoteResearchFetch({ scriptStatuses: [503, 200] }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await buildCatalogManifest({ packageDir, generatedAt: "2026-05-26T00:00:00.000Z" });
+
+    expect(result.errors).toEqual([]);
+    expect(result.manifest.skills[0]!.files.map((file) => file.path)).toEqual(["SKILL.md", "scripts/run.py"]);
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/scripts/run.py"))).toHaveLength(2);
+  });
+
+  it("does not retry a pinned GitHub file that returns 404", async () => {
+    const packageDir = await createCatalogPackage();
+    await writeReference(packageDir, "optional", "research", "remote-research", REMOTE_RESEARCH_REFERENCE);
+    const fetchMock = vi.fn(remoteResearchFetch({ scriptStatuses: [404] }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await buildCatalogManifest({ packageDir, generatedAt: "2026-05-26T00:00:00.000Z" });
+
+    expect(result.errors).toEqual([
+      "catalog/optional/research/remote-research/scripts/run.py failed to fetch pinned GitHub file: HTTP 404.",
+    ]);
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/scripts/run.py"))).toHaveLength(1);
+  });
+
+  it("reuses the existing manifest entry when a non-entrypoint pinned file stays unavailable", async () => {
+    const packageDir = await createCatalogPackage();
+    await writeReference(packageDir, "optional", "research", "remote-research", REMOTE_RESEARCH_REFERENCE);
+    await fs.mkdir(path.join(packageDir, "generated"), { recursive: true });
+    await fs.writeFile(
+      path.join(packageDir, "generated", "catalog.json"),
+      formatCatalogManifest({
+        schemaVersion: 1,
+        packageName: "@greatstone/skills-catalog",
+        packageVersion: "0.3.1",
+        generatedAt: "2026-05-26T00:00:00.000Z",
+        skills: [{
+          id: "paperclipai:optional:research:remote-research",
+          key: "paperclipai/optional/research/remote-research",
+          kind: "optional",
+          category: "research",
+          slug: "remote-research",
+          name: "Remote Research",
+          description: "Research recent discussion from a pinned upstream skill.",
+          path: "catalog/optional/research/remote-research",
+          entrypoint: "SKILL.md",
+          trustLevel: "scripts_executables",
+          compatibility: "compatible",
+          defaultInstall: false,
+          recommendedForRoles: ["researcher"],
+          requires: [],
+          tags: ["research"],
+          files: [
+            { path: "SKILL.md", kind: "skill", sizeBytes: 128, sha256: "a".repeat(64) },
+            { path: "scripts/run.py", kind: "script", sizeBytes: 14, sha256: "b".repeat(64) },
+          ],
+          contentHash: `sha256:${"c".repeat(64)}`,
+          source: {
+            ...REMOTE_RESEARCH_REFERENCE.source,
+            url: "https://github.com/example/remote-skill/tree/v1.0.0/skills/remote-research",
+          },
+        }],
+      }),
+      "utf8",
+    );
+    const fetchMock = vi.fn(remoteResearchFetch({ scriptStatuses: [503, 503, 503] }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await buildCatalogManifest({ packageDir, generatedAt: "2026-05-26T00:00:00.000Z" });
+
+    expect(result.errors).toEqual([]);
+    expect(result.manifest.skills[0]?.files.map((file) => file.sha256)).toEqual(["a".repeat(64), "b".repeat(64)]);
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/scripts/run.py"))).toHaveLength(3);
+  });
+
   it("reports frontmatter, directory, uniqueness, and inventory errors together", async () => {
     const packageDir = await createCatalogPackage();
     await writeSkill(packageDir, "bundled", "Bad_Category", "duplicate", {
@@ -369,6 +446,46 @@ describe("skills catalog manifest", () => {
     );
   });
 });
+
+const REMOTE_RESEARCH_REFERENCE = {
+  source: {
+    type: "github" as const,
+    hostname: "github.com",
+    owner: "example",
+    repo: "remote-skill",
+    ref: "v1.0.0",
+    commit: "0123456789abcdef0123456789abcdef01234567",
+    path: "skills/remote-research",
+  },
+  files: ["SKILL.md", "scripts/**"],
+  recommendedForRoles: ["researcher"],
+  tags: ["research"],
+};
+
+// Serves the remote-research tree and SKILL.md; scripts/run.py answers with
+// each status in turn (the last one repeats).
+function remoteResearchFetch(options: { scriptStatuses: number[] }) {
+  const skillMarkdown = "---\nname: Remote Research\ndescription: Research recent discussion from a pinned upstream skill.\n---\n";
+  const script = "print('hello')\n";
+  let scriptCalls = 0;
+  return async (url: string) => {
+    if (url.includes("/git/trees/")) {
+      return new Response(JSON.stringify({
+        tree: [
+          { path: "skills/remote-research/SKILL.md", type: "blob", size: Buffer.byteLength(skillMarkdown) },
+          { path: "skills/remote-research/scripts/run.py", type: "blob", size: Buffer.byteLength(script) },
+        ],
+      }), { status: 200 });
+    }
+    if (url.endsWith("/skills/remote-research/SKILL.md")) return new Response(skillMarkdown, { status: 200 });
+    if (url.endsWith("/skills/remote-research/scripts/run.py")) {
+      const status = options.scriptStatuses[Math.min(scriptCalls, options.scriptStatuses.length - 1)]!;
+      scriptCalls += 1;
+      return new Response(status === 200 ? script : "unavailable", { status });
+    }
+    return new Response("not found", { status: 404 });
+  };
+}
 
 async function createCatalogPackage() {
   const packageDir = await fs.mkdtemp(path.join(os.tmpdir(), "skills-catalog-"));
