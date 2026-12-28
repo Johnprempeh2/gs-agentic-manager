@@ -78,6 +78,8 @@ test("the committed R2 budgets judge the platform rate, not login refusals, and 
   assert.deepEqual(failing({}), []);
   assert.deepEqual(failing({ failureRate: 0.2, loginRefusals: 30 }), [], "a login outage alone does not break R2");
   assert.deepEqual(failing({ platformFailureRate: 0.02 }), ["r2-platform-failure-rate"], "a 2% week passed the old 8% limit and fails the 1.5% one (GRE-7661)");
+  assert.deepEqual(failing({ platformFailureRate: 0.012 }), ["r2-platform-failure-rate"], "a 1.2% week passed the old 1.5% limit and fails the 1.0% one (GRE-10181)");
+  assert.deepEqual(failing({ platformFailureRate: 0.006 }), [], "the worst week in the baseline window (0.60%) still passes (GRE-10181)");
   assert.deepEqual(failing({ unattendedRecoveryShare: 0.3 }), ["r2-unattended-recovery-share"]);
 });
 
