@@ -1529,7 +1529,6 @@ Terminal states: `done`, `cancelled`
 | GET    | `/api/companies/:companyId/costs/by-agent`   | Costs by agent                     |
 | GET    | `/api/companies/:companyId/costs/by-project` | Costs by project                   |
 | GET    | `/api/companies/:companyId/activity`         | Activity log. Filters: `agentId`, `entityType`, `entityId`, `action` (comma list, up to 20), `since` (ISO date), `limit` (up to 500) |
-| GET    | `/api/companies/:companyId/activity/mine`    | Board users only: what others did on your own tasks (comments, status changes, questions, files). Filters: `since` (ISO date, default 14 days ago), `limit` (up to 200) |
 | GET    | `/api/companies/:companyId/dashboard`        | Company health summary             |
 
 ### Secrets
