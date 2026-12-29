@@ -62,13 +62,24 @@ struct BackdropPicture: View {
         if let image = own.image {
             Color(rgb: shade.page)
                 .overlay {
-                    Image(uiImage: image).resizable().scaledToFill()
-                        // What the page over it washes out.
-                        .saturation(1.6)
-                        .opacity((1 - Readable.veil(shade, over: own.ends)) * min(1, strength.squareRoot()))
+                    GeometryReader { space in
+                        let here = space.frame(in: theme == nil ? .global : .local)
+                        // One picture behind every pane of the window, not one in each.
+                        let all = theme == nil ? Self.window ?? here : here
+                        Image(uiImage: image).resizable().scaledToFill()
+                            .frame(width: all.width, height: all.height)
+                            .offset(x: all.minX - here.minX, y: all.minY - here.minY)
+                            // What the page over it washes out.
+                            .saturation(1.6)
+                            .opacity((1 - Readable.veil(shade, over: own.ends)) * min(1, strength.squareRoot()))
+                    }
                 }
                 .clipped()
         }
+    }
+
+    private static var window: CGRect? {
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.bounds }.first
     }
 
     private func drawing(_ shade: ThemeShade) -> some View {
