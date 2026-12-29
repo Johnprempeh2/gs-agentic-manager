@@ -16,6 +16,13 @@ enum WidgetBridge {
         WidgetCenter.shared.reloadAllTimelines()
     }
 
+    /// The widgets wear the person's theme. Not removed on sign out: it says nothing about anyone.
+    static func publish(theme: ThemeChoice) {
+        guard theme != ThemeChoice.shared else { return }
+        store(Data(theme.rawValue.utf8), service: ThemeChoice.service)
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
     static func refresh() {
         WidgetCenter.shared.reloadAllTimelines()
     }

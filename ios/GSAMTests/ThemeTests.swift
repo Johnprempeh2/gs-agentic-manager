@@ -38,13 +38,23 @@ import UIKit
         ThemeChoice.current = theme
         for dark in [false, true] {
             let shade = theme.shade(dark: dark), traits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
-            for colour in ["backlog", "todo", "in_progress", "in_review", "blocked", "done"].map(GS.status) + [GS.destructive] {
+            for colour in ["backlog", "todo", "in_progress", "in_review", "blocked", "done"].map(GS.status) + [GS.destructive, W.accent, W.soft, W.blocked, W.amber] {
                 var (r, g, b): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
                 UIColor(colour).resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: nil)
                 let rgb = UInt32((r * 255).rounded()) << 16 | UInt32((g * 255).rounded()) << 8 | UInt32((b * 255).rounded())
                 #expect(contrast(rgb, shade.page) >= 4.5)
                 #expect(contrast(rgb, shade.card) >= 4.5)
             }
+        }
+    }
+
+    /// The widgets cannot see the app's settings, so the app hands its theme over.
+    @MainActor @Test func widgetsAreHandedTheTheme() {
+        let before = ThemeChoice.shared
+        defer { WidgetBridge.publish(theme: before) }
+        for theme in [ThemeChoice.black, .violet, .greatstone] {
+            WidgetBridge.publish(theme: theme)
+            #expect(ThemeChoice.shared == theme)
         }
     }
 

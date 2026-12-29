@@ -18,7 +18,6 @@ struct NewsWidgetView: View {
     /// Set by the tests' renders; a widget reads its family from the environment.
     var family: WidgetFamily? = nil
     @Environment(\.widgetFamily) private var environmentFamily
-    @Environment(\.colorScheme) private var scheme
 
     private var size: WidgetFamily { family ?? environmentFamily }
     private var headline: String? { if case let .news(text) = entry.state { text } else { nil } }
@@ -52,14 +51,14 @@ struct NewsWidgetView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Image("GreatstoneMark").renderingMode(.template).resizable().scaledToFit()
-                        .frame(height: 14).foregroundStyle(scheme == .dark ? W.lime : W.emerald)
-                    Text("NEWS").font(W.font(10, "Montserrat-SemiBold")).kerning(1).foregroundStyle(.secondary)
+                        .frame(height: 14).foregroundStyle(W.accent)
+                    Text("NEWS").font(W.font(10, "Montserrat-SemiBold")).kerning(1).foregroundStyle(.soft)
                     Spacer(minLength: 0)
                 }
                 Spacer(minLength: 0)
                 Text(text)
                     .font(headline == nil ? W.font(12, "Montserrat-Medium") : W.font(size == .systemMedium ? 20 : 15))
-                    .foregroundStyle(headline == nil ? .secondary : .primary)
+                    .foregroundStyle(headline == nil ? AnyShapeStyle(.soft) : AnyShapeStyle(.primary))
                     .lineLimit(size == .systemMedium ? 4 : 6)
                     .minimumScaleFactor(0.7)
             }

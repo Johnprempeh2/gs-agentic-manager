@@ -89,7 +89,7 @@ struct NeedsYouWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "NeedsYou", provider: NeedsYouProvider()) { entry in
             NeedsYouView(entry: entry)
-                .containerBackground(for: .widget) { WidgetBackground() }
+                .widgetPage()
         }
         .configurationDisplayName("Needs you")
         .description("What your agents are waiting on, with one-tap Approve.")
@@ -102,7 +102,7 @@ struct ApprovalsWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "Approvals", provider: NeedsYouProvider(approvals: true)) { entry in
             NeedsYouView(entry: entry)
-                .containerBackground(for: .widget) { WidgetBackground() }
+                .widgetPage()
         }
         .configurationDisplayName("Approvals")
         .description("Approvals waiting on you. Low-stakes ones approve in one tap.")
@@ -116,7 +116,7 @@ struct NeedsYouView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.widgetRenderingMode) private var mode
 
-    private var accent: Color { scheme == .dark ? W.lime : W.emerald }
+    private let accent = W.accent
     private var data: NeedsYou { entry.data }
     private var noun: String { entry.approvals ? (data.count == 1 ? "approval" : "approvals") : (data.count == 1 ? "decision" : "decisions") }
 
@@ -186,7 +186,7 @@ struct NeedsYouView: View {
         HStack(spacing: 6) {
             Image("GreatstoneMark").renderingMode(.template).resizable().scaledToFit()
                 .frame(height: 14).foregroundStyle(accent)
-            Text(entry.approvals ? "APPROVALS" : "NEEDS YOU").font(W.font(10, "Montserrat-SemiBold")).kerning(1).foregroundStyle(.secondary)
+            Text(entry.approvals ? "APPROVALS" : "NEEDS YOU").font(W.font(10, "Montserrat-SemiBold")).kerning(1).foregroundStyle(.soft)
             Spacer(minLength: 0)
         }
     }
@@ -201,7 +201,7 @@ struct NeedsYouView: View {
                 .contentTransition(.numericText())
             Text(subtitle)
                 .font(W.font(12, "Montserrat-Medium"))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.soft)
                 .lineLimit(2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -215,7 +215,7 @@ struct NeedsYouView: View {
                 header
                 Spacer(minLength: 0)
                 Text("\(data.count)").font(W.font(40)).foregroundStyle(data.count > 0 ? accent : .primary)
-                Text(noun).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.secondary)
+                Text(noun).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.soft)
             }
             .frame(width: 92, alignment: .leading)
             .accessibilityElement(children: .combine)
@@ -228,13 +228,13 @@ struct NeedsYouView: View {
                 } else if let top = data.top {
                     Text(top.title).font(W.font(14)).lineLimit(2)
                     if let text = top.recommendation?.text {
-                        Text(text).font(W.font(11, "Montserrat-Medium")).foregroundStyle(.secondary).lineLimit(2)
+                        Text(text).font(W.font(11, "Montserrat-Medium")).foregroundStyle(.soft).lineLimit(2)
                     }
                     Spacer(minLength: 0)
                     buttons(top)
                 } else {
                     Spacer(minLength: 0)
-                    Text(subtitle).font(W.font(14)).foregroundStyle(.secondary)
+                    Text(subtitle).font(W.font(14)).foregroundStyle(.soft)
                     Spacer(minLength: 0)
                 }
             }

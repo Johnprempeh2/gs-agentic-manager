@@ -23,7 +23,7 @@ struct NewsWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "News", provider: NewsProvider()) { entry in
             NewsWidgetView(entry: entry)
-                .containerBackground(for: .widget) { WidgetBackground() }
+                .widgetPage()
         }
         .configurationDisplayName("News")
         .description("The day's headline from Intelligence.")

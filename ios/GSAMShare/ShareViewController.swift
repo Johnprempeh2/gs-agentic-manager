@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
+        ThemeChoice.readShared()
+        overrideUserInterfaceStyle = UIUserInterfaceStyle(ThemeChoice.current.fixed)
         let api = WidgetCredential.read().map { credential in
             ShareAPI(server: credential.server, token: credential.token) { try await URLSession.shared.data(for: $0) }
         }
