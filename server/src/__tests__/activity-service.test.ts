@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   activityLog,
   agents,
+  authUsers,
   companies,
   createDb,
   documentRevisions,
@@ -12,6 +13,8 @@ import {
   issueComments,
   issueDocuments,
   issues,
+  issueThreadInteractions,
+  issueWorkProducts,
 } from "@greatstone/db";
 import { ISSUE_CONTINUATION_SUMMARY_DOCUMENT_KEY } from "@greatstone/shared";
 import {
@@ -61,6 +64,8 @@ describeEmbeddedPostgres("activity service", () => {
 
   afterEach(async () => {
     await db.delete(activityLog);
+    await db.delete(issueThreadInteractions);
+    await db.delete(issueWorkProducts);
     await db.delete(issueComments);
     await db.delete(issueDocuments);
     await db.delete(documentRevisions);
@@ -69,6 +74,7 @@ describeEmbeddedPostgres("activity service", () => {
     await db.delete(heartbeatRuns);
     await db.delete(agents);
     await db.delete(companies);
+    await db.delete(authUsers);
   });
 
   afterAll(async () => {
@@ -103,6 +109,79 @@ describeEmbeddedPostgres("activity service", () => {
     const nextMode = workMode === "planning" ? "standard" : "planning";
     await service.update(task.id, { workMode: nextMode });
     expect((await service.getById(task.id))?.workMode).toBe(nextMode);
+  });
+
+  it("tells a person what others did on their own tasks, and nothing else", async () => {
+    const [companyId, otherCompanyId, agentId] = [randomUUID(), randomUUID(), randomUUID()];
+    const [mine, theirs, chat, hidden, elsewhere] = Array.from({ length: 5 }, () => randomUUID());
+    const [said, deleted, productId, questionId] = Array.from({ length: 4 }, () => randomUUID());
+    const at = (minute: number) => new Date(Date.UTC(2026, 11, 29, 10, minute));
+    await db.insert(authUsers).values(["me", "kofi"].map((id) => ({
+      id, name: id === "me" ? "Me" : "Kofi", email: `${id}@example.com`, createdAt: at(0), updatedAt: at(0),
+    })));
+    await db.insert(companies).values([
+      { id: companyId, name: "One", issuePrefix: "ONE" },
+      { id: otherCompanyId, name: "Two", issuePrefix: "TWO" },
+    ]);
+    await db.insert(agents).values({ id: agentId, companyId, name: "Mica", role: "engineer", status: "idle", adapterType: "codex_local" });
+    await db.insert(issues).values([
+      { id: mine, companyId, title: "Mine", status: "in_review", createdByUserId: "me" },
+      { id: theirs, companyId, title: "Theirs", status: "todo", createdByUserId: "kofi" },
+      { id: chat, companyId, title: "Chat", status: "todo", createdByUserId: "me", assigneeAgentId: agentId, conversationAgentId: agentId, conversationUserId: "me", conversationState: "active" },
+      { id: hidden, companyId, title: "Hidden", status: "todo", createdByUserId: "me", hiddenAt: at(0) },
+      { id: elsewhere, companyId: otherCompanyId, title: "Elsewhere", status: "todo", createdByUserId: "me" },
+    ]);
+    await db.insert(issueComments).values([
+      { id: said, companyId, issueId: mine, authorAgentId: agentId, body: `The **header** is ready. ${"x".repeat(900)}` },
+      { id: deleted, companyId, issueId: mine, authorAgentId: agentId, body: "Oops", deletedAt: at(5) },
+    ]);
+    await db.insert(issueWorkProducts).values({ id: productId, companyId, issueId: mine, type: "document", provider: "paperclip", title: "Header draft", status: "active" });
+    await db.insert(issueThreadInteractions).values({
+      id: questionId, companyId, issueId: mine, kind: "ask_user_questions", title: "Which colour?", summary: "Two are close.",
+      createdByAgentId: agentId, payload: { version: 1, questions: [] } as never,
+    });
+    const row = (minute: number, action: string, details: Record<string, unknown> = {}, over: Partial<typeof activityLog.$inferInsert> = {}) => ({
+      companyId, actorType: "agent", actorId: agentId, action, entityType: "issue", entityId: mine, details, createdAt: at(minute), ...over,
+    });
+    await db.insert(activityLog).values([
+      row(1, "issue.comment_added", { commentId: said }),
+      row(2, "issue.updated", { status: "in_review", _previous: { status: "in_progress" } }),
+      row(3, "issue.work_product_created", { workProductId: productId }),
+      row(4, "issue.thread_interaction_created", { interactionId: questionId }),
+      row(5, "issue.attachment_added", { originalFilename: "header.png" }),
+      row(6, "issue.updated", { assigneeUserId: "me", _previous: { assigneeUserId: null } }, { actorType: "user", actorId: "kofi" }),
+      row(7, "issue.document_updated", { key: "plan", title: "Plan" }),
+      // None of these is an update for me.
+      row(10, "issue.comment_added", { commentId: deleted }),
+      row(11, "issue.updated", { priority: "high", _previous: { priority: "low" } }),
+      row(12, "issue.updated", { status: "todo", _previous: { status: "todo" } }),
+      row(13, "issue.document_updated", { key: ISSUE_CONTINUATION_SUMMARY_DOCUMENT_KEY }),
+      row(14, "issue.updated", { status: "done", _previous: { status: "todo" } }, { actorType: "user", actorId: "me" }),
+      row(15, "issue.updated", { status: "done", _previous: { status: "todo" } }, { actorType: "system", actorId: "system" }),
+      row(16, "issue.checked_out"),
+      row(17, "issue.attachment_added", { originalFilename: "a.png" }, { entityId: theirs }),
+      row(18, "issue.attachment_added", { originalFilename: "b.png" }, { entityId: chat }),
+      row(19, "issue.attachment_added", { originalFilename: "c.png" }, { entityId: hidden }),
+      row(20, "issue.attachment_added", { originalFilename: "d.png" }, { entityId: elsewhere, companyId: otherCompanyId }),
+      row(0, "issue.attachment_added", { originalFilename: "old.png" }, { createdAt: new Date(Date.UTC(2026, 10, 1)) }),
+    ]);
+
+    const since = new Date(Date.UTC(2026, 11, 20));
+    const updates = await activityService(db).forUser({ companyId, userId: "me", since, limit: 50 });
+
+    expect(updates.map((update) => [update.createdAt.getUTCMinutes(), update.actorName, update.name])).toEqual([
+      [7, "Mica", "Plan"], [6, "Kofi", null], [5, "Mica", "header.png"], [4, "Mica", "Which colour?"],
+      [3, "Mica", "Header draft"], [2, "Mica", null], [1, "Mica", null],
+    ]);
+    expect(updates[1]).toMatchObject({ givenToMe: true, issueId: mine });
+    expect(updates[3]).toMatchObject({ interactionKind: "ask_user_questions", words: "Two are close." });
+    expect(updates[5]).toMatchObject({ status: "in_review", previousStatus: "in_progress", givenToMe: false });
+    expect(updates[6].words).toMatch(/^The \*\*header\*\* is ready\./);
+    expect(updates[6].words).toHaveLength(600);
+    // Someone who took no part hears nothing about it.
+    expect((await activityService(db).forUser({ companyId, userId: "kofi", since, limit: 50 })).map((update) => update.issueId)).toEqual(expect.not.arrayContaining([hidden, chat, elsewhere]));
+    // At most `limit`: the deleted comment is counted, then dropped.
+    expect((await activityService(db).forUser({ companyId, userId: "me", since, limit: 3 })).map((update) => update.name)).toEqual(["Plan", null]);
   });
 
   it("limits company activity lists", async () => {
