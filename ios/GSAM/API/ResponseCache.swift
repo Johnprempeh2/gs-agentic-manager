@@ -28,7 +28,7 @@ final class ResponseCache: Sendable {
         if path.hasPrefix("/api/pipelines/") { return true }
         guard path.hasPrefix("/api/companies/") else { return false }
         let suffixes = ["/attention", "/blocked-work", "/morning-summary", "/decisions-feed", "/issues", "/agents", "/chats", "/team-chats", "/projects",
-                        "/resource-memberships/me", "/pipelines", "/goals", "/deliverables", "/organisations", "/calendar"]
+                        "/resource-memberships/me", "/pipelines", "/goals", "/deliverables", "/organisations", "/calendar", "/activity/mine"]
         return path.contains("/intelligence/") || suffixes.contains { path.hasSuffix($0) }
     }
 

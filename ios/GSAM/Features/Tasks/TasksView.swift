@@ -23,7 +23,7 @@ struct TasksView: View {
         NavigationStack(path: $path) {
             Group {
                 if section == .updates, let inbox {
-                    InboxList(model: inbox, session: session)
+                    InboxList(model: inbox, session: session) { path.append($0) }
                 } else if model.layout == .board {
                     TaskBoardView(model: model, showsCompany: session.companies.count > 1, search: $searchFocused, onMove: move)
                 } else {

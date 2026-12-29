@@ -40,14 +40,21 @@ final class InboxModel: FreshLoading {
         var id: String { rawValue }
         var label: String {
             switch self {
-            case .mine: "Mine"
+            case .mine: "All"
             case .unread: "Unread"
-            case .recent: "Recent"
+            case .recent: "With archived"
             }
         }
     }
 
     private(set) var state: LoadState<[TaskRow]> = .loading
+    /// What others did, by task, newest first. Nil when no server could say
+    /// (an older one): the page then shows where each task stands.
+    private(set) var updates: [String: [TaskUpdate]]?
+    /// False until the first answer, so rows never change shape as it lands.
+    private(set) var updatesTried = false
+    /// Every agent by id, for the picture beside what it did.
+    private(set) var agents: [String: Agent] = [:]
     var filter: Filter = .mine
     var actionError: String?
     /// The last archived row, for Undo.
@@ -109,6 +116,49 @@ final class InboxModel: FreshLoading {
         return (rows.sorted { $0.task.activityAt > $1.task.activityAt }, folded)
     }
 
+    /// Asked for by the Updates page only: Today and the badge need the tasks alone.
+    func loadUpdates() async {
+        await SavedAnswers.first(if: !updatesTried) { await loadUpdates() }
+        let client = session.client
+        let answers = await withTaskGroup(of: [TaskUpdate]?.self) { group in
+            for company in session.companies {
+                // Any failure falls back to the plain rows; a sign-out shows on the task list.
+                group.addTask { try? await client.taskUpdates(companyId: company.id) }
+            }
+            return await group.reduce(into: [[TaskUpdate]?]()) { $0.append($1) }
+        }
+        guard !Task.isCancelled else { return }
+        let found = answers.compactMap { $0 }
+        if SavedAnswers.only, found.isEmpty { return }
+        if !found.isEmpty {
+            updates = Dictionary(grouping: found.joined().map(\.readable), by: \.issueId)
+                .mapValues { TaskUpdate.merged($0) }
+        }
+        updatesTried = true
+    }
+
+    /// The newest activity on screen: when it moves, there is news to fetch.
+    var newestActivity: Date? {
+        guard case let .loaded(rows) = state else { return nil }
+        return rows.map(\.task.activityAt).max() ?? .distantPast
+    }
+
+    /// The page's cards, newest first: each task with what happened on it. With
+    /// updates to show, a task nobody else touched is left out unless unread.
+    func stacks(_ group: TaskUpdate.Group? = nil) -> [UpdateStack] {
+        let threads = threads
+        return threads.rows.compactMap { row -> UpdateStack? in
+            let tasks = [row] + (threads.folded[row.id] ?? [])
+            let events = tasks.flatMap { task in
+                (updates?[task.id] ?? []).filter { group == nil || $0.kind.group == group }.map { UpdateStack.Event(update: $0, row: task) }
+            }.sorted { $0.update.createdAt > $1.update.createdAt }
+            let unread = row.task.isUnreadForMe == true
+            guard !events.isEmpty || (group == nil && (updates == nil || unread || filter == .recent)) else { return nil }
+            return UpdateStack(row: row, events: events, subtasks: tasks.count - 1)
+        }
+        .sorted { $0.date > $1.date }
+    }
+
     /// "Updates in 2 sub-tasks".
     nonisolated static func summary(_ count: Int) -> String {
         count == 1 ? "Updates in 1 sub-task" : "Updates in \(count) sub-tasks"
@@ -116,6 +166,7 @@ final class InboxModel: FreshLoading {
 
     nonisolated static func sectionSymbol(_ title: String) -> String {
         switch title {
+        case "New": "sparkles"
         case "Today": "sun.max"
         case "Yesterday": "moon"
         case "This week": "calendar"
@@ -124,10 +175,14 @@ final class InboxModel: FreshLoading {
     }
 
     nonisolated static func grouped(_ rows: [TaskRow], now: Date = Date(), calendar: Calendar = .current) -> [(title: String, rows: [TaskRow])] {
+        grouped(rows, date: \.task.activityAt, now: now, calendar: calendar)
+    }
+
+    nonisolated static func grouped<Item>(_ rows: [Item], date dateOf: (Item) -> Date, now: Date = Date(), calendar: Calendar = .current) -> [(title: String, rows: [Item])] {
         var order: [String] = []
-        var buckets: [String: [TaskRow]] = [:]
+        var buckets: [String: [Item]] = [:]
         for row in rows {
-            let date = row.task.activityAt
+            let date = dateOf(row)
             let title: String
             if calendar.isDate(date, inSameDayAs: now) {
                 title = "Today"
@@ -170,6 +225,7 @@ final class InboxModel: FreshLoading {
             }
             guard filter == self.filter else { return }
             var rows: [TaskRow] = []
+            self.agents = Dictionary(perCompany.flatMap(\.2).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             for (_, company, agents, items) in perCompany {
                 var names = Dictionary(agents.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
                 names[me] = myName

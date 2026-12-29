@@ -61,6 +61,13 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 176 ... 176, date: "2026-12-29", headline: "Updates that tell you what happened",
+              changes: [
+                  "Projects, Updates now reads like notifications: who wrote, finished, asked or delivered something, with their words. What is new comes first.",
+                  "When more has happened on a task, its card says so. Tap \"2 more\" to read the rest without leaving the page.",
+                  "Show only messages, finished work or files with the buttons at the top.",
+              ],
+              tags: [.tasks]),
         Build(builds: 175 ... 175, date: "2026-12-29", headline: "Make GSAM yours: themes, backgrounds and app icons",
               changes: [
                   "Choose from seven themes in Settings, Theme and background: Greatstone, Black, Off-white, Charcoal, Emerald, Teal and Violet. The Greatstone mark stays, in the colours of your theme.",

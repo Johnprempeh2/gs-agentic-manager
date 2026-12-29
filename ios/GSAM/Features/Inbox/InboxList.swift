@@ -6,12 +6,15 @@ enum TasksSection: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
 }
 
-/// Updates, inside Tasks (it was the Inbox tab): every task John is part of,
-/// newest first, grouped by day. Swipe right to mark read or unread, left to
-/// archive (with Undo). Rows open through the host's `TaskRow` destination.
+/// Updates, inside Tasks (it was the Inbox tab): what others did on the tasks
+/// John is part of, read like notifications. New ones first, then by day.
+/// Swipe right to mark read or unread, left to archive (with Undo).
 struct InboxList: View {
     @Bindable var model: InboxModel
     let session: Session
+    let open: (TaskRow) -> Void
+    /// Messages, Finished or Files: one kind of update.
+    @State private var group: TaskUpdate.Group?
     @State private var archived = 0
     @State private var undoTask: Task<Void, Never>?
 
@@ -36,61 +39,39 @@ struct InboxList: View {
                 Text(model.actionError ?? "")
             }
             .task(id: model.filter) { await model.loadIfStale() }
+            // Again whenever the list brings newer activity.
+            .task(id: model.newestActivity) {
+                if model.newestActivity != nil { await model.loadUpdates() }
+            }
             .sensoryFeedback(.impact(weight: .light), trigger: archived)
+    }
+
+    private var chips: [WSChips.Chip] {
+        let kinds = model.updates == nil ? [] : TaskUpdate.Group.allCases.map { WSChips.Chip(id: $0.rawValue, label: $0.label) }
+        let filters = InboxModel.Filter.allCases.map { WSChips.Chip(id: $0.rawValue, label: $0.label) }
+        return filters.dropLast() + kinds + filters.suffix(1)
+    }
+
+    private var chip: Binding<String> {
+        Binding(get: { group?.rawValue ?? model.filter.rawValue }, set: { id in
+            group = TaskUpdate.Group(rawValue: id)
+            model.filter = InboxModel.Filter(rawValue: id) ?? .mine
+        })
     }
 
     private var content: some View {
         // Worked out once per render, not once per row.
-        let threads = model.threads
+        let sections = model.updatesTried ? UpdateStack.sections(model.stacks(group)) : []
         return List {
-            // The filter as chips, as on Tasks.
-            WSChips(chips: InboxModel.Filter.allCases.map { WSChips.Chip(id: $0.rawValue, label: $0.label) },
-                    selection: Binding(get: { model.filter.rawValue }, set: { model.filter = InboxModel.Filter(rawValue: $0) ?? .mine }))
-                .sensoryFeedback(.selection, trigger: model.filter)
+            WSChips(chips: chips, selection: chip)
+                .sensoryFeedback(.selection, trigger: chip.wrappedValue)
                 .wsHeaderRow()
 
             InboxCatchUp(rows: model.unreadRows)
 
-            ForEach(InboxModel.grouped(threads.rows), id: \.title) { section in
+            ForEach(sections, id: \.title) { section in
                 Section {
-                    ForEach(section.rows) { row in
-                        NavigationLink(value: row) {
-                            InboxRow(row: row, showsCompany: session.companies.count > 1, subtasks: threads.folded[row.id]?.count)
-                        }
-                        // Opening it reads it, as the Inbox did.
-                        .simultaneousGesture(TapGesture().onEnded {
-                            if row.task.isUnreadForMe == true { Task { await model.setRead(true, row) } }
-                        })
-                        .gsHidesDisclosure()
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 16))
-                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                            let unread = row.task.isUnreadForMe == true
-                            Button {
-                                Task { await model.setRead(unread, row) }
-                            } label: {
-                                Label(unread ? "Read" : "Unread", systemImage: unread ? "envelope.open" : "envelope.badge")
-                            }
-                            .tint(GS.live)
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button {
-                                archive(row)
-                            } label: {
-                                Label("Archive", systemImage: "archivebox")
-                            }
-                            .tint(GS.primary)
-                        }
-                        .contextMenu {
-                            let unread = row.task.isUnreadForMe == true
-                            Button(unread ? "Mark read" : "Mark unread", systemImage: unread ? "envelope.open" : "envelope.badge") {
-                                Task { await model.setRead(unread, row) }
-                            }
-                            Button("Archive", systemImage: "archivebox") { archive(row) }
-                        }
-                        .accessibilityAction(named: "Archive") { archive(row) }
-                    }
+                    ForEach(section.rows) { stack in card(stack) }
                 } header: {
                     GSSectionHeader(section.title, symbol: InboxModel.sectionSymbol(section.title))
                 }
@@ -99,9 +80,44 @@ struct InboxList: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .gsScrollEdgeFade()
-        .refreshable { await model.load() }
-        .overlay { stateOverlay }
+        .refreshable {
+            await model.load()
+            await model.loadUpdates()
+        }
+        .overlay { stateOverlay(isEmpty: sections.isEmpty) }
         .animation(.snappy, value: model.state)
+    }
+
+    private func card(_ stack: UpdateStack) -> some View {
+        let row = stack.row
+        let unread = stack.isUnread
+        return UpdateCard(stack: stack, agents: model.agents, showsCompany: session.companies.count > 1) { task in
+            // Opening it reads it.
+            if unread { Task { await model.setRead(true, row) } }
+            open(task)
+        }
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets(top: 5, leading: GS.Space.margin, bottom: 5, trailing: GS.Space.margin))
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button {
+                Task { await model.setRead(unread, row) }
+            } label: {
+                Label(unread ? "Read" : "Unread", systemImage: unread ? "envelope.open" : "envelope.badge")
+            }
+            .tint(GS.live)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button { archive(row) } label: { Label("Archive", systemImage: "archivebox") }
+                .tint(GS.primary)
+        }
+        .contextMenu {
+            Button(unread ? "Mark read" : "Mark unread", systemImage: unread ? "envelope.open" : "envelope.badge") {
+                Task { await model.setRead(unread, row) }
+            }
+            Button("Archive", systemImage: "archivebox") { archive(row) }
+        }
+        .accessibilityAction(named: "Archive") { archive(row) }
     }
 
     private func archive(_ row: TaskRow) {
@@ -142,7 +158,7 @@ struct InboxList: View {
     }
 
     @ViewBuilder
-    private var stateOverlay: some View {
+    private func stateOverlay(isEmpty: Bool) -> some View {
         switch model.state {
         case .loading:
             ProgressView()
@@ -152,36 +168,27 @@ struct InboxList: View {
                     .buttonStyle(GSPrimaryButtonStyle())
             }
         case .loaded:
-            if model.sections.isEmpty {
+            if !model.updatesTried {
+                ProgressView()
+            } else if isEmpty, let group {
+                GSEmptyState(title: "Nothing here", symbol: "tray", message: "No \(Self.nouns(group)) on your tasks in the last two weeks.")
+            } else if isEmpty {
                 GSEmptyState(
                     title: model.filter == .unread ? "All caught up" : "No updates",
                     symbol: model.filter == .unread ? "checkmark.seal" : "tray",
                     message: model.filter == .unread
                         ? "Nothing new since you last looked."
-                        : "Tasks you create, comment on or are given show here."
+                        : "When someone writes, finishes or asks something on a task you are part of, it shows here."
                 )
             }
         }
     }
-}
 
-struct InboxRow: View {
-    let row: TaskRow
-    var showsCompany = false
-    /// How many sub-tasks' updates show on this row.
-    var subtasks: Int? = nil
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Circle()
-                .fill(row.task.isUnreadForMe == true ? GS.primary : Color.clear)
-                .frame(width: 8, height: 8)
-                .padding(.top, 7)
-                .accessibilityHidden(true)
-            TaskRowView(row: row, showsCompany: showsCompany, subtasks: subtasks.map(InboxModel.summary))
-                .fontWeight(row.task.isUnreadForMe == true ? .semibold : nil)
+    private static func nouns(_ group: TaskUpdate.Group) -> String {
+        switch group {
+        case .messages: "messages or questions"
+        case .finished: "finished work"
+        case .files: "deliverables, documents or files"
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(row.task.isUnreadForMe == true ? "Unread" : "")
     }
 }
