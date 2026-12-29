@@ -333,7 +333,7 @@ enum ChatLinkCards {
     static func settingsTitle(_ section: String?) -> String {
         switch section {
         case "notifications": "Notification settings"
-        case "appearance": "Appearance"
+        case "appearance": "Theme and background"
         case "shake", "shake-to-report", "problems": "Shake to report"
         default: "Settings"
         }

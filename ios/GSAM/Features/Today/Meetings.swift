@@ -508,7 +508,7 @@ struct PrepSheet: View {
                     .padding(8)
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(GS.card))
                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(GS.border))
-                if opening != nil { MeetingReminderToggle().font(GS.font(.subheadline)).tint(GS.primary) }
+                if opening != nil { MeetingReminderToggle().font(GS.font(.subheadline)) }
                 if failed {
                     Text("Not sent. Check your connection and try again.").font(GS.font(.footnote)).foregroundStyle(GS.destructive)
                 }

@@ -61,6 +61,14 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 175 ... 175, date: "2026-12-29", headline: "Make GSAM yours: themes, backgrounds and app icons",
+              changes: [
+                  "Choose from seven themes in Settings, Theme and background: Greatstone, Black, Off-white, Charcoal, Emerald, Teal and Violet. The Greatstone mark stays, in the colours of your theme.",
+                  "The new background is the sea of lines from the Greatstone website. There are eight more, from slow orbits to a plain page, and a switch to keep yours still.",
+                  "Your background now runs behind every main page, not only Today.",
+                  "Six app icons for your Home Screen, including a black one and an off-white one.",
+              ],
+              tags: [.settings, .today]),
         Build(builds: 174...174, date: "2026-12-25", headline: "Every tab has the green light",
               changes: ["Messages, Desk, Calendar and Projects now have the green light at the top that Today has.",
                         "So do Agents, Blocked and a project's deliverables."],

@@ -101,7 +101,7 @@ struct LookAroundView: View {
     var body: some View {
         NavigationStack {
             ScrollViewReader { reader in
-                SettingsScroll(waves: true) {
+                SettingsScroll {
                     VStack(alignment: .leading, spacing: GS.Space.s) {
                         progress
                         Text(step.title)

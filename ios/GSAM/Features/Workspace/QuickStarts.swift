@@ -73,7 +73,7 @@ struct QuickStartsView: View {
     }
 
     var body: some View {
-        SettingsScroll(waves: true) {
+        SettingsScroll {
             if session.companies.count > 1 {
                 WSChips(chips: session.companies.map { .init(id: $0.id, label: $0.name) }, selection: $companyId)
                     .padding(.horizontal, -GS.Space.margin)

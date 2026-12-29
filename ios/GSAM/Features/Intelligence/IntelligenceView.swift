@@ -33,7 +33,7 @@ struct IntelligenceView: View {
     }
 
     var body: some View {
-        SettingsScroll(waves: true) {
+        SettingsScroll {
             switch model.state {
             case .loading:
                 ProgressView().frame(maxWidth: .infinity).padding(.top, GS.Space.xxl)
@@ -631,7 +631,7 @@ struct IntelStoryView: View {
     }
 
     var body: some View {
-        SettingsScroll(waves: true) {
+        SettingsScroll {
             VStack(alignment: .leading, spacing: GS.Space.m) {
                 Text([story.source, story.tag].compactMap(\.self).joined(separator: " · "))
                     .font(GS.font(.footnote, .semibold)).foregroundStyle(GS.mutedForeground)

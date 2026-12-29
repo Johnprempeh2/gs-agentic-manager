@@ -290,7 +290,7 @@ extension View {
     /// only once that header has scrolled away.
     func gsTitleAfterScroll(_ title: String, past: CGFloat) -> some View { modifier(TitleAfterScroll(title: title, past: past)) }
 
-    /// The page colour with a green light at the top, from the very top of the
+    /// The page colour and background with a light at the top, from the very top of the
     /// screen: a glow that starts under the bar shows a hard line there.
     func gsTopGlow(height: CGFloat) -> some View {
         background {
@@ -299,6 +299,7 @@ extension View {
                     .frame(height: height)
                     .mask(LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .center, endPoint: .bottom))
             }
+            .overlay { Backdrop(strength: 0.45) }
             .ignoresSafeArea()
         }
     }
