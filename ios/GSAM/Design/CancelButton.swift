@@ -19,6 +19,7 @@ struct CancelButton: View {
 
     var body: some View {
         Button(title) { if unsaved { asking = true } else { leave() } }
+            .keyboardShortcut(.cancelAction)
             .confirmationDialog(question, isPresented: $asking, titleVisibility: .visible) {
                 Button("Discard", role: .destructive, action: leave)
                 Button("Keep editing", role: .cancel) {}

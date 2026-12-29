@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import GSAM
 
 @MainActor
@@ -42,16 +43,10 @@ import Testing
 
     // MARK: Links
 
-    @Test func taskIdsAndServerLinksBecomeCards() {
-        let text = "Done: GRE-12, see https://gsam.example.ts.net:3100/GRE/projects/p1 and [the plan](/GRE/goals/g1). Not ABC-9."
-        let links = ChatLinkCards.cards(in: text, server: Self.server, prefixes: ["GRE"])
-        #expect(links.map(\.kind) == [.task, .project, .goal])
-        #expect(links[0].target == .task(prefix: "GRE", id: "GRE-12"))
-        // A bare id is never the card's title (APP-18): "Task" until its title is known.
-        #expect(links[0].title == "Task")
-        #expect(links[0].subtitle == "GRE-12")
-        #expect(links[0].taskRef == "GRE-12")
-        #expect(links[2].title == "the plan")
+    /// Their words open them already, so a card under the message said it twice.
+    @Test func tasksProjectsAndGoalsStayInTheMessage() {
+        let text = "Done: GRE-12, see https://gsam.example.ts.net:3100/GRE/projects/p1, [the plan](/GRE/goals/g1) and [the fix](/GRE/issues/GRE-13)."
+        #expect(ChatLinkCards.cards(in: text, server: Self.server).isEmpty)
     }
 
     @Test func otherHostsSchemesAndPortsStayOrdinaryLinks() {
@@ -63,19 +58,19 @@ import Testing
             "[x](javascript:alert(1))",
             "gsam://decisions",
         ] {
-            #expect(ChatLinkCards.cards(in: text, server: Self.server, prefixes: []).isEmpty, "\(text)")
+            #expect(ChatLinkCards.cards(in: text, server: Self.server).isEmpty, "\(text)")
         }
     }
 
     @Test func settingsLinksOpenTheAppsSettings() {
-        let links = ChatLinkCards.cards(in: "Turn on gsam://settings/notifications, or gsam://settings/shake.", server: Self.server, prefixes: [])
+        let links = ChatLinkCards.cards(in: "Turn on gsam://settings/notifications, or gsam://settings/shake.", server: Self.server)
         #expect(links.map(\.target) == [.settings("notifications"), .settings("shake")])
         #expect(links.map(\.title) == ["Notification settings", "Shake to report"])
         // The website's notification page maps to the same native screen.
-        #expect(ChatLinkCards.cards(in: "https://gsam.example.ts.net:3100/GRE/notifications", server: Self.server, prefixes: [])
+        #expect(ChatLinkCards.cards(in: "https://gsam.example.ts.net:3100/GRE/notifications", server: Self.server)
             .map(\.target) == [.settings("notifications")])
         // The default lead opens the native lead picker.
-        let lead = ChatLinkCards.cards(in: "gsam://settings/lead", server: Self.server, prefixes: [])
+        let lead = ChatLinkCards.cards(in: "gsam://settings/lead", server: Self.server)
         #expect(lead.map(\.target) == [.lead])
         #expect(lead.first?.title == "Default lead")
         // And as a link from outside, through the same routing.
@@ -86,7 +81,7 @@ import Testing
     @Test func deliverablesAndApprovals() {
         let links = ChatLinkCards.cards(
             in: "[Launch post](/GRE/issues/GRE-4210#work-product-wp1) and /GRE/approvals/ap1 and [ok](https://gsam.example.ts.net:3100/GRE/approvals/ap2)",
-            server: Self.server, prefixes: ["GRE"]
+            server: Self.server
         )
         #expect(links.first?.kind == .deliverable)
         #expect(links.first?.title == "Launch post")
@@ -95,14 +90,14 @@ import Testing
         #expect(links.dropFirst().map(\.kind) == [.approval, .approval])
         #expect(links.dropFirst().map(\.target) == [.approval("ap1"), .approval("ap2")])
         // Not inside another URL or path.
-        #expect(ChatLinkCards.cards(in: "https://other.example.com/GRE/approvals/ap3 x/GRE/approvals/ap4", server: Self.server, prefixes: []).isEmpty)
+        #expect(ChatLinkCards.cards(in: "https://other.example.com/GRE/approvals/ap3 x/GRE/approvals/ap4", server: Self.server).isEmpty)
     }
 
     @Test func myOwnMessagesAndRepeatsMakeNoExtraCards() {
-        let mine = ChatModel.Message(id: "m", body: "GRE-1", createdAt: .now, fromMe: true, author: nil)
-        #expect(ChatLinkCards.cards(for: mine, server: Self.server, prefixes: ["GRE"]).isEmpty)
-        let many = "GRE-1 GRE-1 GRE-2 GRE-3 GRE-4"
-        #expect(ChatLinkCards.cards(in: many, server: Self.server, prefixes: ["GRE"]).map(\.taskRef) == ["GRE-1", "GRE-2", "GRE-3"])
+        let mine = ChatModel.Message(id: "m", body: "/GRE/approvals/ap1", createdAt: .now, fromMe: true, author: nil)
+        #expect(ChatLinkCards.cards(for: mine, server: Self.server).isEmpty)
+        let many = [1, 1, 2, 3, 4].map { "/GRE/approvals/ap\($0)" }.joined(separator: " ")
+        #expect(ChatLinkCards.cards(in: many, server: Self.server).map(\.target) == [.approval("ap1"), .approval("ap2"), .approval("ap3")])
     }
 
     // MARK: Which cards belong
@@ -246,7 +241,7 @@ import Testing
 
         #expect(model.receipt(for: decision) == nil)
         #expect(model.decisions.held == nil)
-        #expect(model.decisions.actionError == "Unlock your iPhone to decide.")
+        #expect(model.decisions.actionError == "Unlock your \(UIDevice.current.model) to decide.")
     }
 
     @Test func cardPicturesBecomeAttachments() throws {

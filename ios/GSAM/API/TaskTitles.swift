@@ -25,10 +25,6 @@ final class TaskTitles: @unchecked Sendable {
         self.now = now
     }
 
-    func entry(_ ref: String) -> Entry? {
-        lock.withLock { entries[ref] }
-    }
-
     func keep(_ tasks: [TaskItem]) {
         lock.withLock {
             for task in tasks {

@@ -23,7 +23,7 @@ struct TasksView: View {
         NavigationStack(path: $path) {
             Group {
                 if section == .updates, let inbox {
-                    InboxList(model: inbox, session: session)
+                    InboxList(model: inbox, session: session) { path.append($0) }
                 } else if model.layout == .board {
                     TaskBoardView(model: model, showsCompany: session.companies.count > 1, search: $searchFocused, onMove: move)
                 } else {
@@ -122,11 +122,11 @@ struct TasksView: View {
                         .tint(GS.primary)
                     }
                 }
-                .listRowBackground(GS.background)
+                .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
             }
             Color.clear.frame(height: buttonClearance)
-                .listRowBackground(GS.background)
+                .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
         }
         .listStyle(.plain)

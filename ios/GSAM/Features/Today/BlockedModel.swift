@@ -69,13 +69,13 @@ struct BlockedListView: View {
                     BlockedRow(item: pair.item, url: nil)
                 }
                 .buttonStyle(.plain)
-                .listRowBackground(GS.background)
+                .listRowBackground(Color.clear)
                 .listRowSeparatorTint(GS.border)
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(GS.background)
+        .gsTopGlow(height: 420)
         .navigationTitle("Blocked")
         .navigationBarTitleDisplayMode(.large)
         .refreshable { await model.load() }

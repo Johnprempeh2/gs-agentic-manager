@@ -5,7 +5,6 @@ struct GSAMApp: App {
     @State private var store: SessionStore
     private let startTab: HomeView.Tab
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @AppStorage(AppearanceChoice.key) private var appearance = AppearanceChoice.system.rawValue
 
     init() {
         GS.applyAppearance()
@@ -21,6 +20,8 @@ struct GSAMApp: App {
         _store = State(initialValue: SessionStore(cache: .shared, outbox: .shared))
         startTab = .today
     }
+
+    private var isSignedIn: Bool { if case .signedIn = store.state { true } else { false } }
 
     var body: some Scene {
         WindowGroup {
@@ -45,11 +46,11 @@ struct GSAMApp: App {
                 RootView(store: store, startTab: startTab)
                 #endif
             }
-                .tint(GS.primary)
-                .preferredColorScheme(AppearanceChoice(rawValue: appearance)?.scheme)
+                .gsTheme()
                 // The lock and the app switcher cover, in a window above every sheet.
                 .appLock()
         }
+        .commands { KeyboardCommands(isSignedIn: isSignedIn) }
     }
 }
 

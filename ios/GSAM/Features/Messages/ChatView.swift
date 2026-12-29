@@ -183,6 +183,7 @@ struct ChatView: View {
                     Image(systemName: "magnifyingglass").frame(minWidth: 44, minHeight: 44)
                 }
                 .accessibilityLabel("Find in chat")
+                .keyboardShortcut("f")
             }
             if model.conversation.kind == .agent, !isTask, !model.conversation.isFocus {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -321,7 +322,7 @@ struct ChatView: View {
     /// approvals and settings open in the app.
     @ViewBuilder
     private func actionCards(for message: ChatModel.Message) -> some View {
-        ForEach(ChatLinkCards.cards(for: message, server: model.session.client.baseURL, prefixes: model.issuePrefixes)) { chatLink in
+        ForEach(ChatLinkCards.cards(for: message, server: model.session.client.baseURL)) { chatLink in
             ChatLinkCardView(link: chatLink) { link = chatLink.target }
                 .frame(maxWidth: ChatLayout.bubbleMaxWidth(in: width), alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -689,6 +690,7 @@ struct ChatView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Send")
+            .keyboardShortcut(.return)
             .accessibilityHint(replyIsLive ? (ChatSteer.batches(model.conversation) ? "\(agentName) answers it with the current reply" : "Adds it to \(agentName)'s current reply") : "")
             // The website's choice: hold Send to keep it for a reply of its own.
             .contextMenu {

@@ -8,11 +8,33 @@ enum DemoInbox {
             if empty { return "[]" }
             return query.contains("unreadForUserId") ? "[\(rows.filter { $0.contains("\"isUnreadForMe\":true") }.joined(separator: ","))]" : "[\(rows.joined(separator: ","))]"
         }
+        if path.hasSuffix("/activity/mine") { return empty ? "[]" : "[\(updates.joined(separator: ","))]" }
         if path.hasSuffix("/inbox-archive") || path.hasSuffix("/read") { return "{}" }
         return nil
     }
 
     private static func ago(_ s: TimeInterval) -> String { DemoExtra.ago(s) }
+
+    /// What others did on those tasks, as the server's `/activity/mine` says it.
+    private static var updates: [String] {
+        func update(_ id: String, _ task: String, _ action: String, _ agent: String, _ name: String, _ seconds: TimeInterval, _ extra: String = "") -> String {
+            #"{"id":"\#(id)","issueId":"\#(task)","action":"issue.\#(action)","actorType":"\#(agent == "kofi" ? "user" : "agent")","actorId":"\#(agent)","actorName":"\#(name)","createdAt":"\#(ago(seconds))"\#(extra)}"#
+        }
+        return [
+            update("u1", "t7", "comment_added", "ag2", "Mica", 240, #","words":"The notes are ready for the release. I kept them to **five lines** and left out the internal fixes. Shall I add the two screenshots from last week?""#),
+            update("u2", "t1", "updated", "ag1", "Everest", 900, #","status":"in_review","previousStatus":"in_progress""#),
+            update("u3", "t1", "comment_added", "ag1", "Everest", 930, #","words":"Every check passed on the preview. Live stays as it is until you say so.""#),
+            update("u4", "t8", "work_product_created", "ag3", "Vesper", 1_500, #","name":"Rollback steps""#),
+            update("u5", "t5", "thread_interaction_created", "ag2", "Mica", 2_400, #","interactionKind":"ask_user_questions","name":"Which price should lead the proposal?","words":"The fixed price is easier to approve; the monthly one is worth more over a year.""#),
+            update("u6", "t2", "attachment_added", "ag2", "Mica", 7_000, #","name":"header-option-b.png""#),
+            update("u7", "t2", "comment_added", "ag2", "Mica", 8_200, #","words":"Two headers are close. Option B keeps the logo clear of the search field on small screens.""#),
+            update("u8", "t6", "updated", "ag3", "Vesper", 95_000, #","status":"done","previousStatus":"in_progress""#),
+            update("u9", "t6", "comment_added", "ag3", "Vesper", 95_040, #","words":"November matches Stripe to the penny. One refund of £40 was booked twice; I took the second one out.""#),
+            update("u10", "t3", "updated", "ag3", "Vesper", 260_000, #","status":"blocked","previousStatus":"in_progress""#),
+            update("u11", "t3", "comment_added", "ag3", "Vesper", 260_020, #","words":"The new disk is not plugged in yet. I carry on as soon as it shows up.""#),
+            update("u12", "t3", "updated", "kofi", "Kofi Mensah", 300_000, #","givenToMe":true"#),
+        ]
+    }
 
     private static var rows: [String] {
         [

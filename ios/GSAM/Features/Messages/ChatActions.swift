@@ -104,7 +104,7 @@ final class ChatActionsModel {
 
     private func refuseLocked() -> Bool {
         guard !canSend else { return false }
-        decisions.actionError = "Unlock your iPhone to decide."
+        decisions.actionError = "Unlock your \(UIDevice.current.model) to decide."
         return true
     }
 
@@ -232,58 +232,44 @@ extension DecisionCard {
 
 /// A GSAM thing an agent linked to, shown as a card under its message.
 struct ChatLink: Equatable, Identifiable {
-    enum Kind: Equatable { case task, deliverable, approval, settings, project, goal }
+    enum Kind: Equatable { case deliverable, approval, settings }
 
     let kind: Kind
     let title: String
     let subtitle: String
     let target: AppLink
-    /// A task link with no words of its own: the id or identifier whose title the card shows once known.
-    var taskRef: String? = nil
-
     var id: String { target.id }
-
-    /// The card's lines: a task's title first and "Task · GRE-4241" under it,
-    /// never the bare id as the title (APP-18). The link's own words win.
-    func shown(_ known: TaskTitles.Entry?) -> (title: String, subtitle: String) {
-        guard taskRef != nil else { return (title, subtitle) }
-        let identifier = known?.identifier ?? subtitle
-        guard let known, !known.title.isEmpty else { return (title, identifier) }
-        return (known.title, identifier.isEmpty ? "Task" : "Task · \(identifier)")
-    }
 
     var symbol: String {
         switch kind {
-        case .task: "checklist"
         case .deliverable: "doc.richtext"
         case .approval: "checkmark.seal"
         case .settings: target == .lead ? "star.circle" : target == .settings("notifications") ? "bell.badge" : "gearshape"
-        case .project: "folder"
-        case .goal: "target"
         }
     }
 }
 
-/// Reads the GSAM links in a message: task ids, links on the signed-in server
+/// Reads the GSAM links in a message: links on the signed-in server
 /// (`SameServer`), `gsam://settings/…` and bare approval paths (`/GRE/approvals/<id>`).
-/// Anything else stays an ordinary link.
+/// Anything else stays an ordinary link. So do tasks, projects and goals: they
+/// open from the message's own words, and a card under it said the same twice.
 enum ChatLinkCards {
     /// At most this many cards under one message.
     static let limit = 3
 
-    static func cards(for message: ChatModel.Message, server: URL?, prefixes: Set<String>) -> [ChatLink] {
-        message.fromMe ? [] : cards(in: message.body, server: server, prefixes: prefixes)
+    static func cards(for message: ChatModel.Message, server: URL?) -> [ChatLink] {
+        message.fromMe ? [] : cards(in: message.body, server: server)
     }
 
-    static func cards(in text: String, server: URL?, prefixes: Set<String>) -> [ChatLink] {
-        let linked = AppLink.linkifyTaskIds(text, prefixes: prefixes) as NSString
+    static func cards(in text: String, server: URL?) -> [ChatLink] {
+        let whole = text as NSString
         // Groups: 1-2 a Markdown link, 3 a URL, 4 a bare approval path (not inside a URL or another path).
         let regex = try! NSRegularExpression(pattern: #"\[([^\]]*)\]\(([^)\s]+)\)|((?:https?|gsam)://[^\s<>()\[\]]+)|(?<![\w/:.-])(/[A-Za-z0-9]{1,12}/approvals/[\w-]+)"#)
         var links: [ChatLink] = []
-        for match in regex.matches(in: linked as String, range: NSRange(location: 0, length: linked.length)) {
-            let label = match.range(at: 1).location == NSNotFound ? nil : linked.substring(with: match.range(at: 1))
+        for match in regex.matches(in: text, range: NSRange(location: 0, length: whole.length)) {
+            let label = match.range(at: 1).location == NSNotFound ? nil : whole.substring(with: match.range(at: 1))
             let group = label != nil ? 2 : match.range(at: 3).location != NSNotFound ? 3 : 4
-            let raw = linked.substring(with: match.range(at: group))
+            let raw = whole.substring(with: match.range(at: group))
             let href = raw.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?'\""))
             guard let link = link(href: href, label: label, server: server), !links.contains(where: { $0.id == link.id }) else { continue }
             links.append(link)
@@ -306,19 +292,8 @@ enum ChatLinkCards {
         let label = label.flatMap { $0.isEmpty || $0 == href ? nil : $0 }
         let target = AppLink(href: href, server: server)
         switch target {
-        case let .task(_, id):
-            // An identifier reads as one; a raw uuid does not.
-            let identifier = id.range(of: #"^[A-Z][A-Z0-9]*-\d+$"#, options: .regularExpression) == nil ? "" : id
-            if let label, label != id {
-                return ChatLink(kind: .task, title: label, subtitle: identifier.isEmpty ? "Task" : "Task · \(identifier)", target: target)
-            }
-            return ChatLink(kind: .task, title: "Task", subtitle: identifier, target: target, taskRef: id)
         case .deliverable:
             return ChatLink(kind: .deliverable, title: label ?? "Deliverable", subtitle: "Deliverable · review it here", target: target)
-        case .project:
-            return ChatLink(kind: .project, title: label ?? "Project", subtitle: "Project", target: target)
-        case .goal:
-            return ChatLink(kind: .goal, title: label ?? "Goal", subtitle: "Goal", target: target)
         case .approval:
             return ChatLink(kind: .approval, title: label ?? "Approval", subtitle: "Approval · decide it here", target: target)
         case .lead:
@@ -333,7 +308,7 @@ enum ChatLinkCards {
     static func settingsTitle(_ section: String?) -> String {
         switch section {
         case "notifications": "Notification settings"
-        case "appearance": "Appearance"
+        case "appearance": "Theme and background"
         case "shake", "shake-to-report", "problems": "Shake to report"
         default: "Settings"
         }

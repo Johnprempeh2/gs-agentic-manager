@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import GSAM
 
 /// APP-17: Answer opens a native checklist of the card's asks, not the chat.
@@ -256,7 +257,7 @@ import Testing
         locked.isUnlocked = { false }
         await locked.load()
         #expect(locked.send(.accept(), for: locked.items[0], label: "Ship") == nil)
-        #expect(locked.error == "Unlock your iPhone to answer.")
+        #expect(locked.error == "Unlock your \(UIDevice.current.model) to answer.")
 
         let noToken = AnswerChecklistModel(decision: decision, client: client(token: nil), authenticator: FakeAuthenticator(.approved))
         noToken.isUnlocked = { true }

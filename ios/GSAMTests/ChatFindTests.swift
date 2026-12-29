@@ -45,26 +45,26 @@ import Testing
 
     @Test func matchesIgnoreCaseAndAccents() {
         let note = message("m1", "Le CAFÉ ouvre à 9h")
-        #expect(ChatFind.matches("cafe", in: note, server: nil, prefixes: []))
-        #expect(ChatFind.matches("Café Ouvre", in: note, server: nil, prefixes: []))
-        #expect(!ChatFind.matches("tea", in: note, server: nil, prefixes: []))
-        #expect(!ChatFind.matches("   ", in: note, server: nil, prefixes: []))
+        #expect(ChatFind.matches("cafe", in: note, server: nil))
+        #expect(ChatFind.matches("Café Ouvre", in: note, server: nil))
+        #expect(!ChatFind.matches("tea", in: note, server: nil))
+        #expect(!ChatFind.matches("   ", in: note, server: nil))
     }
 
     @Test func matchesTheRenderedMarkdownAsRead() {
         let reply = message("m1", "The **pricing** slide is in [the new deck](https://example.com/x).")
         // Across the bold marks and the link's words, as the bubble shows them.
-        #expect(ChatFind.matches("pricing slide", in: reply, server: nil, prefixes: []))
-        #expect(ChatFind.matches("the new deck.", in: reply, server: nil, prefixes: []))
+        #expect(ChatFind.matches("pricing slide", in: reply, server: nil))
+        #expect(ChatFind.matches("the new deck.", in: reply, server: nil))
         #expect(ChatFind.rendered("## Plan\n\n- one *two*") == "Plan\none two")
     }
 
     @Test func matchesFileNamesAndLinkCardTitles() {
         let files = message("m1", "Here you go", files: ["Q4-Report.pdf"])
-        #expect(ChatFind.matches("q4-report", in: files, server: nil, prefixes: []))
+        #expect(ChatFind.matches("q4-report", in: files, server: nil))
         // Only the card under it says "decide it here".
         let card = message("m2", "Please look: /GRE/approvals/ap1")
-        #expect(ChatFind.matches("decide it here", in: card, server: Fixtures.baseURL, prefixes: ["GRE"]))
+        #expect(ChatFind.matches("decide it here", in: card, server: Fixtures.baseURL))
     }
 
     @Test func highlightsEveryMatchAndTheCurrentOneSolid() {

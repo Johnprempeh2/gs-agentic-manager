@@ -168,6 +168,7 @@ struct SearchView: View {
             .gsGlass(cornerRadius: 25, interactive: true)
             .accessibilityLabel("Close search")
         }
+        .gsClearsWindowButtons()
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 10)

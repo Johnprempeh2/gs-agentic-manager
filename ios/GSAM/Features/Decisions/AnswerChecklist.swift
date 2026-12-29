@@ -215,7 +215,7 @@ final class AnswerChecklistModel {
 
     private var refusal: String? {
         if client.token == nil { return "Sign in again to answer." }
-        if !isUnlocked() { return "Unlock your iPhone to answer." }
+        if !isUnlocked() { return "Unlock your \(UIDevice.current.model) to answer." }
         return nil
     }
 

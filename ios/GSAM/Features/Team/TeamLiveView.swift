@@ -167,6 +167,7 @@ struct TeamLiveView: View {
             .gsGlass(cornerRadius: 22, interactive: true)
             .accessibilityLabel(showsList ? "Show as map" : "Show as list")
         }
+        .gsClearsWindowButtons()
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .animation(.smooth, value: TeamLive.summary(nodes))
@@ -200,11 +201,11 @@ struct TeamLiveView: View {
 
 enum TeamLiveColors {
     static let emerald = Color(uiColor: UIColor(rgb: 0x34D399))
-    static let deep = Color(uiColor: UIColor(rgb: 0x0B2A1F))
-    static let night = Color(uiColor: UIColor(rgb: 0x070B09))
+    static var deep: Color { Color(rgb: ThemeChoice.current.shade(dark: true).glow.0) }
+    static var night: Color { Color(rgb: ThemeChoice.current.shade(dark: true).today) }
 }
 
-/// Deep green light falling to near black, with a breath of lime up top.
+/// The theme's own light falling to near black, with a breath of its accent up top.
 private struct TeamLiveBackground: View {
     var body: some View {
         ZStack {

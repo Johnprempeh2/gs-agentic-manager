@@ -162,7 +162,7 @@ struct EventKitCalendar: CalendarSource {
             DeviceCalendar(
                 id: calendar.calendarIdentifier,
                 title: calendar.title,
-                account: calendar.source?.title ?? "On My iPhone",
+                account: calendar.source?.title ?? "On My \(UIDevice.current.model)",
                 rgb: DeviceCalendar.rgb(calendar.cgColor),
                 allowsEdits: calendar.allowsContentModifications
             )
@@ -508,7 +508,7 @@ struct PrepSheet: View {
                     .padding(8)
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(GS.card))
                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(GS.border))
-                if opening != nil { MeetingReminderToggle().font(GS.font(.subheadline)).tint(GS.primary) }
+                if opening != nil { MeetingReminderToggle().font(GS.font(.subheadline)) }
                 if failed {
                     Text("Not sent. Check your connection and try again.").font(GS.font(.footnote)).foregroundStyle(GS.destructive)
                 }

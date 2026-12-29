@@ -121,7 +121,7 @@ struct IntelRankView: View {
 
     var body: some View {
         let entry = rank.entry
-        SettingsScroll(waves: true) {
+        SettingsScroll {
             HStack(alignment: .top, spacing: GS.Space.m) {
                 IntelLogo(domain: entry.domain, url: entry.url)
                 VStack(alignment: .leading, spacing: GS.Space.xs) {

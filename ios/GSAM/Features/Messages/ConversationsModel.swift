@@ -80,6 +80,8 @@ final class ConversationsModel: FreshLoading {
     /// An agent chat to open next, from a widget's `gsam://agent/<id>`
     /// ("lead" for the lead agent), or a team chat's row id (`chat:<issueId>`).
     var pendingAgentId: String?
+    /// Set by a link or a shortcut; Messages opens New message and clears it.
+    var opensNewMessage = false
 
     @ObservationIgnored let session: Session
     /// The session's companies, with any lead changed here since sign-in.

@@ -89,7 +89,7 @@ struct TodayView: View {
                     .padding(.horizontal, GS.Space.margin)
                     .padding(.bottom, GS.Space.s)
             }
-            .background { AuroraBackground(vivid: true).overlay { TideWaves() } }
+            .background { AuroraBackground(vivid: true).overlay { Backdrop() } }
             .refreshable {
                 session.client.agentsStore.clear()
                 await loadAll(force: true)
