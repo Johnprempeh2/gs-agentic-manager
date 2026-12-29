@@ -155,9 +155,9 @@ extension ThemeShade {
     static func own(_ rgb: UInt32, dark: Bool) -> ThemeShade {
         let colour = rgb.parts, black = SIMD3<Double>.zero, white = SIMD3<Double>.one
         func mix(_ a: SIMD3<Double>, _ b: SIMD3<Double>, _ share: Double) -> SIMD3<Double> { a + (b - a) * share }
-        /// `colour`, moved towards `end` until `isFine`.
+        /// `colour`, moved towards `end` until `isFine`, as the screen will round it.
         func moved(to end: SIMD3<Double>, until isFine: (SIMD3<Double>) -> Bool) -> SIMD3<Double> {
-            stride(from: 0, to: 1, by: 0.02).lazy.map { mix(colour, end, $0) }.first(where: isFine) ?? end
+            stride(from: 0, to: 1, by: 0.02).lazy.map { mix(colour, end, $0).rgb.parts }.first(where: isFine) ?? end
         }
         // Black, white and greys go further: a mid-grey button looks switched off.
         let clear = colour.max() - colour.min() < 0.1 ? 10 : 4.6
