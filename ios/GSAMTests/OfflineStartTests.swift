@@ -176,10 +176,13 @@ import Testing
         #expect(!Tour.shouldShow(defaults: defaults))
     }
 
-    @Test func fourCardsAndOnlyTheLastAsksForAlerts() {
-        #expect(Tour.pages.map(\.eyebrow) == ["Today", "Desk", "Messages", "Make it yours"])
-        #expect(Tour.pages.map(\.asksForAlerts) == [false, false, false, true])
-        #expect(Tour.pages[3].message.contains("Brief me in GSAM"))
-        #expect(Tour.pages[3].message.contains("Tell an agent in GSAM"))
+    @Test func fiveCardsAndOnlyTheLastAsksForAlerts() throws {
+        #expect(Tour.pages.map(\.eyebrow) == ["Today", "Desk", "Messages", "Your colours", "Make it yours"])
+        #expect(Tour.pages.map(\.asksForAlerts) == [false, false, false, false, true])
+        #expect(Tour.pages.map(\.picksTheme) == [false, false, false, true, false])
+        #expect(Tour.pages.map(\.id) == Array(0 ..< 5), "The dots and Next count by id")
+        let last = try #require(Tour.pages.last)
+        #expect(last.message.contains("Brief me in GSAM"))
+        #expect(last.message.contains("Tell an agent in GSAM"))
     }
 }

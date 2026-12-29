@@ -1,7 +1,7 @@
 import SwiftUI
 import UserNotifications
 
-/// The first-run tour: four paged glass cards over the aurora. The last card
+/// The first-run tour: five paged glass cards over the aurora. The last card
 /// asks for alerts the same way Settings does.
 struct TourView: View {
     let onFinish: () -> Void
@@ -53,6 +53,8 @@ struct TourView: View {
             alerts = await DecisionAlerts.permission()
             #if DEBUG
             if DemoMode.opensLastTourCard { page = Tour.pages.count - 1 }
+            // `-GSAMTourCard 3` opens on a card, for screenshots.
+            if UserDefaults.standard.integer(forKey: "GSAMTourCard") > 0 { page = UserDefaults.standard.integer(forKey: "GSAMTourCard") }
             #endif
         }
         .sensoryFeedback(.selection, trigger: page)
@@ -151,7 +153,7 @@ private struct TourCard: View {
             .offset(y: shown || reduceMotion ? 0 : 14)
             .opacity(shown || reduceMotion ? 1 : 0)
 
-            chips
+            Group { if page.picksTheme { ThemeDots() } else { chips } }
                 .padding(.top, 28)
                 .opacity(shown || reduceMotion ? 1 : 0)
             Spacer(minLength: 12)
@@ -199,6 +201,49 @@ private struct TourCard: View {
                 .background(Capsule().fill(GS.limeWash))
                 .overlay(Capsule().strokeBorder(GS.border))
         }
+    }
+}
+
+/// Every theme as a disc: its page, with the mark in its colour. A tap wears it.
+private struct ThemeDots: View {
+    @AppStorage(ThemeChoice.key) private var theme = ThemeChoice.greatstone
+    @AppStorage(AppearanceChoice.key) private var appearance = AppearanceChoice.system.rawValue
+    @Environment(\.colorScheme) private var scheme
+
+    /// Light or dark for a theme that has both, whatever the one being worn does.
+    private var usual: ColorScheme {
+        AppearanceChoice(rawValue: appearance)?.scheme
+            ?? (theme.fixed == nil ? scheme : UIScreen.main.traitCollection.userInterfaceStyle == .dark ? .dark : .light)
+    }
+
+    var body: some View {
+        VStack(spacing: GS.Space.m) {
+            let all = ThemeChoice.allCases
+            ForEach([all.prefix(4), all.dropFirst(4)], id: \.first) { row in
+                HStack(spacing: GS.Space.m) { ForEach(row, content: dot) }
+            }
+            Text(theme.label)
+                .font(GS.font(.footnote, .semibold))
+                .foregroundStyle(GS.foreground)
+                .accessibilityHidden(true)
+        }
+        .sensoryFeedback(.selection, trigger: theme)
+    }
+
+    private func dot(_ choice: ThemeChoice) -> some View {
+        let shade = choice.shade(dark: (choice.fixed ?? usual) == .dark)
+        return Button { theme = choice } label: {
+            GreatstoneMark(height: 24, colour: Color(rgb: shade.accent))
+                .frame(width: 48, height: 48)
+                .background(Circle().fill(Color(rgb: shade.page)))
+                .overlay(Circle().strokeBorder(GS.border))
+                .padding(4)
+                .overlay { if theme == choice { Circle().strokeBorder(GS.primary, lineWidth: 2) } }
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(choice.label)
+        .accessibilityAddTraits(theme == choice ? .isSelected : [])
     }
 }
 
