@@ -10,6 +10,9 @@ const ANTHROPIC_API_VERSION = "2023-06-01";
 /** AWS Bedrock model IDs — region-qualified identifiers required by the Bedrock API. */
 const BEDROCK_MODELS: AdapterModel[] = [
   { id: "us.anthropic.claude-opus-4-8", label: "Bedrock Opus 4.8" },
+  { id: "us.anthropic.claude-opus-5-6", label: "Bedrock Opus 5.6" },
+  { id: "us.anthropic.claude-sonnet-5-6", label: "Bedrock Sonnet 5.6" },
+  { id: "us.anthropic.claude-fable-5-2", label: "Bedrock Fable 5.2" },
   { id: "us.anthropic.claude-opus-5-5", label: "Bedrock Opus 5.5" },
   { id: "us.anthropic.claude-opus-5", label: "Bedrock Opus 5" },
   { id: "us.anthropic.claude-sonnet-5", label: "Bedrock Sonnet 5" },

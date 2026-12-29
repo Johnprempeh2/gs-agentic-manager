@@ -15,6 +15,10 @@ describe("Claude model defaults", () => {
 
   it("keeps model-specific Claude reasoning limits", () => {
     expect(claudeLocalReasoningEffortsForModel("claude-fable-5-1")).toContain("xhigh");
+    for (const id of ["claude-opus-5-6", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-fable-5-2", "claude-mythos-5-2", "claude-haiku-5-5"]) {
+      expect(claudeLocalReasoningEffortsForModel(id)).toContain("xhigh");
+    }
+    expect(claudeLocalReasoningEffortsForModel("claude-haiku-4-5")).toEqual([]);
     expect(claudeLocalReasoningEffortsForModel("claude-sonnet-5")).toContain("max");
     expect(claudeLocalReasoningEffortsForModel("claude-sonnet-4-6")).toEqual(["low", "medium", "high", "max"]);
     expect(claudeLocalReasoningEffortsForModel("claude-haiku-4-5")).toEqual([]);
