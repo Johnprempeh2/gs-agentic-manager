@@ -112,7 +112,7 @@ enum DemoChatActions {
                                           endsRun: ChatRun.ends(message, before: index + 1 < messages.count ? messages[index + 1] : nil),
                                           maxWidth: ChatLayout.bubbleMaxWidth(in: width), issuePrefixes: ["GRE"], onRetry: {})
                                 .padding(.top, ChatLayout.gapAbove(startsRun: startsRun, startsDay: false))
-                            ForEach(ChatLinkCards.cards(for: message, server: session.client.baseURL, prefixes: ["GRE"])) { chatLink in
+                            ForEach(ChatLinkCards.cards(for: message, server: session.client.baseURL)) { chatLink in
                                 ChatLinkCardView(link: chatLink) { link = chatLink.target }
                                     .frame(maxWidth: ChatLayout.bubbleMaxWidth(in: width), alignment: .leading)
                                     .frame(maxWidth: .infinity, alignment: .leading)

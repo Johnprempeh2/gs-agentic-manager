@@ -38,6 +38,7 @@ struct AppearanceSettingsView: View {
     @AppStorage(BackdropChoice.stillKey) private var still = false
     @State private var icon = AppIconChoice.greatstone
     @State private var iconProblem: String?
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -122,7 +123,7 @@ struct AppearanceSettingsView: View {
     }
 
     private func grid(@ViewBuilder _ tiles: () -> some View) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 92, maximum: 150), spacing: GS.Space.s)], spacing: GS.Space.l, content: tiles)
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 130 : 92, maximum: 170), spacing: GS.Space.s)], spacing: GS.Space.l, content: tiles)
             .padding(.vertical, GS.Space.s)
     }
 }
