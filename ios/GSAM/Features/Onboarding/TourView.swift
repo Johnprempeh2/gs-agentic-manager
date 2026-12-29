@@ -218,7 +218,7 @@ private struct ThemeDots: View {
 
     var body: some View {
         VStack(spacing: GS.Space.m) {
-            let all = ThemeChoice.allCases
+            let all = ThemeChoice.allCases.filter { $0 != .own }
             ForEach([all.prefix(4), all.dropFirst(4)], id: \.first) { row in
                 HStack(spacing: GS.Space.m) { ForEach(row, content: dot) }
             }

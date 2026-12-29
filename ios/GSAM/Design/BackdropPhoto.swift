@@ -52,18 +52,7 @@ import UIKit
     }
 }
 
-/// Contrast as the accessibility guidelines count it.
-enum Readable {
-    static func light(_ colour: SIMD3<Double>) -> Double {
-        func part(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
-        return 0.2126 * part(colour.x) + 0.7152 * part(colour.y) + 0.0722 * part(colour.z)
-    }
-
-    static func contrast(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Double {
-        let (x, y) = (light(a), light(b))
-        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
-    }
-
+extension Readable {
     /// The least of a theme's page to lay over a picture, 0 to 1, so that every
     /// word on it can still be read.
     static func veil(_ shade: ThemeShade, over ends: (dark: SIMD3<Double>, light: SIMD3<Double>)) -> Double {
@@ -75,9 +64,4 @@ enum Readable {
             }
         } ?? 1
     }
-}
-
-extension UInt32 {
-    /// A colour's red, green and blue, 0 to 1.
-    var parts: SIMD3<Double> { SIMD3(Double(self >> 16 & 0xFF), Double(self >> 8 & 0xFF), Double(self & 0xFF)) / 255 }
 }

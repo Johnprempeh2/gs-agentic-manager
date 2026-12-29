@@ -34,11 +34,13 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
 /// Theme and background: the page itself is the preview.
 struct AppearanceSettingsView: View {
     @AppStorage(ThemeChoice.key) private var theme = ThemeChoice.greatstone
+    @AppStorage(ThemeChoice.colourKey) private var colour = Int(ThemeChoice.firstColour)
     @AppStorage(AppearanceChoice.key) private var appearance = AppearanceChoice.system.rawValue
     @AppStorage(BackdropChoice.key) private var backdrop = BackdropChoice.tide
     @AppStorage(BackdropChoice.stillKey) private var still = false
     @State private var icon = AppIconChoice.greatstone
     @State private var iconProblem: String?
+    @State private var colourPicker = ColourPicker()
     @State private var pickingPhoto = false
     @State private var picked: PhotosPickerItem?
     @State private var photoProblem: String?
@@ -47,7 +49,7 @@ struct AppearanceSettingsView: View {
 
     var body: some View {
         SettingsScroll {
-            SettingsSection("Theme") {
+            SettingsSection {
                 grid {
                     ForEach(ThemeChoice.allCases) { choice in
                         LookTile(name: choice.label, isOn: theme == choice) { theme = choice } picture: {
@@ -56,6 +58,23 @@ struct AppearanceSettingsView: View {
                         }
                     }
                 }
+                if theme == .own {
+                    // Not SwiftUI's ColorPicker: only its small ring answers a tap.
+                    Button { colourPicker.open(at: ownColour) } label: {
+                        HStack {
+                            Text("Pick a colour").foregroundStyle(GS.foreground)
+                            Spacer()
+                            Circle().fill(ownColour.wrappedValue).strokeBorder(GS.border).frame(width: 28, height: 28)
+                        }
+                        .frame(minHeight: GS.Size.control)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            } header: {
+                Text("Theme")
+            } footer: {
+                if theme == .own { Text("Your company's colour, or any other. GSAM makes it darker or lighter where words need it.") }
             }
             SettingsSection {
                 Picker("Light or dark", selection: $appearance) {
@@ -139,6 +158,16 @@ struct AppearanceSettingsView: View {
         .settingsPage("Theme and background")
     }
 
+    private var ownColour: Binding<Color> {
+        Binding {
+            Color(rgb: UInt32(truncatingIfNeeded: colour))
+        } set: { new in
+            var (r, g, b): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
+            UIColor(new).getRed(&r, green: &g, blue: &b, alpha: nil)
+            colour = Int(SIMD3(Double(r), Double(g), Double(b)).rgb)
+        }
+    }
+
     private func change(to choice: AppIconChoice) {
         guard choice != icon else { return }
         Task {
@@ -161,6 +190,34 @@ struct AppearanceSettingsView: View {
     private func grid(@ViewBuilder _ tiles: () -> some View) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 130 : 92, maximum: 170), spacing: GS.Space.s)], spacing: GS.Space.l, content: tiles)
             .padding(.vertical, GS.Space.s)
+    }
+}
+
+/// iOS's own colours, spectrum and sliders. Every touch is worn at once.
+/// Held here and shown by UIKit: the eyedropper closes the picker and goes on
+/// working, which a SwiftUI sheet would end.
+@MainActor private final class ColourPicker: NSObject, UIColorPickerViewControllerDelegate {
+    private var picker: UIColorPickerViewController?
+    private var colour: Binding<Color>?
+
+    func open(at colour: Binding<Color>) {
+        let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
+        guard var top = windows.first?.rootViewController else { return }
+        while let next = top.presentedViewController { top = next }
+        guard !(top is UIColorPickerViewController), !top.isBeingDismissed else { return }
+        let picker = UIColorPickerViewController()
+        picker.title = "Pick a colour"
+        picker.supportsAlpha = false
+        picker.selectedColor = UIColor(colour.wrappedValue)
+        picker.delegate = self
+        // Low enough to watch the app change behind it.
+        picker.sheetPresentationController?.detents = [.custom { min(550, $0.maximumDetentValue) }, .large()]
+        (self.picker, self.colour) = (picker, colour)
+        top.present(picker, animated: true)
+    }
+
+    func colorPickerViewController(_ picker: UIColorPickerViewController, didSelect color: UIColor, continuously: Bool) {
+        colour?.wrappedValue = Color(uiColor: color)
     }
 }
 

@@ -20,6 +20,29 @@ import UIKit
         }
     }
 
+    /// From black through every kind of colour to white.
+    @Test func anyColourMakesAReadableTheme() {
+        let steps: [UInt32] = [0, 0x33, 0x66, 0x99, 0xCC, 0xFF]
+        for r in steps { for g in steps { for b in steps {
+            let colour = r << 16 | g << 8 | b
+            for dark in [false, true] {
+                let shade = ThemeShade.own(colour, dark: dark), name = String(colour, radix: 16)
+                for page in [shade.page, shade.today, shade.card, shade.muted] {
+                    #expect(contrast(shade.ink, page) >= 7, "\(name)")
+                    #expect(contrast(shade.soft, page) >= 4.5, "\(name)")
+                    #expect(contrast(shade.accent, page) >= 4.5, "\(name)")
+                }
+                for light in [shade.glow.0, shade.glow.1, shade.vivid.0, shade.vivid.1] {
+                    #expect(contrast(shade.ink, light) >= 7 && contrast(shade.soft, light) >= 4.5, "\(name)")
+                }
+                #expect(contrast(shade.onAccent, shade.accent) >= 4.5, "\(name)")
+                #expect(contrast(0x121212, shade.mine) >= 7 && contrast(shade.ink, shade.theirs) >= 7, "\(name)")
+                if let wash = shade.wash { #expect(contrast(shade.accent, wash) >= 4.5, "\(name)") }
+                if let on = shade.switchOn { #expect(contrast(on, 0xFFFFFF) >= 1.8 && contrast(on, shade.card) >= 1.8, "\(name)") }
+            }
+        } } }
+    }
+
     /// On the main actor, so its cases take turns: they all set the one current theme.
     @MainActor @Test(arguments: ThemeChoice.allCases) func statusWordsAreReadableInEveryTheme(_ theme: ThemeChoice) throws {
         let before = ThemeChoice.current
@@ -70,12 +93,17 @@ import UIKit
 
     /// The widgets cannot see the app's settings, so the app hands its theme over.
     @MainActor @Test func widgetsAreHandedTheTheme() {
-        let before = ThemeChoice.shared
-        defer { WidgetBridge.publish(theme: before) }
-        for theme in [ThemeChoice.black, .violet, .greatstone] {
+        let before = (ThemeChoice.wear(ThemeChoice.shared), ThemeChoice.colour)
+        defer { ThemeChoice.colour = before.1; WidgetBridge.publish(theme: before.0) }
+        ThemeChoice.colour = 0x0A84FF
+        for theme in [ThemeChoice.black, .own, .greatstone] {
             WidgetBridge.publish(theme: theme)
-            #expect(ThemeChoice.shared == theme)
+            #expect(ThemeChoice.shared == theme.worn)
         }
+        WidgetBridge.publish(theme: .own)
+        ThemeChoice.colour = 0
+        #expect(ThemeChoice.wear(ThemeChoice.shared) == .own && ThemeChoice.colour == 0x0A84FF)
+        #expect(ThemeChoice.wear("") == .greatstone && ThemeChoice.wear("plaid 12") == .greatstone)
     }
 
     /// Every line stays on its page, goes left to right, and moves too little

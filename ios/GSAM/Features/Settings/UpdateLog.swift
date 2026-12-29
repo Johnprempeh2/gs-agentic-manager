@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 180 ... 180, date: "2026-12-29", headline: "Your colour, all through GSAM",
+              changes: [
+                  "A new theme, Your colour: pick your company's colour, or any other, in Settings, Theme and background. The whole app wears it at once, in light and dark, and so do your widgets.",
+                  "GSAM makes the colour darker or lighter where words need it, so everything stays easy to read.",
+              ],
+              tags: [.settings, .today]),
         Build(builds: 179 ... 179, date: "2026-12-29", headline: "Your own photo behind GSAM",
               changes: [
                   "Choose one of your photos as the background in Settings, Theme and background. It stays on this device, and GSAM fades it just enough to keep every word readable.",

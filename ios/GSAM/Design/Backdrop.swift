@@ -52,7 +52,7 @@ struct BackdropPicture: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let shade = (theme ?? current).shade(dark: scheme == .dark)
+        let shade = theme?.shade(dark: scheme == .dark) ?? current.shade(dark: scheme == .dark)
         if choice == .photo { photo(shade) } else { drawing(shade) }
     }
 
