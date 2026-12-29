@@ -28,7 +28,7 @@ struct ProjectsWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "Projects", provider: ProjectsProvider()) { entry in
             ProjectsWidgetView(entry: entry)
-                .containerBackground(for: .widget) { WidgetBackground() }
+                .widgetPage()
         }
         .configurationDisplayName("Projects")
         .description("Your pinned projects: how far along they are, and what is holding them up.")

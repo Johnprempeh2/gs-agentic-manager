@@ -1,6 +1,6 @@
 import Foundation
 
-/// The four-card tour shown once after the first sign-in. Settings replays it.
+/// The five-card tour shown once after the first sign-in. Settings replays it.
 enum Tour {
     static let seenKey = "gsam.tour.seen"
 
@@ -24,6 +24,8 @@ enum Tour {
         let title: String
         let message: String
         let chips: [Chip]
+        /// This card's chips are the themes, to choose from.
+        var picksTheme = false
         /// The last card asks to turn on alerts.
         var asksForAlerts: Bool { id == Tour.pages.count - 1 }
     }
@@ -43,7 +45,11 @@ enum Tour {
              message: "Chat, send a voice note, or call an agent and talk it through.",
              chips: [.init(symbol: "bubble.left", label: "Chat"), .init(symbol: "mic", label: "Voice notes"),
                      .init(symbol: "phone", label: "Calls")]),
-        Page(id: 3, eyebrow: "Make it yours", symbol: "sparkles",
+        Page(id: 3, eyebrow: "Your colours", symbol: "paintpalette.fill",
+             title: "Pick your look",
+             message: "Tap one to try it. Settings has backgrounds and app icons too.",
+             chips: [], picksTheme: true),
+        Page(id: 4, eyebrow: "Make it yours", symbol: "sparkles",
              title: "GSAM, your way",
              message: "Add widgets to your Home Screen. Say \u{201C}Brief me in GSAM\u{201D} or \u{201C}Tell an agent in GSAM\u{201D} to Siri. Turn on alerts to know when you're needed.",
              chips: [.init(symbol: "square.grid.2x2", label: "Widgets"), .init(symbol: "waveform.circle", label: "Siri"),

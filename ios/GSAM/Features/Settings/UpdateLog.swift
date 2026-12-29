@@ -61,6 +61,17 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 178 ... 178, date: "2026-12-29", headline: "Pick your colours on day one",
+              changes: [
+                  "The welcome tour has a new card: tap a theme and the app wears it at once. Play the tour again from Settings.",
+              ],
+              tags: [.settings]),
+        Build(builds: 177 ... 177, date: "2026-12-29", headline: "Your theme, outside the app too",
+              changes: [
+                  "Home Screen widgets, the Lock Screen's agents at work and the share sheet now wear the theme you choose in Settings.",
+                  "The small words on widgets are easier to read.",
+              ],
+              tags: [.widgets, .settings]),
         Build(builds: 176 ... 176, date: "2026-12-29", headline: "Updates that tell you what happened",
               changes: [
                   "Projects, Updates now reads like notifications: who wrote, finished, asked or delivered something, with their words. What is new comes first.",

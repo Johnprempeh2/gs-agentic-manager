@@ -27,10 +27,9 @@ struct ProjectsWidgetView: View {
     /// Set by the tests' renders; a widget reads its family from the environment.
     var family: WidgetFamily? = nil
     @Environment(\.widgetFamily) private var environmentFamily
-    @Environment(\.colorScheme) private var scheme
 
     private var size: WidgetFamily { family ?? environmentFamily }
-    private var accent: Color { scheme == .dark ? W.lime : W.emerald }
+    private let accent = W.accent
     private var projects: [ProjectsSnapshot.Project] {
         if case let .projects(list) = entry.state { return list }
         return []
@@ -110,7 +109,7 @@ struct ProjectsWidgetView: View {
         HStack(spacing: 6) {
             Image("GreatstoneMark").renderingMode(.template).resizable().scaledToFit()
                 .frame(height: 14).foregroundStyle(accent)
-            Text("PROJECTS").font(W.font(10, "Montserrat-SemiBold")).kerning(1).foregroundStyle(.secondary)
+            Text("PROJECTS").font(W.font(10, "Montserrat-SemiBold")).kerning(1).foregroundStyle(.soft)
             Spacer(minLength: 0)
         }
         .accessibilityHidden(true)
@@ -120,7 +119,7 @@ struct ProjectsWidgetView: View {
         if let message {
             Spacer(minLength: 0)
             Text(message.title).font(W.font(15))
-            Text(message.detail).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.secondary).lineLimit(3)
+            Text(message.detail).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.soft).lineLimit(3)
             Spacer(minLength: 0)
         }
     }
@@ -135,7 +134,7 @@ struct ProjectsWidgetView: View {
                 Text(top.name).font(W.font(15)).lineLimit(2).privacySensitive()
                 HStack(spacing: 5) {
                     HealthDot(health: top.health, accent: accent)
-                    Text(top.doneText).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.secondary).lineLimit(1)
+                    Text(top.doneText).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.soft).lineLimit(1)
                 }
             } else {
                 messageView
@@ -159,10 +158,10 @@ struct ProjectsWidgetView: View {
                     column(top, blocker: false)
                     VStack(alignment: .leading, spacing: 4) {
                         if let blocker = top.blocker {
-                            Text("Holding this up").font(W.font(11, "Montserrat-SemiBold")).foregroundStyle(.secondary)
+                            Text("Holding this up").font(W.font(11, "Montserrat-SemiBold")).foregroundStyle(.soft)
                             blockerLine(blocker, lines: 3)
                         } else {
-                            Text("Nothing is holding this up.").font(W.font(12, "Montserrat-Medium")).foregroundStyle(.secondary)
+                            Text("Nothing is holding this up.").font(W.font(12, "Montserrat-Medium")).foregroundStyle(.soft)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -185,7 +184,7 @@ struct ProjectsWidgetView: View {
                             .fixedSize(horizontal: false, vertical: true).privacySensitive()
                         HStack(spacing: 4) {
                             HealthDot(health: project.health, accent: accent)
-                            Text(project.doneText).font(W.font(11, "Montserrat-Medium")).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                            Text(project.doneText).font(W.font(11, "Montserrat-Medium")).foregroundStyle(.soft).lineLimit(1).minimumScaleFactor(0.8)
                         }
                     }
                     Spacer(minLength: 0)
@@ -228,7 +227,7 @@ struct ProjectsWidgetView: View {
                             Spacer(minLength: 0)
                             HealthDot(health: project.health, accent: accent)
                         }
-                        Text(detail(project)).font(W.font(11, "Montserrat-Medium")).foregroundStyle(.secondary).lineLimit(1)
+                        Text(detail(project)).font(W.font(11, "Montserrat-Medium")).foregroundStyle(.soft).lineLimit(1)
                     }
                 }
                 .foregroundStyle(Color.primary)
@@ -254,7 +253,7 @@ struct ProjectsWidgetView: View {
                 Text(blocker.line).font(W.font(11, "Montserrat-SemiBold")).lineLimit(lines).multilineTextAlignment(.leading)
                     .privacySensitive()
             }
-            .foregroundStyle(blocker.isYou ? W.blocked : Color.secondary)
+            .foregroundStyle(blocker.isYou ? AnyShapeStyle(W.blocked) : AnyShapeStyle(.soft))
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }

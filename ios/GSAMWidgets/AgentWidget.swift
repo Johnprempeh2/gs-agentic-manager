@@ -70,7 +70,7 @@ struct AgentWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: "Agent", intent: AgentWidgetIntent.self, provider: AgentProvider()) { entry in
             AgentView(entry: entry)
-                .containerBackground(for: .widget) { WidgetBackground() }
+                .widgetPage()
                 .widgetURL(DeepLink.agent(entry.member?.agent.id ?? DeepLink.lead).url)
         }
         .configurationDisplayName("Agent")
@@ -98,7 +98,7 @@ struct Face: View {
         .frame(width: size, height: size)
         .overlay(alignment: .bottomTrailing) {
             if live, agent.isWorking {
-                Circle().fill(W.lime).frame(width: size * 0.26, height: size * 0.26)
+                Circle().fill(W.accent).frame(width: size * 0.26, height: size * 0.26)
                     .overlay(Circle().stroke(.black.opacity(0.3), lineWidth: 1))
                     .widgetAccentable()
             }
@@ -115,9 +115,8 @@ struct Face: View {
 struct AgentView: View {
     let entry: AgentEntry
     @Environment(\.widgetFamily) private var family
-    @Environment(\.colorScheme) private var scheme
 
-    private var accent: Color { scheme == .dark ? W.lime : W.emerald }
+    private let accent = W.accent
 
     var body: some View {
         if let member = entry.member {
@@ -139,7 +138,7 @@ struct AgentView: View {
             ZStack { AccessoryWidgetBackground(); Image(systemName: "person.crop.circle") }
                 .accessibilityLabel(emptyText)
         default:
-            Text(emptyText).font(W.font(13, "Montserrat-Medium")).foregroundStyle(.secondary)
+            Text(emptyText).font(W.font(13, "Montserrat-Medium")).foregroundStyle(.soft)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -171,12 +170,12 @@ struct AgentView: View {
                         Face(agent: agent, data: member.face, size: 44)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(agent.name).font(W.font(17)).lineLimit(1)
-                            Text(status).font(W.font(12, "Montserrat-Medium")).foregroundStyle(agent.isWorking ? accent : .secondary).lineLimit(2)
+                            Text(status).font(W.font(12, "Montserrat-Medium")).foregroundStyle(agent.isWorking ? AnyShapeStyle(accent) : AnyShapeStyle(.soft)).lineLimit(2)
                         }
                     }
                     Spacer(minLength: 0)
                     if let message = member.lastMessage {
-                        Text(message).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.secondary).lineLimit(2)
+                        Text(message).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.soft).lineLimit(2)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -209,7 +208,7 @@ struct AgentView: View {
                 Spacer(minLength: 0)
                 Text(agent.name).font(W.font(16)).lineLimit(1).minimumScaleFactor(0.8)
                 Text(status).font(W.font(12, "Montserrat-Medium"))
-                    .foregroundStyle(agent.isWorking ? accent : .secondary).lineLimit(2)
+                    .foregroundStyle(agent.isWorking ? AnyShapeStyle(accent) : AnyShapeStyle(.soft)).lineLimit(2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)

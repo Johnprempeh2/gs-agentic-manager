@@ -34,7 +34,7 @@ struct PulseWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "Pulse", provider: PulseProvider()) { entry in
             PulseView(entry: entry)
-                .containerBackground(for: .widget) { WidgetBackground() }
+                .widgetPage()
                 .widgetURL(DeepLink.today.url)
         }
         .configurationDisplayName("Today")
@@ -46,9 +46,8 @@ struct PulseWidget: Widget {
 struct PulseView: View {
     let entry: PulseEntry
     @Environment(\.widgetFamily) private var family
-    @Environment(\.colorScheme) private var scheme
 
-    private var accent: Color { scheme == .dark ? W.lime : W.emerald }
+    private let accent = W.accent
     private var data: NeedsYou { entry.needsYou }
     private var summary: String {
         "\(data.count) to decide, \(entry.working) agents working, \(entry.blocked) tasks blocked"
@@ -78,7 +77,7 @@ struct PulseView: View {
                 HStack(spacing: 8) { tiles }
                 Spacer(minLength: 0)
                 Text(problem ?? data.top.map { "Next: \($0.title)" } ?? "All clear. No agent is waiting.")
-                    .font(W.font(12, "Montserrat-Medium")).foregroundStyle(.secondary).lineLimit(1)
+                    .font(W.font(12, "Montserrat-Medium")).foregroundStyle(.soft).lineLimit(1)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(problem ?? summary + (data.top.map { ". Next: \($0.title)" } ?? ""))
@@ -87,7 +86,7 @@ struct PulseView: View {
                 header
                 Spacer(minLength: 0)
                 if let problem {
-                    Text(problem).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.secondary)
+                    Text(problem).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.soft)
                 } else {
                     tiles
                 }
@@ -102,7 +101,7 @@ struct PulseView: View {
         HStack(spacing: 6) {
             Image("GreatstoneMark").renderingMode(.template).resizable().scaledToFit()
                 .frame(height: 14).foregroundStyle(accent)
-            Text("TODAY").font(W.font(10, "Montserrat-SemiBold")).kerning(1).foregroundStyle(.secondary)
+            Text("TODAY").font(W.font(10, "Montserrat-SemiBold")).kerning(1).foregroundStyle(.soft)
             Spacer(minLength: 0)
         }
     }
@@ -119,13 +118,13 @@ struct PulseView: View {
         if wide {
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(value)").font(W.font(28)).foregroundStyle(hot ? accent : .primary).minimumScaleFactor(0.6)
-                Label(label, systemImage: symbol).font(W.font(11, "Montserrat-Medium")).foregroundStyle(.secondary).lineLimit(1)
+                Label(label, systemImage: symbol).font(W.font(11, "Montserrat-Medium")).foregroundStyle(.soft).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             HStack(spacing: 6) {
                 Text("\(value)").font(W.font(22)).foregroundStyle(hot ? accent : .primary).minimumScaleFactor(0.6)
-                Text(label).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.secondary).lineLimit(1)
+                Text(label).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.soft).lineLimit(1)
                 Spacer(minLength: 0)
             }
         }
@@ -172,7 +171,7 @@ struct TeamWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "Team", provider: TeamProvider()) { entry in
             TeamView(entry: entry)
-                .containerBackground(for: .widget) { WidgetBackground() }
+                .widgetPage()
                 .widgetURL(DeepLink.today.url)
         }
         .configurationDisplayName("Team")
@@ -184,9 +183,8 @@ struct TeamWidget: Widget {
 struct TeamView: View {
     let entry: TeamEntry
     @Environment(\.widgetFamily) private var family
-    @Environment(\.colorScheme) private var scheme
 
-    private var accent: Color { scheme == .dark ? W.lime : W.emerald }
+    private let accent = W.accent
     private var working: [WMember] { entry.team.working }
 
     var body: some View {
@@ -194,7 +192,7 @@ struct TeamView: View {
             HStack(spacing: 6) {
                 Image("GreatstoneMark").renderingMode(.template).resizable().scaledToFit()
                     .frame(height: 14).foregroundStyle(accent)
-                Text("WORKING NOW").font(W.font(10, "Montserrat-SemiBold")).kerning(1).foregroundStyle(.secondary)
+                Text("WORKING NOW").font(W.font(10, "Montserrat-SemiBold")).kerning(1).foregroundStyle(.soft)
                 Spacer(minLength: 0)
                 if !working.isEmpty {
                     Text("\(working.count)").font(W.font(13)).foregroundStyle(accent)
@@ -204,7 +202,7 @@ struct TeamView: View {
             .accessibilityLabel("\(working.count) agents working now")
             if let message {
                 Spacer(minLength: 0)
-                Text(message).font(W.font(13, "Montserrat-Medium")).foregroundStyle(.secondary)
+                Text(message).font(W.font(13, "Montserrat-Medium")).foregroundStyle(.soft)
                 Spacer(minLength: 0)
             } else {
                 ForEach(working.prefix(TeamProvider.faces(family)), id: \.agent.id) { member in
@@ -213,7 +211,7 @@ struct TeamView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             Text(member.agent.name).font(W.font(13)).lineLimit(1)
                             Text(member.task?.title ?? "Working").font(W.font(11, "Montserrat-Medium"))
-                                .foregroundStyle(.secondary).lineLimit(1)
+                                .foregroundStyle(.soft).lineLimit(1)
                         }
                         Spacer(minLength: 0)
                     }
@@ -221,7 +219,7 @@ struct TeamView: View {
                     .accessibilityLabel("\(member.agent.name), \(member.agent.statusLine(task: member.task))")
                 }
                 if working.count > TeamProvider.faces(family) {
-                    Text("and \(working.count - TeamProvider.faces(family)) more").font(W.font(11, "Montserrat-Medium")).foregroundStyle(.secondary)
+                    Text("and \(working.count - TeamProvider.faces(family)) more").font(W.font(11, "Montserrat-Medium")).foregroundStyle(.soft)
                 }
                 Spacer(minLength: 0)
             }
