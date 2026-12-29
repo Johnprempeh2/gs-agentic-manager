@@ -25,6 +25,7 @@ struct TaskEditSheet: View {
     @State private var tasks: [TaskItem] = []
 
     private var me: String { session.account.userId }
+    private var unsaved: Bool { !draft.changes(from: original).isEmpty }
 
     var body: some View {
         NavigationStack {
@@ -48,14 +49,14 @@ struct TaskEditSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    CancelButton(question: "Discard your changes?", unsaved: unsaved)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if saving {
                         ProgressView().accessibilityLabel("Saving")
                     } else {
                         Button("Save") { Task { await save() } }
-                            .disabled(details == nil || !draft.canSave || draft.changes(from: original).isEmpty)
+                            .disabled(details == nil || !draft.canSave || !unsaved)
                     }
                 }
             }
@@ -64,7 +65,7 @@ struct TaskEditSheet: View {
             .sensoryFeedback(.error, trigger: saveError) { _, new in new != nil }
         }
         .presentationDetents([.large])
-        .interactiveDismissDisabled(!draft.changes(from: original).isEmpty)
+        .interactiveDismissDisabled(unsaved)
     }
 
     private var form: some View {
@@ -96,12 +97,12 @@ struct TaskEditSheet: View {
                     .accessibilityLabel("Description")
             }
             SettingsSection {
-                SettingsPicker("Status", selection: $draft.status) {
+                SettingsPicker("Status", selection: $draft.status, current: TaskItem.statusLabel(draft.status)) {
                     ForEach(TaskItem.statusOrder, id: \.self) { status in
                         Label(TaskItem.statusLabel(status), systemImage: TaskItem.statusSymbol(status)).tag(status)
                     }
                 }
-                SettingsPicker("Priority", selection: $draft.priority) {
+                SettingsPicker("Priority", selection: $draft.priority, current: draft.priority.capitalized) {
                     ForEach(TaskItem.priorityOrder, id: \.self) { priority in
                         Label(priority.capitalized, systemImage: TaskItem.prioritySymbol(priority)).tag(priority)
                     }

@@ -272,26 +272,31 @@ struct TaskRowView: View {
             .frame(width: glyph + 4)
             .padding(.top, 1)
             VStack(alignment: .leading, spacing: 4) {
-                Text(row.task.title)
-                    .font(GS.font(size: 15, row.task.isUnreadForMe == true ? .bold : .semibold, relativeTo: .subheadline))
-                    .foregroundStyle(GS.foreground)
-                    .strikethrough(row.task.status == "cancelled")
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                // The time sits beside the title only: the lines below keep the full width.
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(row.task.title)
+                        .font(GS.font(size: 15, row.task.isUnreadForMe == true ? .bold : .semibold, relativeTo: .subheadline))
+                        .foregroundStyle(GS.foreground)
+                        .strikethrough(row.task.status == "cancelled")
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    if !typeSize.isAccessibilitySize {
+                        Spacer(minLength: 0)
+                        time.frame(width: timeColumn, alignment: .trailing)
+                    }
+                }
                 details
                     .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 if let subtasks {
                     // Inline glyph: a Label's icon column leaves a wide gap here.
                     Text("\(Image(systemName: "arrow.turn.down.right")) \(subtasks)")
+                        .accessibilityLabel(subtasks)
                         .font(GS.font(size: 12, relativeTo: .caption))
                         .foregroundStyle(GS.mutedForeground)
                         .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 }
                 if typeSize.isAccessibilitySize { time }
             }
-            if !typeSize.isAccessibilitySize {
-                Spacer(minLength: 0)
-                time.frame(width: timeColumn, alignment: .trailing)
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
@@ -418,7 +423,8 @@ struct TaskDetailView: View {
                                      agentNames: names(agents), files: deliverables.files)
                     TaskDeliverablesSection(model: deliverables, company: row.company, names: names(agents))
                 }),
-                composerPrompt: "Comment"
+                composerPrompt: "Comment",
+                barTitle: current.task.identifier
             )
         }
         .toolbar {
@@ -684,7 +690,6 @@ struct NewTaskSheet: View {
     /// The agent it was opened from, already chosen.
     let agent: AgentRow?
     let onCreated: (TaskRow) -> Void
-    @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var details = ""
     @State private var companyId: String
@@ -709,6 +714,8 @@ struct NewTaskSheet: View {
     private var agents: [Agent] {
         (model.agents.first { $0.company.id == companyId }?.agents ?? [agent?.agent].compactMap(\.self)).filter { $0.status != "pending_approval" }
     }
+
+    private var unsaved: Bool { CancelButton.typed(title, details) }
 
     private var whatHappens: String {
         if agentId.isEmpty { return "It waits in the list until someone takes it." }
@@ -750,7 +757,7 @@ struct NewTaskSheet: View {
                     Text(whatHappens)
                 }
                 SettingsSection {
-                    SettingsPicker("Priority", selection: $priority) {
+                    SettingsPicker("Priority", selection: $priority, current: priority.capitalized) {
                         ForEach(TaskItem.priorityOrder, id: \.self) { priority in
                             Label(priority.capitalized, systemImage: TaskItem.prioritySymbol(priority)).tag(priority)
                         }
@@ -766,9 +773,7 @@ struct NewTaskSheet: View {
             .navigationTitle("New task")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(unsaved: unsaved) }
                 ToolbarItem(placement: .confirmationAction) {
                     if saving {
                         ProgressView()
@@ -787,6 +792,7 @@ struct NewTaskSheet: View {
             }
         }
         .presentationDetents([.large])
+        .interactiveDismissDisabled(unsaved || saving)
     }
 
     private func create() async {

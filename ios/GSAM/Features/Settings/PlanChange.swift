@@ -103,7 +103,8 @@ struct PlanRequestSheet: View {
     @State private var change = PlanChange()
     @State private var sent = false
     @State private var runner = SettingsRunner()
-    @Environment(\.dismiss) private var dismiss
+
+    private var unsaved: Bool { change != PlanChange() && !sent }
 
     var body: some View {
         NavigationStack {
@@ -116,12 +117,12 @@ struct PlanRequestSheet: View {
             }
             .navigationTitle(request == .change ? "Change my plan" : "Start it again")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(sent ? "Done" : "Cancel") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { CancelButton(title: sent ? "Done" : "Cancel", question: "Discard this request?", unsaved: unsaved) } }
             .settingsErrors(runner)
         }
         .font(GS.font(.body))
         .tint(GS.primary)
-        .interactiveDismissDisabled(change != PlanChange() && !sent)
+        .interactiveDismissDisabled(unsaved)
         .sensoryFeedback(.success, trigger: sent)
         .sensoryFeedback(.selection, trigger: change.add)
         .sensoryFeedback(.selection, trigger: change.remove)

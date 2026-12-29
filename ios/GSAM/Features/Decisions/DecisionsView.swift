@@ -811,11 +811,12 @@ struct ActionInputSheet: View {
     let decision: CompanyDecision
     let action: DecisionCardAction
     let onSubmit: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
     @State private var value = ""
     @FocusState private var focused: Bool
 
     private var input: DecisionCardInput? { action.input }
+    /// Only for words: a picked option is quick to pick again.
+    private var unsaved: Bool { !["agent", "choice"].contains(input?.type ?? "") && CancelButton.typed(value) }
 
     var body: some View {
         NavigationStack {
@@ -858,9 +859,7 @@ struct ActionInputSheet: View {
             .navigationTitle(action.label)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(unsaved: unsaved) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(action.label) { onSubmit(value) }
                         .disabled((input?.required ?? false) && value.trimmingCharacters(in: .whitespaces).isEmpty)

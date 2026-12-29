@@ -13,6 +13,8 @@ struct ProblemSheet: View {
     let network: String
     let chatTitle: String?
     private let capturedScreenshot: UIImage?
+    /// What GSAM filled in, not the person.
+    private let start: String
     @State private var kind: ReportKind?
     @State private var text: String
     @State private var expected: String
@@ -34,6 +36,7 @@ struct ProblemSheet: View {
         self.network = network
         self.chatTitle = chatTitle
         capturedScreenshot = screenshot
+        start = report.draft + report.draftExpected
         _kind = State(initialValue: report.draftKind)
         _text = State(initialValue: report.draft)
         _expected = State(initialValue: report.draftExpected)
@@ -62,6 +65,11 @@ struct ProblemSheet: View {
 
     private var email: (subject: String, body: String) {
         ProblemReport.email(text: text, details: details, kind: kind ?? .app, screenshot: includesScreenshot)
+    }
+
+    private var unsaved: Bool {
+        if case .sent = sender.state { return false }
+        return !emailed && text + expected != start && CancelButton.typed(text, expected)
     }
 
     private var canSend: Bool {
@@ -94,6 +102,7 @@ struct ProblemSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
         }
+        .interactiveDismissDisabled(unsaved)
         .task(id: companyId) { await loadAgents() }
         .onAppear {
             // The keyboard only for an empty report, so a filled-in one shows what it sends.
@@ -131,7 +140,7 @@ struct ProblemSheet: View {
         } else if emailed {
             ToolbarItem(placement: .confirmationAction) { Button("Done") { report.close() } }
         } else {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { report.close() } }
+            ToolbarItem(placement: .cancellationAction) { CancelButton(unsaved: unsaved) { report.close() } }
             if kind != nil {
                 ToolbarItem(placement: .confirmationAction) {
                     if sender.state == .sending {
