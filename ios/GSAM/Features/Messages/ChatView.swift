@@ -267,7 +267,7 @@ struct ChatView: View {
         // A centred column on iPad: a full reply (680pt) plus the side margins.
         .gsReadableWidth(ChatLayout.columnWidth)
         .scrollDismissesKeyboard(.interactively)
-        .background(GS.background)
+        .background { GS.background.overlay { Backdrop(strength: 0.35, isHeld: true) }.ignoresSafeArea() }
         .onScrollGeometryChange(for: Bool.self) { geometry in
             geometry.visibleRect.maxY >= geometry.contentSize.height - 60
         } action: { _, atBottom in

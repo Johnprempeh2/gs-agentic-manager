@@ -121,6 +121,10 @@ struct CalendarTab: View {
         case .threeDay, .week:
             let days = model.visibleDays
             guard let first = days.first, let last = days.last else { return "" }
+            // Over New Year an interval adds the year, which does not fit the bar.
+            if !Calendar.current.isDate(first, equalTo: last, toGranularity: .year) {
+                return [first, last].map { $0.formatted(.dateTime.day().month(.abbreviated)) }.joined(separator: " – ")
+            }
             return (first ..< last).formatted(.interval.day().month(.abbreviated))
         case .month, .list:
             return model.selected.formatted(.dateTime.month(.wide).year())

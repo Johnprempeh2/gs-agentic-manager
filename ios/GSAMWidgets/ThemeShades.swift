@@ -8,26 +8,42 @@ import UIKit
 /// mark stays in every one, drawn in that theme's accent. Every pair of words
 /// and page is held to a readable contrast by `ThemeTests`.
 enum ThemeChoice: String, CaseIterable, Identifiable, Sendable {
-    case greatstone, black, offWhite, charcoal, emerald, teal, violet
+    case greatstone, mono, black, offWhite, charcoal, emerald, teal, violet, own
 
     static let key = "gsam.theme"
     /// What every colour resolves to. The app keeps it to the person's choice
     /// (`gsTheme()`); an extension reads what the app handed over (`readShared()`).
-    nonisolated(unsafe) static var current = isExtension ? shared
+    nonisolated(unsafe) static var current = isExtension ? wear(shared)
         : ThemeChoice(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .greatstone
 
     /// The app's choice in the Keychain group it shares with its extensions,
     /// which cannot see its settings.
     static let service = "com.greatstone.gsam.theme"
-    static var shared: ThemeChoice {
-        SharedKeychain.read(service).flatMap { ThemeChoice(rawValue: String(decoding: $0, as: UTF8.self)) } ?? .greatstone
+    static var shared: String { SharedKeychain.read(service).map { String(decoding: $0, as: UTF8.self) } ?? "" }
+
+    /// What the app hands over: "teal", or "own 2F6FED" with the person's colour.
+    var worn: String { self == .own ? "own " + String(Self.colour, radix: 16) : rawValue }
+
+    /// The theme in those words, its colour put on.
+    static func wear(_ worn: String) -> ThemeChoice {
+        let parts = worn.split(separator: " ")
+        if parts.count == 2, let colour = UInt32(parts[1], radix: 16) { self.colour = colour }
+        return parts.first.flatMap { ThemeChoice(rawValue: String($0)) } ?? .greatstone
     }
+
+    /// The person's colour, which the whole `own` theme is worked out from.
+    static let colourKey = "gsam.themeColour"
+    static let firstColour: UInt32 = 0x2F6FED
+    nonisolated(unsafe) static var colour = firstColour {
+        didSet { if colour != oldValue { ownShades = (.own(colour, dark: false), .own(colour, dark: true)) } }
+    }
+    nonisolated(unsafe) private static var ownShades = (day: ThemeShade.own(firstColour, dark: false), night: ThemeShade.own(firstColour, dark: true))
 
     private static let isExtension = Bundle.main.bundlePath.hasSuffix(".appex")
 
     /// Each time a widget draws: it may live on after the person changes theme.
     static func readShared() {
-        if isExtension { current = shared }
+        if isExtension { current = wear(shared) }
     }
 
     var id: String { rawValue }
@@ -35,6 +51,7 @@ enum ThemeChoice: String, CaseIterable, Identifiable, Sendable {
     var label: String {
         switch self {
         case .offWhite: "Off-white"
+        case .own: "Your colour"
         default: rawValue.capitalized
         }
     }
@@ -44,7 +61,7 @@ enum ThemeChoice: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .black, .charcoal, .emerald: .dark
         case .offWhite: .light
-        case .greatstone, .teal, .violet: nil
+        case .greatstone, .mono, .teal, .violet, .own: nil
         }
     }
 
@@ -53,11 +70,12 @@ enum ThemeChoice: String, CaseIterable, Identifiable, Sendable {
     func shade(dark: Bool) -> ThemeShade {
         switch self {
         case .greatstone: dark ? .greatstoneNight : .greatstoneDay
-        case .black, .offWhite: dark ? .black : .offWhite
+        case .mono, .black, .offWhite: dark ? .black : .offWhite
         case .charcoal: dark ? .charcoal : .greatstoneDay
         case .emerald: dark ? .emerald : .greatstoneDay
         case .teal: dark ? .tealNight : .tealDay
         case .violet: dark ? .violetNight : .violetDay
+        case .own: dark ? Self.ownShades.night : Self.ownShades.day
         }
     }
 }
@@ -129,6 +147,71 @@ struct ThemeShade: Sendable {
         mine: 0xB197FC, theirs: 0x292434,
         glow: (0x281C4A, 0x35255F), vivid: (0x1D1438, 0x281B4A), vividPale: 0x120E1C,
         far: 0x43357A, near: 0x7560C0, lit: 0xDCCFFF)
+}
+
+extension ThemeShade {
+    /// A whole theme from one colour: pages with a breath of it, and an accent
+    /// moved darker by day or lighter at night until every word can be read.
+    static func own(_ rgb: UInt32, dark: Bool) -> ThemeShade {
+        let colour = rgb.parts, black = SIMD3<Double>.zero, white = SIMD3<Double>.one
+        func mix(_ a: SIMD3<Double>, _ b: SIMD3<Double>, _ share: Double) -> SIMD3<Double> { a + (b - a) * share }
+        /// `colour`, moved towards `end` until `isFine`, as the screen will round it.
+        func moved(to end: SIMD3<Double>, until isFine: (SIMD3<Double>) -> Bool) -> SIMD3<Double> {
+            stride(from: 0, to: 1, by: 0.02).lazy.map { mix(colour, end, $0).rgb.parts }.first(where: isFine) ?? end
+        }
+        // Black, white and greys go further: a mid-grey button looks switched off.
+        let clear = colour.max() - colour.min() < 0.1 ? 10 : 4.6
+        func grey(_ level: Double) -> SIMD3<Double> { .init(repeating: level) }
+        let mine = moved(to: white) { Readable.contrast($0, UInt32(0x121212).parts) >= 7 }
+        if dark {
+            let page = mix(grey(0.06), colour, 0.05), muted = mix(grey(0.125), colour, 0.08)
+            let accent = moved(to: white) { Readable.contrast($0, muted) >= clear }
+            // The light at the top: never so bright that quiet words fade on it.
+            let glow = moved(to: black) { Readable.light($0) <= 0.2 }
+            return ThemeShade(
+                page: page.rgb, today: mix(grey(0.04), colour, 0.04).rgb, card: mix(grey(0.085), colour, 0.06).rgb, muted: muted.rgb,
+                ink: 0xF5F5F5, soft: 0xB9B9B9, accent: accent.rgb, onAccent: 0x101010, mine: mine.rgb, theirs: mix(grey(0.15), colour, 0.1).rgb,
+                glow: (mix(page, glow, 0.28).rgb, mix(page, glow, 0.38).rgb), vivid: (mix(page, glow, 0.2).rgb, mix(page, glow, 0.28).rgb),
+                vividPale: mix(page, glow, 0.08).rgb,
+                far: mix(accent, page, 0.65).rgb, near: mix(accent, page, 0.35).rgb, lit: mix(accent, white, 0.25).rgb,
+                brightStatus: true, switchOn: mix(accent, black, 0.35).rgb)
+        }
+        let page = mix(white, colour, 0.06), muted = mix(white, colour, 0.12), wash = mix(white, colour, 0.14)
+        let accent = moved(to: black) { colour in [page, muted, wash].allSatisfy { Readable.contrast(colour, $0) >= clear } }
+        let glow = moved(to: white) { Readable.light($0) >= 0.35 }
+        return ThemeShade(
+            page: page.rgb, today: mix(white, colour, 0.03).rgb, card: 0xFFFFFF, muted: muted.rgb,
+            ink: 0x141414, soft: 0x4C4C4C, accent: accent.rgb, onAccent: 0xFFFFFF, mine: mine.rgb, theirs: 0xFFFFFF,
+            border: mix(white, accent, 0.18).rgb, wash: wash.rgb,
+            glow: (mix(white, glow, 0.36).rgb, mix(white, glow, 0.2).rgb), vivid: (mix(white, glow, 0.5).rgb, mix(white, glow, 0.3).rgb),
+            vividPale: mix(white, glow, 0.14).rgb,
+            far: accent.rgb, near: mix(accent, white, 0.2).rgb, lit: mix(accent, colour, 0.5).rgb)
+    }
+}
+
+/// Contrast as the accessibility guidelines count it.
+enum Readable {
+    static func light(_ colour: SIMD3<Double>) -> Double {
+        func part(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * part(colour.x) + 0.7152 * part(colour.y) + 0.0722 * part(colour.z)
+    }
+
+    static func contrast(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Double {
+        let (x, y) = (light(a), light(b))
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+}
+
+extension UInt32 {
+    /// A colour's red, green and blue, 0 to 1.
+    var parts: SIMD3<Double> { SIMD3(Double(self >> 16 & 0xFF), Double(self >> 8 & 0xFF), Double(self & 0xFF)) / 255 }
+}
+
+extension SIMD3<Double> {
+    var rgb: UInt32 {
+        let whole = (clamped(lowerBound: .zero, upperBound: .one) * 255).rounded(.toNearestOrAwayFromZero)
+        return UInt32(whole.x) << 16 | UInt32(whole.y) << 8 | UInt32(whole.z)
+    }
 }
 
 extension Color {

@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -33,17 +34,22 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
 /// Theme and background: the page itself is the preview.
 struct AppearanceSettingsView: View {
     @AppStorage(ThemeChoice.key) private var theme = ThemeChoice.greatstone
+    @AppStorage(ThemeChoice.colourKey) private var colour = Int(ThemeChoice.firstColour)
     @AppStorage(AppearanceChoice.key) private var appearance = AppearanceChoice.system.rawValue
     @AppStorage(BackdropChoice.key) private var backdrop = BackdropChoice.tide
     @AppStorage(BackdropChoice.stillKey) private var still = false
     @State private var icon = AppIconChoice.greatstone
     @State private var iconProblem: String?
+    @State private var colourPicker = ColourPicker()
+    @State private var pickingPhoto = false
+    @State private var picked: PhotosPickerItem?
+    @State private var photoProblem: String?
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         SettingsScroll {
-            SettingsSection("Theme") {
+            SettingsSection {
                 grid {
                     ForEach(ThemeChoice.allCases) { choice in
                         LookTile(name: choice.label, isOn: theme == choice) { theme = choice } picture: {
@@ -52,6 +58,23 @@ struct AppearanceSettingsView: View {
                         }
                     }
                 }
+                if theme == .own {
+                    // Not SwiftUI's ColorPicker: only its small ring answers a tap.
+                    Button { colourPicker.open(at: ownColour) } label: {
+                        HStack {
+                            Text("Pick a colour").foregroundStyle(GS.foreground)
+                            Spacer()
+                            Circle().fill(ownColour.wrappedValue).strokeBorder(GS.border).frame(width: 28, height: 28)
+                        }
+                        .frame(minHeight: GS.Size.control)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            } header: {
+                Text("Theme")
+            } footer: {
+                if theme == .own { Text("Your company's colour, or any other. GSAM makes it darker or lighter where words need it.") }
             }
             SettingsSection {
                 Picker("Light or dark", selection: $appearance) {
@@ -62,22 +85,43 @@ struct AppearanceSettingsView: View {
             } header: {
                 Text("Light or dark")
             } footer: {
-                if let fixed = theme.fixed { Text("\(theme.label) is always \(fixed == .dark ? "dark" : "light").") }
+                if let fixed = theme.fixed {
+                    Text("\(theme.label) is always \(fixed == .dark ? "dark" : "light").")
+                } else if theme == .mono {
+                    Text("Mono is off-white in light and black in dark.")
+                }
             }
             SettingsSection {
                 grid {
                     ForEach(BackdropChoice.allCases) { choice in
-                        LookTile(name: choice.label, isOn: backdrop == choice) { backdrop = choice } picture: {
+                        let isEmpty = choice == .photo && BackdropPhoto.shared.image == nil
+                        LookTile(name: choice.label, isOn: backdrop == choice && !isEmpty) {
+                            if isEmpty { pickingPhoto = true } else { backdrop = choice }
+                        } picture: {
                             BackdropTile(theme: theme, backdrop: choice)
+                                .overlay { if isEmpty { Image(systemName: "photo.badge.plus").font(.title2).foregroundStyle(GS.primary) } }
                         }
                     }
                 }
+                if backdrop == .photo, BackdropPhoto.shared.image != nil {
+                    HStack {
+                        Button("Change photo") { pickingPhoto = true }
+                        Spacer()
+                        Button("Remove photo", role: .destructive) {
+                            backdrop = .tide
+                            BackdropPhoto.shared.remove()
+                        }
+                    }
+                    .font(GS.font(.subheadline, .semibold))
+                    .frame(minHeight: GS.Size.control)
+                }
                 Toggle("Keep it still", isOn: $still)
-                    .disabled(backdrop == .plain)
+                    .disabled(!backdrop.moves)
             } header: {
                 Text("Background")
             } footer: {
-                Text("Backgrounds also stay still with Reduce Motion or Low Power Mode on.")
+                Text(photoProblem ?? (backdrop == .photo ? "Your photo stays on this device. GSAM fades it just enough to keep every word readable, and dark themes show the most of it."
+                        : "Backgrounds also stay still with Reduce Motion or Low Power Mode on."))
             }
             SettingsSection {
                 grid {
@@ -98,9 +142,30 @@ struct AppearanceSettingsView: View {
             SettingsSection("Today") { MeetingsSettingsToggle() }
         }
         .onAppear { icon = AppIconChoice.allCases.first { $0.alternateName == UIApplication.shared.alternateIconName } ?? .greatstone }
+        .photosPicker(isPresented: $pickingPhoto, selection: $picked, matching: .images)
+        .onChange(of: picked) { _, item in
+            guard let item else { return }
+            picked = nil
+            Task {
+                let data = try? await item.loadTransferable(type: Data.self)
+                let isKept = data.map(BackdropPhoto.shared.use) ?? false
+                if isKept { backdrop = .photo }
+                photoProblem = isKept ? nil : "That photo could not be opened. Try another one."
+            }
+        }
         .sensoryFeedback(.selection, trigger: theme)
         .sensoryFeedback(.selection, trigger: backdrop)
         .settingsPage("Theme and background")
+    }
+
+    private var ownColour: Binding<Color> {
+        Binding {
+            Color(rgb: UInt32(truncatingIfNeeded: colour))
+        } set: { new in
+            var (r, g, b): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
+            UIColor(new).getRed(&r, green: &g, blue: &b, alpha: nil)
+            colour = Int(SIMD3(Double(r), Double(g), Double(b)).rgb)
+        }
     }
 
     private func change(to choice: AppIconChoice) {
@@ -125,6 +190,34 @@ struct AppearanceSettingsView: View {
     private func grid(@ViewBuilder _ tiles: () -> some View) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 130 : 92, maximum: 170), spacing: GS.Space.s)], spacing: GS.Space.l, content: tiles)
             .padding(.vertical, GS.Space.s)
+    }
+}
+
+/// iOS's own colours, spectrum and sliders. Every touch is worn at once.
+/// Held here and shown by UIKit: the eyedropper closes the picker and goes on
+/// working, which a SwiftUI sheet would end.
+@MainActor private final class ColourPicker: NSObject, UIColorPickerViewControllerDelegate {
+    private var picker: UIColorPickerViewController?
+    private var colour: Binding<Color>?
+
+    func open(at colour: Binding<Color>) {
+        let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
+        guard var top = windows.first?.rootViewController else { return }
+        while let next = top.presentedViewController { top = next }
+        guard !(top is UIColorPickerViewController), !top.isBeingDismissed else { return }
+        let picker = UIColorPickerViewController()
+        picker.title = "Pick a colour"
+        picker.supportsAlpha = false
+        picker.selectedColor = UIColor(colour.wrappedValue)
+        picker.delegate = self
+        // Low enough to watch the app change behind it.
+        picker.sheetPresentationController?.detents = [.custom { min(550, $0.maximumDetentValue) }, .large()]
+        (self.picker, self.colour) = (picker, colour)
+        top.present(picker, animated: true)
+    }
+
+    func colorPickerViewController(_ picker: UIColorPickerViewController, didSelect color: UIColor, continuously: Bool) {
+        colour?.wrappedValue = Color(uiColor: color)
     }
 }
 
@@ -196,6 +289,31 @@ private struct BackdropTile: View {
 
 /// A theme as it looks: its page, the mark in its colour, and a chat.
 private struct ThemePicture: View {
+    let theme: ThemeChoice
+    let backdrop: BackdropChoice
+
+    var body: some View {
+        if theme == .mono {
+            // Half day, half night: by day alone it is Off-white's picture.
+            ThemeHalf(theme: theme, backdrop: backdrop).environment(\.colorScheme, .light)
+                .overlay { ThemeHalf(theme: theme, backdrop: backdrop).environment(\.colorScheme, .dark).mask(NightHalf()) }
+        } else {
+            ThemeHalf(theme: theme, backdrop: backdrop)
+        }
+    }
+}
+
+/// The lower right of a slanting cut.
+struct NightHalf: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.addLines([CGPoint(x: rect.maxX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY)])
+            path.closeSubpath()
+        }
+    }
+}
+
+private struct ThemeHalf: View {
     let theme: ThemeChoice
     let backdrop: BackdropChoice
     @Environment(\.colorScheme) private var scheme
