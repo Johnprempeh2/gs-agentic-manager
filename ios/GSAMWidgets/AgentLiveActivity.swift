@@ -6,12 +6,14 @@ import WidgetKit
 struct AgentLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: AgentActivityAttributes.self) { context in
+            let _ = ThemeChoice.readShared()
             LockScreenActivity(state: context.state, isStale: context.isStale)
                 .padding(16)
                 .activityBackgroundTint(Color(red: 0.07, green: 0.09, blue: 0.08).opacity(0.92))
-                .activitySystemActionForegroundColor(W.lime)
+                .activitySystemActionForegroundColor(W.night)
                 .widgetURL(DeepLink.today.url)
         } dynamicIsland: { context in
+            ThemeChoice.readShared()
             let state = context.state
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
@@ -30,10 +32,10 @@ struct AgentLiveActivity: Widget {
                 }
             } compactLeading: {
                 if let lead = state.lead {
-                    Text(lead).font(W.font(13)).foregroundStyle(W.lime)
+                    Text(lead).font(W.font(13)).foregroundStyle(W.night)
                 } else {
                     Image("GreatstoneMark").renderingMode(.template).resizable().scaledToFit()
-                        .frame(height: 14).foregroundStyle(W.lime)
+                        .frame(height: 14).foregroundStyle(W.night)
                 }
             } compactTrailing: {
                 HStack(spacing: 4) {
@@ -41,10 +43,10 @@ struct AgentLiveActivity: Widget {
                     Text("\(state.working)").font(W.font(14)).foregroundStyle(.white)
                 }
             } minimal: {
-                Text("\(state.working)").font(W.font(14)).foregroundStyle(W.lime)
+                Text("\(state.working)").font(W.font(14)).foregroundStyle(W.night)
             }
             .widgetURL(state.decisions > 0 ? AgentActivityAttributes.decisionsLink : DeepLink.today.url)
-            .keylineTint(W.lime)
+            .keylineTint(W.night)
         }
     }
 }
@@ -57,7 +59,7 @@ struct LockScreenActivity: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image("GreatstoneMark").renderingMode(.template).resizable().scaledToFit()
-                    .frame(height: 16).foregroundStyle(W.lime)
+                    .frame(height: 16).foregroundStyle(W.night)
                 ActivityHeadline(state: state)
                 Spacer(minLength: 4)
                 NeedsYouBadge(count: state.decisions)
@@ -98,7 +100,7 @@ struct NeedsYouBadge: View {
                     .font(W.font(12, "Montserrat-SemiBold"))
                     .foregroundStyle(.black)
                     .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Capsule().fill(W.lime))
+                    .background(Capsule().fill(W.night))
             }
         }
     }
@@ -115,10 +117,10 @@ struct PlanLine: View {
                     Text(plan.title).font(W.font(13)).foregroundStyle(.white).lineLimit(1)
                     Spacer(minLength: 4)
                     Text(plan.count).font(W.font(12, "Montserrat-SemiBold")).monospacedDigit()
-                        .foregroundStyle(W.lime).lineLimit(1).fixedSize()
+                        .foregroundStyle(W.night).lineLimit(1).fixedSize()
                 }
                 ProgressView(value: Double(plan.done), total: Double(max(plan.total, 1)))
-                    .progressViewStyle(.linear).tint(W.lime)
+                    .progressViewStyle(.linear).tint(W.night)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -169,7 +171,7 @@ struct PulseDot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let dot = Image(systemName: "circle.fill").font(.system(size: 6)).foregroundStyle(working ? W.lime : .white.opacity(0.4))
+        let dot = Image(systemName: "circle.fill").font(.system(size: 6)).foregroundStyle(working ? W.night : .white.opacity(0.4))
         if working, !reduceMotion {
             dot.symbolEffect(.pulse, options: .repeating)
         } else {

@@ -76,8 +76,7 @@ struct ShareSheetView: View {
     let cancel: () -> Void
     @FocusState private var noteFocused: Bool
 
-    private static let accent = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
-        ? UIColor(red: 0.784, green: 1, blue: 0, alpha: 1) : UIColor(red: 0.106, green: 0.314, blue: 0.224, alpha: 1) })
+    private static let accent = Color(uiColor: UIColor { UIColor(rgb: ThemeChoice.current.shade(dark: $0.userInterfaceStyle == .dark).accent) })
 
     var body: some View {
         NavigationStack {
