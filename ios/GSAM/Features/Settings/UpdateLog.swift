@@ -66,6 +66,7 @@ enum UpdateLog {
                   "Choose one of your photos as the background in Settings, Theme and background. It stays on this device, and GSAM fades it just enough to keep every word readable.",
                   "A new theme, Mono: off-white by day and black at night, with your device.",
                   "Your background now shows behind your chats too, held still while you read.",
+                  "Calendar's title is no longer cut short in the week of New Year.",
               ],
               tags: [.settings, .chat, .today]),
         Build(builds: 178 ... 178, date: "2026-12-29", headline: "Pick your colours on day one",
