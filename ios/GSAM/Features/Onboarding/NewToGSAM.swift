@@ -210,7 +210,7 @@ struct NewToGSAMView: View {
     // MARK: The form
 
     private var form: some View {
-        SettingsScroll(waves: true) {
+        SettingsScroll {
             VStack(alignment: .leading, spacing: GS.Space.s) {
                 GreatstoneMark(height: 34)
                 Text(enquiry.purpose == .newOffice ? "Your own digital office" : "Talk about your plan")
@@ -341,7 +341,7 @@ struct NewToGSAMView: View {
     // MARK: After
 
     private var thanks: some View {
-        SettingsScroll(waves: true) {
+        SettingsScroll {
             VStack(alignment: .leading, spacing: GS.Space.s) {
                 Image(systemName: "paperplane.fill").font(.largeTitle).foregroundStyle(GS.primary).accessibilityHidden(true)
                 Text("What happens next").font(GS.font(.title, .bold)).foregroundStyle(GS.foreground).accessibilityAddTraits(.isHeader)

@@ -68,23 +68,6 @@ extension GSAMClient {
 
 // MARK: - You
 
-struct AppearanceSettingsView: View {
-    @AppStorage(AppearanceChoice.key) private var appearance = AppearanceChoice.system.rawValue
-
-    var body: some View {
-        SettingsScroll {
-            SettingsSection("Theme") {
-                Picker("Theme", selection: $appearance) {
-                    ForEach(AppearanceChoice.allCases) { Text($0.label).tag($0.rawValue) }
-                }
-                .pickerStyle(.segmented)
-            }
-            SettingsSection("Today") { MeetingsSettingsToggle() }
-        }
-        .settingsPage("Appearance")
-    }
-}
-
 struct ProblemsSettingsView: View {
     @AppStorage(ReportProblem.shakeKey) private var shakeToReport = true
 

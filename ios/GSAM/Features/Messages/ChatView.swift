@@ -325,7 +325,7 @@ struct ChatView: View {
     /// approvals and settings open in the app.
     @ViewBuilder
     private func actionCards(for message: ChatModel.Message) -> some View {
-        ForEach(ChatLinkCards.cards(for: message, server: model.session.client.baseURL, prefixes: model.issuePrefixes)) { chatLink in
+        ForEach(ChatLinkCards.cards(for: message, server: model.session.client.baseURL)) { chatLink in
             ChatLinkCardView(link: chatLink) { link = chatLink.target }
                 .frame(maxWidth: ChatLayout.bubbleMaxWidth(in: width), alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)

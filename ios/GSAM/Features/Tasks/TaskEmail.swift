@@ -400,7 +400,7 @@ private struct TaskEmailCompose: View {
                     }
                     .font(GS.font(.subheadline)) }
                     if model.hasMoreRecipients {
-                        Toggle("Reply to everyone on the email", isOn: $model.toEveryone).font(GS.font(.subheadline)).foregroundStyle(GS.foreground).tint(GS.primary)
+                        Toggle("Reply to everyone on the email", isOn: $model.toEveryone).font(GS.font(.subheadline)).foregroundStyle(GS.foreground)
                     }
                     if let agentWords, model.text.isEmpty {
                         Button { model.text = TaskEmailModel.plain(agentWords) } label: {

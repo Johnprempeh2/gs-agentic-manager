@@ -29,7 +29,7 @@ struct SignInView: View {
 
     var body: some View {
         NavigationStack {
-            SettingsScroll(waves: true) {
+            SettingsScroll {
                 VStack(alignment: .leading, spacing: 10) {
                     // The website's branded title: the mark inline, left of the name.
                     HStack(spacing: 10) {

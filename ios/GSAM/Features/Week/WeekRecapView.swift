@@ -224,7 +224,7 @@ struct WeekBackdrop: View {
         ZStack {
             GS.background
             if still {
-                LinearGradient(colors: [Color(red: 0.05, green: 0.20, blue: 0.14), GS.background], startPoint: .top, endPoint: .bottom)
+                LinearGradient(colors: [Color(rgb: ThemeChoice.current.shade(dark: true).glow.0), GS.background], startPoint: .top, endPoint: .bottom)
             } else {
                 AuroraBackground()
             }

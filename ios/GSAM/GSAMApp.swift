@@ -5,7 +5,6 @@ struct GSAMApp: App {
     @State private var store: SessionStore
     private let startTab: HomeView.Tab
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @AppStorage(AppearanceChoice.key) private var appearance = AppearanceChoice.system.rawValue
 
     init() {
         GS.applyAppearance()
@@ -50,8 +49,7 @@ struct GSAMApp: App {
                 #if DEBUG
                 .task { DemoMode.turnsLandscapeIfAsked() }
                 #endif
-                .tint(GS.primary)
-                .preferredColorScheme(AppearanceChoice(rawValue: appearance)?.scheme)
+                .gsTheme()
                 // The lock and the app switcher cover, in a window above every sheet.
                 .appLock()
         }

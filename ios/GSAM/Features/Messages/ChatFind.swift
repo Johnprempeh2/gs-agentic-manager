@@ -80,9 +80,8 @@ final class ChatFindModel {
     func refresh() {
         let keep = currentId
         let server = chat.session.client.baseURL
-        let prefixes = chat.issuePrefixes
         matches = term.isEmpty ? [] : chat.messages.reversed()
-            .filter { ChatFind.matches(term, in: $0, server: server, prefixes: prefixes) }
+            .filter { ChatFind.matches(term, in: $0, server: server) }
             .map(\.id)
         current = keep.flatMap { matches.firstIndex(of: $0) } ?? 0
         openCurrent()
@@ -128,17 +127,17 @@ final class ChatFindModel {
 enum ChatFind {
     /// Case and accents ignored, across the words as typed, as rendered
     /// (Markdown marks and link addresses gone), file names and link card titles.
-    static func matches(_ term: String, in message: ChatModel.Message, server: URL?, prefixes: Set<String>) -> Bool {
+    static func matches(_ term: String, in message: ChatModel.Message, server: URL?) -> Bool {
         let needle = SearchText.fold(term)
         guard !needle.isEmpty else { return false }
-        return searchable(message, server: server, prefixes: prefixes).contains { SearchText.fold($0).contains(needle) }
+        return searchable(message, server: server).contains { SearchText.fold($0).contains(needle) }
     }
 
-    static func searchable(_ message: ChatModel.Message, server: URL?, prefixes: Set<String>) -> [String] {
+    static func searchable(_ message: ChatModel.Message, server: URL?) -> [String] {
         var fields = [message.body, rendered(message.body)]
         fields += message.files.compactMap(\.originalFilename)
         if let note = message.voiceNote?.originalFilename { fields.append(note) }
-        for card in ChatLinkCards.cards(for: message, server: server, prefixes: prefixes) {
+        for card in ChatLinkCards.cards(for: message, server: server) {
             fields += [card.title, card.subtitle]
         }
         return fields

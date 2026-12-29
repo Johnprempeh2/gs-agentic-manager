@@ -46,7 +46,6 @@ struct SettingsView: View {
     @Environment(\.account) private var account
     @Environment(\.gsamClient) private var client
     @Environment(\.dismiss) private var dismiss
-    @AppStorage(AppearanceChoice.key) private var appearance = AppearanceChoice.system.rawValue
     @AppStorage(ReportProblem.shakeKey) private var shakeToReport = true
     @AppStorage(MeetingsModel.showKey) private var showsMeetings = true
     @State private var path: [SettingsRoute] = []
@@ -254,14 +253,7 @@ struct SettingsView: View {
     private func youRows(_ rows: [SettingsItem]) -> some View {
         ForEach(rows.filter { ["profile", "personalKeys", "notifications"].contains($0.id) }) { row($0) }
         alertsRow
-        HStack {
-            SettingsLabel(title: "Appearance", symbol: "circle.lefthalf.filled")
-            Picker("Appearance", selection: $appearance) {
-                ForEach(AppearanceChoice.allCases) { Text($0.label).tag($0.rawValue) }
-            }
-            .labelsHidden()
-            .sensoryFeedback(.selection, trigger: appearance)
-        }
+        ForEach(rows.filter { $0.id == "appearance" }) { row($0) }
         Toggle(isOn: $showsMeetings) {
             SettingsLabel(title: "Show meetings on Today", symbol: "calendar")
         }
@@ -626,9 +618,8 @@ extension View {
 
 // MARK: - Greatstone containers (no plain grouped lists)
 
-/// A settings page: a scroll of glass cards over the emerald and lime aurora.
+/// A settings page: a scroll of glass cards over the person's background.
 struct SettingsScroll<Content: View>: View {
-    var waves = false
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -646,7 +637,7 @@ struct SettingsScroll<Content: View>: View {
         .scrollDismissesKeyboard(.interactively)
         // Several of these pages sit above the tab bar: nothing may read through it.
         .gsScrollEdgeFade()
-        .background { AuroraBackground().overlay { if waves { TideWaves(strength: 0.45) } }.ignoresSafeArea() }
+        .background { AuroraBackground().overlay { Backdrop(strength: 0.45) }.ignoresSafeArea() }
     }
 }
 

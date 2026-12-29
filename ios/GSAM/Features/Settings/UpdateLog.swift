@@ -61,6 +61,22 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 176 ... 176, date: "2026-12-29", headline: "Updates that tell you what happened",
+              changes: [
+                  "Projects, Updates now reads like notifications: who wrote, finished, asked or delivered something, with their words. What is new comes first.",
+                  "When more has happened on a task, its card says so. Tap \"2 more\" to read the rest without leaving the page.",
+                  "Show only messages, finished work or files with the buttons at the top.",
+              ],
+              tags: [.tasks]),
+        Build(builds: 175 ... 175, date: "2026-12-29", headline: "Make GSAM yours: themes, backgrounds and app icons",
+              changes: [
+                  "Choose from seven themes in Settings, Theme and background: Greatstone, Black, Off-white, Charcoal, Emerald, Teal and Violet. The Greatstone mark stays, in the colours of your theme.",
+                  "The new background is the sea of lines from the Greatstone website. There are eight more, from slow orbits to a plain page, and a switch to keep yours still.",
+                  "Your background now runs behind every main page, not only Today.",
+                  "Six app icons for your Home Screen, including a black one and an off-white one.",
+                  "Chats are tidier: a task opens from its name in the message, without a second card under it.",
+              ],
+              tags: [.settings, .today, .chat]),
         Build(builds: 174...174, date: "2026-12-25", headline: "Every tab has the green light",
               changes: ["Messages, Desk, Calendar and Projects now have the green light at the top that Today has.",
                         "So do Agents, Blocked and a project's deliverables."],

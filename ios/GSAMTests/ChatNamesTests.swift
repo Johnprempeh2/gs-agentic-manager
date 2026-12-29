@@ -52,23 +52,6 @@ import Testing
         #expect(ChatName.taskReference("GRE-4241", prefix: nil) == nil)
     }
 
-    @Test func linkCardsShowTheTaskTitleWithTheIdUnder() throws {
-        let link = try #require(ChatLinkCards.cards(in: "Done: GRE-4241.", server: Fixtures.baseURL, prefixes: ["GRE"]).first)
-        #expect(link.shown(nil) == ("Task", "GRE-4241"))
-        #expect(link.shown(.init(title: "Redraw the board header", identifier: "GRE-4241")) == ("Redraw the board header", "Task · GRE-4241"))
-
-        // A link with its own words keeps them, with the id under.
-        let labelled = try #require(ChatLinkCards.cards(in: "[the header](/GRE/issues/GRE-4241)", server: Fixtures.baseURL, prefixes: ["GRE"]).first)
-        #expect(labelled.taskRef == nil)
-        #expect(labelled.shown(nil) == ("the header", "Task · GRE-4241"))
-
-        // A uuid link reads as "Task" until its title and identifier come.
-        let uuid = "8c0a4f8e-1b2c-4d3e-9f00-0123456789ab"
-        let raw = try #require(ChatLinkCards.cards(in: "[\(uuid)](/GRE/issues/\(uuid))", server: Fixtures.baseURL, prefixes: []).first)
-        #expect(raw.shown(nil) == ("Task", ""))
-        #expect(raw.shown(.init(title: "Fix it", identifier: "GRE-7")) == ("Fix it", "Task · GRE-7"))
-    }
-
     @Test func oneListCallNamesManyChats() async {
         let transport = FakeTransport()
         transport.on("GET /api/companies/c1/issues", json: """

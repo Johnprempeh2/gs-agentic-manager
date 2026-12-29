@@ -3,51 +3,36 @@ import UIKit
 
 /// The website's colours and type (ui/src/index.css), so the app reads as the
 /// same product: warm stone and emerald by day, the void and lime at night.
+/// The colours are the person's theme (`ThemeChoice`); that is the first one.
 enum GS {
     // MARK: Colours
 
-    static let background = dynamic(light: 0xE9EDE3, dark: 0x121212)
-    /// Today's own page colour: brighter than `background`, with a hint of green.
-    static let todayBackground = dynamic(light: 0xF6FAEF, dark: 0x080F0B)
-    static let card = dynamic(light: 0xFFFFFF, dark: 0x161816)
-    static let muted = dynamic(light: 0xE4E8DE, dark: 0x1E211E)
-    static let foreground = dynamic(light: 0x121512, dark: 0xF5F5F5)
-    static let mutedForeground = dynamic(light: 0x4F5750, dark: 0xB4B9B3)
-    static let primary = dynamic(light: 0x1B5039, dark: 0xC8FF00)
-    static let primaryForeground = dynamic(light: 0xF5F7F2, dark: 0x0E1611)
-    static let border = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(white: 1, alpha: 0.08)
-            : UIColor(rgb: 0xDADFD3)
-    })
-    static let destructive = dynamic(light: 0xB9262C, dark: 0xF0483E)
-    /// Chat bubbles, as on the website: yours lime in both modes, theirs a
-    /// near-white card with a hairline.
-    /// Softer at night so a long chat does not glare.
-    static let bubbleOut = dynamic(light: 0xC8FF00, dark: 0xA9D400)
+    static let background = themed(\.page)
+    /// Today's own page colour, a touch brighter than `background`.
+    static let todayBackground = themed(\.today)
+    static let card = themed(\.card)
+    static let muted = themed(\.muted)
+    static let foreground = themed(\.ink)
+    static let mutedForeground = themed(\.soft)
+    static let primary = themed(\.accent)
+    static let primaryForeground = themed(\.onAccent)
+    static let switchOn = shaded { shade, _ in UIColor(rgb: shade.switchOn ?? shade.accent) }
+    static let border = shaded { shade, _ in shade.border.map { UIColor(rgb: $0) } ?? UIColor(white: 1, alpha: 0.08) }
+    static let destructive = status(light: 0xB9262C, dark: 0xF0483E, bright: 0xFF7A73)
+    /// Chat bubbles, as on the website: yours in the theme's colour (lime for
+    /// Greatstone, softer at night), theirs a near-white card with a hairline.
+    static let bubbleOut = themed(\.mine)
     static let bubbleOutText = Color(uiColor: UIColor(rgb: 0x121212))
-    static let bubbleIn = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 34 / 255, green: 40 / 255, blue: 36 / 255, alpha: 0.86)
-            : UIColor(white: 1, alpha: 0.86)
-    })
+    static let bubbleIn = shaded { shade, _ in UIColor(rgb: shade.theirs).withAlphaComponent(0.86) }
     static let bubbleInBorder = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(white: 1, alpha: 0.10)
             : UIColor(red: 18 / 255, green: 21 / 255, blue: 18 / 255, alpha: 0.09)
     })
     /// Avatar discs: near-white with a hairline ring.
-    static let avatarFill = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 34 / 255, green: 40 / 255, blue: 36 / 255, alpha: 0.95)
-            : UIColor(white: 1, alpha: 0.9)
-    })
-    /// The lime wash behind pills and pressed rows.
-    static let limeWash = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 200 / 255, green: 1, blue: 0, alpha: 0.10)
-            : UIColor(rgb: 0xF1FEC4)
-    })
+    static let avatarFill = shaded { shade, dark in UIColor(rgb: shade.theirs).withAlphaComponent(dark ? 0.95 : 0.9) }
+    /// The wash of the accent behind pills and pressed rows.
+    static let limeWash = shaded { shade, _ in shade.wash.map { UIColor(rgb: $0) } ?? UIColor(rgb: shade.accent).withAlphaComponent(0.10) }
 
     /// Find in chat: every match under a lime wash, the current one solid
     /// lime under ink. On your lime bubble the wash is ink and the current
@@ -63,13 +48,12 @@ enum GS {
     /// so status words keep 4.5:1 on the stone background.
     static func status(_ status: String) -> Color {
         switch status {
-        case "backlog": dynamic(light: 0x52585D, dark: 0x9A958A)
-        case "todo": dynamic(light: 0x8F5400, dark: 0xFBBF24)
-        case "in_progress": dynamic(light: 0x0A7337, dark: 0x87AD0C)
-        case "in_review": dynamic(light: 0x704FC0, dark: 0xA18CE7)
-        case "blocked": dynamic(light: 0xC0202F, dark: 0xF0483E)
-        case "done": dynamic(light: 0x0A6F63, dark: 0x19DAC4)
-        default: dynamic(light: 0x52585D, dark: 0x9A958A)
+        case "todo": self.status(light: 0x8F5400, dark: 0xFBBF24)
+        case "in_progress": self.status(light: 0x0A7337, dark: 0x87AD0C, bright: 0x9CC41A)
+        case "in_review": self.status(light: 0x704FC0, dark: 0xA18CE7, bright: 0xB197FC)
+        case "blocked": self.status(light: 0xC0202F, dark: 0xF0483E, bright: 0xFF7A73)
+        case "done": self.status(light: 0x0A6F63, dark: 0x19DAC4)
+        default: self.status(light: 0x52585D, dark: 0x9A958A, bright: 0xA8A398)
         }
     }
 
@@ -90,6 +74,24 @@ enum GS {
 
     private static func dynamic(light: UInt32, dark: UInt32) -> Color {
         Color(uiColor: dynamicUI(light: light, dark: dark))
+    }
+
+    private static func status(light: UInt32, dark: UInt32, bright: UInt32? = nil) -> Color {
+        shaded { shade, isDark in UIColor(rgb: isDark ? (shade.brightStatus ? bright ?? dark : dark) : light) }
+    }
+
+    /// A colour of the person's theme, for whichever of light and dark is on.
+    private static func themed(_ part: any KeyPath<ThemeShade, UInt32> & Sendable) -> Color { Color(uiColor: themedUI(part)) }
+
+    private static func themedUI(_ part: any KeyPath<ThemeShade, UInt32> & Sendable) -> UIColor {
+        UIColor { UIColor(rgb: ThemeChoice.current.shade(dark: $0.userInterfaceStyle == .dark)[keyPath: part]) }
+    }
+
+    private static func shaded(_ pick: @escaping @Sendable (ThemeShade, Bool) -> UIColor) -> Color {
+        Color(uiColor: UIColor { traits in
+            let dark = traits.userInterfaceStyle == .dark
+            return pick(ThemeChoice.current.shade(dark: dark), dark)
+        })
     }
 
     /// UIKit bars need a UIColor that still switches with dark mode;
@@ -130,7 +132,7 @@ enum GS {
             .scaledFont(for: UIFont(name: Weight.bold.rawValue, size: 30) ?? .boldSystemFont(ofSize: 30), maximumPointSize: 52)
         let nav = UINavigationBarAppearance()
         nav.configureWithDefaultBackground()
-        let foregroundUI = dynamicUI(light: 0x121512, dark: 0xF5F5F5)
+        let foregroundUI = themedUI(\.ink)
         nav.shadowColor = .clear
         nav.titleTextAttributes = [.font: titleFont, .foregroundColor: foregroundUI]
         nav.largeTitleTextAttributes = [.font: largeFont, .foregroundColor: foregroundUI]
@@ -149,17 +151,17 @@ enum GS {
         tab.configureWithDefaultBackground()
         for item in [tab.stackedLayoutAppearance, tab.inlineLayoutAppearance, tab.compactInlineLayoutAppearance] {
             // Inactive tabs muted, as on the website, not black.
-            let mutedUI = dynamicUI(light: 0x4F5750, dark: 0xB4B9B3)
+            let mutedUI = themedUI(\.soft)
             item.normal.iconColor = mutedUI
             item.normal.titleTextAttributes = [.font: tabFont, .foregroundColor: mutedUI]
             item.selected.titleTextAttributes = [.font: tabFont]
-            item.normal.badgeBackgroundColor = dynamicUI(light: 0x1B5039, dark: 0xC8FF00)
-            item.normal.badgeTextAttributes = [.foregroundColor: dynamicUI(light: 0xF5F7F2, dark: 0x0E1611)]
+            item.normal.badgeBackgroundColor = themedUI(\.accent)
+            item.normal.badgeTextAttributes = [.foregroundColor: themedUI(\.onAccent)]
         }
         UITabBar.appearance().standardAppearance = tab
         UITabBar.appearance().scrollEdgeAppearance = tab
         // The iOS 26 tab bar ignores the appearance's normal icon colour.
-        UITabBar.appearance().unselectedItemTintColor = dynamicUI(light: 0x4F5750, dark: 0xB4B9B3)
+        UITabBar.appearance().unselectedItemTintColor = themedUI(\.soft)
     }
 }
 
@@ -370,6 +372,7 @@ extension EnvironmentValues {
 /// The Greatstone stone, in the brand colour (emerald by day, lime at night).
 struct GreatstoneMark: View {
     var height: CGFloat = 22
+    var colour = GS.primary
 
     var body: some View {
         Image("GreatstoneMark")
@@ -377,7 +380,7 @@ struct GreatstoneMark: View {
             .resizable()
             .scaledToFit()
             .frame(height: height)
-            .foregroundStyle(GS.primary)
+            .foregroundStyle(colour)
             .accessibilityHidden(true)
     }
 }
