@@ -46,8 +46,13 @@ import UIKit
         else { return (.zero, .one) }
         context.interpolationQuality = .medium
         context.draw(small, in: CGRect(x: 0, y: 0, width: side, height: side))
-        let colours = stride(from: 0, to: bytes.count, by: 4).map { SIMD3(Double(bytes[$0]), Double(bytes[$0 + 1]), Double(bytes[$0 + 2])) / 255 }
-            .sorted { Readable.light($0) < Readable.light($1) }
+        // In small steps: GitHub's Macs give up on this as one expression.
+        var colours: [SIMD3<Double>] = []
+        for at in stride(from: 0, to: bytes.count, by: 4) {
+            let rgb: UInt32 = UInt32(bytes[at]) << 16 | UInt32(bytes[at + 1]) << 8 | UInt32(bytes[at + 2])
+            colours.append(rgb.parts)
+        }
+        colours.sort { Readable.light($0) < Readable.light($1) }
         return (colours[colours.count / 20], colours[colours.count - 1 - colours.count / 20])
     }
 }
@@ -59,7 +64,7 @@ extension Readable {
         let page = shade.page.parts
         return stride(from: 0.3, to: 1, by: 0.02).first { veil in
             [ends.dark, ends.light].allSatisfy { end in
-                let under = end + (page - end) * veil
+                let under: SIMD3<Double> = end + (page - end) * veil
                 return contrast(shade.ink.parts, under) >= 7 && contrast(shade.soft.parts, under) >= 4.5 && contrast(shade.accent.parts, under) >= 4.5
             }
         } ?? 1
