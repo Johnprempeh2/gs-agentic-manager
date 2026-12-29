@@ -3058,7 +3058,7 @@ const ISSUE_USER_PARTICIPATION_ACTIVITY_ACTIONS = [
   "issue.work_product_updated",
 ] as const;
 
-function touchedByUserCondition(companyId: string, userId: string) {
+export function touchedByUserCondition(companyId: string, userId: string) {
   return sql<boolean>`
     (
       ${issues.createdByUserId} = ${userId}

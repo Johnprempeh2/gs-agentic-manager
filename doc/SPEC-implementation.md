@@ -1161,6 +1161,7 @@ Allowed states are `joined` and `left`. Endpoints require a concrete board user 
 ## 10.9 Activity and Dashboard
 
 - `GET /companies/:companyId/activity`
+- `GET /companies/:companyId/activity/mine` (what others did on the signed-in person's own tasks)
 - `GET /companies/:companyId/dashboard`
 
 Dashboard payload must include:
