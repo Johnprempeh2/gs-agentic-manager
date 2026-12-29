@@ -31,7 +31,8 @@ import UIKit
         }
     }
 
-    @Test(arguments: ThemeChoice.allCases) func statusWordsAreReadableInEveryTheme(_ theme: ThemeChoice) throws {
+    /// On the main actor, so its cases take turns: they all set the one current theme.
+    @MainActor @Test(arguments: ThemeChoice.allCases) func statusWordsAreReadableInEveryTheme(_ theme: ThemeChoice) throws {
         let before = ThemeChoice.current
         defer { ThemeChoice.current = before }
         ThemeChoice.current = theme
