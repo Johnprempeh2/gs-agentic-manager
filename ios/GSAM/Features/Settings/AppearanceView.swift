@@ -200,7 +200,7 @@ struct AppearanceSettingsView: View {
     private var picker: UIColorPickerViewController?
     private var colour: Binding<Color>?
 
-    func open(at colour: Binding<Color>) {
+    func open(at colour: Binding<Color>, again: Bool = false) {
         let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
         guard var top = windows.first?.rootViewController else { return }
         while let next = top.presentedViewController { top = next }
@@ -211,9 +211,18 @@ struct AppearanceSettingsView: View {
         picker.selectedColor = UIColor(colour.wrappedValue)
         picker.delegate = self
         // Low enough to watch the app change behind it.
-        picker.sheetPresentationController?.detents = [.custom { min(550, $0.maximumDetentValue) }, .large()]
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        picker.sheetPresentationController?.detents = isPad ? [.large()] : [.custom { min(550, $0.maximumDetentValue) }, .large()]
         (self.picker, self.colour) = (picker, colour)
-        top.present(picker, animated: true)
+        var isShown = false
+        top.present(picker, animated: true) { isShown = true }
+        // The picker is a program of its own, and iOS drops the request when its
+        // first start takes over three seconds. By now it is running: ask again.
+        guard !again else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(3.5))
+            if !isShown, self.picker === picker { open(at: colour, again: true) }
+        }
     }
 
     func colorPickerViewController(_ picker: UIColorPickerViewController, didSelect color: UIColor, continuously: Bool) {
