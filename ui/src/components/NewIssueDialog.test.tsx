@@ -455,6 +455,11 @@ describe("NewIssueDialog", () => {
     expect(close?.getAttribute("title")).toBe("Close");
     expect(buttonByName("Expand")?.getAttribute("title")).toBe("Expand");
 
+    // GRE-10268 (row 983): the icon-only "More" menu trigger has an accessible name.
+    const more = buttonByName("More options");
+    expect(more?.getAttribute("data-testid")).toBe("new-issue-more-menu-trigger");
+    expect(more?.getAttribute("type")).toBe("button");
+
     act(() => close!.click());
     expect(dialogState.closeNewIssue).toHaveBeenCalledTimes(1);
 
