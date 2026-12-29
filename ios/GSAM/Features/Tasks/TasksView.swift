@@ -44,10 +44,12 @@ struct TasksView: View {
                                 message: "Choose a task on the left to see its card and comments."
                             )
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(GS.background)
+                            .gsTopGlow(height: 320)
                         }
                     }
                 }
+                // Up behind the tab bar, which was left white.
+                .ignoresSafeArea(.container, edges: .top)
             } else {
                 NavigationStack(path: $path) {
                     decorated(main)

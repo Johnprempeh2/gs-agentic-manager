@@ -392,12 +392,14 @@ struct ProjectsNavigator: View {
                             } else {
                                 GSEmptyState(title: "Pick a project", symbol: "folder", message: "Choose a project on the left to see its tasks and its map.")
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                    .background(GS.background)
+                                    .gsTopGlow(height: 320)
                             }
                         }
                         .modifier(ProjectRoutes(session: session, tasks: tasks, onSessionEnded: onSessionEnded))
                     }
                 }
+                // Up behind the tab bar, which was left white.
+                .ignoresSafeArea(.container, edges: .top)
             } else {
                 NavigationStack(path: $path) {
                     titled(ProjectsListView(session: session, onSessionEnded: onSessionEnded, open: { path.append($0) }))
