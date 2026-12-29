@@ -160,7 +160,8 @@ extension ThemeShade {
             stride(from: 0, to: 1, by: 0.02).lazy.map { mix(colour, end, $0).rgb.parts }.first(where: isFine) ?? end
         }
         // Black, white and greys go further: a mid-grey button looks switched off.
-        let clear = colour.max() - colour.min() < 0.1 ? 10 : 4.6
+        let hue: Double = colour.max() - colour.min()
+        let clear: Double = hue < 0.1 ? 10 : 4.6
         func grey(_ level: Double) -> SIMD3<Double> { .init(repeating: level) }
         let mine = moved(to: white) { Readable.contrast($0, UInt32(0x121212).parts) >= 7 }
         if dark {
@@ -204,13 +205,17 @@ enum Readable {
 
 extension UInt32 {
     /// A colour's red, green and blue, 0 to 1.
-    var parts: SIMD3<Double> { SIMD3(Double(self >> 16 & 0xFF), Double(self >> 8 & 0xFF), Double(self & 0xFF)) / 255 }
+    var parts: SIMD3<Double> {
+        let red = Double(self >> 16 & 0xFF), green = Double(self >> 8 & 0xFF), blue = Double(self & 0xFF)
+        return SIMD3<Double>(red, green, blue) / 255
+    }
 }
 
 extension SIMD3<Double> {
     var rgb: UInt32 {
         let whole = (clamped(lowerBound: .zero, upperBound: .one) * 255).rounded(.toNearestOrAwayFromZero)
-        return UInt32(whole.x) << 16 | UInt32(whole.y) << 8 | UInt32(whole.z)
+        let red = UInt32(whole.x), green = UInt32(whole.y), blue = UInt32(whole.z)
+        return red << 16 | green << 8 | blue
     }
 }
 
