@@ -4,18 +4,7 @@ import UIKit
 @testable import GSAM
 
 @Suite struct ThemeTests {
-    private func light(_ rgb: UInt32) -> Double {
-        func part(_ shift: UInt32) -> Double {
-            let v = Double(rgb >> shift & 0xFF) / 255
-            return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
-        }
-        return 0.2126 * part(16) + 0.7152 * part(8) + 0.0722 * part(0)
-    }
-
-    private func contrast(_ a: UInt32, _ b: UInt32) -> Double {
-        let (x, y) = (light(a), light(b))
-        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
-    }
+    private func contrast(_ a: UInt32, _ b: UInt32) -> Double { Readable.contrast(a.parts, b.parts) }
 
     @Test(arguments: ThemeChoice.allCases) func everyThemeIsReadable(_ theme: ThemeChoice) {
         for shade in [theme.shade(dark: false), theme.shade(dark: true)] {
@@ -46,6 +35,37 @@ import UIKit
                 #expect(contrast(rgb, shade.card) >= 4.5)
             }
         }
+    }
+
+    /// Words stay readable on any photo, and a photo that suits the theme shows more.
+    @Test(arguments: ThemeChoice.allCases) func aPhotoNeverHidesTheWords(_ theme: ThemeChoice) {
+        #expect(abs(Readable.contrast(.zero, .one) - 21) < 0.01)
+        for dark in [false, true] {
+            let shade = theme.shade(dark: dark)
+            let worst = Readable.veil(shade, over: (.zero, .one))
+            #expect((0.5 ... 0.97).contains(worst), "Readable, and still a photo")
+            let grey = SIMD3(repeating: dark ? 0.25 : 0.75)
+            #expect(Readable.veil(shade, over: (grey, grey)) < worst)
+        }
+    }
+
+    @MainActor @Test func aPhotoIsKeptShrunkAndRemoved() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString)/backdrop.jpg")
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let big = UIGraphicsImageRenderer(size: CGSize(width: 3000, height: 1500), format: format).pngData { context in
+            UIColor.black.setFill(); context.fill(CGRect(x: 0, y: 0, width: 1500, height: 1500))
+            UIColor.white.setFill(); context.fill(CGRect(x: 1500, y: 0, width: 1500, height: 1500))
+        }
+        let photo = BackdropPhoto(file: file)
+        #expect(photo.image == nil)
+        #expect(!photo.use(Data("not a picture".utf8)) && photo.image == nil)
+        #expect(photo.use(big))
+        #expect(photo.ends.dark.x < 0.05 && photo.ends.light.x > 0.95)
+        let again = BackdropPhoto(file: file)
+        #expect(try #require(again.image).size == CGSize(width: 2048, height: 1024))
+        again.remove()
+        #expect(again.image == nil && BackdropPhoto(file: file).image == nil)
     }
 
     /// The widgets cannot see the app's settings, so the app hands its theme over.

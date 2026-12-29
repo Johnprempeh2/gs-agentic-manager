@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -38,6 +39,9 @@ struct AppearanceSettingsView: View {
     @AppStorage(BackdropChoice.stillKey) private var still = false
     @State private var icon = AppIconChoice.greatstone
     @State private var iconProblem: String?
+    @State private var pickingPhoto = false
+    @State private var picked: PhotosPickerItem?
+    @State private var photoProblem: String?
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.colorScheme) private var scheme
 
@@ -62,22 +66,43 @@ struct AppearanceSettingsView: View {
             } header: {
                 Text("Light or dark")
             } footer: {
-                if let fixed = theme.fixed { Text("\(theme.label) is always \(fixed == .dark ? "dark" : "light").") }
+                if let fixed = theme.fixed {
+                    Text("\(theme.label) is always \(fixed == .dark ? "dark" : "light").")
+                } else if theme == .mono {
+                    Text("Mono is off-white in light and black in dark.")
+                }
             }
             SettingsSection {
                 grid {
                     ForEach(BackdropChoice.allCases) { choice in
-                        LookTile(name: choice.label, isOn: backdrop == choice) { backdrop = choice } picture: {
+                        let isEmpty = choice == .photo && BackdropPhoto.shared.image == nil
+                        LookTile(name: choice.label, isOn: backdrop == choice && !isEmpty) {
+                            if isEmpty { pickingPhoto = true } else { backdrop = choice }
+                        } picture: {
                             BackdropTile(theme: theme, backdrop: choice)
+                                .overlay { if isEmpty { Image(systemName: "photo.badge.plus").font(.title2).foregroundStyle(GS.primary) } }
                         }
                     }
                 }
+                if backdrop == .photo, BackdropPhoto.shared.image != nil {
+                    HStack {
+                        Button("Change photo") { pickingPhoto = true }
+                        Spacer()
+                        Button("Remove photo", role: .destructive) {
+                            backdrop = .tide
+                            BackdropPhoto.shared.remove()
+                        }
+                    }
+                    .font(GS.font(.subheadline, .semibold))
+                    .frame(minHeight: GS.Size.control)
+                }
                 Toggle("Keep it still", isOn: $still)
-                    .disabled(backdrop == .plain)
+                    .disabled(!backdrop.moves)
             } header: {
                 Text("Background")
             } footer: {
-                Text("Backgrounds also stay still with Reduce Motion or Low Power Mode on.")
+                Text(photoProblem ?? (backdrop == .photo ? "Your photo stays on this device. GSAM fades it just enough to keep every word readable, and dark themes show the most of it."
+                        : "Backgrounds also stay still with Reduce Motion or Low Power Mode on."))
             }
             SettingsSection {
                 grid {
@@ -98,6 +123,17 @@ struct AppearanceSettingsView: View {
             SettingsSection("Today") { MeetingsSettingsToggle() }
         }
         .onAppear { icon = AppIconChoice.allCases.first { $0.alternateName == UIApplication.shared.alternateIconName } ?? .greatstone }
+        .photosPicker(isPresented: $pickingPhoto, selection: $picked, matching: .images)
+        .onChange(of: picked) { _, item in
+            guard let item else { return }
+            picked = nil
+            Task {
+                let data = try? await item.loadTransferable(type: Data.self)
+                let isKept = data.map(BackdropPhoto.shared.use) ?? false
+                if isKept { backdrop = .photo }
+                photoProblem = isKept ? nil : "That photo could not be opened. Try another one."
+            }
+        }
         .sensoryFeedback(.selection, trigger: theme)
         .sensoryFeedback(.selection, trigger: backdrop)
         .settingsPage("Theme and background")
@@ -196,6 +232,31 @@ private struct BackdropTile: View {
 
 /// A theme as it looks: its page, the mark in its colour, and a chat.
 private struct ThemePicture: View {
+    let theme: ThemeChoice
+    let backdrop: BackdropChoice
+
+    var body: some View {
+        if theme == .mono {
+            // Half day, half night: by day alone it is Off-white's picture.
+            ThemeHalf(theme: theme, backdrop: backdrop).environment(\.colorScheme, .light)
+                .overlay { ThemeHalf(theme: theme, backdrop: backdrop).environment(\.colorScheme, .dark).mask(NightHalf()) }
+        } else {
+            ThemeHalf(theme: theme, backdrop: backdrop)
+        }
+    }
+}
+
+/// The lower right of a slanting cut.
+struct NightHalf: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.addLines([CGPoint(x: rect.maxX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY)])
+            path.closeSubpath()
+        }
+    }
+}
+
+private struct ThemeHalf: View {
     let theme: ThemeChoice
     let backdrop: BackdropChoice
     @Environment(\.colorScheme) private var scheme

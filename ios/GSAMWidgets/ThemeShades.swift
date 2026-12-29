@@ -8,7 +8,7 @@ import UIKit
 /// mark stays in every one, drawn in that theme's accent. Every pair of words
 /// and page is held to a readable contrast by `ThemeTests`.
 enum ThemeChoice: String, CaseIterable, Identifiable, Sendable {
-    case greatstone, black, offWhite, charcoal, emerald, teal, violet
+    case greatstone, mono, black, offWhite, charcoal, emerald, teal, violet
 
     static let key = "gsam.theme"
     /// What every colour resolves to. The app keeps it to the person's choice
@@ -44,7 +44,7 @@ enum ThemeChoice: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .black, .charcoal, .emerald: .dark
         case .offWhite: .light
-        case .greatstone, .teal, .violet: nil
+        case .greatstone, .mono, .teal, .violet: nil
         }
     }
 
@@ -53,7 +53,7 @@ enum ThemeChoice: String, CaseIterable, Identifiable, Sendable {
     func shade(dark: Bool) -> ThemeShade {
         switch self {
         case .greatstone: dark ? .greatstoneNight : .greatstoneDay
-        case .black, .offWhite: dark ? .black : .offWhite
+        case .mono, .black, .offWhite: dark ? .black : .offWhite
         case .charcoal: dark ? .charcoal : .greatstoneDay
         case .emerald: dark ? .emerald : .greatstoneDay
         case .teal: dark ? .tealNight : .tealDay

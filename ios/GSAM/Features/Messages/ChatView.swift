@@ -264,7 +264,7 @@ struct ChatView: View {
         .defaultScrollAnchor(header == nil ? .bottom : nil, for: .sizeChanges)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .scrollDismissesKeyboard(.interactively)
-        .background(GS.background)
+        .background { GS.background.overlay { Backdrop(strength: 0.35, isHeld: true) }.ignoresSafeArea() }
         .onScrollGeometryChange(for: Bool.self) { geometry in
             geometry.visibleRect.maxY >= geometry.contentSize.height - 60
         } action: { _, atBottom in
