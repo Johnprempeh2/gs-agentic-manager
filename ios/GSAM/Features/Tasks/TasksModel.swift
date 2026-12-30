@@ -326,10 +326,15 @@ final class TasksModel: FreshLoading {
         agents.first { $0.company.id == company.id }?.agents ?? []
     }
 
-    func loadAgents(for company: Company) async {
-        guard !agents.contains(where: { $0.company.id == company.id }) else { return }
-        guard let list = try? await session.client.agents(companyId: company.id) else { return }
+    /// False when they did not arrive.
+    @discardableResult
+    func loadAgents(for company: Company) async -> Bool {
+        guard !agents.contains(where: { $0.company.id == company.id }) else { return true }
+        guard let list = await choices({ try await session.client.agents(companyId: company.id) }) else { return false }
+        // Another form may have asked meanwhile; a cancelled one has nothing to keep.
+        guard !Task.isCancelled, !agents.contains(where: { $0.company.id == company.id }) else { return true }
         agents.append(CompanyAgents(company: company, agents: list.filter { $0.status != "terminated" }))
+        return true
     }
 
     @discardableResult

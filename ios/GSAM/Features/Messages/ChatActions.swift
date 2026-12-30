@@ -244,7 +244,7 @@ struct ChatLink: Equatable, Identifiable {
         switch kind {
         case .deliverable: "doc.richtext"
         case .approval: "checkmark.seal"
-        case .settings: target == .lead ? "star.circle" : target == .settings("notifications") ? "bell.badge" : "gearshape"
+        case .settings: target == .settings("lead") ? "star.circle" : target == .settings("notifications") ? "bell.badge" : "gearshape"
         }
     }
 }
@@ -296,8 +296,6 @@ enum ChatLinkCards {
             return ChatLink(kind: .deliverable, title: label ?? "Deliverable", subtitle: "Deliverable · review it here", target: target)
         case .approval:
             return ChatLink(kind: .approval, title: label ?? "Approval", subtitle: "Approval · decide it here", target: target)
-        case .lead:
-            return ChatLink(kind: .settings, title: label ?? "Default lead", subtitle: "Settings · lead agent", target: target)
         case let .settings(section):
             return ChatLink(kind: .settings, title: label ?? settingsTitle(section), subtitle: "Settings", target: target)
         default:
@@ -308,6 +306,7 @@ enum ChatLinkCards {
     static func settingsTitle(_ section: String?) -> String {
         switch section {
         case "notifications": "Notification settings"
+        case "lead": "Default lead"
         case "appearance": "Theme and background"
         case "shake", "shake-to-report", "problems": "Shake to report"
         default: "Settings"

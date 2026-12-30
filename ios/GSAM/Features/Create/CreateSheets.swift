@@ -98,6 +98,7 @@ struct NewProjectSheet: View {
     @State private var details = ""
     @State private var leadAgentId = ""
     @State private var agents: [Agent] = []
+    @State private var choicesMissing = false
     @State private var saving = false
     @State private var failure: String?
     @FocusState private var focused: Bool
@@ -120,6 +121,7 @@ struct NewProjectSheet: View {
                     .lineLimit(3 ... 8)
             } footer: { MissingHint(problem: problem) }
             CreateCompanyPicker(session: session, companyId: $companyId)
+            if choicesMissing { ChoicesMissing { await loadChoices() } }
             SettingsSection {
                 SettingsPicker("Lead", selection: $leadAgentId) {
                     Text("Nobody yet").tag("")
@@ -131,9 +133,14 @@ struct NewProjectSheet: View {
         }
         .onAppear { focused = true }
         .onChange(of: companyId) { leadAgentId = "" }
-        .task(id: companyId) {
-            agents = ((try? await session.client.agents(companyId: companyId)) ?? []).filter { $0.status != "terminated" }
-        }
+        .task(id: companyId) { await loadChoices() }
+    }
+
+    private func loadChoices() async {
+        let agents = await choices { try await session.client.agents(companyId: companyId) }
+        guard !Task.isCancelled else { return }
+        if let agents { self.agents = agents.filter { $0.status != "terminated" } }
+        choicesMissing = agents == nil
     }
 
     private func create() async {

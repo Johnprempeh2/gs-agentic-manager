@@ -39,13 +39,10 @@ final class AgentsModel: FreshLoading {
     var actionError: String?
 
     @ObservationIgnored let session: Session
-    /// The session's companies, with any lead changed here since sign-in.
-    @ObservationIgnored private var companies: [Company]
     @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
         self.session = session
-        companies = session.companies
         self.onSessionEnded = onSessionEnded
         freshness = Freshness(now: session.client.now)
     }
@@ -70,7 +67,7 @@ final class AgentsModel: FreshLoading {
         let client = session.client
         let me = session.account.userId
         let myName = session.account.user?.name ?? "You"
-        let companies = companies
+        let companies = session.companies
         do {
             let rows = try await Self.rows(client: client, companies: companies, me: me, myName: myName)
             state = .loaded(rows)
@@ -149,26 +146,16 @@ final class AgentsModel: FreshLoading {
         }
     }
 
-    /// Makes `row` its company's lead: who new chats, Ask, the widget and
-    /// Siri go to. Answers the changed company, for Messages to follow.
-    /// Nothing changes here when the server refuses or is too old.
-    func makeLead(_ row: AgentRow) async throws -> Company {
-        let client = session.client
+    /// Makes an agent the lead; Home's own lists follow, also when this page has another copy of them.
+    func makeLead(_ row: AgentRow) async throws {
         do {
-            // Servers before the setting (PR 1524) have no such route.
-            try await client.defaultChatAgent(companyId: row.company.id)
-            try await client.setDefaultChatAgent(companyId: row.company.id, agentId: row.id)
-        } catch GSAMError.server(status: 404, _) {
-            throw LeadChangeError.serverTooOld
+            try await session.client.makeLead(row.id, companyId: row.company.id)
         } catch GSAMError.signedOut {
             onSessionEnded()
             throw GSAMError.signedOut
         }
-        var company = companies.first { $0.id == row.company.id } ?? row.company
-        company.defaultChatAgentId = row.id
-        if let index = companies.firstIndex(where: { $0.id == company.id }) { companies[index] = company }
+        NotificationRouter.shared.teamChanged += 1
         await load()
-        return company
     }
 
     func row(id: String) -> AgentRow? {

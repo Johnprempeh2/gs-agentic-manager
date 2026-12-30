@@ -45,7 +45,6 @@ enum OrgChart {
 struct OrgChartView: View {
     let rows: [AgentRow]
     let model: AgentsModel
-    let messages: ConversationsModel
     let showsCompany: Bool
     @State private var changing: String?
     @State private var leadError: String?
@@ -156,8 +155,7 @@ struct OrgChartView: View {
         changing = row.id
         defer { changing = nil }
         do {
-            let company = try await model.makeLead(row)
-            await messages.apply(company)
+            try await model.makeLead(row)
         } catch {
             leadError = error.localizedDescription
         }

@@ -84,25 +84,15 @@ final class ConversationsModel: FreshLoading {
     var opensNewMessage = false
 
     @ObservationIgnored let session: Session
-    /// The session's companies, with any lead changed here since sign-in.
-    @ObservationIgnored private var companies: [Company]
     @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
     @ObservationIgnored private let defaults: UserDefaults
 
     init(session: Session, defaults: UserDefaults = .standard, onSessionEnded: @escaping @MainActor () -> Void = {}) {
         self.session = session
-        companies = session.companies
         self.defaults = defaults
         self.onSessionEnded = onSessionEnded
         pins.leadUnpinned = ChatPins.loadLeadUnpinned(defaults)
         freshness = Freshness(now: session.client.now)
-    }
-
-    /// A company changed here (its lead); reloads so chats and Ask follow it.
-    func apply(_ company: Company) async {
-        guard let index = companies.firstIndex(where: { $0.id == company.id }) else { return }
-        companies[index] = company
-        await load()
     }
 
     var unreadCount: Int {
@@ -123,7 +113,7 @@ final class ConversationsModel: FreshLoading {
     func load() async {
         if case .failed = state { state = .loading }
         let client = session.client
-        let companies = companies
+        let companies = session.companies
         let me = session.account.userId
         client.taskTitles.know(companies)
         do {
@@ -257,7 +247,7 @@ final class ConversationsModel: FreshLoading {
         let client = session.client
         let me = session.account.userId
         var result: [CompanyPeople] = []
-        for company in companies {
+        for company in session.companies {
             if let people = try? await client.people(companyId: company.id, except: me) {
                 result.append(CompanyPeople(company: company, people: people))
             }
