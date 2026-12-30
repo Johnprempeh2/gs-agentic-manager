@@ -7812,6 +7812,36 @@ describe("runnerd provider runtime wiring", () => {
     await expect(access(authPath)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
+  it.each(["close", "detach-for-restart"] as const)("handles an agent-own Codex API key login without a managed account on %s", async (mode) => {
+    const close = vi.fn(async () => undefined);
+    const detach = vi.fn(async () => undefined);
+    state.copyBackCodexAuth.mockClear();
+    state.createBackend.mockReturnValueOnce({
+      kind: "test",
+      openSession: async () => ({ close, detachControllerForRestart: detach }),
+    } as never);
+    const backend = await createRunnerdBackend({
+      db: leaseDb(execution),
+      execution,
+      runnerInstanceId: `runner-unmanaged-login-${mode}`,
+    });
+    state.createBackend.mock.calls.at(-1)![1].codexTransportFactory!();
+    const home = join(state.createTransport.mock.calls.at(-1)![0].stateDirectory!, "codex-home");
+    await mkdir(home, { recursive: true });
+    await writeFile(join(home, "auth.json"), JSON.stringify({ OPENAI_API_KEY: "synthetic-fixture" }));
+    await writeFile(join(home, "history.jsonl"), "kept");
+    const session = await backend.openSession({} as never);
+    await expect(access(join(home, "auth.json"))).resolves.toBeUndefined();
+
+    if (mode === "detach-for-restart") await session.detachControllerForRestart!();
+    await session.close({ reason: "warm native session idle timeout" });
+
+    if (mode === "close") await expect(access(join(home, "auth.json"))).rejects.toMatchObject({ code: "ENOENT" });
+    else await expect(access(join(home, "auth.json"))).resolves.toBeUndefined();
+    await expect(access(join(home, "history.jsonl"))).resolves.toBeUndefined();
+    expect(state.copyBackCodexAuth).not.toHaveBeenCalled();
+  });
+
   it("stages from the authenticated run snapshot and cleans up after the provider turn", async () => {
     const cleanup = vi.fn(async () => undefined);
     state.stageNativeRunnerWakeAttachments.mockResolvedValueOnce({
