@@ -296,7 +296,8 @@ private struct ReportsProblems: ViewModifier {
     let store: SessionStore
 
     private var session: Session? {
-        if case let .signedIn(session) = store.state { return session }
+        // Nobody reads a report from the sample company.
+        if case let .signedIn(session) = store.state, !session.isSample { return session }
         return nil
     }
 

@@ -89,10 +89,12 @@ struct SettingsItem: Identifiable, Hashable {
 enum SettingsCatalog {
     /// The rows this person sees in this company, in screen order.
     static func visible(
-        _ items: [SettingsItem] = all, access: SettingsAccess, companyId: String?, hidden: Set<String> = []
+        _ items: [SettingsItem] = all, access: SettingsAccess, companyId: String?, hidden: Set<String> = [],
+        sample: Bool = SampleCompany.isOpen
     ) -> [SettingsItem] {
         items.filter { item in
             if let key = item.hiddenKey, hidden.contains(key) { return false }
+            if sample, !SampleCompany.settings.contains(item.id) { return false }
             switch item.needs {
             case .anyone: return true
             case .write: return companyId.map(access.canWrite) ?? false

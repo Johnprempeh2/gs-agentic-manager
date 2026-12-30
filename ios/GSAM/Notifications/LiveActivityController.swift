@@ -53,6 +53,7 @@ enum LiveActivityController {
     /// Answers the update's task; a background refresh waits for it before iOS suspends the app.
     @discardableResult
     static func sync(rows: [AgentRow], decisions: Int, now: Date = Date()) -> Task<Void, Never> {
+        guard !SampleCompany.isOpen else { return Task {} }
         let activities = Activity<AgentActivityAttributes>.activities
         let previous = Dictionary((activities.first?.content.state.workers ?? []).map { ($0.id, $0.since) }, uniquingKeysWith: min)
         let state = state(rows: rows, decisions: decisions, plan: FollowedPlan.current(), previous: previous, now: now)

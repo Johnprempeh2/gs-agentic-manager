@@ -66,7 +66,7 @@ struct ReviewView: View {
                 Task {
                     if await model.requestChanges(note: note) {
                         asksChanges = false
-                        finish("Changes requested. \(model.agentName ?? "The agent") is woken.")
+                        finish("Changes requested. \(model.agentName ?? "The agent") has your note.")
                     }
                 }
             }
@@ -163,7 +163,7 @@ struct ReviewView: View {
                         Image(uiImage: image).resizable().scaledToFit().accessibilityLabel(item.title)
                     } else { loading }
                 case .markdown:
-                    if let text = model.fileText { MarkdownDocument(text: text).padding(16) } else { loading }
+                    if let text = model.fileText { RichTextView(blocks: RichText.blocks(text), isDocument: true).frame(maxWidth: .infinity, alignment: .leading).padding(16) } else { loading }
                 case .text:
                     if let text = model.fileText {
                         Text(text)
@@ -391,83 +391,6 @@ private struct PDFPreview: UIViewRepresentable {
 
     func updateUIView(_ view: PDFView, context: Context) {
         if view.document?.documentURL != url { view.document = PDFDocument(url: url) }
-    }
-}
-
-/// Markdown, block by block: headings, bullets and paragraphs with their inline styles.
-struct MarkdownDocument: View {
-    let text: String
-
-    enum Block: Equatable {
-        case heading(level: Int, String)
-        case bullet(String)
-        case paragraph(String)
-        case code(String)
-    }
-
-    static func blocks(_ text: String) -> [Block] {
-        var blocks: [Block] = []
-        var paragraph: [String] = []
-        var code: [String]?
-        func flush() {
-            if !paragraph.isEmpty { blocks.append(.paragraph(paragraph.joined(separator: " "))) }
-            paragraph = []
-        }
-        for raw in text.components(separatedBy: .newlines) {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("```") {
-                if let lines = code { blocks.append(.code(lines.joined(separator: "\n"))); code = nil } else { flush(); code = [] }
-            } else if code != nil {
-                code?.append(raw)
-            } else if line.isEmpty {
-                flush()
-            } else if let hashes = line.firstIndex(where: { $0 != "#" }), line.hasPrefix("#"), line[hashes] == " " {
-                flush()
-                blocks.append(.heading(level: line.distance(from: line.startIndex, to: hashes), String(line[hashes...]).trimmingCharacters(in: .whitespaces)))
-            } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
-                flush()
-                blocks.append(.bullet(String(line.dropFirst(2))))
-            } else {
-                paragraph.append(line)
-            }
-        }
-        if let code { blocks.append(.code(code.joined(separator: "\n"))) }
-        flush()
-        return blocks
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(Self.blocks(text).enumerated()), id: \.offset) { _, block in
-                switch block {
-                case let .heading(level, text):
-                    Text(inline(text))
-                        .font(GS.font(level == 1 ? .title2 : level == 2 ? .title3 : .headline, .bold))
-                        .padding(.top, level == 1 ? 4 : 2)
-                case let .bullet(text):
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("•")
-                        Text(inline(text))
-                    }
-                    .font(GS.font(.body))
-                case let .paragraph(text):
-                    Text(inline(text)).font(GS.font(.body))
-                case let .code(text):
-                    Text(text)
-                        .font(.system(.footnote, design: .monospaced))
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(GS.muted))
-                }
-            }
-        }
-        .foregroundStyle(GS.foreground)
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func inline(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
     }
 }
 

@@ -88,6 +88,8 @@ enum LookAround {
 struct LookAroundView: View {
     /// "Ask for your own": closes this and opens the enquiry, with the agents they picked.
     let onAsk: (Set<GSAMEnquiry.Area>) -> Void
+    /// "Open the whole app": closes this and opens the sample company in the real screens.
+    let onOpen: () -> Void
     @State private var picked: Set<GSAMEnquiry.Area> = []
     @State private var step = LookAround.Step.decide
     @State private var position = ScrollPosition(edge: .top)
@@ -361,13 +363,13 @@ struct LookAroundView: View {
         VStack(spacing: GS.Space.xs) {
             if step == .result {
                 Button { onAsk(picked) } label: { Text("Ask for your own GSAM").frame(maxWidth: .infinity) }.buttonStyle(GSPrimaryButtonStyle())
-                quiet("Start again") { restart() }
             } else {
                 Button { next() } label: { Text("Next").frame(maxWidth: .infinity) }
                     .buttonStyle(GSPrimaryButtonStyle())
                     // The first step is the point of GSAM: decide something.
                     .disabled(step == .decide && approved == nil)
             }
+            quiet("Open the whole app", onOpen)
         }
         .padding(.horizontal, GS.Space.margin)
         .padding(.vertical, GS.Space.s)
@@ -384,9 +386,5 @@ struct LookAroundView: View {
     private func next() {
         guard let new = LookAround.Step(rawValue: step.rawValue + 1) else { return }
         withAnimation(motion) { step = new }
-    }
-
-    private func restart() {
-        withAnimation(motion) { step = .decide; approved = nil; shown = 0; asked = []; answered = 0; agent = nil; picked = [] }
     }
 }

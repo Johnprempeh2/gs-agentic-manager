@@ -12,6 +12,8 @@ struct SignInView: View {
     @State private var isStarting = false
     @State private var enquiry: NewEnquiry?
     @State private var looksAround = false
+    /// "Open the whole app", once the look around has closed.
+    @State private var opensSample = false
     /// Opens once the sample company has closed, with the agents they picked there.
     @State private var asksNext: NewEnquiry?
     /// The address a scanned code filled in.
@@ -62,6 +64,8 @@ struct SignInView: View {
             if let server = UserDefaults.standard.string(forKey: "GSAMConnect") { NotificationRouter.shared.offeredServer = server }
             if UserDefaults.standard.bool(forKey: "GSAMNew") { enquiry = NewEnquiry() }
             if UserDefaults.standard.object(forKey: "GSAMLookStep") != nil { looksAround = true }
+            // `-GSAMDemo signIn -GSAMSample YES`: straight into the sample company.
+            if UserDefaults.standard.bool(forKey: "GSAMSample"), !Self.sampled { Self.sampled = true; await store.openSample() }
         }
         #endif
         // Only fills the address in, and never during a sign-in: they check it and tap Sign in.
@@ -73,8 +77,8 @@ struct SignInView: View {
             scanned = offered
         }
         .sheet(item: $enquiry) { NewToGSAMView(asked: asked != nil, areas: $0.areas) }
-        .fullScreenCover(isPresented: $looksAround, onDismiss: { enquiry = asksNext; asksNext = nil }) {
-            LookAroundView { asksNext = NewEnquiry(areas: $0); looksAround = false }
+        .fullScreenCover(isPresented: $looksAround, onDismiss: closedLookAround) {
+            LookAroundView(onAsk: { asksNext = NewEnquiry(areas: $0); looksAround = false }, onOpen: { opensSample = true; looksAround = false })
         }
         .sheet(isPresented: approvalSheetBinding) {
             if case let .waitingForApproval(url) = store.state {
@@ -82,6 +86,17 @@ struct SignInView: View {
                     .ignoresSafeArea()
             }
         }
+    }
+
+    #if DEBUG
+    /// The test switch opens the sample once, so Leave can be tried.
+    private static var sampled = false
+    #endif
+
+    private func closedLookAround() {
+        enquiry = asksNext
+        asksNext = nil
+        if opensSample { opensSample = false; Task { await store.openSample() } }
     }
 
     private var newcomerFirst: Bool { neverSignedIn && scanned == nil }

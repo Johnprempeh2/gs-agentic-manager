@@ -45,6 +45,7 @@ final class SessionStore {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private let protectedDataAvailable: @MainActor () -> Bool
+    @ObservationIgnored private let sampleOpened: @MainActor (Bool) -> Void
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var pendingChallenge: (client: GSAMClient, challenge: CLIAuthChallenge)?
     /// Signed in from the saved account because the server did not answer;
@@ -63,8 +64,10 @@ final class SessionStore {
         cache: ResponseCache? = nil,
         outbox: Outbox? = nil,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        protectedDataAvailable: @escaping @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
+        protectedDataAvailable: @escaping @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable },
+        sampleOpened: @escaping @MainActor (Bool) -> Void = { SampleCompany.isOpen = $0 }
     ) {
+        self.sampleOpened = sampleOpened
         self.protectedDataAvailable = protectedDataAvailable
         self.tokenStore = tokenStore
         self.transport = transport
@@ -292,11 +295,22 @@ final class SessionStore {
         }
     }
 
+    // MARK: The sample company
+
+    /// The whole app on a made-up company: no address, no token, nothing saved. Leaving it is `signOut`.
+    func openSample() async {
+        cancelPolling()
+        let client = GSAMClient(baseURL: SampleCompany.address, token: "sample", transport: SampleServer())
+        guard let account = try? await client.account(), let companies = try? await client.companies() else { return }
+        sampleOpened(true)
+        state = .signedIn(Session(client: client, account: account, companies: companies))
+    }
+
     // MARK: Sign out
 
     func signOut() async {
         cancelPolling()
-        if case let .signedIn(session) = state {
+        if case let .signedIn(session) = state, !session.isSample {
             // Best effort: the token is gone from the phone either way.
             await RemotePush.unregister(client: session.client)
             try? await session.client.revokeCurrentToken()
@@ -327,9 +341,12 @@ final class SessionStore {
         cache?.clear()
         outbox?.clear()
         RecentSearches(defaults: defaults).clear()
-        for key in [DecisionAlerts.seenKey, DailyRhythm.countsKey, SavedStory.key, FollowedRank.key, FollowedPlan.key, RemotePush.deliveringKey, ChatPins.leadUnpinnedKey, MeetingsModel.unsentKey, GSAMEnquiry.sentKey] {
+        for key in [DecisionAlerts.seenKey, DailyRhythm.countsKey, SavedStory.key, FollowedRank.key, FollowedPlan.key, RemotePush.deliveringKey, ChatPins.leadUnpinnedKey, MeetingsModel.unsentKey] {
             defaults.removeObject(forKey: key)
         }
+        // Someone who asked for their own from inside the sample still has that enquiry.
+        if case let .signedIn(session) = state, session.isSample {} else { defaults.removeObject(forKey: GSAMEnquiry.sentKey) }
+        sampleOpened(false)
         let alerts = UNUserNotificationCenter.current()
         alerts.removeAllPendingNotificationRequests()
         alerts.removeAllDeliveredNotifications()

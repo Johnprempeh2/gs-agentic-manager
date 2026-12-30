@@ -197,7 +197,7 @@ struct DemoMode {
         case .agents, .orgChart, .team, .agentProfile, .watch, .watchlive, .search, .searchEmpty: .today
         case .settings, .connectors, .connectorDetail, .connectorCatalog, .connectGoogle, .connectFields, .connectKey, .connectDraft, .connectPermissions, .connectAccess, .connectBot, .connectBotSetup, .updatelog, .notifications, .newProject, .deal, .applock, .applocksettings: .today
         case .focustoday, .focusnew: .today
-        case .today, .newcompany, .newcompanydone, .feedback, .report, .reportagent, .reportcustomer, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .intelligence, .quickStarts, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
+        case .today, .signIn, .newcompany, .newcompanydone, .feedback, .report, .reportagent, .reportcustomer, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .intelligence, .quickStarts, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
         default: .messages
         }
     }

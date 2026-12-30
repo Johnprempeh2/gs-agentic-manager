@@ -104,14 +104,12 @@ struct SettingsView: View {
                 }
 
                 SettingsSection {
-                    Button(role: .destructive) { confirmingSignOut = true } label: {
-                        Text("Sign out").font(GS.font(.body, .semibold)).frame(maxWidth: .infinity)
+                    // Nothing to lose in the sample company, so nothing to confirm.
+                    Button(role: .destructive) { if SampleCompany.isOpen { leave() } else { confirmingSignOut = true } } label: {
+                        Text(SampleCompany.isOpen ? "Leave the sample company" : "Sign out").font(GS.font(.body, .semibold)).frame(maxWidth: .infinity)
                     }
                         .confirmationDialog("Sign out of GSAM on this device?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
-                            Button("Sign out", role: .destructive) {
-                                dismiss()
-                                account.signOut()
-                            }
+                            Button("Sign out", role: .destructive, action: leave)
                         }
                 } footer: {
                     Text("GSAM \(Self.version) · by Greatstone")
@@ -148,6 +146,11 @@ struct SettingsView: View {
         .presentationDragIndicator(.visible)
     }
 
+    private func leave() {
+        dismiss()
+        account.signOut()
+    }
+
     // MARK: Header
 
     private var header: some View {
@@ -181,7 +184,7 @@ struct SettingsView: View {
                         if let email = access.user?.email ?? account.email {
                             Text(email).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
                         }
-                        if let host = account.host {
+                        if let host = account.host, !SampleCompany.isOpen {
                             Label(host, systemImage: "lock.shield")
                                 .font(GS.font(.caption))
                                 .foregroundStyle(GS.mutedForeground)
@@ -252,13 +255,15 @@ struct SettingsView: View {
     @ViewBuilder
     private func youRows(_ rows: [SettingsItem]) -> some View {
         ForEach(rows.filter { ["profile", "personalKeys", "notifications"].contains($0.id) }) { row($0) }
-        alertsRow
+        if !SampleCompany.isOpen { alertsRow }
         ForEach(rows.filter { $0.id == "appearance" }) { row($0) }
         Toggle(isOn: $showsMeetings) {
             SettingsLabel(title: "Show meetings on Today", symbol: "calendar")
         }
-        Toggle(isOn: $shakeToReport) {
-            SettingsLabel(title: "Shake to report", symbol: "iphone.gen3.radiowaves.left.and.right")
+        if !SampleCompany.isOpen {
+            Toggle(isOn: $shakeToReport) {
+                SettingsLabel(title: "Shake to report", symbol: "iphone.gen3.radiowaves.left.and.right")
+            }
         }
         ForEach(rows.filter { !Self.placedRows.contains($0.id) }) { row($0) }
         WhatsNewSettingsRow { dismiss() }
@@ -309,7 +314,7 @@ struct SettingsView: View {
     @ViewBuilder
     private func footer(for group: SettingsItem.Group) -> some View {
         switch group {
-        case .you: Text("Report a problem sends your lead a task with a screenshot and the app's details.")
+        case .you: if !SampleCompany.isOpen { Text("Report a problem sends your lead a task with a screenshot and the app's details.") }
         case .connectors: Text("Keys go straight to your GSAM server. They are never saved on this device.")
         case .server: Text("Settings for the whole GSAM server. Only its operators see these.")
         default: EmptyView()

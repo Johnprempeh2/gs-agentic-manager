@@ -1,0 +1,587 @@
+import Foundation
+
+/// The whole app on a made-up company, for someone with no GSAM yet (and for
+/// a person reviewing the app). Nothing leaves the phone: `SampleServer`
+/// answers every request from `SampleCompany.json`, in memory, and forgets it
+/// all on the way out. No token is saved, and while it is open the widgets,
+/// iPhone search, the Live Activity and alerts stay as they were.
+enum SampleCompany {
+    /// `.invalid` can never be a real address, so nothing could reach a server even by mistake.
+    static let address = URL(string: "https://sample.gsam.invalid")!
+
+    /// Set by `SessionStore`, for the code that acts outside the app's own screens.
+    nonisolated(unsafe) static var isOpen = false
+
+    /// The settings that mean something with no server behind them (the tour asks for alerts, so not that one).
+    static let settings: Set<String> = ["appearance", "whatsnew", "lead", "updateLog", "about", "support"]
+}
+
+extension Session {
+    var isSample: Bool { client.baseURL == SampleCompany.address }
+}
+
+/// The pretend server. It answers in the real server's shapes, so every screen
+/// is the real screen; what someone changes (a decision, a message, a task)
+/// stays changed until they leave.
+actor SampleServer: HTTPTransport {
+    private typealias Row = [String: Any]
+
+    private struct Note {
+        let id: String
+        let by: String
+        let body: String
+        /// Later than now: still being written, so the chat shows the agent typing.
+        let at: Date
+    }
+
+    private struct Call {
+        let method: String
+        let parts: [String]
+        let query: [String: String]
+        let body: Row
+        func id(_ index: Int) -> String { parts.indices.contains(index) ? parts[index] : "" }
+    }
+
+    private let now: @Sendable () -> Date
+    private var data: Row
+    private var tasks: [Row] = []
+    private var cards: [Row]
+    private var notes: [String: [Note]] = [:]
+    private var read: [String: Date] = [:]
+    private var archived: Set<String> = []
+    private var layout: Row = [:]
+    private var made = 100
+
+    private static let me = "sam"
+    private static let missing = "This part is not in the sample company. It works in your own GSAM."
+
+    init(now: @escaping @Sendable () -> Date = { Date() }) {
+        self.now = now
+        let start = now()
+        let file = Bundle.main.url(forResource: "SampleCompany", withExtension: "json").flatMap { try? Data(contentsOf: $0) } ?? Data("{}".utf8)
+        data = Self.dated((try? JSONSerialization.jsonObject(with: file)) ?? [:], from: start) as? Row ?? [:]
+        cards = data["cards"] as? [Row] ?? []
+        for (index, row) in (data["finished"] as? [[Any]] ?? []).enumerated() {
+            let at = Self.stamp(start.addingTimeInterval(-60 * ((row[3] as? NSNumber)?.doubleValue ?? 0)))
+            tasks.append(Self.task(["n": 61 + index, "title": row[0], "status": "done", "agent": row[1], "project": row[2], "at": at, "completedAt": at, "priority": "medium"]))
+        }
+        tasks += (data["tasks"] as? [Row] ?? []).map(Self.task)
+        for (thread, lines) in data["comments"] as? [String: [[Any]]] ?? [:] {
+            notes[thread] = lines.enumerated().map { index, line in
+                Note(id: "\(thread)-\(index)", by: line[0] as? String ?? "", body: line[2] as? String ?? "",
+                     at: start.addingTimeInterval(-60 * ((line[1] as? NSNumber)?.doubleValue ?? 0)))
+            }
+            // Ada's morning note is new; the rest was read last night.
+            read[thread] = start.addingTimeInterval(thread == "chat-ada" ? -3_600 : 0)
+        }
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        let url = request.url ?? SampleCompany.address
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let sent = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? Row } ?? [:]
+        let call = Call(method: request.httpMethod ?? "GET", parts: url.path().split(separator: "/").dropFirst().map(String.init),
+                        query: Dictionary(query.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { $1 }), body: sent)
+        if call.id(0) == "sample-files", let file = rows("deliverables").first(where: { $0["id"] as? String == call.id(1) }) {
+            return Self.reply(200, Data((file["body"] as? String ?? "").utf8), url, type: "text/markdown")
+        }
+        guard let answer = answer(call) else { return Self.reply(404, Self.json(["error": Self.missing]), url) }
+        return Self.reply(200, Self.json(answer), url)
+    }
+
+    // MARK: Routes
+
+    /// The answer to a request; nil is a part the sample does not have.
+    private func answer(_ call: Call) -> Any? {
+        // Ids sit at every other place in the server's paths: "issues/*/comments".
+        let shape = call.method + " " + call.parts.enumerated().map { $0 % 2 == 1 ? "*" : $1 }.joined(separator: "/")
+        switch call.method + " " + call.parts.joined(separator: "/") {
+        case "GET cli-auth/me": return data["account"]
+        case "POST cli-auth/revoke-current": return [:] as Row
+        case "GET companies": return data["companies"]
+        case "GET instance/settings/experimental": return ["enablePipelines": true]
+        case "GET sidebar-preferences/me/layout": return ["layout": layout]
+        case "PUT sidebar-preferences/me/layout": layout = call.body["layout"] as? Row ?? [:]; return ["layout": layout]
+        default: break
+        }
+        switch shape {
+        case "PATCH companies/*": set("companies", call.id(1), call.body); return row("companies", call.id(1))
+        case "GET companies/*/agents": return rows("agents")
+        case "GET companies/*/user-directory":
+            return ["users": rows("people").map { ["principalId": $0["id"] ?? "", "status": "active", "user": $0] as Row }]
+        case "GET companies/*/labels", "GET companies/*/approvals": return call.id(2) == "labels" ? [] : approvals
+        case "GET companies/*/resource-memberships/*": return ["starredProjectIds": data["starred"] ?? [], "starredAgentIds": data["starredAgents"] ?? []]
+        case "PUT companies/*/resource-memberships/*/projects/*": star("starred", call); return [:] as Row
+        case "PUT companies/*/resource-memberships/*/agents/*": star("starredAgents", call); return [:] as Row
+        case "GET companies/*/weekly-report": return ["pipeline": ["added": 1, "moved": 3, "won": 0, "lost": 0]]
+        case "GET companies/*/voice-calls/*": return ["enabled": false, "detail": Self.missing]
+        case "GET companies/*/calendar": return calendar(mine: call.query["scope"] == "mine")
+        case "GET companies/*/morning-summary": return summary
+        case "GET companies/*/blocked-work": return blocked
+        case "GET companies/*/activity/*": return updates
+        case "GET companies/*/search": return search(call.query["q"] ?? "")
+        case "GET companies/*/heartbeat-runs": return runs(call.query["agentId"] ?? "")
+        case "GET agents/*/instructions-bundle": return ["entryFile": "AGENTS.md"]
+        case "GET agents/*/instructions-bundle/*": return ["content": (data["instructions"] as? Row)?[call.id(1)] ?? ""]
+        case "POST agents/*/pause", "POST agents/*/resume":
+            set("agents", call.id(1), ["status": call.id(2) == "pause" ? "paused" : "idle"]); return row("agents", call.id(1))
+
+        // Tasks
+        case "GET companies/*/issues": return list(call.query)
+        case "POST companies/*/issues": return create(call.body)
+        case "GET issues/*": return full(call.id(1))
+        case "PATCH issues/*": change(call.id(1), call.body); return full(call.id(1))
+        case "GET issues/*/tree": return tree(under: call.id(1))
+        case "GET projects/*/tree": return tree(of: call.id(1))
+        case "GET issues/*/comments": return thread(call.id(1), call.query)
+        case "POST issues/*/comments": return say(call)
+        case "POST issues/*/read": read[call.id(1)] = now(); touch(call.id(1), ["isUnreadForMe": false]); return [:] as Row
+        case "DELETE issues/*/read": touch(call.id(1), ["isUnreadForMe": true]); return [:] as Row
+        case "POST issues/*/inbox-archive": archived.insert(call.id(1)); return [:] as Row
+        case "DELETE issues/*/inbox-archive": archived.remove(call.id(1)); return [:] as Row
+        case "GET issues/*/typing": return ["typing": writing(call.id(1)).map { ["actorType": "agent", "name": name($0)] }]
+        case "POST issues/*/typing": return [:] as Row
+        case "GET issues/*/read-receipts": return ["receipts": []]
+        case "GET issues/*/live-runs", "GET issues/*/attachments", "GET issues/*/work-products": return []
+        case "GET issues/*/documents":
+            return rows("deliverables").filter { $0["task"] as? String == call.id(1) }.map(document)
+        case "GET issues/*/documents/*": return row("deliverables", call.id(3)).map(document)
+
+        // Decisions
+        case "GET companies/*/decisions-feed": return feed
+        case "GET approvals/*": return ["id": call.id(1), "status": cards.contains { "approval-\($0["task"] ?? "")" == call.id(1) } ? "pending" : "approved"]
+        case "GET approvals/*/issues": return tasks.filter { "approval-\($0["id"] ?? "")" == call.id(1) }
+        case "POST approvals/*/approve": return decide(String(call.id(1).dropFirst(9)), yes: true)
+        case "POST approvals/*/request-revision": return decide(String(call.id(1).dropFirst(9)), yes: false, note: call.body["decisionNote"] as? String)
+        case "GET issues/*/interactions": return cards.filter { $0["task"] as? String == call.id(1) && $0["kind"] as? String == "question" }.map { _ in questionSet(call.id(1)) }
+        case "POST issues/*/interactions/*/respond": return decide(call.id(1), yes: true)
+        case "POST issues/*/interactions/*/reject", "POST issues/*/snooze": return decide(call.id(1), yes: false)
+
+        // Chats
+        case "GET companies/*/chats": return chats
+        case "POST companies/*/chats/*": return ["id": "chat-\(call.id(3))"]
+        case "GET companies/*/team-chats": return [group]
+
+        // Workspace
+        case "GET companies/*/projects": return rows("projects").map(counted)
+        case "POST companies/*/projects": return add("projects", call.body, ["createdAt": Self.stamp(now())])
+        case "GET companies/*/goals": return rows("goals")
+        case "GET goals/*": return row("goals", call.id(1))
+        case "POST companies/*/goals": return add("goals", call.body, ["level": "team", "status": "active"])
+        case "GET companies/*/deliverables":
+            let project = call.query["projectId"], words = call.query["q"]?.lowercased() ?? ""
+            let found = rows("deliverables").map(deliverable).filter {
+                (project == nil || ($0["project"] as? Row)?["id"] as? String == project) && (words.isEmpty || ($0["title"] as? String ?? "").lowercased().contains(words))
+            }
+            return ["deliverables": found, "total": found.count]
+        case "GET companies/*/deliverables/*": return row("deliverables", call.id(3)).map(deliverable)
+        case "POST companies/*/deliverables/*/opened": return [:] as Row
+        case "GET companies/*/organisations/*":
+            if call.id(3) == "counts" { return counts }
+            return row("clients", call.id(3)).map { ["organisation": client($0), "contacts": $0["contacts"] ?? []] as Row }
+        case "GET companies/*/organisations": return clients(call.query)
+        case "POST companies/*/organisations": return add("clients", call.body, ["at": Self.stamp(now()), "contacts": []]).map(client)
+        case "POST companies/*/organisations/*/contacts":
+            made += 1
+            let contact = call.body.merging(["id": "new\(made)"]) { $1 }
+            set("clients", call.id(3), ["contacts": (row("clients", call.id(3))?["contacts"] as? [Row] ?? []) + [contact]])
+            return contact
+        case "GET companies/*/pipelines": return [pipeline]
+        case "GET pipelines/*": return pipeline
+        case "GET pipelines/*/cases": return rows("deals").map(deal)
+        case "POST pipelines/*/cases/*":
+            guard let item = (call.body["items"] as? [Row])?.first else { return nil }
+            let new = add("deals", ["title": item["title"] ?? "", "summary": item["summary"] ?? NSNull(), "client": item["organisationId"] ?? "", "stage": item["stageKey"] ?? "lead", "days": 0], [:])
+            return [["ok": true, "case": new.map { deal($0)["case"] ?? [:] } ?? [:]] as Row]
+        case "GET cases/*/events": return [["id": "made", "kind": "created", "createdAt": Self.stamp(now().addingTimeInterval(-20 * 86_400)), "actorAgentName": "Noah"]]
+        case "POST cases/*/transition":
+            set("deals", call.id(1), ["stage": call.body["toStageKey"] ?? "lead", "days": 0, "version": (row("deals", call.id(1))?["version"] as? Int ?? 1) + 1])
+            return ["case": row("deals", call.id(1)).map { deal($0)["case"] ?? [:] } ?? [:]]
+
+        // Intelligence
+        case "GET companies/*/intelligence/*": return (data["intelligence"] as? Row)?[call.id(3)]
+        case "GET companies/*/intelligence/*/" + call.id(4):
+            let today = (data["intelligence"] as? Row)?["today"] as? Row
+            return today?["reportDate"] as? String == call.id(4) ? today : nil
+        case "PATCH intelligence/*/" + call.id(2):
+            let ideas = ((data["intelligence"] as? Row)?["recommendations"] as? Row)?["recommendations"] as? [Row]
+            return ideas?.first { $0["id"] as? String == call.id(2) }?.merging(call.body) { $1 }
+        default: return nil
+        }
+    }
+
+    // MARK: Tasks
+
+    private static func task(_ row: Row) -> Row {
+        let number = row["n"] as? Int ?? 0, at = row["at"] as? String ?? ""
+        let mine = row["mine"] as? Bool == true
+        return ["id": "t\(number)", "companyId": "harbour", "identifier": "HAR-\(number)", "title": row["title"] ?? "", "description": row["about"] ?? NSNull(),
+                "status": row["status"] ?? "todo", "priority": row["priority"] ?? "medium", "assigneeAgentId": row["agent"] ?? NSNull(), "assigneeUserId": row["person"] ?? NSNull(),
+                "executionRunId": row["running"] as? Bool == true ? "run-\(number)" : NSNull(), "projectId": row["project"] ?? NSNull(), "parentId": row["parent"] ?? NSNull(),
+                "dueDate": row["due"] ?? NSNull(), "updatedAt": at, "lastActivityAt": at, "completedAt": row["completedAt"] ?? NSNull(), "isUnreadForMe": row["unread"] ?? false,
+                "createdByUserId": mine ? me : NSNull(), "originKind": mine ? "manual" : "agent", "blockedByIds": row["blockedBy"] ?? [], "unblock": row["unblock"] ?? NSNull()]
+    }
+
+    private func list(_ query: [String: String]) -> [Row] {
+        let statuses = query["status"].map { Set($0.split(separator: ",").map(String.init)) }
+        let under = query["descendantOf"].map { Set(family($0).map { $0["id"] as? String ?? "" }) }
+        let words = query["q"]?.lowercased()
+        func has(_ row: Row, _ key: String, _ value: String?) -> Bool { value == nil || row[key] as? String == value }
+        let found = tasks.filter { row in
+            let id = row["id"] as? String ?? ""
+            return statuses?.contains(row["status"] as? String ?? "") != false && under?.contains(id) != false
+                && has(row, "assigneeAgentId", query["assigneeAgentId"]) && has(row, "projectId", query["projectId"]) && has(row, "originKind", query["originKind"])
+                && has(row, "assigneeUserId", query["assigneeUserId"].map { _ in Self.me })
+                && query["dueBefore"].map { limit in (row["dueDate"] as? String).map { $0 <= limit } == true } != false
+                && query["updatedSince"].map { (row["updatedAt"] as? String ?? "") >= $0 } != false
+                && (query["unreadForUserId"] == nil || row["isUnreadForMe"] as? Bool == true)
+                && (query["inboxArchivedByUserId"] == nil || !archived.contains(id))
+                && words.map { (row["title"] as? String ?? "").lowercased().contains($0) } != false
+        }
+        return Array(found.sorted { ($0["updatedAt"] as? String ?? "") > ($1["updatedAt"] as? String ?? "") }.prefix(Int(query["limit"] ?? "") ?? 100))
+    }
+
+    private func full(_ id: String) -> Row? {
+        guard var task = tasks.first(where: { $0["id"] as? String == id }) else { return nil }
+        task["blockedBy"] = (task["blockedByIds"] as? [String] ?? []).compactMap { id in tasks.first { $0["id"] as? String == id } }
+        task["ancestors"] = tasks.filter { $0["id"] as? String == task["parentId"] as? String }
+        return task
+    }
+
+    private func touch(_ id: String, _ fields: Row) {
+        guard let index = tasks.firstIndex(where: { $0["id"] as? String == id }) else { return }
+        tasks[index].merge(fields) { $1 }
+    }
+
+    private func change(_ id: String, _ sent: Row) {
+        var fields = sent
+        if let ids = fields.removeValue(forKey: "blockedByIssueIds") { fields["blockedByIds"] = ids }
+        fields["updatedAt"] = Self.stamp(now())
+        fields["lastActivityAt"] = fields["updatedAt"]
+        if let status = fields["status"] as? String {
+            fields["completedAt"] = status == "done" ? Self.stamp(now()) : NSNull()
+            if status != "in_progress" { fields["executionRunId"] = NSNull() }
+            if ["done", "cancelled"].contains(status) { cards.removeAll { $0["task"] as? String == id } }
+        }
+        touch(id, fields)
+        if let agent = sent["assigneeAgentId"] as? String { accept(id, agent) }
+    }
+
+    private func accept(_ task: String, _ agent: String) {
+        answer(task, by: agent, "I have it. In your own GSAM I would start now, and come back here with the work.")
+    }
+
+    private func create(_ sent: Row) -> Row? {
+        made += 1
+        let agent = sent["assigneeAgentId"] as? String
+        var task = Self.task(["n": made, "title": sent["title"] ?? "", "at": Self.stamp(now()), "agent": agent ?? NSNull(), "mine": true])
+        task.merge(sent) { $1 }
+        tasks.append(task)
+        let id = "t\(made)"
+        if let agent { accept(id, agent) }
+        return full(id)
+    }
+
+    /// A task's own and every task under it.
+    private func family(_ id: String) -> [Row] {
+        let children = tasks.filter { $0["parentId"] as? String == id }
+        return children + children.flatMap { family($0["id"] as? String ?? "") }
+    }
+
+    private func tree(of project: String) -> Row? {
+        guard row("projects", project) != nil else { return nil }
+        let mine = tasks.filter { $0["projectId"] as? String == project }
+        return ["keyTaskIds": mine.filter { $0["parentId"] is NSNull && $0["status"] as? String != "done" }.compactMap { $0["id"] }, "nodes": mine.map(node), "externalBlockers": []]
+    }
+
+    private func tree(under id: String) -> Row? {
+        guard let task = tasks.first(where: { $0["id"] as? String == id }) else { return nil }
+        return ["rootId": id, "nodes": ([task] + family(id)).map(node), "externalBlockers": []]
+    }
+
+    private func node(_ task: Row) -> Row {
+        let holder = (task["blockedByIds"] as? [String])?.first
+        return task.merging(["terminalBlockerId": holder ?? NSNull(), "rootBlockerId": holder ?? NSNull(), "unblockAction": task["unblock"] ?? NSNull(),
+                             "unblockOwner": holder == nil ? NSNull() : ["userId": Self.me], "isKeyTask": task["parentId"] is NSNull]) { $1 }
+    }
+
+    private func counted(_ project: Row) -> Row {
+        let mine = tasks.filter { $0["projectId"] as? String == project["id"] as? String }
+        return project.merging(["taskCount": mine.count, "doneTaskCount": mine.filter { $0["status"] as? String == "done" }.count]) { $1 }
+    }
+
+    // MARK: Decisions
+
+    private var feed: Row {
+        let agents = rows("agents").map { ["id": $0["id"] ?? "", "name": $0["name"] ?? ""] }
+        return ["count": cards.count, "assignableAgents": agents, "cards": cards.map(card)]
+    }
+
+    private func card(_ row: Row) -> Row {
+        let id = row["task"] as? String ?? "", agent = ["id": row["agent"] as? String ?? "", "name": name(row["agent"] as? String ?? "")]
+        let task = tasks.first { $0["id"] as? String == id } ?? [:], isQuestion = row["kind"] as? String == "question"
+        func request(_ path: String) -> [Row] { [["method": "POST", "path": path, "body": [:] as Row]] }
+        let approve: Row = ["id": "approve", "label": "Approve", "description": row["next"] ?? "", "recommended": true, "type": "request", "requests": request("/approvals/approval-\(id)/approve")]
+        let revise: Row = ["id": "request_changes", "label": "Request changes", "description": "It comes back to you with the changes.", "type": "request", "requests": request("/approvals/approval-\(id)/request-revision"),
+                           "input": ["field": "decisionNote", "type": "text", "label": "What should change?", "required": true] as Row]
+        let subject: Row = isQuestion ? ["id": "ask-\(id)", "metadata": ["kind": "ask_user_questions", "issueId": id]] : ["id": "approval-\(id)", "metadata": NSNull()]
+        let project = self.row("projects", task["projectId"] as? String ?? "")
+        return ["id": "task:\(id)", "kind": row["kind"] ?? "review", "title": task["title"] ?? "", "decision": row["decision"] ?? "", "questions": [], "reason": "Waiting for you.",
+                "task": ["kind": "issue", "id": id, "title": task["title"] ?? "", "identifier": task["identifier"] ?? "", "status": task["status"] ?? "", "href": "/HAR/issues/\(id)"],
+                "why": ["text": row["why"] ?? "", "waitingSince": task["updatedAt"] ?? NSNull()] as Row,
+                "recommendation": (row["recommendation"] as? String).map { ["by": ["id": "ada", "name": name("ada")], "text": $0, "actionId": "approve"] as Row } ?? NSNull(),
+                "waiting": agent, "nextStep": row["next"] ?? "", "severity": "medium", "activityAt": task["updatedAt"] ?? Self.stamp(now()), "atDesk": NSNull(),
+                "actions": isQuestion ? [] : [approve, revise],
+                "items": [["sourceKind": isQuestion ? "issue_thread_interaction" : "review", "subject": subject, "relatedIssue": ["id": id],
+                           "project": project.map { ["id": $0["id"] ?? "", "name": $0["name"] ?? "", "color": $0["color"] ?? NSNull()] as Row } ?? NSNull()] as Row]]
+    }
+
+    private func questionSet(_ task: String) -> Row {
+        ["id": "ask-\(task)", "kind": "ask_user_questions", "status": "pending", "payload": ["questions": (data["questions"] as? Row)?[task] ?? []]]
+    }
+
+    private func decide(_ task: String, yes: Bool, note: String? = nil) -> Row {
+        guard let card = cards.first(where: { $0["task"] as? String == task }) else { return [:] }
+        cards.removeAll { $0["task"] as? String == task }
+        change(task, ["status": yes ? "done" : "in_progress"])
+        if let note { made += 1; notes[task, default: []].append(Note(id: "note-\(made)", by: Self.me, body: note, at: now())) }
+        let words = ((data["answers"] as? Row)?[task] as? Row)?[yes ? "yes" : "no"] as? String
+        answer(task, by: card["agent"] as? String ?? "ada", words ?? "Thank you.")
+        return [:]
+    }
+
+    private var approvals: [Row] {
+        [1_700.0, 3_300, 5_100, 6_900].map { ["createdAt": Self.stamp(now().addingTimeInterval(-60 * ($0 + 25))), "decidedAt": Self.stamp(now().addingTimeInterval(-60 * $0)), "decidedByUserId": Self.me] }
+    }
+
+    // MARK: Messages
+
+    private func shown(_ thread: String) -> [Note] { (notes[thread] ?? []).filter { $0.at <= now() } }
+    private func writing(_ thread: String) -> [String] { (notes[thread] ?? []).filter { $0.at > now() }.map(\.by) }
+
+    private func thread(_ id: String, _ query: [String: String]) -> [Row] {
+        let all = shown(id), limit = Int(query["limit"] ?? "") ?? 50
+        guard let after = query["after"] else { return all.suffix(limit).reversed().map { comment($0, in: id) } }
+        let place = all.firstIndex { $0.id == after }
+        if query["order"] == "desc" { return all.prefix(place ?? 0).suffix(limit).reversed().map { comment($0, in: id) } }
+        return all.suffix(from: place.map { $0 + 1 } ?? all.endIndex).prefix(limit).map { comment($0, in: id) }
+    }
+
+    private func comment(_ note: Note, in thread: String) -> Row {
+        let isAgent = row("agents", note.by) != nil
+        return ["id": note.id, "issueId": thread, "authorType": isAgent ? "agent" : "user", "authorAgentId": isAgent ? note.by : NSNull(), "authorUserId": isAgent ? NSNull() : note.by,
+                "body": note.body, "createdAt": Self.stamp(note.at), "deletedAt": NSNull()]
+    }
+
+    private func answer(_ thread: String, by agent: String, _ words: String) {
+        made += 1
+        notes[thread, default: []].append(Note(id: "note-\(made)", by: agent, body: words, at: now().addingTimeInterval(2.5)))
+    }
+
+    private func say(_ call: Call) -> Row {
+        let id = call.id(1), words = call.body["body"] as? String ?? ""
+        // The app may send a message twice; it is posted once.
+        let key = call.body["clientRequestId"] as? String ?? UUID().uuidString
+        if let same = notes[id]?.first(where: { $0.id == key }) { return comment(same, in: id) }
+        let note = Note(id: key, by: Self.me, body: words, at: now())
+        notes[id, default: []].append(note)
+        read[id] = note.at
+        let holder = tasks.first { $0["id"] as? String == id }?["assigneeAgentId"] as? String
+        if let agent = id.hasPrefix("chat-") ? String(id.dropFirst(5)) : id == "group" ? "noah" : holder {
+            answer(id, by: agent, Self.words(for: words, isTask: holder != nil))
+        }
+        touch(id, ["updatedAt": Self.stamp(now()), "lastActivityAt": Self.stamp(now())])
+        return comment(note, in: id)
+    }
+
+    /// The three questions the look around answers, and the truth for anything else.
+    static func words(for asked: String, isTask: Bool) -> String {
+        let asked = asked.lowercased()
+        if let known = LookAround.questions.first(where: { asked.contains($0.ask.lowercased().trimmingCharacters(in: .punctuationCharacters)) }) { return known.answer }
+        if isTask { return "Got it. In your own GSAM I would carry on with this now, and tell you here when it is done." }
+        return "This is a sample company, so I only know a few answers here. Try \"\(LookAround.questions[0].ask)\" In your own GSAM I would turn this into a task, give it to the right agent and tell you when it is done."
+    }
+
+    private var chats: [Row] {
+        notes.keys.filter { $0.hasPrefix("chat-") }.sorted().compactMap { id in
+            guard let last = shown(id).last else { return nil }
+            return ["agentId": String(id.dropFirst(5)), "issueId": id].merging(latest(id, last)) { $1 }
+        }
+    }
+
+    private var group: Row {
+        (data["group"] as? Row ?? [:]).merging(shown("group").last.map { latest("group", $0) } ?? [:]) { $1 }
+    }
+
+    private func latest(_ id: String, _ last: Note) -> Row {
+        let seen = read[id] ?? .distantPast
+        return ["lastMessageAt": Self.stamp(last.at), "lastMessagePreview": last.body.replacingOccurrences(of: "**", with: ""), "lastMessageFromMe": last.by == Self.me,
+                "unreadCount": shown(id).filter { $0.at > seen && $0.by != Self.me }.count]
+    }
+
+    // MARK: Workspace
+
+    private func document(_ file: Row) -> Row {
+        ["id": file["id"] ?? "", "key": file["id"] ?? "", "title": file["title"] ?? "", "format": "markdown", "body": file["body"] ?? "", "latestRevisionNumber": 1,
+         "createdByAgentId": file["agent"] ?? NSNull(), "updatedAt": file["at"] ?? NSNull()]
+    }
+
+    private func deliverable(_ file: Row) -> Row {
+        let task = tasks.first { $0["id"] as? String == file["task"] as? String }, title = file["title"] as? String ?? ""
+        let project = row("projects", task?["projectId"] as? String ?? "")
+        return ["id": file["id"] ?? "", "title": title, "kind": file["kind"] ?? "", "stage": file["stage"] ?? "", "summary": file["summary"] ?? NSNull(), "openPath": "/api/sample-files/\(file["id"] ?? "")", "contentType": "text/markdown",
+                "originalFilename": "\(title).md", "updatedAt": file["at"] ?? NSNull(), "createdByAgent": ["id": file["agent"] ?? "", "name": name(file["agent"] as? String ?? "")],
+                "issue": task.map { ["id": $0["id"] ?? "", "identifier": $0["identifier"] ?? "", "title": $0["title"] ?? ""] } ?? NSNull(),
+                "project": project.map { ["id": $0["id"] ?? "", "name": $0["name"] ?? ""] } ?? NSNull()]
+    }
+
+    private func client(_ row: Row) -> Row {
+        let deals = rows("deals").filter { $0["client"] as? String == row["id"] as? String }
+        return row.merging(["updatedAt": row["at"] ?? NSNull(), "keyContacts": row["contacts"] ?? [], "contactCount": (row["contacts"] as? [Row])?.count ?? 0,
+                            "pipelines": deals.map { ["caseId": $0["id"] ?? "", "pipelineId": "work", "pipelineName": "New work", "stageId": $0["stage"] ?? "", "stageName": stage($0["stage"] as? String ?? "")] }]) { $1 }
+    }
+
+    private func clients(_ query: [String: String]) -> Row {
+        let words = query["q"]?.lowercased() ?? ""
+        let found = rows("clients").filter { (query["status"] == nil || $0["status"] as? String == query["status"]) && (words.isEmpty || ($0["name"] as? String ?? "").lowercased().contains(words)) }
+        return ["items": found.map(client), "nextCursor": NSNull()]
+    }
+
+    private var counts: Row {
+        let all = rows("clients")
+        return Dictionary(grouping: all) { $0["status"] as? String ?? "" }.mapValues(\.count).merging(["all": all.count]) { $1 }
+    }
+
+    private var stages: [[String]] { data["stages"] as? [[String]] ?? [] }
+    private func stage(_ key: String) -> String { stages.first { $0.first == key }?.last ?? "" }
+
+    private var pipeline: Row {
+        let deals = rows("deals")
+        return ["id": "work", "key": "new-work", "name": "New work", "description": "From the first call to signed work.", "stageCount": stages.count, "openCaseCount": deals.count, "attentionCount": 0,
+                "lastActivityAt": Self.stamp(now().addingTimeInterval(-2_520)),
+                "stages": stages.enumerated().map { index, stage in ["id": stage[0], "key": stage[0], "name": stage[1], "position": index, "openCaseCount": deals.filter { $0["stage"] as? String == stage[0] }.count] as Row }]
+    }
+
+    private func deal(_ row: Row) -> Row {
+        let stage = row["stage"] as? String ?? "lead", entered = Self.stamp(now().addingTimeInterval(-86_400 * Double(row["days"] as? Int ?? 0)))
+        let value: Row = (row["value"] as? NSNumber).map { ["value": $0, "currency": "GBP"] } ?? [:]
+        return ["case": ["id": row["id"] ?? "", "title": row["title"] ?? "", "summary": row["summary"] ?? NSNull(), "stageId": stage, "organisationId": row["client"] ?? NSNull(),
+                         "version": row["version"] ?? 1, "updatedAt": entered, "fields": value] as Row,
+                "stage": ["id": stage, "key": stage, "name": self.stage(stage)], "stageEnteredAt": entered]
+    }
+
+    // MARK: The day
+
+    private var open: [Row] { tasks.filter { !["done", "cancelled"].contains($0["status"] as? String ?? "") } }
+
+    private var summary: Row {
+        let today = Self.day(now()), start = Self.stamp(Calendar.current.startOfDay(for: now()).addingTimeInterval(-43_200))
+        func part(_ rows: [Row]) -> Row { ["count": rows.count, "items": rows.prefix(3).map { ["id": $0["id"] ?? "", "identifier": $0["identifier"] ?? "", "title": $0["title"] ?? "", "dueDate": $0["dueDate"] ?? NSNull()] }] }
+        return ["companyId": "harbour", "generatedAt": Self.stamp(now()), "since": start, "needsYou": ["count": cards.count, "items": []] as Row,
+                "dueToday": part(open.filter { $0["dueDate"] as? String == today }), "finished": part(tasks.filter { ($0["completedAt"] as? String ?? "") >= start }),
+                "stuck": part(open.filter { $0["status"] as? String == "blocked" }), "deals": ["won": 0, "lost": 0, "items": []] as Row, "dealNextSteps": ["count": 0, "items": []] as Row]
+    }
+
+    private var blocked: Row {
+        let stuck = open.filter { $0["status"] as? String == "blocked" }
+        let holders = Set(stuck.flatMap { $0["blockedByIds"] as? [String] ?? [] })
+        func owner(_ task: Row) -> Row { ["type": task["assigneeUserId"] is String ? "user" : "agent", "agentId": task["assigneeAgentId"] ?? NSNull(), "userId": task["assigneeUserId"] ?? NSNull()] }
+        let causes: [Row] = open.filter { holders.contains($0["id"] as? String ?? "") }.map { cause in
+            let held = stuck.filter { ($0["blockedByIds"] as? [String] ?? []).contains(cause["id"] as? String ?? "") }
+            return ["issue": cause, "owner": owner(cause), "action": held.first?["unblock"] ?? NSNull(), "heldIssueIds": held.compactMap { $0["id"] }, "oldestWaitingSince": held.first?["updatedAt"] ?? NSNull()]
+        }
+        return ["totalBlocked": stuck.count, "oldestWaitingSince": stuck.first?["updatedAt"] ?? NSNull(), "truncated": false, "rootCauses": causes,
+                "items": stuck.map { task in
+                    let holds = open.first { ($0["id"] as? String).map { (task["blockedByIds"] as? [String] ?? []).contains($0) } == true }
+                    return ["issue": task, "waitingSince": task["updatedAt"] ?? NSNull(), "owner": owner(holds ?? task), "tidyReason": holds == nil ? "waiting_on_finished_work" : NSNull()] as Row
+                }]
+    }
+
+    private func calendar(mine: Bool) -> Row {
+        let due = open.filter { $0["dueDate"] is String && (!mine || $0["assigneeUserId"] is String) }
+        return ["from": Self.day(now()), "to": Self.day(now().addingTimeInterval(60 * 86_400)), "items": due.map {
+            ["kind": "task", "id": $0["id"] ?? "", "date": $0["dueDate"] ?? "", "title": $0["title"] ?? "", "identifier": $0["identifier"] ?? "", "status": $0["status"] ?? "", "closed": false,
+             "agentName": ($0["assigneeAgentId"] as? String).map(name) ?? NSNull(), "assigneeUserId": $0["assigneeUserId"] ?? NSNull(), "assigneeAgentId": $0["assigneeAgentId"] ?? NSNull(), "times": [], "runCount": 0] as Row
+        }]
+    }
+
+    private var updates: [Row] {
+        (data["updates"] as? [[Any]] ?? []).enumerated().map { index, line in
+            let agent = line[1] as? String ?? ""
+            var update: Row = ["id": "update\(index)", "issueId": line[0], "action": line[3] is String ? "issue.comment_added" : "issue.updated", "actorType": "agent", "actorId": agent, "actorName": name(agent),
+                               "createdAt": Self.stamp(now().addingTimeInterval(-60 * ((line[2] as? NSNumber)?.doubleValue ?? 0)))]
+            if let words = line[3] as? String { update["words"] = words }
+            if let status = line[4] as? String { update["status"] = status; update["previousStatus"] = "in_progress" }
+            return update
+        }
+    }
+
+    private func runs(_ agent: String) -> [Row] {
+        tasks.filter { $0["assigneeAgentId"] as? String == agent && ($0["completedAt"] is String || $0["executionRunId"] is String) }.reversed().map { task in
+            let isRunning = task["executionRunId"] is String, at = task["updatedAt"] ?? ""
+            return ["id": "run-\(task["id"] ?? "")", "companyId": "harbour", "agentId": agent, "status": isRunning ? "running" : "succeeded", "startedAt": at, "finishedAt": isRunning ? NSNull() : at,
+                    "createdAt": at, "error": NSNull(), "contextSnapshot": ["issueId": task["id"] ?? "", "wakeReason": "assignment"]]
+        }
+    }
+
+    private func search(_ words: String) -> Row {
+        let words = words.lowercased().trimmingCharacters(in: .whitespaces)
+        func hits(_ rows: [Row], _ type: String, _ title: String, _ path: String) -> [Row] {
+            rows.filter { ($0[title] as? String ?? "").lowercased().contains(words) }.map { row in
+                var hit: Row = ["id": row["id"] ?? "", "type": type, "title": row[title] ?? "", "href": "/HAR/\(path)/\(row["id"] ?? "")", "snippet": row["description"] ?? NSNull(), "sourceLabel": NSNull()]
+                if type == "issue" { hit["issue"] = ["identifier": row["identifier"] ?? NSNull(), "status": row["status"] ?? NSNull()] }
+                if type == "record" { hit["record"] = ["kind": "organisation", "subtitle": row["industry"] ?? NSNull()] }
+                return hit
+            }
+        }
+        guard !words.isEmpty else { return ["results": []] }
+        return ["results": hits(tasks, "issue", "title", "issues") + hits(rows("agents"), "agent", "name", "agents") + hits(rows("projects"), "project", "name", "projects") + hits(rows("clients"), "record", "name", "clients")]
+    }
+
+    // MARK: Rows
+
+    private func rows(_ name: String) -> [Row] { data[name] as? [Row] ?? [] }
+    private func row(_ name: String, _ id: String) -> Row? { rows(name).first { $0["id"] as? String == id } }
+    private func name(_ agent: String) -> String { row("agents", agent)?["name"] as? String ?? "" }
+
+    private func set(_ name: String, _ id: String, _ fields: Row) {
+        data[name] = rows(name).map { $0["id"] as? String == id ? $0.merging(fields) { $1 } : $0 }
+    }
+
+    private func add(_ name: String, _ fields: Row, _ extra: Row) -> Row? {
+        made += 1
+        let new = extra.merging(fields) { $1 }.merging(["id": "new\(made)"]) { $1 }
+        data[name] = rows(name) + [new]
+        return new
+    }
+
+    private func star(_ list: String, _ call: Call) {
+        var ids = (data[list] as? [String] ?? []).filter { $0 != call.id(5) }
+        if call.body["starred"] as? Bool == true { ids.insert(call.id(5), at: 0) }
+        data[list] = ids
+    }
+
+    // MARK: Dates and answers
+
+    /// "@-42m" is 42 minutes before `start`; "@d+2" is the day after tomorrow.
+    private static func dated(_ value: Any, from start: Date) -> Any {
+        if let list = value as? [Any] { return list.map { dated($0, from: start) } }
+        if let row = value as? Row { return row.mapValues { dated($0, from: start) } }
+        guard let text = value as? String, text.hasPrefix("@") else { return value }
+        if text.hasPrefix("@d") { return day(start.addingTimeInterval(86_400 * (Double(text.dropFirst(2)) ?? 0))) }
+        return stamp(start.addingTimeInterval(60 * (Double(text.dropFirst().dropLast()) ?? 0)))
+    }
+
+    private static func stamp(_ date: Date) -> String { date.formatted(.iso8601) }
+
+    private static func day(_ date: Date) -> String {
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    private static func json(_ value: Any) -> Data { (try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed)) ?? Data("{}".utf8) }
+
+    private static func reply(_ status: Int, _ data: Data, _ url: URL, type: String = "application/json") -> (Data, URLResponse) {
+        (data, HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": type])!)
+    }
+}

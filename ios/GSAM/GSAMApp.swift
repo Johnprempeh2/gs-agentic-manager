@@ -82,12 +82,12 @@ struct RootView: View {
             case let .signedIn(session):
                 // Above Home, not over it, so each screen's bar sits below the banner.
                 VStack(spacing: 0) {
-                    OfflineBanner()
+                    if session.isSample { SampleBar { Task { await store.signOut() } } } else { OfflineBanner() }
                     HomeView(store: store, session: session, tab: startTab)
                         .askAboutHost(session: session, onSessionEnded: { store.sessionEnded() })
                 }
                     .id(session.homeID)
-                    .task(id: session.account.userId) { await RemotePush.start() }
+                    .task(id: session.account.userId) { if !session.isSample { await RemotePush.start() } }
                     .task { GSTips.visited() }
                     .flushesOutbox(client: session.client)
                     // After an offline start, check the sign-in once the server answers.
@@ -97,13 +97,13 @@ struct RootView: View {
                     .onChange(of: phase) { _, new in
                         if new == .active { Task { await store.revalidate() } }
                         // Keeps the Live Activity, widgets and badge current once the app is closed.
-                        if new == .background {
+                        if new == .background, !session.isSample {
                             BackgroundRefresh.schedule()
                             // The morning and evening teasers, from the latest saved counts.
                             Task { await DailyRhythm.reschedule() }
                         }
                     }
-                    .fullScreenCover(isPresented: Binding(get: { !tourSeen }, set: { if !$0 { tourSeen = true } })) {
+                    .fullScreenCover(isPresented: Binding(get: { !tourSeen && !session.isSample }, set: { if !$0 { tourSeen = true } })) {
                         TourView { tourSeen = true }
                     }
             case let .unreachable(message):

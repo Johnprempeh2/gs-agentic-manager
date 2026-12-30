@@ -248,9 +248,4 @@ import Testing
         #expect(AppLink(href: "/GRE/issues/GRE-1") == .task(prefix: "GRE", id: "GRE-1"))
         #expect(!AppLink.deliverable(prefix: "GRE", id: "d1").isScreen)
     }
-
-    @Test func markdownBecomesBlocks() {
-        let blocks = MarkdownDocument.blocks("# Title\n\nOne\ntwo\n\n- a\n* b\n```\ncode\n```")
-        #expect(blocks == [.heading(level: 1, "Title"), .paragraph("One two"), .bullet("a"), .bullet("b"), .code("code")])
-    }
 }

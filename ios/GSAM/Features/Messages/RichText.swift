@@ -184,6 +184,8 @@ struct RichTextView: View {
     var trailer: Text? = nil
     /// Find in chat's words, marked where they appear.
     var highlight: ChatFind.Highlight? = nil
+    /// A file rather than a bubble: real heading sizes, and a line wrapped in the file runs on.
+    var isDocument = false
     @ScaledMetric(relativeTo: .body) private var lineGap: CGFloat = 3
 
     var body: some View {
@@ -205,6 +207,11 @@ struct RichTextView: View {
         return 0
     }
 
+    private func headingFont(_ level: Int) -> Font {
+        if isDocument { return GS.font(level == 1 ? .title2 : level == 2 ? .title3 : .headline, .bold) }
+        return level == 1 ? GS.font(.headline, .bold) : GS.font(.body, level == 2 ? .bold : .semibold)
+    }
+
     private func inline(_ text: String) -> Text {
         Text(ChatFind.highlighted(RichText.inline(text, issuePrefixes: issuePrefixes), highlight))
     }
@@ -215,13 +222,13 @@ struct RichTextView: View {
         switch block {
         case let .heading(level, text):
             (inline(text) + end)
-                .font(level == 1 ? GS.font(.headline, .bold) : level == 2 ? GS.font(.body, .bold) : GS.font(.body, .semibold))
+                .font(headingFont(level))
                 .foregroundStyle(GS.foreground)
                 .padding(.top, level == 1 ? 2 : 0)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
         case let .paragraph(text):
-            prose(inline(text) + end)
+            prose(inline(isDocument ? text.replacingOccurrences(of: "\n", with: " ") : text) + end)
         case let .list(items):
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
