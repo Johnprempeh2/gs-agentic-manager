@@ -272,6 +272,8 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
             note.title = done ? "Paused until you bring it back" : "Could not pause it"
             note.body = response.notification.request.content.title
             note.threadIdentifier = "decisions"
+            // The Desk has the way back.
+            note.userInfo = ["link": DeepLink.decisions.url.absoluteString]
             note.interruptionLevel = .passive
             try? await center.add(UNNotificationRequest(identifier: "result-\(cardId)", content: note, trigger: nil))
         } else if response.actionIdentifier == DecisionAlerts.approveAction {

@@ -427,6 +427,10 @@ struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
     /// Who made it and how: a focus session is a top-level task John made himself.
     var createdByUserId: String? = nil
     var originKind: String? = nil
+    /// Put off with Not now: when, and the day it comes back (nil: until a person
+    /// brings it back). The compact list leaves both out; the task itself has them.
+    var tabledAt: Date? = nil
+    var tabledUntil: Date? = nil
 
     var activityAt: Date { lastActivityAt ?? updatedAt }
     var finishedAt: Date { completedAt ?? updatedAt }

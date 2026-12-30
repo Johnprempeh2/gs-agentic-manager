@@ -351,7 +351,17 @@ struct GSAMClient: Sendable {
         let _: Ignored = try await send(request.method, path, rawBody: data)
     }
 
+    /// Tasks put off with Not now, the soonest back first.
+    func putOffTasks(companyId: String) async throws -> [TaskItem] {
+        try await send("GET", "/api/companies/\(companyId)/tabled-issues")
+    }
+
     // MARK: Writes
+
+    /// Puts a paused task back where it was, and wakes its agent.
+    func bringBack(taskId: String) async throws -> TaskItem {
+        try await send("POST", "/api/issues/\(taskId)/bring-back")
+    }
 
     /// Creates a task in one company, as the signed-in user. The server
     /// answers with the existing task (`deduplicated`) when an open task with

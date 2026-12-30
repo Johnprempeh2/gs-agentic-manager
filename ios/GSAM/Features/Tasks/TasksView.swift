@@ -463,6 +463,11 @@ struct TaskDetailView: View {
     @State private var deliverables: TaskDeliverablesModel
     @State private var email: TaskEmailModel
     @State private var editing = false
+    /// The task as the server has it while it is paused (Not now, or moved to Backlog).
+    @State private var paused: TaskItem?
+    @State private var bringingBack = false
+    /// Why a change did not go through. Shown here: the page opens from many places.
+    @State private var failure: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum NudgeState { case ready, sending, sent }
@@ -485,11 +490,14 @@ struct TaskDetailView: View {
                 model: chat,
                 showsCompany: session.companies.count > 1,
                 header: AnyView(VStack(spacing: GS.Space.section) {
+                    if let paused {
+                        PausedTaskCard(task: paused, isWorking: bringingBack) { Task { await bringBack(current) } }
+                    }
                     TaskCard(
                         row: current,
                         agents: agents,
                         me: (session.account.userId, session.account.user?.name ?? "Me"),
-                        nudge: current.canNudge ? nudge : nil,
+                        nudge: current.canNudge && paused == nil ? nudge : nil,
                         deliverablesCount: deliverables.isLoading ? nil : deliverables.items.count,
                         onStatus: { status in
                             var edited = current
@@ -538,9 +546,15 @@ struct TaskDetailView: View {
                 changes += 1
             }
         }
+        .alert("Not done", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(failure ?? "")
+        }
         .sensoryFeedback(.success, trigger: changes)
         .sensoryFeedback(.error, trigger: nudgeFailures)
         .task { await model.loadAgents(for: row.company) }
+        .task(id: current.task.status) { await loadPause(current) }
         // A new email or answer arrives as a comment too.
         .task(id: chat.messages.last?.id) { await email.load() }
         .task {
@@ -571,7 +585,41 @@ struct TaskDetailView: View {
         let previous = local
         local = edited
         changes += 1
-        Task { if await !save() { local = previous } }
+        Task {
+            if await save() { return await loadPause(edited) }
+            local = previous
+            failure = model.actionError
+            model.actionError = nil
+        }
+    }
+
+    /// A paused task waits in Backlog; only the task itself says that it is paused.
+    private func loadPause(_ row: TaskRow) async {
+        guard row.task.status == "backlog" else { paused = nil; return }
+        guard let task = try? await session.client.task(id: row.id), !Task.isCancelled else { return }
+        paused = task.tabledAt == nil ? nil : task
+    }
+
+    private func bringBack(_ row: TaskRow) async {
+        bringingBack = true
+        defer { bringingBack = false }
+        do {
+            var edited = row
+            do {
+                edited.task.status = try await session.client.bringBack(taskId: row.id).status
+            } catch GSAMError.server(status: 409, _) {
+                // It is back already.
+                edited.task.status = try await session.client.task(id: row.id).status
+            }
+            local = edited
+            model.replace(edited)
+            paused = nil
+            changes += 1
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+        } catch {
+            failure = "The task is still paused. \(error.localizedDescription)"
+        }
     }
 
     /// A short comment that @mentions the agent, which wakes it on the task.
