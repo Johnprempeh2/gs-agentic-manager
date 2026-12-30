@@ -76,4 +76,35 @@ import Testing
         try await client.removeContactLog(entry.id, companyId: company.id, clientId: "lumen")
         #expect(try await client.wsClientHistory(companyId: company.id, id: "lumen").contact == before)
     }
+
+    @Test func aTaskStartsWithWhereItCameFromAndWhatWasSaid() throws {
+        func entry(_ json: String) throws -> WSContactEntry { try GSAMClient.decoder.decode(WSContactEntry.self, from: Data(json.utf8)) }
+        let call = try entry(#"{"id":"e1","kind":"activity","activityType":"call","body":"She said yes.\nSend it by Friday.","contactName":"Dana Ellis"}"#)
+        #expect(call.brief(client: "Lumen Events") == "From: call with Dana Ellis, Lumen Events\n\nShe said yes.\nSend it by Friday.")
+        let note = try entry(#"{"id":"e2","kind":"note","subject":"Venue","body":"Too loud","contactName":"Dana Ellis"}"#)
+        #expect(note.brief(client: "Lumen Events") == "From: note about Dana Ellis, Lumen Events\n\nVenue\nToo loud")
+        #expect(try entry(#"{"id":"e3","kind":"activity","activityType":"meeting"}"#).brief(client: "Lumen Events") == "From: meeting, Lumen Events")
+    }
+
+    @Test func aTaskIsLinkedToTheDealAsItsWork() async throws {
+        let transport = FakeTransport()
+        transport.on("POST /api/cases/d1/issue-links", json: #"{"id":"l1"}"#, status: 201)
+        try await TaskThreadsTests.session(transport).client.linkTask("t1", toDeal: "d1")
+        let sent = try #require(transport.sent.first?.httpBody)
+        #expect(try JSONDecoder().decode([String: JSONValue].self, from: sent) == ["issueId": .string("t1"), "role": .string("work")])
+    }
+
+    /// The whole way in the sample company: a call on a deal, a task from it, and the task under the deal's Work.
+    @Test func aCallBecomesATaskOnTheDeal() async throws {
+        let client = GSAMClient(baseURL: SampleCompany.address, token: "sample", transport: SampleServer(now: { .now }))
+        let company = try #require(try await client.companies().first)
+        var log = ContactLog(kind: .call)
+        log.words = "Send the contract"
+        let entry = try await client.logContact(log, companyId: company.id, clientId: "lumen", dealId: "d1")
+        #expect(entry.caseId == "d1" && entry.isOurs)
+        let made = try await client.createTask(companyId: company.id, title: "Send it", description: entry.brief(client: "Lumen Events"), assigneeAgentId: nil)
+        try await client.linkTask(made.id, toDeal: "d1")
+        #expect(try await client.wsDealWork(id: "d1").tasks.contains { $0.id == made.id })
+        #expect(try await client.wsClientHistory(companyId: company.id, id: "lumen").work.tasks.contains { $0.id == made.id })
+    }
 }

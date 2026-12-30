@@ -79,9 +79,10 @@ private struct LogContactUnsupported: LocalizedError {
 }
 
 extension GSAMClient {
-    func logContact(_ log: ContactLog, companyId: String, clientId: String, dealId: String?) async throws {
+    @discardableResult
+    func logContact(_ log: ContactLog, companyId: String, clientId: String, dealId: String?) async throws -> WSContactEntry {
         do {
-            try await change("POST", "/api/companies/\(companyId)/organisations/\(clientId)/timeline", log.body(dealId: dealId))
+            return try await change("POST", "/api/companies/\(companyId)/organisations/\(clientId)/timeline", log.body(dealId: dealId))
         } catch GSAMError.server(status: 404, let message) where message?.localizedCaseInsensitiveContains("route") != false {
             throw LogContactUnsupported()
         }
@@ -91,23 +92,41 @@ extension GSAMClient {
     func removeContactLog(_ id: String, companyId: String, clientId: String) async throws {
         try await change("DELETE", "/api/companies/\(companyId)/organisations/\(clientId)/timeline/\(id)")
     }
+
+    /// The deal's page then has it under Work.
+    func linkTask(_ id: String, toDeal dealId: String) async throws {
+        try await change("POST", "/api/cases/\(dealId)/issue-links", ["issueId": .string(id), "role": .string("work")])
+    }
+}
+
+/// Whose calls and notes a page shows, and so what can be done with one.
+struct WSContactPlace {
+    let client: WSLink<WSOrganisation>
+    var dealId: String?
+    let session: Session
+    let onSessionEnded: @MainActor () -> Void
+    let reload: @MainActor () async -> Void
+
+    @MainActor
+    func remove(_ entry: WSContactEntry) async throws {
+        try await session.client.removeContactLog(entry.id, companyId: client.company.id, clientId: client.item.id)
+        await reload()
+    }
 }
 
 // MARK: The form
 
 struct LogContactSheet: View {
-    let client: WSLink<WSOrganisation>
-    let dealId: String?
+    let place: WSContactPlace
     let people: [WSContact]
-    let session: Session
-    let onSaved: () -> Void
+    let onSaved: (WSContactEntry) -> Void
     @State private var log: ContactLog
     @State private var saving = false
     @State private var failure: String?
     private let start: ContactLog
 
-    init(log: ContactLog, client: WSLink<WSOrganisation>, dealId: String?, people: [WSContact], session: Session, onSaved: @escaping () -> Void) {
-        (self.client, self.dealId, self.people, self.session, self.onSaved, start) = (client, dealId, people, session, onSaved, log)
+    init(log: ContactLog, place: WSContactPlace, people: [WSContact], onSaved: @escaping (WSContactEntry) -> Void) {
+        (self.place, self.people, self.onSaved, start) = (place, people, onSaved, log)
         _log = State(initialValue: log)
     }
 
@@ -115,9 +134,10 @@ struct LogContactSheet: View {
 
     var body: some View {
         CreateSheet(title: "Write it down", problem: log.problem, failure: failure, saving: saving, unsaved: log != start, action: "Save") {
-            if await attempt($saving, $failure, {
-                try await session.client.logContact(log, companyId: client.company.id, clientId: client.item.id, dealId: dealId)
-            }) != nil { onSaved() }
+            let client = place.client
+            if let saved = await attempt($saving, $failure, {
+                try await place.session.client.logContact(log, companyId: client.company.id, clientId: client.item.id, dealId: place.dealId)
+            }) { onSaved(saved) }
         } fields: {
             SettingsSection {
                 Picker("Kind", selection: $log.kind) { ForEach(ContactLog.Kind.allCases) { Text($0.label).tag($0) } }
@@ -127,7 +147,7 @@ struct LogContactSheet: View {
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
                     MissingHint(problem: log.problem)
-                    Text("It goes on \(client.item.name)\u{2019}s page, for everyone who can see your clients.")
+                    Text("It goes on \(place.client.item.name)\u{2019}s page, for everyone who can see your clients.")
                 }
             }
             SettingsSection {
@@ -175,39 +195,53 @@ struct LogContactRow: View {
 private struct LogsContact: ViewModifier {
     @Binding var log: ContactLog?
     /// Nil on a deal with no client: there is nowhere to write it.
-    let client: WSLink<WSOrganisation>?
-    let dealId: String?
+    let place: WSContactPlace?
     let people: [WSContact]
-    let session: Session
-    let onSaved: () -> Void
+    @Binding var taskFrom: WSContactEntry?
     @State private var call: CallMade?
+    /// Just written down: often there is something to do about it.
+    @State private var saved: WSContactEntry?
     @Environment(\.scenePhase) private var phase
 
     func body(content: Content) -> some View {
         content
             .environment(\.openURL, OpenURLAction { url in
-                if url.scheme == "tel", client != nil { call = CallMade(to: url, people: people) }
+                if url.scheme == "tel", place != nil { call = CallMade(to: url, people: people) }
                 return .systemAction
             })
             .onChange(of: phase) { _, new in withAnimation(.snappy) { call = call?.after(new) } }
-            .safeAreaInset(edge: .bottom) { if let call, call.ended != nil { offer(call) } }
+            .safeAreaInset(edge: .bottom) {
+                if let call, call.ended != nil {
+                    offer(call.question, "Write it down") { log = ContactLog(after: call) }
+                } else if let saved {
+                    offer("Saved. Anything to do next?", "Make a task") {
+                        taskFrom = saved
+                        self.saved = nil
+                    }
+                    // Its row has the same in its menu, so this need not stay.
+                    .task(id: saved.id) {
+                        try? await Task.sleep(for: .seconds(12))
+                        if !Task.isCancelled { withAnimation(.snappy) { self.saved = nil } }
+                    }
+                }
+            }
             .sheet(item: $log) { log in
-                if let client {
-                    LogContactSheet(log: log, client: client, dealId: dealId, people: people, session: session) {
+                if let place {
+                    LogContactSheet(log: log, place: place, people: people) { entry in
                         self.log = nil
-                        call = nil
-                        onSaved()
+                        withAnimation(.snappy) { (call, saved) = (nil, entry) }
+                        Task { await place.reload() }
                     }
                 }
             }
     }
 
-    private func offer(_ call: CallMade) -> some View {
+    private func offer(_ question: String, _ answer: String, action: @escaping () -> Void) -> some View {
         HStack(spacing: GS.Space.s) {
-            Button { log = ContactLog(after: call) } label: {
+            Button(action: action) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(call.question).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
-                    Text("Write it down").font(GS.font(.footnote, .semibold)).foregroundStyle(GS.primary)
+                    Text(question).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
+                    Text(answer).font(GS.font(.footnote, .semibold)).foregroundStyle(GS.primary)
                 }
                 .multilineTextAlignment(.leading)
                 .padding(.vertical, 10)
@@ -216,7 +250,7 @@ private struct LogsContact: ViewModifier {
                 .accessibilityElement(children: .combine)
             }
             .buttonStyle(.plain)
-            Button("Not now", systemImage: "xmark") { withAnimation(.snappy) { self.call = nil } }
+            Button("Not now", systemImage: "xmark") { withAnimation(.snappy) { (call, saved) = (nil, nil) } }
                 .labelStyle(.iconOnly)
                 .foregroundStyle(GS.mutedForeground)
                 .buttonStyle(.gsTap(minWidth: GS.Size.control))
@@ -231,10 +265,54 @@ private struct LogsContact: ViewModifier {
     }
 }
 
+/// New task, from what was said: the lead is chosen, the words are in, and the deal gets it.
+private struct MakeTaskSheet: View {
+    let entry: WSContactEntry
+    let place: WSContactPlace
+    let onMade: (TaskRow) -> Void
+    @State private var tasks: TasksModel
+    /// Made, but the deal does not have it.
+    @State private var unlinked: TaskRow?
+    @Environment(AskAboutPresenter.self) private var askAbout: AskAboutPresenter?
+
+    init(entry: WSContactEntry, place: WSContactPlace, onMade: @escaping (TaskRow) -> Void) {
+        (self.entry, self.place, self.onMade) = (entry, place, onMade)
+        _tasks = State(initialValue: TasksModel(session: place.session, onSessionEnded: place.onSessionEnded))
+    }
+
+    var body: some View {
+        let company = place.client.company
+        let lead = askAbout?.lead(companyId: company.id).flatMap { $0.1.id == company.id ? $0.0 : nil }
+        NewTaskSheet(model: tasks, session: place.session, from: TaskStart(company: company, agent: lead, details: entry.brief(client: place.client.item.name))) { row in
+            if let deal = entry.caseId ?? place.dealId {
+                do { try await place.session.client.linkTask(row.task.id, toDeal: deal) } catch { return unlinked = row }
+            }
+            onMade(row)
+        }
+        .alert("The task is made", isPresented: .constant(unlinked != nil), presenting: unlinked) { row in
+            Button("Open it") { onMade(row) }
+        } message: { _ in
+            Text("It could not be added to the deal, so the deal\u{2019}s page does not list it.")
+        }
+    }
+}
+
 extension View {
+    /// A new task from a call or a note, opened once it is made.
+    func makesTask(from entry: Binding<WSContactEntry?>, place: WSContactPlace?, openLink: Binding<AppLink?>) -> some View {
+        sheet(item: entry) { from in
+            if let place {
+                MakeTaskSheet(entry: from, place: place) { row in
+                    entry.wrappedValue = nil
+                    openLink.wrappedValue = .task(prefix: row.company.issuePrefix, id: row.task.identifier ?? row.id)
+                    Task { await place.reload() }
+                }
+            }
+        }
+    }
+
     /// The form for a call or a note, and the question after a call made from this page.
-    func logsContact(_ log: Binding<ContactLog?>, client: WSLink<WSOrganisation>?, dealId: String? = nil, people: [WSContact],
-                     session: Session, onSaved: @escaping () -> Void) -> some View {
-        modifier(LogsContact(log: log, client: client, dealId: dealId, people: people, session: session, onSaved: onSaved))
+    func logsContact(_ log: Binding<ContactLog?>, place: WSContactPlace?, people: [WSContact], taskFrom: Binding<WSContactEntry?>) -> some View {
+        modifier(LogsContact(log: log, place: place, people: people, taskFrom: taskFrom))
     }
 }

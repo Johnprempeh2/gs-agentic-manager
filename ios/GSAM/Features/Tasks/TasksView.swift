@@ -737,6 +737,13 @@ struct TaskCard: View {
     }
 }
 
+/// A new task that comes from somewhere, such as a call: whose it is and what is known so far.
+struct TaskStart {
+    let company: Company
+    var agent: Agent?
+    var details = ""
+}
+
 /// New task: a title, optionally who does it, how urgent and which project.
 /// One screen, keyboard up.
 struct NewTaskSheet: View {
@@ -745,9 +752,11 @@ struct NewTaskSheet: View {
     let session: Session
     /// The agent it was opened from, already chosen.
     let agent: AgentRow?
-    let onCreated: (TaskRow) -> Void
+    let start: TaskStart?
+    /// Create stays off until it is done.
+    let onCreated: (TaskRow) async -> Void
     @State private var title = ""
-    @State private var details = ""
+    @State private var details: String
     @State private var companyId: String
     @State private var agentId: String
     @State private var priority = "medium"
@@ -757,22 +766,24 @@ struct NewTaskSheet: View {
     @State private var saving = false
     @FocusState private var titleFocused: Bool
 
-    init(model: TasksModel, session: Session, to agent: AgentRow? = nil, onCreated: @escaping (TaskRow) -> Void) {
+    init(model: TasksModel, session: Session, to agent: AgentRow? = nil, from start: TaskStart? = nil, onCreated: @escaping (TaskRow) async -> Void) {
         self.model = model
         self.session = session
         self.agent = agent
+        self.start = start
         self.onCreated = onCreated
-        _companyId = State(initialValue: agent?.company.id ?? session.companies.first?.id ?? "")
-        _agentId = State(initialValue: agent?.agent.id ?? "")
+        _details = State(initialValue: start?.details ?? "")
+        _companyId = State(initialValue: agent?.company.id ?? start?.company.id ?? session.companies.first?.id ?? "")
+        _agentId = State(initialValue: agent?.agent.id ?? start?.agent?.id ?? "")
     }
 
     private var company: Company? { session.companies.first { $0.id == companyId } }
     /// The server refuses work for an agent that still waits for approval.
     private var agents: [Agent] {
-        (model.agents.first { $0.company.id == companyId }?.agents ?? [agent?.agent].compactMap(\.self)).filter { $0.status != "pending_approval" }
+        (model.agents.first { $0.company.id == companyId }?.agents ?? [agent?.agent ?? start?.agent].compactMap(\.self)).filter { $0.status != "pending_approval" }
     }
 
-    private var unsaved: Bool { CancelButton.typed(title, details) }
+    private var unsaved: Bool { CancelButton.typed(title, details == start?.details ? "" : details) }
 
     private var whatHappens: String {
         if agentId.isEmpty { return "It waits in the list until someone takes it." }
@@ -791,7 +802,7 @@ struct NewTaskSheet: View {
                         .font(GS.font(.body))
                         .lineLimit(3 ... 8)
                 }
-                if session.companies.count > 1, agent == nil {
+                if session.companies.count > 1, agent == nil, start == nil {
                     SettingsSection("Company") {
                         SettingsPicker("Company", selection: $companyId) {
                             ForEach(session.companies) { Text($0.name).tag($0.id) }
@@ -871,7 +882,7 @@ struct NewTaskSheet: View {
             priority: priority,
             projectId: projectId.isEmpty ? nil : projectId
         ) {
-            onCreated(row)
+            await onCreated(row)
         } else {
             // Keep the sheet and what was typed; say why here.
             failure = model.actionError ?? "Could not create the task."
