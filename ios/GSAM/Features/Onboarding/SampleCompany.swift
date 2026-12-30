@@ -176,8 +176,14 @@ actor SampleServer: HTTPTransport {
         case "POST companies/*/projects": return add("projects", call.body, ["createdAt": Self.stamp(now())])
         case "PATCH projects/*": set("projects", call.id(1), call.body); return row("projects", call.id(1)).map(counted)
         case "GET companies/*/goals": return rows("goals")
-        case "GET goals/*": return row("goals", call.id(1))
+        case "GET goals/*":
+            return row("goals", call.id(1)).map { goal in
+                goal.merging(["milestones": (goal["steps"] as? [String] ?? []).compactMap(full)]) { $1 }
+            }
         case "PATCH goals/*": set("goals", call.id(1), call.body); return row("goals", call.id(1))
+        case "GET goals/*/check-ins": return rows("checkIns").filter { $0["goal"] as? String == call.id(1) }.reversed() as [Row]
+        case "POST goals/*/check-ins":
+            return add("checkIns", call.body, ["goal": call.id(1), "authorUserId": "sam", "createdAt": Self.stamp(now())])
         case "POST companies/*/goals": return add("goals", call.body, ["level": "team", "status": "active"])
         case "GET companies/*/deliverables":
             let project = call.query["projectId"], words = call.query["q"]?.lowercased() ?? ""

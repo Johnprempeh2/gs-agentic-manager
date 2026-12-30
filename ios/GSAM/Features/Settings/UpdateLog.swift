@@ -61,6 +61,14 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 200...200, date: "2026-12-30", headline: "Check in on a goal",
+              changes: [
+                  "A goal's page has Check in: change its number, say how it is going, and list what is in the way.",
+                  "A goal's page shows its check-ins, from people and agents, newest first.",
+                  "A goal where lower is better, such as fewer complaints, now shows how far it has come down. Before, a bad number could show as 100%.",
+                  "A goal's milestones open their task when you tap them.",
+              ],
+              tags: [.workspace, .fixes]),
         Build(builds: 199...199, date: "2026-12-30", headline: "Change a project or a goal",
               changes: [
                   "A project's page has Edit: its name, what it is for, its status, who leads it and when it should be finished.",
