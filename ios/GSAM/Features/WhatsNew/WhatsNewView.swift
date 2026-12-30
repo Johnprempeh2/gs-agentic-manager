@@ -91,7 +91,7 @@ struct WhatsNewRow: View {
     var onTry: ((WhatsNew.Try) -> Void)?
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
+        GSAdaptiveStack(horizontal: .top, spacing: 14) {
             Image(systemName: entry.symbol)
                 .font(GS.font(.title3, .semibold))
                 .foregroundStyle(GS.primary)

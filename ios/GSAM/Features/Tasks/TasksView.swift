@@ -604,6 +604,7 @@ struct TaskCard: View {
     var onNudge: () -> Void = {}
     var onDeliverables: () -> Void = {}
     @State private var expanded = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: GS.Space.m) {
@@ -611,96 +612,100 @@ struct TaskCard: View {
                 .font(GS.font(.title3, .bold))
                 .foregroundStyle(GS.foreground)
 
-            // Side by side normally; stacked at the accessibility text sizes,
-            // where the two menus no longer fit on one line.
-            GSAdaptiveStack(spacing: 8) {
-                Menu {
-                    Picker("Status", selection: Binding(get: { row.task.status }, set: { onStatus($0) })) {
-                        ForEach(TaskItem.statusOrder, id: \.self) { status in
-                            Label(TaskItem.statusLabel(status), systemImage: TaskItem.statusSymbol(status)).tag(status)
+            // No space between the rows: each is already 44 points tall to tap.
+            // The largest text fills those 44, so there it gets some.
+            VStack(alignment: .leading, spacing: typeSize.isAccessibilitySize ? GS.Space.s : 0) {
+                // Side by side normally; stacked at the accessibility text sizes,
+                // where the two menus no longer fit on one line.
+                GSAdaptiveStack(spacing: 8) {
+                    Menu {
+                        Picker("Status", selection: Binding(get: { row.task.status }, set: { onStatus($0) })) {
+                            ForEach(TaskItem.statusOrder, id: \.self) { status in
+                                Label(TaskItem.statusLabel(status), systemImage: TaskItem.statusSymbol(status)).tag(status)
+                            }
                         }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        TaskStatusLabel(status: row.task.status)
-                        chevron
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Status: \(TaskItem.statusLabel(row.task.status)). Change")
-
-                Menu {
-                    Picker("Priority", selection: Binding(get: { row.task.priority ?? "medium" }, set: { onPriority($0) })) {
-                        ForEach(TaskItem.priorityOrder, id: \.self) { priority in
-                            Label(priority.capitalized, systemImage: TaskItem.prioritySymbol(priority)).tag(priority)
+                    } label: {
+                        HStack(spacing: 4) {
+                            TaskStatusLabel(status: row.task.status)
+                            chevron
                         }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Label((row.task.priority ?? "medium").capitalized, systemImage: TaskItem.prioritySymbol(row.task.priority))
-                            .font(GS.font(size: 12, .medium, relativeTo: .caption))
-                            .foregroundStyle(row.task.priority == "critical" ? GS.destructive : GS.foreground)
-                        chevron
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Priority: \((row.task.priority ?? "medium").capitalized). Change")
-                Spacer(minLength: 0)
-            }
-
-            if let deliverablesCount {
-                Button(action: onDeliverables) {
-                    Label("Deliverables · \(deliverablesCount)", systemImage: "shippingbox")
-                        .font(GS.font(size: 12, .semibold, relativeTo: .caption))
-                        .foregroundStyle(GS.foreground)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(GS.muted))
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Deliverables, \(deliverablesCount)")
-                .accessibilityHint("Jumps to the task's deliverables")
-            }
-
-            GSAdaptiveStack(spacing: 8) {
-                Menu {
-                    Picker("Who has it", selection: Binding(get: { assigneeTag }, set: assign)) {
-                        if let me { Label("Me", systemImage: "person.crop.circle").tag("user:\(me.id)") }
-                        ForEach(agents) { Text($0.name).tag("agent:\($0.id)") }
-                        Text("Nobody").tag("")
                     }
-                } label: {
-                    HStack(spacing: 6) {
-                        if let name = row.assigneeName {
-                            Avatar(name: name, imagePath: row.agent?.avatarPath, size: 24, live: row.isWorking)
-                            Text(row.isWorking ? "\(name) is working" : name).lineLimit(1)
-                        } else {
-                            Text("Nobody has it").foregroundStyle(GS.mutedForeground)
+                    .accessibilityLabel("Status: \(TaskItem.statusLabel(row.task.status)). Change")
+
+                    Menu {
+                        Picker("Priority", selection: Binding(get: { row.task.priority ?? "medium" }, set: { onPriority($0) })) {
+                            ForEach(TaskItem.priorityOrder, id: \.self) { priority in
+                                Label(priority.capitalized, systemImage: TaskItem.prioritySymbol(priority)).tag(priority)
+                            }
                         }
-                        chevron
+                    } label: {
+                        HStack(spacing: 4) {
+                            Label((row.task.priority ?? "medium").capitalized, systemImage: TaskItem.prioritySymbol(row.task.priority))
+                                .font(GS.font(size: 12, .medium, relativeTo: .caption))
+                                .foregroundStyle(row.task.priority == "critical" ? GS.destructive : GS.foreground)
+                            chevron
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
-                    .font(GS.font(.subheadline, .medium))
-                    .foregroundStyle(GS.foreground)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    .accessibilityLabel("Priority: \((row.task.priority ?? "medium").capitalized). Change")
+                    Spacer(minLength: 0)
                 }
-                .accessibilityLabel("Assigned to \(row.assigneeName ?? "nobody"). Change")
 
-                Spacer(minLength: 0)
-
-                if let nudge {
-                    Button(action: onNudge) {
-                        Label(nudge == .sent ? "Nudged" : "Nudge", systemImage: nudge == .sent ? "checkmark" : "bell")
-                            .font(GS.font(.subheadline, .semibold))
-                            .foregroundStyle(nudge == .sent ? GS.mutedForeground : GS.primary)
+                if let deliverablesCount {
+                    Button(action: onDeliverables) {
+                        Label("Deliverables · \(deliverablesCount)", systemImage: "shippingbox")
+                            .font(GS.font(size: 12, .semibold, relativeTo: .caption))
+                            .foregroundStyle(GS.foreground)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(GS.muted))
                             .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-                    .disabled(nudge != .ready)
-                    .accessibilityHint("Asks \(row.assigneeName ?? "the agent") for an update")
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Deliverables, \(deliverablesCount)")
+                    .accessibilityHint("Jumps to the task's deliverables")
+                }
+
+                GSAdaptiveStack(spacing: 8) {
+                    Menu {
+                        Picker("Who has it", selection: Binding(get: { assigneeTag }, set: assign)) {
+                            if let me { Label("Me", systemImage: "person.crop.circle").tag("user:\(me.id)") }
+                            ForEach(agents) { Text($0.name).tag("agent:\($0.id)") }
+                            Text("Nobody").tag("")
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if let name = row.assigneeName {
+                                Avatar(name: name, imagePath: row.agent?.avatarPath, size: 24, live: row.isWorking)
+                                Text(row.isWorking ? "\(name) is working" : name).lineLimit(1)
+                            } else {
+                                Text("Nobody has it").foregroundStyle(GS.mutedForeground)
+                            }
+                            chevron
+                        }
+                        .font(GS.font(.subheadline, .medium))
+                        .foregroundStyle(GS.foreground)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Assigned to \(row.assigneeName ?? "nobody"). Change")
+
+                    Spacer(minLength: 0)
+
+                    if let nudge {
+                        Button(action: onNudge) {
+                            Label(nudge == .sent ? "Nudged" : "Nudge", systemImage: nudge == .sent ? "checkmark" : "bell")
+                                .font(GS.font(.subheadline, .semibold))
+                                .foregroundStyle(nudge == .sent ? GS.mutedForeground : GS.primary)
+                                .frame(minHeight: 44)
+                        }
+                        .disabled(nudge != .ready)
+                        .accessibilityHint("Asks \(row.assigneeName ?? "the agent") for an update")
+                    }
                 }
             }
 
@@ -715,6 +720,7 @@ struct TaskCard: View {
                         Button(expanded ? "Show less" : "Show more") { expanded.toggle() }
                             .font(GS.font(.subheadline, .semibold))
                             .foregroundStyle(GS.primary)
+                            .buttonStyle(.gsTap)
                     }
                 }
             }

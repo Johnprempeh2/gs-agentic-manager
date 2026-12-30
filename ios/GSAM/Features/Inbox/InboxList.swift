@@ -67,7 +67,10 @@ struct InboxList: View {
                 .sensoryFeedback(.selection, trigger: chip.wrappedValue)
                 .wsHeaderRow()
 
-            InboxCatchUp(rows: model.unreadRows)
+            InboxCatchUp(rows: model.unreadRows) { row in
+                Task { await model.setRead(true, row) }
+                open(row)
+            }
 
             ForEach(sections, id: \.title) { section in
                 Section {

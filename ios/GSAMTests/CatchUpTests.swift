@@ -125,6 +125,14 @@ import FoundationModels
 
     struct Boom: Error {}
 
+    /// One card from the first word to the last, so it fills in and nothing slides over it.
+    @Test func writingAndDoneAreOneCard() {
+        typealias Phase = CatchUpModel<ChatSummary>.Phase
+        #expect(Phase.working(nil).card?.done == false)
+        #expect(Phase.working(nil).card?.summary == nil)
+        #expect(Phase.idle.card == nil && Phase.dismissed.card == nil && Phase.failed("No").card == nil)
+    }
+
     @Test func errorsAreQuiet() {
         #expect(CatchUp.failureMessage(for: Boom()) == "Couldn't summarise this one")
         #expect(CatchUp.failureMessage(for: CancellationError()) == nil)
@@ -150,6 +158,18 @@ import FoundationModels
         let model = CatchUpModel<ChatSummary>()
         await model.run(FakeCatchUpSummariser(chatAnswer: answer).chat("x"))
         #expect(model.phase == .ready(answer))
+    }
+
+    @MainActor @Test func aCardPutAwayWhileItIsWrittenStaysAway() async {
+        let model = CatchUpModel<ChatSummary>()
+        let (stream, words) = AsyncThrowingStream.makeStream(of: ChatSummary.self, throwing: (any Error).self)
+        let run = Task { await model.run(stream) }
+        while model.phase == .idle { await Task.yield() }
+        model.dismiss()
+        words.yield(ChatSummary(doing: ["Notes"]))
+        words.finish()
+        await run.value
+        #expect(model.phase == .dismissed)
     }
 
     @MainActor @Test func anEmptyAnswerIsAFailure() async {

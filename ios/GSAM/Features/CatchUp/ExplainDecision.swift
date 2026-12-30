@@ -102,8 +102,9 @@ struct DecisionExplainBox: View {
 
     @ViewBuilder
     private var content: some View {
-        switch explain.phase {
-        case .idle, .dismissed, .failed:
+        if let shown = explain.phase.card {
+            box(shown.summary, done: shown.done)
+        } else {
             Button { runs += 1 } label: {
                 Label("Explain", systemImage: "sparkles")
                     .font(GS.font(.subheadline, .semibold))
@@ -115,10 +116,6 @@ struct DecisionExplainBox: View {
             if case .failed = explain.phase {
                 CatchUpQuietFailure(message: "Couldn't explain this one", onDone: explain.dismiss)
             }
-        case let .working(value):
-            box(value, done: false)
-        case let .ready(value):
-            box(value, done: true)
         }
     }
 
@@ -158,7 +155,7 @@ struct DecisionExplainBox: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .gsGlass(cornerRadius: 12)
-        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+        .transition(.opacity)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Explanation")
     }
