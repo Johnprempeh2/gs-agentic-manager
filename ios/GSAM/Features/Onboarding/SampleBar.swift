@@ -1,0 +1,33 @@
+import SwiftUI
+
+/// Over every screen of the sample company: says what it is, and the two ways on.
+struct SampleBar: View {
+    let leave: () -> Void
+    @State private var asks = false
+    @AppStorage(GSAMEnquiry.askedKey) private var askedAt = 0.0
+
+    var body: some View {
+        HStack(spacing: GS.Space.s) {
+            // The two ways on keep their words at any text size; the label gets shorter first.
+            ViewThatFits(in: .horizontal) {
+                Label("Sample company", systemImage: "eye")
+                Label("Sample", systemImage: "eye")
+                Text("Sample")
+            }
+            .foregroundStyle(GS.mutedForeground)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Sample company")
+            Spacer(minLength: 0)
+            Button("Ask for your own") { asks = true }.foregroundStyle(GS.primary).fixedSize()
+            Button("Leave", action: leave).foregroundStyle(GS.foreground).fixedSize()
+        }
+        .font(GS.font(.footnote, .semibold))
+        .lineLimit(1)
+        .buttonStyle(.gsTap(inset: GS.Space.s))
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .padding(.horizontal, GS.Space.margin)
+        .padding(.vertical, 6)
+        .background(GS.muted.ignoresSafeArea(edges: .top))
+        .sheet(isPresented: $asks) { NewToGSAMView(asked: askedAt > 0) }
+    }
+}

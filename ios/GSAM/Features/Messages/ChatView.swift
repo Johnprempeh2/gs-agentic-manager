@@ -586,10 +586,12 @@ struct ChatView: View {
             }
             if showsQuickReplies {
                 // Generated ones fill the composer to edit; the static ones send.
-                let smart = smartReplies.replies(for: model.messages.last?.id)
+                // The sample company's agents know three answers, so those are its chips.
+                let smart = SampleCompany.isOpen ? nil : smartReplies.replies(for: model.messages.last?.id)
+                let fixed = SampleCompany.isOpen ? LookAround.questions.map(\.ask) : Self.quickReplies
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
-                        ForEach(smart ?? Self.quickReplies, id: \.self) { reply in
+                        ForEach(smart ?? fixed, id: \.self) { reply in
                             Button {
                                 model.draft = reply
                                 if smart != nil { composerFocused = true; return }

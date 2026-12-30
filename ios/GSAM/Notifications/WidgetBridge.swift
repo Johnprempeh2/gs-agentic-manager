@@ -29,6 +29,7 @@ enum WidgetBridge {
 
     /// The Projects widget's snapshot (no server address, no token), then its reload.
     static func publishProjects(_ snapshot: ProjectsSnapshot) {
+        guard !SampleCompany.isOpen else { return }
         store(try? JSONEncoder().encode(snapshot), service: ProjectsSnapshot.service)
         WidgetCenter.shared.reloadTimelines(ofKind: "Projects")
     }

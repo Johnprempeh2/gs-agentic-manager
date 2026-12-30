@@ -139,7 +139,7 @@ struct HomeView: View {
                 _ = await (a, m)
             }
         }
-        .task { WidgetBridge.publish(server: session.client.baseURL, token: session.client.token) }
+        .task { WidgetBridge.publish(server: session.client.baseURL, token: session.isSample ? nil : session.client.token) }
         .task { await Spotlight.indexProjects(session) }
         // A link or quick action, including one that came in while signing in (RootView takes the URLs).
         // Held while locked, and opened after Unlock.

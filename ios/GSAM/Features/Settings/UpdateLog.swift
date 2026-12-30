@@ -61,6 +61,14 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 194...194, date: "2026-12-30", headline: "Try the whole app before you have a GSAM",
+              changes: [
+                  "New to GSAM? On the sign-in page tap Look around first, then Open the whole app. You get every screen, filled in for a made-up company.",
+                  "It is not a video. Review a proposal, answer a question, message an agent, or make a task and give it to someone.",
+                  "Nothing leaves your device, and it is all forgotten when you leave. A bar at the top always says it is a sample, with Ask for your own beside it.",
+                  "Files your agents write now show numbered lists, tables and quotes properly. Before, a numbered list ran together into one paragraph.",
+              ],
+              tags: [.workspace, .chat, .fixes]),
         Build(builds: 193...193, date: "2026-12-30", headline: "Change several tasks at once",
               changes: [
                   "In Projects, Tasks: hold a task and tap Select, or open the menu at the top and tap Select tasks. Then tick the tasks you want.",
