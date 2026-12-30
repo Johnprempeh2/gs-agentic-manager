@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// "Look around first": a made-up company's morning, for someone with no GSAM
-/// yet. Everything here is written below: no server, no sign-in, nothing saved,
-/// so it never touches a real session, alerts or widgets.
+/// yet. Everything here is written below: no server, no sign-in, and nothing
+/// saved but the theme they try, so it never touches a real session or alerts.
 enum LookAround {
     static let company = "Harbour Studio"
     static let lead = "Ada"
@@ -95,6 +95,7 @@ struct LookAroundView: View {
     @State private var asked: [LookAround.Question] = []
     @State private var answered = 0
     @State private var agent: String?
+    @AppStorage(ThemeChoice.key) private var theme = ThemeChoice.greatstone
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -335,7 +336,14 @@ struct LookAroundView: View {
 
     // MARK: 4. The end
 
+    @ViewBuilder
     private var result: some View {
+        SettingsSection("Make it yours") {
+            LogoColourRows(title: "See it in your logo's colour")
+            if theme != .greatstone {
+                Button { theme = .greatstone } label: { SettingsLabel(title: "Go back to GSAM's green", symbol: "arrow.uturn.backward") }.buttonStyle(.plain)
+            }
+        }
         SettingsSection {
             if !picked.isEmpty {
                 SettingsLabel(title: "On your list: \(LookAround.roles(picked))", symbol: "checklist", subtitle: "Filled in for you when you ask for your own.")

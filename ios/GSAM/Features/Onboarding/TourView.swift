@@ -218,7 +218,7 @@ private struct ThemeDots: View {
 
     var body: some View {
         VStack(spacing: GS.Space.m) {
-            let all = ThemeChoice.allCases
+            let all = ThemeChoice.allCases.filter { $0 != .own }
             ForEach([all.prefix(4), all.dropFirst(4)], id: \.first) { row in
                 HStack(spacing: GS.Space.m) { ForEach(row, content: dot) }
             }
@@ -231,11 +231,9 @@ private struct ThemeDots: View {
     }
 
     private func dot(_ choice: ThemeChoice) -> some View {
-        let shade = choice.shade(dark: (choice.fixed ?? usual) == .dark)
-        return Button { theme = choice } label: {
-            GreatstoneMark(height: 24, colour: Color(rgb: shade.accent))
-                .frame(width: 48, height: 48)
-                .background(Circle().fill(Color(rgb: shade.page)))
+        Button { theme = choice } label: {
+            disc(choice.shade(dark: choice != .mono && (choice.fixed ?? usual) == .dark))
+                .overlay { if choice == .mono { disc(choice.shade(dark: true)).mask(NightHalf()) } }
                 .overlay(Circle().strokeBorder(GS.border))
                 .padding(4)
                 .overlay { if theme == choice { Circle().strokeBorder(GS.primary, lineWidth: 2) } }
@@ -244,6 +242,12 @@ private struct ThemeDots: View {
         .buttonStyle(.plain)
         .accessibilityLabel(choice.label)
         .accessibilityAddTraits(theme == choice ? .isSelected : [])
+    }
+
+    private func disc(_ shade: ThemeShade) -> some View {
+        GreatstoneMark(height: 24, colour: Color(rgb: shade.accent))
+            .frame(width: 48, height: 48)
+            .background(Circle().fill(Color(rgb: shade.page)))
     }
 }
 

@@ -3,13 +3,14 @@ import SwiftUI
 /// What moves behind the pages. Tide is the sea of lines on the Greatstone
 /// website; Meridian to Veil are the website's other studies.
 enum BackdropChoice: String, CaseIterable, Identifiable, Sendable {
-    case tide, ripples, meridian, orbit, datum, ascent, bedrock, veil, plain
+    case tide, photo, ripples, meridian, orbit, datum, ascent, bedrock, veil, plain
 
     static let key = "gsam.backdrop"
     static let stillKey = "gsam.backdropStill"
 
     var id: String { rawValue }
-    var label: String { rawValue.capitalized }
+    var label: String { self == .photo ? "Your photo" : rawValue.capitalized }
+    var moves: Bool { self != .plain && self != .photo }
 }
 
 /// The person's background, in their theme's colours. One settled picture under
@@ -18,6 +19,8 @@ enum BackdropChoice: String, CaseIterable, Identifiable, Sendable {
 struct Backdrop: View {
     /// 1 on a screen of its own; lower behind cards and text.
     var strength = 1.0
+    /// Never moves: for a page people read word by word.
+    var isHeld = false
     @AppStorage(BackdropChoice.key) private var choice = BackdropChoice.tide
     @AppStorage(BackdropChoice.stillKey) private var still = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -26,7 +29,7 @@ struct Backdrop: View {
         Group {
             if choice == .plain {
                 Color.clear
-            } else if still || reduceMotion {
+            } else if isHeld || still || reduceMotion || !choice.moves {
                 BackdropPicture(choice: choice, time: nil, strength: strength)
             } else {
                 MotionTimeline(fps: 20) { BackdropPicture(choice: choice, time: $0.timeIntervalSinceReferenceDate, strength: strength) }
@@ -49,7 +52,37 @@ struct BackdropPicture: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let shade = (theme ?? current).shade(dark: scheme == .dark)
+        let shade = theme?.shade(dark: scheme == .dark) ?? current.shade(dark: scheme == .dark)
+        if choice == .photo { photo(shade) } else { drawing(shade) }
+    }
+
+    /// The picture under enough of the page to read on, and more behind cards.
+    @ViewBuilder private func photo(_ shade: ThemeShade) -> some View {
+        let own = BackdropPhoto.shared
+        if let image = own.image {
+            Color(rgb: shade.page)
+                .overlay {
+                    GeometryReader { space in
+                        let here = space.frame(in: theme == nil ? .global : .local)
+                        // One picture behind every pane of the window, not one in each.
+                        let all = theme == nil ? Self.window ?? here : here
+                        Image(uiImage: image).resizable().scaledToFill()
+                            .frame(width: all.width, height: all.height)
+                            .offset(x: all.minX - here.minX, y: all.minY - here.minY)
+                            // What the page over it washes out.
+                            .saturation(1.6)
+                            .opacity((1 - Readable.veil(shade, over: own.ends)) * min(1, strength.squareRoot()))
+                    }
+                }
+                .clipped()
+        }
+    }
+
+    private static var window: CGRect? {
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.bounds }.first
+    }
+
+    private func drawing(_ shade: ThemeShade) -> some View {
         Canvas { context, size in
             guard size.width > 1, size.height > 1 else { return }
             // By day the lines are darker than the page, and words sit on them: softer.
@@ -80,7 +113,7 @@ private struct BackdropPainter {
         case .ascent: ascent(&context)
         case .bedrock: bedrock(&context)
         case .veil: veil(&context)
-        case .plain: break
+        case .plain, .photo: break
         }
     }
 
@@ -279,10 +312,6 @@ enum TideSea {
         let t = min(1, max(0, (x - from) / (to - from)))
         return t * t * (3 - 2 * t)
     }
-}
-
-private extension UInt32 {
-    var parts: SIMD3<Double> { SIMD3(Double(self >> 16 & 0xFF), Double(self >> 8 & 0xFF), Double(self & 0xFF)) / 255 }
 }
 
 private extension Color {
