@@ -61,6 +61,17 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 208...208, date: "2026-12-30", headline: "Know who you are meeting",
+              changes: [
+                  "A meeting on Today or in Calendar now names the client it is with, and the stage of their open deal. Tap it for their page.",
+                  "In Calendar you also see when the last activity with them was.",
+                  "It shows when only one client fits: you invited one of their key contacts, or somebody with their web address in an email.",
+                  "GSAM works this out on your device. Nothing from your calendar is sent to find out.",
+                  "When you ask your lead agent to prep you, the client\u{2019}s name is in the message. You still see it first and can change it.",
+                  "Fixed: at the largest text sizes, Today\u{2019}s meeting buttons broke in the middle of a word. They now sit under the text.",
+                  "Fixed: VoiceOver read the same words for every meeting\u{2019}s prep button. Each now says which meeting it is for.",
+              ],
+              tags: [.today, .workspace, .accessibility, .fixes]),
         Build(builds: 207...207, date: "2026-12-30", headline: "Write up a meeting once",
               changes: [
                   "When you write up a meeting, what you agreed can also go on the client\u{2019}s page, with the meeting\u{2019}s name, time and length.",

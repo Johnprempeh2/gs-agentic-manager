@@ -245,6 +245,28 @@ import UserNotifications
         #expect(dotted.prepMessage().contains("Notes: Bring the deck. Give me"))
     }
 
+    @Test func theClientIsNamedWithTheirOpenDealAndInThePrep() async throws {
+        let transport = FakeTransport()
+        transport.on("GET /api/companies/c1/organisations", json: """
+        {"items":[{"id":"o1","name":"Lumen Events","status":"prospect","keyContacts":[{"id":"k1","name":"Dana Ellis"}],
+          "pipelines":[{"stageName":"Won","terminalKind":"done"},{"stageName":"Proposal","terminalKind":null}]},
+         {"id":"o2","name":"Brook & Co","status":"client","pipelines":[{"stageName":"Won","terminalKind":"done"}]}],"nextCursor":null}
+        """)
+        let company = Company(id: "c1", name: "Harbour Studio", issuePrefix: "HAR")
+        let clients = try #require(await GSAMClient(baseURL: Fixtures.baseURL, token: "t", transport: transport).meetingClients(of: company))
+        var m = meeting("Autumn launch", in: 1)
+        m.attendees = ["Dana Ellis", "Marco Bell"]
+
+        let client = try #require(m.client(among: clients))
+        #expect(client.href(in: company) == "/HAR/clients/o1")
+        #expect(MeetingClientCard.facts(client, last: nil) == "Prospect \u{00B7} Proposal")
+        #expect(clients[1].openStage == nil)
+        #expect(m.prepMessage(client: client).contains("With: Dana Ellis, Marco Bell. Client: Lumen Events. Give me"))
+        // Who was invited stays on the device.
+        #expect(transport.sent.count == 1)
+        #expect(!transport.sent.contains { $0.url?.absoluteString.contains("Dana") == true })
+    }
+
     @Test func prepGoesToTheLeadsChat() async throws {
         let transport = FakeTransport()
         transport.on("GET /api/companies/c1/agents", json: """
