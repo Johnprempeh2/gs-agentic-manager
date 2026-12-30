@@ -82,6 +82,7 @@ final class QuickActionSceneDelegate: NSObject, UIWindowSceneDelegate {
         let host = url.host()?.lowercased()
         guard host != "oauth" else { return }
         if host == "connect" { NotificationRouter.shared.offeredServer = ServerLink.address(in: url); return }
+        if host == "look" { SharedLook(url).map(SharedLook.offer); return }
         NotificationRouter.shared.openFromOutside(DeepLink(url: url))
     }
 

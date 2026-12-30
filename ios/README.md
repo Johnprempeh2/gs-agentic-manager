@@ -28,6 +28,9 @@ the server's `https://` address once on the sign-in screen.
 Settings, Another device shows a QR code of `gsam://connect?server=<address>`. It
 only fills in the address on the sign-in screen; it never signs anyone in.
 
+Settings, Theme and background, Share your look does the same with
+`gsam://look?theme=<name>&colour=<hex>&background=<name>`. It carries nothing else.
+
 ## How it signs in
 
 The app uses the sign-in challenge the `gsam` CLI uses (no server change):

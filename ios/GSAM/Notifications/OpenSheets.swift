@@ -36,7 +36,7 @@ enum OpenSheets {
         return alert
     }
 
-    private static func top(_ sheet: UIViewController) -> UIViewController {
+    static func top(_ sheet: UIViewController) -> UIViewController {
         guard let next = sheet.presentedViewController, !next.isBeingDismissed else { return sheet }
         return top(next)
     }

@@ -115,6 +115,30 @@ import UIKit
         #expect(LogoColours.find(in: Data("not a picture".utf8)) == nil)
     }
 
+    @Test func aLookTravelsAsALink() throws {
+        let suite = "look-\(UUID().uuidString)", defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let mine = SharedLook.current(in: defaults)
+        #expect(mine == SharedLook(theme: .greatstone, colour: ThemeChoice.firstColour, backdrop: .tide))
+
+        let theirs = SharedLook(theme: .own, colour: 0x00FF7F, backdrop: .ripples)
+        #expect(theirs.url.absoluteString == "gsam://look?theme=own&colour=ff7f&background=ripples")
+        let arrived = try #require(SharedLook(theirs.url))
+        #expect(arrived == theirs && !arrived.matches(mine))
+        arrived.wear(in: defaults)
+        #expect(SharedLook.current(in: defaults) == theirs && arrived.matches(.current(in: defaults)))
+        mine.wear(in: defaults)
+        #expect(SharedLook.current(in: defaults) == mine)
+
+        // A photo stays behind: the other person keeps their background and their own colour.
+        let photo = try #require(SharedLook(SharedLook(theme: .teal, colour: 0x123456, backdrop: .photo).url))
+        #expect(photo == SharedLook(theme: .teal))
+        #expect(SharedLook(URL(string: "gsam://look?theme=black&background=photo")!)?.backdrop == nil)
+        for bad in ["gsam://look", "gsam://look?theme=pink", "gsam://look?theme=own", "gsam://look?theme=own&colour=1000000", "gsam://today?theme=black"] {
+            #expect(SharedLook(URL(string: bad)!) == nil, "\(bad)")
+        }
+    }
+
     /// The widgets cannot see the app's settings, so the app hands its theme over.
     @MainActor @Test func widgetsAreHandedTheTheme() {
         let before = (ThemeChoice.wear(ThemeChoice.shared), ThemeChoice.colour)

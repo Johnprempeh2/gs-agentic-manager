@@ -716,8 +716,9 @@ struct DecisionCardView: View {
     }
 
     /// "Innovation Day · Waiting 2 hrs · Approval": the collapsed card's meta line.
+    /// A dot stays with the words before it, so a wrapped line never starts with one.
     static func metaLine(project: String?, company: String?, waiting: String, kind: String) -> String {
-        [project, company, waiting, kind].compactMap { $0 }.joined(separator: " · ")
+        [project, company, waiting, kind].compactMap { $0 }.joined(separator: "\u{00A0}· ")
     }
 
     /// The collapsed card's yes: a small filled capsule.

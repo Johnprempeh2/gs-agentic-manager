@@ -110,9 +110,9 @@ import Testing
 
     @Test func deskCardMetaIsOneLine() {
         #expect(DecisionCardView.metaLine(project: "Innovation Day", company: nil, waiting: "Waiting 2 hrs", kind: "Approval")
-            == "Innovation Day · Waiting 2 hrs · Approval")
+            == "Innovation Day\u{00A0}· Waiting 2 hrs\u{00A0}· Approval")
         #expect(DecisionCardView.metaLine(project: nil, company: "Greatstone", waiting: "Waiting 1 hr", kind: "Budget")
-            == "Greatstone · Waiting 1 hr · Budget")
+            == "Greatstone\u{00A0}· Waiting 1 hr\u{00A0}· Budget")
     }
 
     /// APP-53 and APP-54, checked on the pixels: what scrolls is readable right

@@ -384,6 +384,7 @@ struct SettingsView: View {
         case .profile: ProfileSettingsView(context: context)
         case .notifications: NotificationSettingsView()
         case .appearance: AppearanceSettingsView()
+        case .shareLook: ShareLookView()
         case .widgets: WidgetsSettingsView()
         case .anotherDevice: AnotherDeviceView(context: context)
         case .problems: ProblemsSettingsView()
@@ -668,7 +669,8 @@ struct SettingsSection<Content: View, Header: View, Footer: View>: View {
     }
 
     var body: some View {
-        Group(subviews: content) { rows in
+        // The style goes on the content: set on a row below, it never reaches the button.
+        Group(subviews: content.buttonStyle(SettingsRowButtonStyle())) { rows in
             if !rows.isEmpty {
                 // The shared section header's look, lined up with the rows' text.
                 VStack(alignment: .leading, spacing: GS.Space.s) {
@@ -700,6 +702,21 @@ struct SettingsSection<Content: View, Header: View, Footer: View>: View {
                 }
             }
         }
+    }
+}
+
+/// A plain button that is a row of its own answers a tap anywhere in the row,
+/// not only on its words. One beside something else sets `.borderless`.
+private struct SettingsRowButtonStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button(role: configuration.role, action: configuration.trigger) {
+            configuration.label
+                .frame(maxWidth: .infinity, minHeight: GS.Size.control, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        // The row's own padding already sits above and below.
+        .padding(.vertical, -GS.Space.s)
     }
 }
 

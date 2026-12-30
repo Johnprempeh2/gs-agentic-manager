@@ -178,6 +178,18 @@ struct IntelStory: Identifiable, Hashable, Codable, Sendable {
         domain = trend.domain ?? url?.host()
     }
 
+    /// A tool, so it saves and reads like a story.
+    init(_ tool: IntelReport.Tool) {
+        id = "tool-\(tool.name)"
+        tag = "Tool"
+        title = tool.name
+        summary = tool.what
+        lens = tool.quickTake
+        source = tool.pricing
+        url = IntelligenceModel.web(tool.url)
+        domain = tool.domain ?? url?.host()
+    }
+
     /// The story to read after this one, and its place in the list from 1.
     static func next(after story: IntelStory, in list: [IntelStory]) -> (story: IntelStory, place: Int)? {
         guard let index = list.firstIndex(of: story), index + 1 < list.count else { return nil }

@@ -350,7 +350,7 @@ struct LookAroundView: View {
             }
             SettingsLabel(title: "You stay in charge", symbol: "checkmark.seal", subtitle: "Agents stop and ask where you say they should.")
             SettingsLabel(title: "It fits your company", symbol: "person.3", subtitle: "Greatstone sets up the agents and connections you need.")
-            SettingsLabel(title: "It runs from your phone", symbol: "iphone", subtitle: "Decisions, chats, calls and a daily briefing.")
+            SettingsLabel(title: "It runs from your \(UIDevice.current.model)", symbol: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone", subtitle: "Decisions, chats, calls and a daily briefing.")
         }
     }
 
@@ -370,6 +370,8 @@ struct LookAroundView: View {
         }
         .padding(.horizontal, GS.Space.margin)
         .padding(.vertical, GS.Space.s)
+        // As wide as the page on an iPad, not the screen.
+        .frame(maxWidth: 560).frame(maxWidth: .infinity)
     }
 
     private func quiet(_ title: String, _ action: @escaping () -> Void) -> some View {

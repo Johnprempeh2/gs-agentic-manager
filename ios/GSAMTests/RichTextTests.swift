@@ -62,5 +62,7 @@ import Testing
         let links = text.runs.compactMap(\.link).map(\.absoluteString)
         #expect(links == ["/GRE/issues/GRE-12", "https://x.test/a"])
         #expect(String(text.characters) == "See GRE-12 and https://x.test/a, or https://code.test.")
+        // A look a colleague shares in a chat.
+        #expect(RichText.inline("My look: gsam://look?theme=teal.").runs.compactMap(\.link?.absoluteString) == ["gsam://look?theme=teal"])
     }
 }
