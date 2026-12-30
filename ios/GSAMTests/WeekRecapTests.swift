@@ -209,6 +209,9 @@ import Testing
             upcoming: [task("d1", "Run Innovation Day", status: "todo", due: "2026-12-22")],
             waitingOnYou: 1
         )
+        var unchecked = input
+        unchecked.waitingOnYou = nil
+        #expect(!WeekRecap.spoken(.next, WeekRecap.stats(unchecked, now: now, calendar: calendar()), calendar: calendar()).contains("waits on you"))
         let stats = WeekRecap.stats(input, now: now, calendar: calendar())
         func say(_ card: RecapCard) -> String { WeekRecap.spoken(card, stats, calendar: calendar(), locale: Locale(identifier: "en_GB")) }
 

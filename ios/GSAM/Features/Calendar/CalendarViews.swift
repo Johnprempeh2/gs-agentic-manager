@@ -177,7 +177,7 @@ struct TimelineGrid: View {
     private func allDayStrip(_ perDay: [[CalendarEntry]]) -> some View {
         let allDay = perDay.map { $0.filter(\.isAllDay) }
         let limit = isDense ? 2 : isMulti ? 3 : 4
-        if perDay.allSatisfy(\.isEmpty) {
+        if perDay.allSatisfy(\.isEmpty), !model.missesGSAM {
             Label(isMulti ? "Nothing scheduled these days" : "Nothing scheduled", systemImage: "calendar")
                 .font(GS.font(.footnote, .medium))
                 .foregroundStyle(GS.mutedForeground)
@@ -560,7 +560,7 @@ struct DayList: View {
                 .kerning(0.8)
                 .foregroundStyle(model.calendar.isDateInToday(day) ? GS.primary : GS.mutedForeground)
                 .accessibilityAddTraits(.isHeader)
-            if entries.isEmpty, showsEmpty {
+            if entries.isEmpty, showsEmpty, !model.missesGSAM {
                 Text("Nothing on this day.")
                     .font(GS.font(.subheadline))
                     .foregroundStyle(GS.mutedForeground)
@@ -678,7 +678,7 @@ struct AgendaList: View {
         let days = CalendarMath.days(from: model.selected, count: count, calendar: calendar).filter { !model.entries(on: $0).isEmpty }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
-                if days.isEmpty {
+                if days.isEmpty, !model.missesGSAM {
                     GSEmptyState(title: "Nothing coming up", symbol: "calendar", message: "Events from your calendars and GSAM's due dates show here.") {}
                         .padding(.top, 40)
                 }

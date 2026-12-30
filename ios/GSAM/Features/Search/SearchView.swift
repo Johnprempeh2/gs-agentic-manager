@@ -234,7 +234,7 @@ struct SearchView: View {
     private var jumps: some View {
         let columns = [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 300 : 150), spacing: 10)]
         return LazyVGrid(columns: columns, spacing: 10) {
-            jump("Desk", symbol: "tray.full", detail: decisions.count > 0 ? "\(decisions.count) waiting" : "All clear") {
+            jump("Desk", symbol: "tray.full", detail: decisions.knownCount.map { $0 > 0 ? "\($0) waiting" : "All clear" } ?? "What waits on you") {
                 open(.deepLink(.decisions))
             }
             jump("Team view", symbol: "circle.hexagongrid", detail: agents.workingCount > 0 ? "\(agents.workingCount) working" : "The team map") {

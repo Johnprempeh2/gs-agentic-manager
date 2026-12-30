@@ -31,7 +31,8 @@ struct WeekInput: Equatable, Sendable {
     /// Open tasks with a due date.
     var upcoming: [TaskItem] = []
     /// Decisions waiting on John now.
-    var waitingOnYou = 0
+    /// Nil when it could not be checked.
+    var waitingOnYou: Int? = 0
 }
 
 struct WeekStats: Equatable, Sendable {
@@ -64,7 +65,7 @@ struct WeekStats: Equatable, Sendable {
     var budgetMonthCents: Int
     var spentWeekCents: Int?
     var dueNextWeek: [Due]
-    var waitingOnYou: Int
+    var waitingOnYou: Int?
 
     var busiest: AgentWork? { team.first }
     var hasPipelines: Bool { deals != nil }
@@ -252,9 +253,8 @@ enum WeekRecap {
             let due = stats.dueNextWeek.isEmpty
                 ? "Nothing is due next week."
                 : "\(stats.dueNextWeek.count == 1 ? "1 task is" : "\(stats.dueNextWeek.count) tasks are") due next week: \(list(stats.dueNextWeek.prefix(3).map(\.title)))."
-            let waiting = stats.waitingOnYou == 0 ? "Nothing waits on you."
-                : "\(stats.waitingOnYou == 1 ? "1 decision waits" : "\(stats.waitingOnYou) decisions wait") on you."
-            return "\(due) \(waiting)"
+            let waiting = stats.waitingOnYou.map { $0 == 0 ? " Nothing waits on you." : $0 == 1 ? " 1 decision waits on you." : " \($0) decisions wait on you." }
+            return due + (waiting ?? "")
         }
     }
 

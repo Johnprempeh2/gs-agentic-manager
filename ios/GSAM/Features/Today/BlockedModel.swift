@@ -20,6 +20,8 @@ final class BlockedModel: FreshLoading {
     private(set) var loaded = false
     /// The last load did not get an answer: "nothing is blocked" would be a guess.
     private(set) var failed = false
+    /// Nil when it is not known. A failed refresh keeps the last number.
+    var knownTotal: Int? { loaded && !(failed && total == 0) ? total : nil }
 
     @ObservationIgnored let session: Session
     @ObservationIgnored let onSessionEnded: @MainActor () -> Void
