@@ -69,7 +69,7 @@ import Testing
         transport.on("PATCH /api/issues/1", json: "{}")
         let row = try #require(model.row(id: "1"))
 
-        let ok = await model.move(row, to: "in_review")
+        let ok = await model.change(.status("in_review"), for: [row])
 
         #expect(ok)
         #expect(model.row(id: "1")?.task.status == "in_review")
@@ -78,13 +78,13 @@ import Testing
         #expect(patch.url?.path() == "/api/issues/1")
         let body = try JSONSerialization.jsonObject(with: patch.httpBody ?? Data()) as? [String: String]
         #expect(body?["status"] == "in_review")
-        #expect(model.lastMove?.previous == "todo")
+        #expect(model.lastMove?.rows.map(\.task.status) == ["todo"])
     }
 
     @Test func undoPutsTheOldStatusBack() async throws {
         let model = try await boardModel()
         transport.on("PATCH /api/issues/1", json: "{}")
-        await model.move(try #require(model.row(id: "1")), to: "done")
+        await model.change(.status("done"), for: [try #require(model.row(id: "1"))])
 
         await model.undoMove()
 
@@ -101,7 +101,7 @@ import Testing
         transport.on("PATCH /api/issues/1", json: "{}")
         let model = TasksModel(session: session, defaults: defaults)
         await model.load()
-        await model.move(try #require(model.row(id: "1")), to: "done")
+        await model.change(.status("done"), for: [try #require(model.row(id: "1"))])
         #expect(model.row(id: "1") == nil)
 
         await model.undoMove()
@@ -113,11 +113,71 @@ import Testing
         let model = try await boardModel()
         transport.on("PATCH /api/issues/1", json: #"{"error":"Not allowed"}"#, status: 403)
 
-        let ok = await model.move(try #require(model.row(id: "1")), to: "blocked")
+        let ok = await model.change(.status("blocked"), for: [try #require(model.row(id: "1"))])
 
         #expect(!ok)
         #expect(model.lastMove == nil)
         #expect(TaskBoard.columns(model.visible)[0].rows.map(\.id) == ["1"])
         #expect(model.actionError?.hasPrefix("Could not change the status.") == true)
+    }
+
+    // MARK: Select tasks
+
+    /// A list with three tasks to do, each with its own priority.
+    func listOfThree() async -> TasksModel {
+        let tasks = [("1", "low"), ("2", "high"), ("3", "medium")].map { Self.task($0, status: "todo", priority: $1, at: "2026-12-15T10:00:00.000Z") }
+        transport.on("GET /api/companies/c1/agents", json: TasksTests.agents)
+        transport.on("GET /api/companies/c1/issues", json: "[" + tasks.joined(separator: ",") + "]")
+        let model = TasksModel(session: session, defaults: defaults)
+        await model.load()
+        return model
+    }
+
+    var patched: [String] {
+        transport.sent.filter { $0.httpMethod == "PATCH" }.map { request in
+            let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: String] ?? [:]
+            return "\(request.url?.lastPathComponent ?? "") \(body.values.joined())"
+        }
+    }
+
+    @Test func oneChangeForSeveralTasksIsUndoneToWhatEachHad() async {
+        let model = await listOfThree()
+        transport.on("PATCH /api/issues/", json: "{}")
+
+        #expect(await model.change(.priority("high"), for: model.visible))
+        // Task 2 has it already, so it is not sent again.
+        #expect(patched.sorted() == ["1 high", "3 high"])
+        #expect(model.lastMove?.rows.count == 2)
+
+        await model.undoMove()
+        #expect(patched.suffix(2).sorted() == ["1 low", "3 medium"])
+        #expect(model.row(id: "1")?.task.priority == "low")
+        #expect(model.row(id: "2")?.task.priority == "high")
+        #expect(model.lastMove == nil)
+    }
+
+    @Test func aRefusedTaskGoesBackAndTheRestStayChanged() async {
+        let model = await listOfThree()
+        transport.on("PATCH /api/issues/2", json: #"{"error":"Finish its sub-tasks first"}"#, status: 409)
+        transport.on("PATCH /api/issues/", json: "{}")
+
+        #expect(await !model.change(.status("done"), for: model.visible))
+
+        #expect(model.visible.map(\.id) == ["2"])
+        #expect(model.row(id: "2")?.task.status == "todo")
+        #expect(model.actionError == "1 of 3 tasks did not change. GSAM said: Finish its sub-tasks first")
+        #expect(model.lastMove?.rows.count == 2)
+    }
+
+    @Test func withNoConnectionItStopsAtTheFirstTask() async {
+        let model = await listOfThree()
+        transport.on("PATCH /api/issues/", .init(error: URLError(.notConnectedToInternet)))
+
+        #expect(await !model.change(.status("done"), for: model.visible))
+
+        #expect(Set(patched).count == 1)
+        #expect(model.visible.map(\.task.status) == ["todo", "todo", "todo"])
+        #expect(model.actionError?.hasPrefix("3 of 3 tasks did not change.") == true)
+        #expect(model.lastMove == nil)
     }
 }

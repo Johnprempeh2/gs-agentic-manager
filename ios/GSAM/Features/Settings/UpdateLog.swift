@@ -61,6 +61,15 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 193...193, date: "2026-12-30", headline: "Change several tasks at once",
+              changes: [
+                  "In Projects, Tasks: hold a task and tap Select, or open the menu at the top and tap Select tasks. Then tick the tasks you want.",
+                  "Change their status or priority, or give them all to an agent, to yourself or to nobody. Undo puts each one back as it was.",
+                  "If GSAM refuses some of them, those go back and it says how many and why.",
+                  "Members, budgets and agent settings say when a list could not load. Before, they looked as if there was nothing to show.",
+                  "Your week no longer says you made no decisions when it could not check.",
+              ],
+              tags: [.tasks, .settings, .fixes]),
         Build(builds: 192...192, date: "2026-12-30", headline: "Share any page, or carry on elsewhere",
               changes: [
                   "A task, project, client, deal, goal, pipeline or agent has a Share link button. It opens for people who can sign in to your GSAM.",

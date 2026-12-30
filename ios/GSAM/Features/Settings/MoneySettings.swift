@@ -217,7 +217,7 @@ struct BudgetsSettingsView: View {
                 SettingsLoad {
                     async let overview = client.budgetOverview(companyId: company)
                     async let agents = client.agents(companyId: company)
-                    return (try await overview, (try? await agents) ?? [])
+                    return try await (overview, agents)
                 } content: { loaded, reload in
                     page(client: client, company: company, overview: loaded.0, agents: loaded.1, reload: reload)
                 }
