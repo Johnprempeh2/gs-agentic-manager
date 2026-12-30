@@ -108,6 +108,7 @@ struct AISetup: View {
                 .disabled(!model.ready)
             } footer: {
                 if let error = model.error { Text(error).foregroundStyle(GS.destructive) }
+                else if !model.ready, !model.sending { Text(model.name.tidy.isEmpty ? "Give it a name first." : "Paste the \(model.isToken ? "token" : "key") first.") }
             }
         }
     }

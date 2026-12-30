@@ -96,6 +96,20 @@ struct BlockedWorkItem: Decodable, Equatable, Identifiable, Sendable {
     let issue: IssueRef
     let waitingSince: Date?
     let owner: BlockedWorkOwner
+    /// `waiting_on_finished_work` or `waiting_on_cancelled_work`: nothing open holds it any more.
+    var tidyReason: String? = nil
+
+    var id: String { issue.id }
+}
+
+/// Open work that other blocked tasks wait for (`BlockedWorkRootCause`).
+struct BlockedWorkRootCause: Decodable, Equatable, Identifiable, Sendable {
+    let issue: IssueRef
+    let owner: BlockedWorkOwner
+    /// The next step for its owner, in plain words.
+    let action: String?
+    let heldIssueIds: [String]
+    let oldestWaitingSince: Date?
 
     var id: String { issue.id }
 }
@@ -105,6 +119,7 @@ struct BlockedWorkOverview: Decodable, Equatable, Sendable {
     let oldestWaitingSince: Date?
     let items: [BlockedWorkItem]
     let truncated: Bool
+    var rootCauses: [BlockedWorkRootCause]? = nil
 }
 
 /// The answer to `POST /api/companies/:id/issues`.

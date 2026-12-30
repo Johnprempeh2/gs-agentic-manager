@@ -736,13 +736,26 @@ struct DemoTransport: HTTPTransport {
 
     private static var blocked: String {
         """
-        {"totalBlocked":3,"oldestWaitingSince":"\(ago(259_200))","truncated":false,"items":[
-          {"issue":{"kind":"issue","id":"b1","identifier":"GRE-4196","title":"Buy the Apple Developer account","status":"blocked"},
-           "waitingSince":"\(ago(259_200))","owner":{"type":"board","agentId":null,"userId":null}},
-          {"issue":{"kind":"issue","id":"b2","identifier":"GRE-4150","title":"Move the backups to the new disk","status":"blocked"},
-           "waitingSince":"\(ago(86_400))","owner":{"type":"agent","agentId":"ag1","userId":null}},
-          {"issue":{"kind":"issue","id":"b3","identifier":"GRE-4122","title":"Check the Pipedrive export","status":"blocked"},
-           "waitingSince":"\(ago(14_400))","owner":{"type":"nobody","agentId":null,"userId":null}}
+        {"totalBlocked":7,"oldestWaitingSince":"\(ago(259_200))","truncated":false,
+         "rootCauses":[
+          {"issue":{"id":"b1","identifier":"GRE-4196","title":"Buy the Apple Developer account","status":"blocked"},
+           "owner":{"type":"board","agentId":null,"userId":null},"action":"Pay for the account, then say so on the task.",
+           "heldIssueIds":["b4","b5"],"oldestWaitingSince":"\(ago(259_200))"}],
+         "items":[
+          {"issue":{"id":"b1","identifier":"GRE-4196","title":"Buy the Apple Developer account","status":"blocked"},
+           "waitingSince":"\(ago(259_200))","owner":{"type":"board","agentId":null,"userId":null},"tidyReason":null},
+          {"issue":{"id":"b4","identifier":"GRE-4198","title":"Put the app on TestFlight","status":"blocked"},
+           "waitingSince":"\(ago(180_000))","owner":{"type":"board","agentId":null,"userId":null},"tidyReason":null},
+          {"issue":{"id":"b5","identifier":"GRE-4199","title":"Write the App Store page","status":"blocked"},
+           "waitingSince":"\(ago(172_800))","owner":{"type":"board","agentId":null,"userId":null},"tidyReason":null},
+          {"issue":{"id":"b6","identifier":"GRE-4131","title":"Choose the photo for the January newsletter","status":"blocked"},
+           "waitingSince":"\(ago(90_000))","owner":{"type":"board","agentId":null,"userId":null},"tidyReason":null},
+          {"issue":{"id":"b2","identifier":"GRE-4150","title":"Move the backups to the new disk","status":"blocked"},
+           "waitingSince":"\(ago(86_400))","owner":{"type":"agent","agentId":"ag1","userId":null},"tidyReason":null},
+          {"issue":{"id":"b7","identifier":"GRE-4117","title":"Send the November invoices","status":"blocked"},
+           "waitingSince":"\(ago(50_000))","owner":{"type":"nobody","agentId":null,"userId":null},"tidyReason":"waiting_on_finished_work"},
+          {"issue":{"id":"b3","identifier":"GRE-4122","title":"Check the Pipedrive export","status":"blocked"},
+           "waitingSince":"\(ago(14_400))","owner":{"type":"nobody","agentId":null,"userId":null},"tidyReason":null}
         ]}
         """
     }

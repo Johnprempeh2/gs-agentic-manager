@@ -657,7 +657,7 @@ private struct TaskMapCard: View {
                 } else {
                     Image(systemName: TaskItem.statusSymbol(node.status)).font(.system(size: 11, weight: .bold)).foregroundStyle(tint)
                     if let key = node.identifier {
-                        Text(key).font(.caption2.monospaced().weight(.semibold)).foregroundStyle(GS.mutedForeground)
+                        Text(key).font(GS.font(size: 11, .semibold, relativeTo: .caption2).monospacedDigit()).foregroundStyle(GS.mutedForeground)
                     }
                 }
                 Spacer(minLength: 0)
