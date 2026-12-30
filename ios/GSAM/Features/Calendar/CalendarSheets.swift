@@ -71,7 +71,7 @@ struct CalendarEntrySheet: View {
     let entry: CalendarEntry
     let model: CalendarModel
     let session: Session
-    let leadName: String
+    let lead: AgentRow?
     let canEdit: Bool
     let edit: (String) -> Void
     @State private var prepping = false
@@ -84,16 +84,17 @@ struct CalendarEntrySheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    heading
-                    if let meeting = entry.meeting { event(meeting) } else { gsam }
                     if let note {
                         Label(note, systemImage: "checkmark.circle.fill")
-                            .font(GS.font(.footnote, .semibold))
+                            .font(GS.font(.subheadline, .semibold))
                             .foregroundStyle(GS.primary)
+                            .task(id: note) { AccessibilityNotification.Announcement(note).post() }
                     }
                     if let failure {
                         Text(failure).font(GS.font(.footnote)).foregroundStyle(GS.destructive)
                     }
+                    heading
+                    if let meeting = entry.meeting { event(meeting) } else { gsam }
                 }
                 .padding(20)
             }
@@ -113,7 +114,7 @@ struct CalendarEntrySheet: View {
             .sheet(isPresented: $prepping) {
                 if let meeting = entry.meeting {
                     if meeting.end <= .now {
-                        PrepSheet(writeUp: meeting, lead: leadName) { text in
+                        PrepSheet(writeUp: meeting, lead: lead, session: session, note: $note) { text in
                             guard await send(text) else { return false }
                             MeetingsModel.done(meeting.occurrence)
                             return true
@@ -127,6 +128,8 @@ struct CalendarEntrySheet: View {
         .presentationDetents([.medium, .large])
         .sensoryFeedback(.success, trigger: note) { _, new in new != nil }
     }
+
+    private var leadName: String { lead?.agent.name ?? "your lead" }
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -236,7 +239,7 @@ struct CalendarEntrySheet: View {
 
     private func send(_ text: String) async -> Bool {
         do {
-            note = try await MeetingsModel.sendPrep(text, client: session.client)
+            note = try await MeetingsModel.sendPrep(text, to: lead?.id, client: session.client)
             failure = nil
             return true
         } catch {

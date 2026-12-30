@@ -391,6 +391,10 @@ struct DemoTransport: HTTPTransport {
         if slow > 0 { try await Task.sleep(for: .seconds(slow)) }
         // Every page as it is when GSAM cannot be reached; only the account and its company are known.
         if screen == .error, !path.hasSuffix("/cli-auth/me"), !path.hasSuffix("/api/companies") { throw URLError(.cannotConnectToHost) }
+        // `-GSAMRefuse timeline`: a server from before that page, to see what a screen says.
+        if let refused = UserDefaults.standard.string(forKey: "GSAMRefuse"), path.hasSuffix("/" + refused) {
+            return (Data("{}".utf8), HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!)
+        }
         if path == DemoSettings.fernwayLogoPath {
             return (DemoSettings.fernwayLogo, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }

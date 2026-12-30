@@ -53,6 +53,51 @@ import UserNotifications
         #expect(allowed.state == .loaded([meeting("soon", in: 1)]))
     }
 
+    // MARK: The client
+
+    func client(_ id: String, _ name: String, domain: String? = nil, website: String? = nil, people: [WSContact] = []) throws -> WSOrganisation {
+        var json: [String: Any] = ["id": id, "name": name, "keyContacts": people.map { ["id": $0.id, "name": $0.name, "email": $0.email ?? NSNull() as Any] }]
+        (json["domain"], json["website"]) = (domain, website)
+        return try GSAMClient.decoder.decode(WSOrganisation.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    @Test func findsTheClientAMeetingWasWithOnlyWhenItIsCertain() throws {
+        let dana = WSContact(id: "p1", name: "Dana Ellis", role: nil, email: "dana@lumen.example", phone: nil)
+        let lumen = try client("lumen", "Lumen Events", domain: "lumen.example", people: [dana])
+        let other = try client("brook", "Brook Dental", website: "https://www.brook.example/about")
+        var met = meeting("m", in: -1)
+
+        #expect(met.client(among: [lumen, other]) == nil)
+        met.attendees = ["dana ellis "]
+        #expect(met.client(among: [lumen, other])?.id == "lumen")
+        (met.attendees, met.emails) = (["D. Ellis"], ["Dana@Lumen.example"])
+        #expect(met.client(among: [lumen, other])?.id == "lumen")
+        #expect(met.met([dana]).map(\.id) == ["p1"])
+        // Somebody new, at the client's own address.
+        met.emails = ["new@brook.example"]
+        #expect(met.client(among: [lumen, other])?.id == "brook")
+        // Two clients in one room: a person has to choose.
+        met.emails = ["new@brook.example", "dana@lumen.example"]
+        #expect(met.client(among: [lumen, other]) == nil)
+    }
+
+    @Test func aWriteUpGoesOnTheClientsPageAsTheMeeting() {
+        let dana = WSContact(id: "p1", name: "Dana Ellis", role: nil, email: nil, phone: nil)
+        var met = meeting("Launch plan", in: -1, for: 45)
+        met.attendees = ["Dana Ellis"]
+        #expect(met.agreed(in: met.writeUpMessage + "Send the price.") == "Send the price.")
+        // The opening was rewritten: all of it is kept.
+        #expect(met.agreed(in: " We said yes. ") == "We said yes.")
+
+        let log = ContactLog(after: met, saying: met.agreed(in: met.writeUpMessage + "Send the price."), with: met.met([dana]))
+        #expect(log.body(dealId: nil) == [
+            "kind": .string("meeting"), "subject": .string("Launch plan"), "body": .string("Send the price."), "contactId": .string("p1"),
+            "occurredAt": .string(met.start.formatted(.iso8601)), "durationMinutes": .number(45),
+        ])
+        // Two of them: no one person to name.
+        #expect(ContactLog(after: met, saying: "", with: [dana, dana]).contactId == "")
+    }
+
     // MARK: Writing up
 
     @Test @MainActor func offersToWriteUpTheLastMeetingWithPeople() {
@@ -221,5 +266,20 @@ import UserNotifications
         let posted = try #require(transport.sent.first { $0.httpMethod == "POST" && $0.url?.path() == "/api/issues/chat1/comments" })
         let body = try JSONDecoder().decode([String: String].self, from: try #require(posted.httpBody))
         #expect(body["body"] == text)
+    }
+
+    /// Two companies: the other one's lead comes first by name, and must not get this meeting.
+    @Test func aMeetingGoesToTheLeadTheSheetNamed() async throws {
+        let transport = FakeTransport()
+        transport.on("GET /api/companies/c1/agents", json: #"[{"id":"ag1","name":"Everest","role":"ceo","status":"idle","reportsTo":null}]"#)
+        transport.on("GET /api/companies/c2/agents", json: #"[{"id":"b1","name":"Ada","role":"ceo","status":"idle","reportsTo":null}]"#)
+        transport.on("POST /api/companies/c1/chats/", json: #"{"id":"chat1"}"#)
+        transport.on("POST /api/issues/chat1/comments", json: SiriAskTests.comment(id: "q1", author: "user", body: "x", at: "2026-11-06T10:00:00Z"), status: 201)
+        transport.on("GET /api/companies", json: #"[{"id":"c1","name":"One","issuePrefix":"ONE"},{"id":"c2","name":"Two","issuePrefix":"TWO"}]"#)
+
+        let said = try await MeetingsModel.sendPrep("Hello", to: "ag1", client: GSAMClient(baseURL: Fixtures.baseURL, token: "board-token", transport: transport))
+
+        #expect(said == "Sent to Everest.")
+        #expect(!transport.sent.contains { $0.httpMethod == "POST" && $0.url?.path().contains("/c2/") == true })
     }
 }

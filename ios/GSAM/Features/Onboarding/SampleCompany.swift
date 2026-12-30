@@ -709,7 +709,7 @@ actor SampleServer: HTTPTransport {
         made += 1
         let person = (client["contacts"] as? [Row] ?? []).first { $0["id"] as? String == call.body["contactId"] as? String }
         let entry: Row = ["id": "new\(made)", "source": "gsam", "kind": kind == "note" ? "note" : "activity", "activityType": kind == "note" ? NSNull() as Any : kind,
-                          "body": call.body["body"] ?? NSNull(), "occurredAt": call.body["occurredAt"] ?? Self.stamp(now()), "durationMinutes": call.body["durationMinutes"] ?? NSNull(),
+                          "subject": call.body["subject"] ?? NSNull(), "body": call.body["body"] ?? NSNull(), "occurredAt": call.body["occurredAt"] ?? Self.stamp(now()), "durationMinutes": call.body["durationMinutes"] ?? NSNull(),
                           "done": kind == "note" ? NSNull() as Any : true, "ownerName": "Sam", "contactName": person?["name"] ?? NSNull(), "caseId": call.body["caseId"] ?? NSNull()]
         let all = (client["timeline"] as? [Row] ?? []) + [entry]
         set("clients", call.id(3), ["timeline": all.sorted { ($0["occurredAt"] as? String ?? "") > ($1["occurredAt"] as? String ?? "") }, "at": Self.stamp(now())])
