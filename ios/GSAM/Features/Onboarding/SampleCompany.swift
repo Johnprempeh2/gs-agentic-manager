@@ -174,8 +174,10 @@ actor SampleServer: HTTPTransport {
         // Workspace
         case "GET companies/*/projects": return rows("projects").map(counted)
         case "POST companies/*/projects": return add("projects", call.body, ["createdAt": Self.stamp(now())])
+        case "PATCH projects/*": set("projects", call.id(1), call.body); return row("projects", call.id(1)).map(counted)
         case "GET companies/*/goals": return rows("goals")
         case "GET goals/*": return row("goals", call.id(1))
+        case "PATCH goals/*": set("goals", call.id(1), call.body); return row("goals", call.id(1))
         case "POST companies/*/goals": return add("goals", call.body, ["level": "team", "status": "active"])
         case "GET companies/*/deliverables":
             let project = call.query["projectId"], words = call.query["q"]?.lowercased() ?? ""

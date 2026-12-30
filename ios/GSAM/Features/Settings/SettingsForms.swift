@@ -371,6 +371,27 @@ struct SettingsFact: View {
     }
 }
 
+/// A switch, and with it on a date: kept as "2026-12-30", or "" for none.
+struct DayRows: View {
+    let toggle: String
+    let label: String
+    @Binding var day: String
+
+    var body: some View {
+        Toggle(toggle, isOn: Binding(get: { !day.isEmpty }, set: { day = $0 ? (day.isEmpty ? TaskEditSheet.day(.now) : day) : "" }))
+        if !day.isEmpty {
+            // Its own label breaks mid-word beside the date at the largest text.
+            GSAdaptiveStack {
+                Text(label).accessibilityHidden(true)
+                Spacer(minLength: 0)
+                DatePicker(label, selection: Binding(get: { TaskEditSheet.date(day) ?? .now }, set: { day = TaskEditSheet.day($0) }), displayedComponents: .date)
+                    .labelsHidden()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
 /// A labelled text field: the label stays readable once something is typed.
 struct SettingsField: View {
     let title: String

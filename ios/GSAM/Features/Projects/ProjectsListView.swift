@@ -10,6 +10,20 @@ enum ProjectRoute: Hashable {
     case session(FocusRoute)
 }
 
+extension View {
+    /// Where a project's page goes, for every stack that can open one.
+    func projectRoutes(session: Session, tasks: TasksModel, onSessionEnded: @escaping @MainActor () -> Void) -> some View {
+        navigationDestination(for: ProjectRoute.self) { route in
+            switch route {
+            case let .project(link): ProjectView(link: link, session: session, onSessionEnded: onSessionEnded)
+            case let .map(source): TaskTreeView(source: source, session: session, onSessionEnded: onSessionEnded)
+            case let .task(row): TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
+            case let .session(route): FocusSessionView(route: route, session: session, onSessionEnded: onSessionEnded)
+            }
+        }
+    }
+}
+
 /// What a task map shows: a project's tree or one task's.
 enum TaskMapSource: Hashable {
     case project(WSLink<WSProject>)
@@ -103,14 +117,7 @@ struct ProjectsListView: View {
         } message: {
             Text(model.actionError ?? "")
         }
-        .navigationDestination(for: ProjectRoute.self) { route in
-            switch route {
-            case let .project(link): ProjectView(link: link, session: session, onSessionEnded: onSessionEnded)
-            case let .map(source): TaskTreeView(source: source, session: session, onSessionEnded: onSessionEnded)
-            case let .task(row): TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
-            case let .session(route): FocusSessionView(route: route, session: session, onSessionEnded: onSessionEnded)
-            }
-        }
+        .projectRoutes(session: session, tasks: tasks, onSessionEnded: onSessionEnded)
         .opens($linked) {
             ProjectView(link: $0.project, session: session, onSessionEnded: onSessionEnded, opening: $0.session).id($0)
         }
