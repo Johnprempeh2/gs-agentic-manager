@@ -141,6 +141,7 @@ struct BlockedListView: View {
             }
             .padding(.horizontal, GS.Space.margin)
             .padding(.vertical, GS.Space.s)
+            .gsReadableWidth()
         }
         .gsTopGlow(height: 420)
         .navigationTitle("Blocked")
