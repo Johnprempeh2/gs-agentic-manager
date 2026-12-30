@@ -544,11 +544,13 @@ struct WeekCardView: View {
                     }
                 }
             }
-            HStack(spacing: 10) {
-                Image(systemName: stats.waitingOnYou > 0 ? "hand.raised.fill" : "checkmark.circle.fill").foregroundStyle(GS.primary)
-                Text(stats.waitingOnYou == 0 ? "Nothing waits on you" : "\(stats.waitingOnYou) \(stats.waitingOnYou == 1 ? "decision waits" : "decisions wait") on you")
-                    .font(GS.font(.headline, .semibold))
-                    .foregroundStyle(GS.foreground)
+            if let waiting = stats.waitingOnYou {
+                HStack(spacing: 10) {
+                    Image(systemName: waiting > 0 ? "hand.raised.fill" : "checkmark.circle.fill").foregroundStyle(GS.primary)
+                    Text(waiting == 0 ? "Nothing waits on you" : "\(waiting) \(waiting == 1 ? "decision waits" : "decisions wait") on you")
+                        .font(GS.font(.headline, .semibold))
+                        .foregroundStyle(GS.foreground)
+                }
             }
         }
     }

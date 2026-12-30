@@ -3,6 +3,23 @@ import Testing
 @testable import GSAM
 
 @Suite struct BriefingScriptTests {
+    /// One company's decisions did not load: never "Nothing needs you".
+    @Test func saysWhenItCouldNotCheckTheDecisions() async throws {
+        let transport = FakeTransport()
+        transport.on("GET /api/cli-auth/me", json: Fixtures.account)
+        transport.on("GET /api/companies/c1/decisions-feed", json: "{}", status: 500)
+        transport.on("/decisions-feed", json: #"{"count":0,"assignableAgents":[],"cards":[]}"#)
+        transport.on("/agents", json: "[]")
+        transport.on("/morning-summary", json: "{}", status: 500)
+        transport.on("/intelligence", json: "{}", status: 500)
+        transport.on("GET /api/companies", json: Fixtures.companies)
+        let source = try await BriefingSource.load(client: GSAMClient(baseURL: Fixtures.baseURL, token: "t", transport: transport))
+
+        #expect(source.facts.decisionCount == nil)
+        let script = BriefingScript.build(source.facts, hour: 9)
+        #expect(script.contains("I could not check everything that needs you.") && !script.contains("Nothing needs you"))
+    }
+
     static let busy = BriefingFacts(
         name: "John",
         lead: "Everest",

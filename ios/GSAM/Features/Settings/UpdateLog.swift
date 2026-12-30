@@ -61,6 +61,17 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 191...191, date: "2026-12-30", headline: "GSAM says when it does not know",
+              changes: [
+                  "When GSAM cannot be reached, Today's numbers show a dash. Before, they showed zero.",
+                  "Your spoken briefing says when it could not check what needs you, and never that nothing does.",
+                  "Your week, Search and Calendar no longer say that nothing waits or nothing is scheduled when they could not check.",
+                  "Calendar has Try again when your GSAM tasks could not load.",
+                  "Get help has Email Greatstone, for when GSAM itself is down.",
+                  "A routine no longer says No agent when only the agent's name did not load.",
+                  "At the largest text sizes, Calendar's title and views no longer overlap.",
+              ],
+              tags: [.today, .voice, .settings, .accessibility, .fixes]),
         Build(builds: 190...190, date: "2026-12-30", headline: "Blocked shows what to move first",
               changes: [
                   "The Blocked page starts with the task that holds up the most others, its next step, and the tasks waiting behind it.",

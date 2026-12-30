@@ -72,6 +72,10 @@ final class DecisionsModel: FreshLoading {
     }
 
     var count: Int { phoneCards.count }
+    /// Nil when the decisions are not loaded.
+    var knownCount: Int? {
+        if case .loaded = state { count } else { nil }
+    }
 
     func load() async {
         if case .failed = state { state = .loading }

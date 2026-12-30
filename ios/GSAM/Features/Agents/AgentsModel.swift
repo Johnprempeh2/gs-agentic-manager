@@ -60,6 +60,11 @@ final class AgentsModel: FreshLoading {
         return rows.filter { $0.agent.isWorking }.count
     }
 
+    /// Nil when the team is not loaded.
+    var knownWorking: Int? {
+        if case .loaded = state { workingCount } else { nil }
+    }
+
     func load() async {
         if case .failed = state { state = .loading }
         let client = session.client

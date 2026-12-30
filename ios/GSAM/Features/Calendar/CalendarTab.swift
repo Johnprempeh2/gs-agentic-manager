@@ -39,6 +39,7 @@ struct CalendarTab: View {
         #endif
     }
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     private var calendar: Calendar { model.calendar }
 
     var body: some View {
@@ -46,9 +47,8 @@ struct CalendarTab: View {
             VStack(spacing: 0) {
                 header
                 if model.permission != .granted {
-                    CalendarPermissionCard(permission: model.permission) { Task { await model.ask() } }
-                        .padding(.horizontal, GS.Space.margin)
-                        .padding(.bottom, GS.Space.s)
+                    // At the accessibility sizes it is taller than the screen: it scrolls in half the page.
+                    if typeSize.isAccessibilitySize { ScrollView { permissionCard } } else { permissionCard }
                 }
                 content
                     .id(pageKey)
@@ -142,6 +142,12 @@ struct CalendarTab: View {
         return "\(model.mode.rawValue)-\(start.timeIntervalSince1970)"
     }
 
+    private var permissionCard: some View {
+        CalendarPermissionCard(permission: model.permission) { Task { await model.ask() } }
+            .padding(.horizontal, GS.Space.margin)
+            .padding(.bottom, GS.Space.s)
+    }
+
     // MARK: Header
 
     private var header: some View {
@@ -151,10 +157,16 @@ struct CalendarTab: View {
                     // Seven days in a row cannot hold the accessibility sizes.
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             }
-            if model.gsamFailed, model.showsGSAM {
-                Label(model.showsAgentWork ? "GSAM tasks and agents' work could not load." : "Your GSAM tasks could not load.", systemImage: "wifi.exclamationmark")
-                    .font(GS.font(.caption))
-                    .foregroundStyle(GS.mutedForeground)
+            if model.missesGSAM {
+                HStack(spacing: GS.Space.s) {
+                    Label(model.showsAgentWork ? "GSAM tasks and agents' work could not load." : "Your GSAM tasks could not load.", systemImage: "wifi.exclamationmark")
+                        .font(GS.font(.caption))
+                        .foregroundStyle(GS.mutedForeground)
+                    Button("Try again") { Task { await model.loadGSAM() } }
+                        .font(GS.font(.caption, .semibold))
+                        .foregroundStyle(GS.primary)
+                        .buttonStyle(.gsTap)
+                }
             }
         }
         .padding(.horizontal, GS.Space.margin)

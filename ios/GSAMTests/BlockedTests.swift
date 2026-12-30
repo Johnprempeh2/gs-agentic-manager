@@ -57,10 +57,30 @@ import Testing
         transport.on("GET /api/companies/c2/blocked-work", json: Fixtures.emptyBlocked)
         let model = BlockedModel(session: session)
 
+        #expect(model.knownTotal == nil)
         await model.load()
-        #expect(model.loaded && model.failed)
+        #expect(model.loaded && model.failed && model.knownTotal == nil)
 
         await model.load()
-        #expect(!model.failed && model.total == 1)
+        #expect(!model.failed && model.knownTotal == 1)
+    }
+
+    /// Today's other two numbers: zero is only said when it is known.
+    @Test func todaysNumbersAreUnknownUntilTheyLoad() async {
+        for company in ["c1", "c2"] {
+            transport.on("GET /api/companies/\(company)/decisions-feed", .init(status: 500), .init(body: #"{"count":0,"assignableAgents":[],"cards":[]}"#))
+            transport.on("GET /api/companies/\(company)/agents", .init(status: 500), .init(body: "[]"))
+            transport.on("GET /api/companies/\(company)/issues", json: "[]")
+        }
+        let decisions = DecisionsModel(session: session), agents = AgentsModel(session: session)
+        #expect(decisions.knownCount == nil && agents.knownWorking == nil)
+
+        await decisions.load()
+        await agents.load()
+        #expect(decisions.knownCount == nil && agents.knownWorking == nil)
+
+        // The first failure may stop the second company's question before it is sent.
+        for _ in 0..<2 { await decisions.load(); await agents.load() }
+        #expect(decisions.knownCount == 0 && agents.knownWorking == 0)
     }
 }

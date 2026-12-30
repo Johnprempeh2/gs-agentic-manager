@@ -361,6 +361,8 @@ final class CalendarModel {
     private(set) var events: [Meeting] = []
     private(set) var gsam: [CalendarEntry] = []
     private(set) var gsamFailed = false
+    /// Tasks are missing, so an empty day may not be empty.
+    var missesGSAM: Bool { gsamFailed && showsGSAM }
     private(set) var window: DateInterval?
     private var loaded: GSAMRequest?
 

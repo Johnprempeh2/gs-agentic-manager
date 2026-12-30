@@ -97,7 +97,7 @@ final class WeekRecapModel {
                     async let pipelines = try? client.wsPipelines(companyId: id)
                     async let summary = try? client.morningSummary(companyId: id)
                     async let feed = try? client.decisionsFeed(companyId: id)
-                    async let due = try? client.tasksDue(companyId: id, onOrBefore: lastDue)
+                    async let due = client.tasksDue(companyId: id, onOrBefore: lastDue)
 
                     let active = (await pipelines ?? []).filter { $0.archivedAt == nil }
                     let weekly = await report
@@ -117,8 +117,8 @@ final class WeekRecapModel {
                             open: active.compactMap(\.openCaseCount).reduce(0, +)
                         ),
                         weekSpentCents: weekly?.costs?.totalCents,
-                        upcoming: await due ?? [],
-                        waitingOnYou: await feed?.count ?? 0
+                        upcoming: try await due,
+                        waitingOnYou: await feed?.count
                     )
                 }
             }
@@ -134,7 +134,7 @@ final class WeekRecapModel {
                 }
                 if let cents = part.weekSpentCents { input.weekSpentCents = (input.weekSpentCents ?? 0) + cents }
                 input.upcoming += part.upcoming
-                input.waitingOnYou += part.waitingOnYou
+                input.waitingOnYou = input.waitingOnYou.flatMap { all in part.waitingOnYou.map { all + $0 } }
             }
         }
         return input
