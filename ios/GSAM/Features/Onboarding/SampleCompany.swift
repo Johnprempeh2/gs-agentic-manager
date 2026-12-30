@@ -206,6 +206,11 @@ actor SampleServer: HTTPTransport {
                 ["id": $0["id"] ?? "", "title": $0["title"] ?? "", "pipelineId": "work", "pipelineName": "New work", "stageName": stage($0["stage"] as? String ?? "lead"),
                  "terminalKind": $0["terminal"] ?? NSNull(), "projects": dealProjects($0), "tasks": dealTasks($0)]
             }] as Row
+        case "POST companies/*/organisations/*/timeline": return write(call)
+        case "DELETE companies/*/organisations/*/timeline/*":
+            let left = (row("clients", call.id(3))?["timeline"] as? [Row] ?? []).filter { $0["id"] as? String != call.id(5) }
+            set("clients", call.id(3), ["timeline": left])
+            return ["deleted": true] as Row
         case "GET companies/*/organisations": return clients(call.query)
         case "POST companies/*/organisations": return add("clients", call.body, ["at": Self.stamp(now()), "contacts": []]).map(client)
         case "POST companies/*/organisations/*/archive":
@@ -690,6 +695,19 @@ actor SampleServer: HTTPTransport {
         let people = (row("clients", call.id(3))?["contacts"] as? [Row] ?? []).map { $0["id"] as? String == call.id(5) ? $0.merging(fields) { $1 } : $0 }
         set("clients", call.id(3), ["contacts": people])
         return people.first { $0["id"] as? String == call.id(5) }
+    }
+
+    /// A call, meeting or note, as the server keeps it: newest first, by whoever is signed in.
+    private func write(_ call: Call) -> Row? {
+        guard let client = row("clients", call.id(3)), let kind = call.body["kind"] as? String else { return nil }
+        made += 1
+        let person = (client["contacts"] as? [Row] ?? []).first { $0["id"] as? String == call.body["contactId"] as? String }
+        let entry: Row = ["id": "new\(made)", "source": "gsam", "kind": kind == "note" ? "note" : "activity", "activityType": kind == "note" ? NSNull() as Any : kind,
+                          "body": call.body["body"] ?? NSNull(), "occurredAt": call.body["occurredAt"] ?? Self.stamp(now()), "durationMinutes": call.body["durationMinutes"] ?? NSNull(),
+                          "done": kind == "note" ? NSNull() as Any : true, "ownerName": "Sam", "contactName": person?["name"] ?? NSNull(), "deal": call.body["caseId"] ?? NSNull()]
+        let all = (client["timeline"] as? [Row] ?? []) + [entry]
+        set("clients", call.id(3), ["timeline": all.sorted { ($0["occurredAt"] as? String ?? "") > ($1["occurredAt"] as? String ?? "") }, "at": Self.stamp(now())])
+        return entry
     }
 
     private func add(_ name: String, _ fields: Row, _ extra: Row) -> Row? {

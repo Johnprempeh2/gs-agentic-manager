@@ -24,6 +24,7 @@ struct WSClientHistory: Decodable, Equatable, Sendable {
 
 struct WSContactEntry: Decodable, Equatable, Identifiable, Sendable {
     let id: String
+    var source: String?
     let kind: String
     var activityType: String?
     var subject: String?
@@ -36,8 +37,10 @@ struct WSContactEntry: Decodable, Equatable, Identifiable, Sendable {
 
     /// "call" for a call, and for an activity that was one.
     private var type: String { (kind == "activity" ? activityType.flatMap(CreateCheck.optional) ?? kind : kind).lowercased() }
-    private var typeLabel: String { WSDealDetailView.humanize(type) }
+    var typeLabel: String { WSDealDetailView.humanize(type) }
     var title: String { subject.flatMap(CreateCheck.optional) ?? typeLabel }
+    /// Written in GSAM, so it can be removed here; a CRM owns what it brought in.
+    var isOurs: Bool { source == "gsam" }
     var isPlanned: Bool { kind == "activity" && done != true }
 
     var symbol: String {
@@ -166,11 +169,13 @@ struct WSWorkRows: View {
 struct WSContactRows: View {
     let name: String
     let entries: [WSContactEntry]
+    /// Nil where there is no client to take it from.
+    var remove: ((WSContactEntry) async throws -> Void)?
 
     var body: some View {
-        ForEach(entries.prefix(3)) { WSContactEntryRow(entry: $0) }
+        ForEach(entries.prefix(3)) { WSContactEntryRow(entry: $0, remove: remove) }
         if entries.count > 3 {
-            NavigationLink { WSContactPage(name: name, entries: entries) } label: { WSMoreRow.label("See all \(entries.count)") }.buttonStyle(.plain)
+            NavigationLink { WSContactPage(name: name, entries: entries, remove: remove) } label: { WSMoreRow.label("See all \(entries.count)") }.buttonStyle(.plain)
         }
     }
 }
@@ -199,19 +204,47 @@ struct WSContactFileRows: View {
 /// A long note shows its start; a tap opens the rest.
 struct WSContactEntryRow: View {
     let entry: WSContactEntry
+    var remove: ((WSContactEntry) async throws -> Void)?
     @State private var isOpen = false
+    @State private var asks = false
+    @State private var isRemoving = false
+    @State private var failure: String?
 
     private var text: String { (entry.body ?? "").trimmed }
     private var isLong: Bool { text.count > 140 || text.filter(\.isNewline).count > 2 }
 
     var body: some View {
-        if isLong {
-            Button { withAnimation(.snappy) { isOpen.toggle() } } label: { label }
-                .buttonStyle(.plain)
-                .accessibilityHint(isOpen ? "Shows less" : "Shows all of it")
-        } else {
-            label
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 4) {
+                if isLong {
+                    Button { withAnimation(.snappy) { isOpen.toggle() } } label: { label }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(isOpen ? "Shows less" : "Shows all of it")
+                } else {
+                    label
+                }
+                if entry.isOurs, let remove { more(remove) }
+            }
+            if let failure { Text(failure).font(GS.font(.footnote)).foregroundStyle(GS.destructive) }
         }
+    }
+
+    private func more(_ remove: @escaping (WSContactEntry) async throws -> Void) -> some View {
+        Menu {
+            Button("Remove", systemImage: "trash", role: .destructive) { asks = true }
+        } label: {
+            Image(systemName: "ellipsis").foregroundStyle(GS.mutedForeground)
+                .frame(width: GS.Size.control, height: GS.Size.control)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isRemoving)
+        .accessibilityLabel("More for \(entry.title)")
+        .confirmationDialog("Remove this \(entry.typeLabel.lowercased())?", isPresented: $asks, titleVisibility: .visible) {
+            Button("Remove", role: .destructive) {
+                Task { _ = await attempt($isRemoving, $failure) { try await remove(entry) } }
+            }
+        } message: { Text("It goes from the client\u{2019}s page for everyone. This cannot be undone.") }
     }
 
     private var label: some View {
@@ -276,6 +309,7 @@ private struct WSMoreRow: View {
 private struct WSContactPage: View {
     let name: String
     let entries: [WSContactEntry]
+    let remove: ((WSContactEntry) async throws -> Void)?
     @State private var search = ""
     @FocusState private var searchFocused: Bool
 
@@ -287,7 +321,7 @@ private struct WSContactPage: View {
                 .wsHeaderRow()
             if found.isEmpty { GSNoMatch(title: "Nothing matches", message: "Try another word.") }
             ForEach(found) { entry in
-                WSContactEntryRow(entry: entry)
+                WSContactEntryRow(entry: entry, remove: remove)
                     .padding(16)
                     .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(GS.card))
                     .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(GS.border))
