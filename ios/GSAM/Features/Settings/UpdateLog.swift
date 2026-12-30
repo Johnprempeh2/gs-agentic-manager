@@ -61,6 +61,12 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 186...186, date: "2026-12-30", headline: "Choose which alerts reach you in a Focus",
+              changes: [
+                  "Messages, decisions, or finished work and summaries: pick which GSAM alerts come through while Work, Sleep or any other Focus is on.",
+                  "Set it up in your device's own Settings: Focus, your Focus, Add Filter, GSAM. It needs the latest GSAM server.",
+              ],
+              tags: [.alerts, .settings]),
         Build(builds: 185...185, date: "2026-12-30", headline: "Tips for the things you can't see",
               changes: [
                   "The app now tells you about its hidden gestures: hold the Ask bar to talk, hold a message to react, pin, copy or share, and swipe a decision to answer it (iOS 27).",

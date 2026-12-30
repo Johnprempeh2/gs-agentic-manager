@@ -117,7 +117,7 @@ enum SettingsCatalog {
                      subtitle: "Keys agents use when they work for you",
                      keywords: ["secrets", "my secrets", "tokens", "api key", "credentials", "personal", "password"], needs: .write, destination: .page(.personalKeys)),
         SettingsItem(id: "notifications", group: .you, title: "Notifications", symbol: "bell.badge",
-                     keywords: ["alerts", "push", "quiet hours", "pause", "summary", "morning", "evening", "briefing", "lock screen", "live activity", "badge", "decision alerts"],
+                     keywords: ["alerts", "push", "quiet hours", "focus", "do not disturb", "filter", "pause", "summary", "morning", "evening", "briefing", "lock screen", "live activity", "badge", "decision alerts"],
                      destination: .page(.notifications)),
         SettingsItem(id: "appearance", group: .you, title: "Theme and background", symbol: "paintpalette",
                      keywords: ["appearance", "colour", "color", "black", "off-white", "dark", "light", "system", "wallpaper", "waves", "tide", "motion", "app icon", "logo", "brand", "share", "team", "meetings", "today", "calendar"], destination: .page(.appearance)),

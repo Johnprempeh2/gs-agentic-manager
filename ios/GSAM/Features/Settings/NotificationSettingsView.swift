@@ -177,7 +177,7 @@ struct NotificationSettingsView: View {
         } header: {
             Text("Quiet")
         } footer: {
-            Text("Nothing is lost: what arrives during quiet time is sent when it ends.")
+            Text("Nothing is lost: what arrives during quiet time is sent when it ends.\n\nTo let only some alerts through during a Focus such as Work, open Settings on this \(UIDevice.current.model), then Focus, your Focus, Add Filter and GSAM.")
         }
     }
 
