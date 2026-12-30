@@ -80,6 +80,19 @@ extension GSAMClient {
         try await change("PATCH", "/api/goals/\(id)", changes)
     }
 
+    /// A KPI keeps every reading with its day; a plain goal holds only its latest number.
+    func setNumber(_ value: Double, of goal: WSGoal, on day: String) async throws {
+        if goal.kind == "kpi" {
+            try await change("POST", "/api/goals/\(goal.id)/readings", ["value": .number(value), "readingDate": .string(day)])
+        } else {
+            _ = try await updateGoal(goal.id, ["currentValue": .number(value)])
+        }
+    }
+
+    func checkIn(on goalId: String, _ note: String, blockers: [String]) async throws {
+        try await change("POST", "/api/goals/\(goalId)/check-ins", ["body": .string(note), "blockers": .array(blockers.map(JSONValue.string))])
+    }
+
     func updateContact(_ id: String, at link: WSLink<WSOrganisation>, _ changes: [String: JSONValue]) async throws -> WSContact {
         try await change("PATCH", "/api/companies/\(link.company.id)/organisations/\(link.item.id)/contacts/\(id)", changes)
     }

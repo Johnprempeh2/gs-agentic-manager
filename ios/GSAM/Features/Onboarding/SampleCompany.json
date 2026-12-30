@@ -103,8 +103,13 @@
     {"id": "d3", "title": "Fern & Field tasting evening", "summary": "One evening in early summer.", "stage": "meeting", "client": "fern", "value": 3200, "days": 4},
     {"id": "d4", "title": "Copper Lane opening night", "summary": "They like the studio's work. No date yet.", "stage": "lead", "client": "copper", "value": null, "days": 6}
   ],
+  "checkIns": [
+    {"id": "k1", "goal": "g1", "authorAgentId": "noah", "body": "Two signed in the first month, and the third this week.", "progressPercent": 60, "blockers": [], "createdAt": "@-8640m"},
+    {"id": "k2", "goal": "g1", "authorAgentId": "noah", "body": "Lumen Events should be the fourth. The proposal is ready to go.", "progressPercent": 60, "blockers": ["The proposal waits for your approval"], "createdAt": "@-1500m"},
+    {"id": "k3", "goal": "g3", "authorAgentId": "theo", "body": "The new pages are up on the test site. I need photos to finish the front page.", "progressPercent": 45, "blockers": ["No photos from Lumen Events yet"], "createdAt": "@-2900m"}
+  ],
   "goals": [
-    {"id": "g1", "title": "Win 5 new clients this quarter", "level": "company", "status": "active", "ownerAgentId": "noah", "targetDate": "@d+45", "targetValue": "5", "currentValue": "3", "unit": "clients", "ragRollup": {"status": "green"}, "createdAt": "@-60000m"},
+    {"id": "g1", "title": "Win 5 new clients this quarter", "level": "company", "status": "active", "ownerAgentId": "noah", "targetDate": "@d+45", "targetValue": "5", "currentValue": "3", "unit": "clients", "steps": ["t41", "t40", "t51"], "ragRollup": {"status": "green"}, "createdAt": "@-60000m"},
     {"id": "g2", "title": "Answer every booking within the hour", "level": "team", "status": "active", "ownerAgentId": "iris", "targetDate": "@d+60", "progress": {"percent": 80, "done": 8, "open": 2, "blocked": 0, "total": 10}, "ragRollup": {"status": "green"}, "createdAt": "@-60000m"},
     {"id": "g3", "title": "Launch the new website", "level": "team", "status": "active", "ownerAgentId": "theo", "targetDate": "@d+24", "progress": {"percent": 45, "done": 5, "open": 6, "blocked": 0, "total": 11}, "ragRollup": {"status": "amber"}, "createdAt": "@-60000m"}
   ],

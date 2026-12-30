@@ -500,6 +500,79 @@ struct EditGoalSheet: View {
     }
 }
 
+// MARK: Check in
+
+/// How a goal is going: its number when it has one, a few words, and what is in the way.
+struct CheckInDraft: Equatable {
+    var number = "", note = "", blockers = ""
+
+    init(_ goal: WSGoal) {
+        number = goal.current?.formatted(.number.precision(.fractionLength(0 ... 6)).grouping(.never)) ?? ""
+    }
+
+    /// The number as this device writes it (3.5 or 3,5); nil when it is not one.
+    var value: Double? { CreateCheck.optional(number).flatMap { try? Double($0, format: .number) } }
+
+    /// One per line.
+    var blockerList: [String] { blockers.split(whereSeparator: \.isNewline).compactMap { CreateCheck.optional(String($0)) } }
+
+    /// What still has to be filled in. `last` is the number already on the goal.
+    func problem(for goal: WSGoal, last: Double?) -> String? {
+        if goal.takesNumber, CreateCheck.optional(number) != nil, value == nil { return "Write the number in figures." }
+        if CreateCheck.optional(note) != nil { return nil }
+        guard goal.takesNumber, blockerList.isEmpty else { return "Say how it is going." }
+        return value == nil || value == last ? "Change the number, or say how it is going." : nil
+    }
+}
+
+struct CheckInSheet: View {
+    let goal: WSGoal
+    let session: Session
+    let onSaved: () -> Void
+    @State private var draft: CheckInDraft
+    /// The number on the goal, so trying again after a failed note never records it twice.
+    @State private var last: Double?
+    @State private var saving = false
+    @State private var failure: String?
+
+    init(goal: WSGoal, session: Session, onSaved: @escaping () -> Void) {
+        (self.goal, self.session, self.onSaved) = (goal, session, onSaved)
+        _draft = State(initialValue: CheckInDraft(goal))
+        _last = State(initialValue: goal.current)
+    }
+
+    private var problem: String? { draft.problem(for: goal, last: last) }
+
+    var body: some View {
+        CreateSheet(title: "Check in", problem: problem, failure: failure, saving: saving,
+                    unsaved: draft != CheckInDraft(goal), action: "Save", onCreate: save) {
+            if goal.takesNumber {
+                SettingsSection {
+                    SettingsField(title: goal.unit.map { "\($0.prefix(1).uppercased() + $0.dropFirst()) now" } ?? "The number now", text: $draft.number)
+                        .keyboardType(.numbersAndPunctuation)
+                } footer: { if let line = goal.kpiLine { Text(line) } }
+            }
+            SettingsSection {
+                SettingsField(title: "How is it going?", text: $draft.note, lines: 3 ... 10)
+                SettingsField(title: "Is anything in the way? One on each line", text: $draft.blockers, lines: 1 ... 6)
+            } footer: { MissingHint(problem: problem) }
+        }
+    }
+
+    private func save() async {
+        let saved = await attempt($saving, $failure) {
+            if goal.takesNumber, let value = draft.value, value != last {
+                try await session.client.setNumber(value, of: goal, on: TaskEditSheet.day(.now))
+                last = value
+            }
+            if let note = CreateCheck.optional(draft.note) {
+                try await session.client.checkIn(on: goal.id, note, blockers: draft.blockerList)
+            }
+        }
+        if saved != nil { onSaved() }
+    }
+}
+
 // MARK: Edit client
 
 /// What a client's page lets a person change.

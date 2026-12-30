@@ -28,6 +28,8 @@ enum DemoWorkspace {
             return empty ? "[]" : DemoMode.timelineDemo ? timelineProjects : projects
         case "/api/companies/c1/goals":
             return empty ? "[]" : "[\(goals.joined(separator: ","))]"
+        case let p where p.hasPrefix("/api/goals/") && p.hasSuffix("/check-ins"):
+            return #"[{"id":"k1","authorUserId":"u1","body":"Three signed. Two more calls this week.","progressPercent":60,"blockers":[],"createdAt":"\#(ago(90_000))"}]"#
         case let p where p.hasPrefix("/api/goals/"):
             return goalDetail
         case "/api/companies/c1/deliverables":
