@@ -61,6 +61,23 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 206...206, date: "2026-12-30", headline: "From a call to a task",
+              changes: [
+                  "Make a task from any call, meeting, note or email on a client\u{2019}s or a deal\u{2019}s page: tap its \u{2026} button, then Make a task.",
+                  "The task starts with who said it, when and what was said, and your lead agent is chosen. You only say what needs doing.",
+                  "Write down a call, and GSAM asks if there is anything to do next.",
+                  "A task made from a deal\u{2019}s call or note is listed under that deal\u{2019}s work.",
+              ],
+              tags: [.workspace, .tasks]),
+        Build(builds: 205...205, date: "2026-12-30", headline: "How did the call go?",
+              changes: [
+                  "Call a client from their page or a deal\u{2019}s, and GSAM asks how it went when you come back. It already knows who, when and about how long.",
+                  "Write down a call, a meeting or a note at any time, from the same card as the calls your CRM brought in.",
+                  "What you write counts as the last contact, so the client no longer reads as quiet.",
+                  "Remove something written in GSAM from its \u{2026} button. What your CRM brought in stays.",
+                  "Saving needs your GSAM server\u{2019}s next update. Until then, the app says so and keeps your words on the form.",
+              ],
+              tags: [.workspace]),
         Build(builds: 204...204, date: "2026-12-30", headline: "A client\u{2019}s whole story on one page",
               changes: [
                   "A client\u{2019}s page shows the projects and tasks behind their deals, open ones first. Tap one to open it.",

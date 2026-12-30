@@ -8,8 +8,12 @@ enum DemoWorkspace {
         if method == "POST" {
             if path.hasPrefix("/api/cases/"), path.hasSuffix("/transition") { return "{}" }
             if path.contains("/deliverables/"), path.hasSuffix("/opened") { return "{}" }
+            if path.contains("/organisations/"), path.hasSuffix("/timeline") {
+                return #"{"id":"e9","source":"gsam","kind":"activity","activityType":"call","body":"They said yes.","done":true,"ownerName":"John","occurredAt":"\#(ago(60))"}"#
+            }
             return nil
         }
+        if path.hasPrefix("/api/cases/"), path.hasSuffix("/contacts") { return "[]" }
         switch path {
         case "/api/companies/c1/organisations":
             return organisationPage(empty ? "[]" : organisations(ago), query)
