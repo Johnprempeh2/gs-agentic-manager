@@ -197,11 +197,14 @@ actor SampleServer: HTTPTransport {
             if call.id(3) == "counts" { return counts(call.query) }
             // As on the server: the list's own extras are not here, and archived contacts are.
             return row("clients", call.id(3)).map { row in
-                client(row).filter { !["pipelines", "keyContacts", "contactCount"].contains($0.key) }.merging(["contacts": row["contacts"] ?? []]) { $1 }
+                client(row).filter { !["pipelines", "keyContacts", "contactCount", "timeline"].contains($0.key) }.merging(["contacts": row["contacts"] ?? []]) { $1 }
             }
         case "GET companies/*/organisations/*/history":
-            return ["cases": rows("deals").filter { $0["client"] as? String == call.id(3) }.map {
-                ["id": $0["id"] ?? "", "title": $0["title"] ?? "", "pipelineId": "work", "pipelineName": "New work", "stageName": stage($0["stage"] as? String ?? "lead")]
+            let client = row("clients", call.id(3))
+            return ["organisationId": call.id(3), "lastContactAt": client?["at"] ?? NSNull(), "timeline": client?["timeline"] ?? [], "files": [],
+                    "cases": rows("deals").filter { $0["client"] as? String == call.id(3) }.map {
+                ["id": $0["id"] ?? "", "title": $0["title"] ?? "", "pipelineId": "work", "pipelineName": "New work", "stageName": stage($0["stage"] as? String ?? "lead"),
+                 "terminalKind": $0["terminal"] ?? NSNull(), "projects": dealProjects($0), "tasks": dealTasks($0)]
             }] as Row
         case "GET companies/*/organisations": return clients(call.query)
         case "POST companies/*/organisations": return add("clients", call.body, ["at": Self.stamp(now()), "contacts": []]).map(client)
@@ -219,7 +222,13 @@ actor SampleServer: HTTPTransport {
             return contact
         case "GET companies/*/pipelines": return [pipeline]
         case "GET pipelines/*": return pipeline
-        case "GET pipelines/*/cases": return rows("deals").map(deal)
+        case "GET pipelines/*/cases": return openDeals.map(deal)
+        case "GET cases/*": return row("deals", call.id(1)).map(deal)
+        case "GET cases/*/issue-links": return dealTasks(row("deals", call.id(1)) ?? [:]).map { ["issue": $0] }
+        case "GET cases/*/project-links": return dealProjects(row("deals", call.id(1)) ?? [:]).map { ["project": $0] }
+        case "GET cases/*/crm-history":
+            let all = rows("clients").flatMap { $0["timeline"] as? [Row] ?? [] }
+            return ["caseId": call.id(1), "timeline": all.filter { $0["deal"] as? String == call.id(1) }, "files": [], "truncated": false] as Row
         case "POST pipelines/*/cases/*":
             guard let item = (call.body["items"] as? [Row])?.first else { return nil }
             let new = add("deals", ["title": item["title"] ?? "", "summary": item["summary"] ?? NSNull(), "client": item["organisationId"] ?? "", "stage": item["stageKey"] ?? "lead", "days": 0, "fields": item["fields"] ?? [:] as Row, "events": [event("ingested")]], [:])
@@ -248,7 +257,7 @@ actor SampleServer: HTTPTransport {
             return ["deleted": true]
         case "GET cases/*/events": return ["items": events(call.id(1)), "pagination": ["nextOffset": NSNull()] as Row] as Row
         case "POST cases/*/transition":
-            set("deals", call.id(1), ["stage": call.body["toStageKey"] ?? "lead", "days": 0, "version": (row("deals", call.id(1))?["version"] as? Int ?? 1) + 1,
+            set("deals", call.id(1), ["stage": call.body["toStageKey"] ?? "lead", "terminal": NSNull(), "days": 0, "version": (row("deals", call.id(1))?["version"] as? Int ?? 1) + 1,
                                          "events": events(call.id(1), adding: "transitioned", to: call.body["toStageKey"] as? String)])
             return ["case": row("deals", call.id(1)).map { deal($0)["case"] ?? [:] } ?? [:]]
 
@@ -544,8 +553,20 @@ actor SampleServer: HTTPTransport {
     private var stages: [[String]] { data["stages"] as? [[String]] ?? [] }
     private func stage(_ key: String) -> String { stages.first { $0.first == key }?.last ?? "" }
 
+    /// A board has no finished ones.
+    private var openDeals: [Row] { rows("deals").filter { $0["terminal"] as? String == nil } }
+
+    private func dealProjects(_ deal: Row) -> [Row] {
+        (deal["project"] as? String).flatMap { row("projects", $0) }.map { [["id": $0["id"] ?? "", "name": $0["name"] ?? "", "status": $0["status"] ?? NSNull()]] } ?? []
+    }
+
+    private func dealTasks(_ deal: Row) -> [Row] {
+        guard let project = deal["project"] as? String else { return [] }
+        return tasks.filter { $0["projectId"] as? String == project }.map { task in task.filter { ["id", "identifier", "title", "status", "updatedAt"].contains($0.key) } }
+    }
+
     private var pipeline: Row {
-        let deals = rows("deals")
+        let deals = openDeals
         return ["id": "work", "key": "new-work", "name": "New work", "description": "From the first call to signed work.", "stageCount": stages.count, "openCaseCount": deals.count, "attentionCount": 0,
                 "lastActivityAt": Self.stamp(now().addingTimeInterval(-2_520)), "fieldDefinitions": rows("dealFields"),
                 "stages": stages.enumerated().map { index, stage in ["id": stage[0], "key": stage[0], "name": stage[1], "position": index, "openCaseCount": deals.filter { $0["stage"] as? String == stage[0] }.count] as Row }]
@@ -573,7 +594,7 @@ actor SampleServer: HTTPTransport {
         let stage = row["stage"] as? String ?? "lead", entered = Self.stamp(now().addingTimeInterval(-86_400 * Double(row["days"] as? Int ?? 0)))
         let value: Row = ((row["value"] as? NSNumber).map { ["value": $0] } ?? [:]).merging(["currency": "GBP"].merging(row["fields"] as? Row ?? [:]) { $1 }) { $1 }
         return ["case": ["id": row["id"] ?? "", "title": row["title"] ?? "", "summary": row["summary"] ?? NSNull(), "stageId": stage, "organisationId": row["client"] ?? NSNull(),
-                         "version": row["version"] ?? 1, "updatedAt": entered, "fields": value] as Row,
+                         "version": row["version"] ?? 1, "updatedAt": entered, "fields": value, "terminalKind": row["terminal"] ?? NSNull()] as Row,
                 "stage": ["id": stage, "key": stage, "name": self.stage(stage)], "stageEnteredAt": entered]
     }
 

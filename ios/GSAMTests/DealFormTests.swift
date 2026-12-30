@@ -149,7 +149,7 @@ import Testing
         transport.on("GET /api/companies/c1/organisations/o1", json: #"{"id":"o1","name":"Lumen","contacts":[{"id":"a","name":"Ada","archivedAt":"2026-12-01T09:00:00.000Z"},{"id":"b","name":"Ben","archivedAt":null}]}"#)
         let client = TaskThreadsTests.session(transport).client
         #expect(try await client.wsOrganisation(companyId: "c1", id: "o1").contacts.map(\.name) == ["Ben"])
-        #expect(try await client.wsClientDeals(companyId: "c1", id: "o1").map(\.title) == ["Spring launch"])
+        #expect(try await client.wsClientHistory(companyId: "c1", id: "o1").cases?.map(\.title) == ["Spring launch"])
     }
 
     /// Only a list asked for as unread says so.

@@ -249,6 +249,41 @@ private struct WSStageStrip: View {
 
 // MARK: Board
 
+/// Says so when a move did not land.
+private struct DealNotice: ViewModifier {
+    @Bindable var model: PipelineBoardModel
+
+    func body(content: Content) -> some View {
+        content
+            .sensoryFeedback(.warning, trigger: model.notice) { _, new in new != nil }
+            .alert("Deal not moved", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(model.notice ?? "")
+            }
+    }
+}
+
+/// One deal on its own, finished or not, for a link to it: Back goes to where the link was.
+struct WSDealPage: View {
+    let dealId: String
+    @State private var model: PipelineBoardModel
+
+    init(link: WSLink<WSPipeline>, dealId: String, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
+        self.dealId = dealId
+        _model = State(initialValue: PipelineBoardModel(pipeline: link.item, session: session, company: link.company, onSessionEnded: onSessionEnded))
+    }
+
+    var body: some View {
+        WSDealDetailView(dealId: dealId, model: model)
+            .task { await model.load() }
+            .navigationDestination(for: WSLink<WSOrganisation>.self) { link in
+                WSClientDetailView(link: link, session: model.session, onSessionEnded: model.onSessionEnded)
+            }
+            .modifier(DealNotice(model: model))
+    }
+}
+
 /// A pipeline's deals, one stage per page: swipe across stages, tap a stage
 /// in the strip to jump, and move a deal from its card.
 struct WSPipelineBoardView: View {
@@ -305,12 +340,7 @@ struct WSPipelineBoardView: View {
             }
         }
         .sensoryFeedback(.success, trigger: model.moves)
-        .sensoryFeedback(.warning, trigger: model.notice) { _, new in new != nil }
-        .alert("Deal not moved", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(model.notice ?? "")
-        }
+        .modifier(DealNotice(model: model))
     }
 
     @ViewBuilder

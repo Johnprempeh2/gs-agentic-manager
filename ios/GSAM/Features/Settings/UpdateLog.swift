@@ -61,6 +61,18 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 204...204, date: "2026-12-30", headline: "A client\u{2019}s whole story on one page",
+              changes: [
+                  "A client\u{2019}s page shows the projects and tasks behind their deals, open ones first. Tap one to open it.",
+                  "Calls, meetings, notes and emails your old CRM brought in are there too, with what is planned next at the top. Search them all from See all.",
+                  "Files that came with a client open in the app, or on the web when only a link was kept.",
+                  "Notes about a client show on their page, and you can write them under Edit.",
+                  "Details from your old CRM that have no place of their own are listed as it named them.",
+                  "A deal\u{2019}s page shows its own work, calls and files.",
+                  "Finished deals open from a client\u{2019}s page, and can be moved back. They no longer read as stale.",
+                  "Back from a client\u{2019}s deal goes to the client, not to the pipeline.",
+              ],
+              tags: [.workspace, .fixes]),
         Build(builds: 203...203, date: "2026-12-30", headline: "The people on a deal",
               changes: [
                   "A deal\u{2019}s page lists its people, with Call and Email beside each name.",

@@ -25,6 +25,8 @@ struct WSClientDeal: Decodable, Equatable, Identifiable, Sendable {
     let pipelineName: String?
     let stageName: String?
     let terminalKind: String?
+    var projects: [WSLinkedWork.Project]?
+    var tasks: [WSLinkedWork.Task]?
 }
 
 /// One pipeline an organisation has a deal in, and where that deal stands.
@@ -55,8 +57,17 @@ struct WSOrganisation: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let pipelines: [WSOrgPipeline]?
 
     var archivedAt: Date? = nil
+    var notes: String? = nil
+    /// What an import from another CRM brought that has no place of its own, in that CRM's words and order.
+    var crmFields: [WSCRMField]? = nil
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+struct WSCRMField: Decodable, Equatable, Sendable {
+    let key: String
+    let label: String
+    let value: JSONValue
 }
 
 /// The organisation detail: the organisation and all its contacts. Reads
@@ -134,6 +145,8 @@ struct WSCase: Decodable, Equatable, Hashable, Identifiable, Sendable {
     var pendingSuggestion: JSONValue?
     /// The pipeline's own fields (intake form answers).
     var fields: [String: JSONValue]?
+    /// `done` or `cancelled` once it is finished.
+    var terminalKind: String?
 
     /// Where a deal keeps its value and currency, in the order the server's totals look.
     static let valueKeys = ["dealValue", "value", "amount", "deal_value"]
@@ -175,9 +188,9 @@ struct WSCaseRow: Decodable, Equatable, Hashable, Identifiable, Sendable {
     /// server's own `attentionCount` rule).
     var needsYou: Bool { `case`.pendingSuggestion != nil || stage?.kind == "review" }
 
-    /// In its stage for more than two weeks.
+    /// In its stage for more than two weeks, and not finished.
     func isStale(now: Date = Date()) -> Bool {
-        guard let entered = stageEnteredAt else { return false }
+        guard `case`.terminalKind == nil, let entered = stageEnteredAt else { return false }
         return now.timeIntervalSince(entered) > 14 * 86_400
     }
 
@@ -392,12 +405,8 @@ extension GSAMClient {
         try await send("GET", "/api/companies/\(companyId)/organisations/\(id)")
     }
 
-    /// Its deals in every pipeline, newest activity first.
-    func wsClientDeals(companyId: String, id: String) async throws -> [WSClientDeal] {
-        struct History: Decodable { let cases: [WSClientDeal] }
-        let history: History = try await send("GET", "/api/companies/\(companyId)/organisations/\(id)/history")
-        return history.cases
-    }
+    /// One deal, on the board or finished.
+    func wsDeal(id: String) async throws -> WSCaseRow { try await send("GET", "/api/cases/\(id)") }
 
     func wsPipelines(companyId: String) async throws -> [WSPipeline] {
         try await send("GET", "/api/companies/\(companyId)/pipelines")
