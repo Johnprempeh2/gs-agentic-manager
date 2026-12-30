@@ -61,6 +61,14 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 192...192, date: "2026-12-30", headline: "Share any page, or carry on elsewhere",
+              changes: [
+                  "A task, project, client, deal, goal, pipeline or agent has a Share link button. It opens for people who can sign in to your GSAM.",
+                  "Handoff: open a page or a chat here, then carry on in your computer's browser or in GSAM on another device.",
+                  "A link to a group chat opens that chat. Before, it opened the list of messages.",
+                  "Widgets show a dash when they cannot reach GSAM. Before, they showed zero.",
+              ],
+              tags: [.tasks, .workspace, .chat, .widgets]),
         Build(builds: 191...191, date: "2026-12-30", headline: "GSAM says when it does not know",
               changes: [
                   "When GSAM cannot be reached, Today's numbers show a dash. Before, they showed zero.",

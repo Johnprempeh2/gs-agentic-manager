@@ -32,6 +32,7 @@ struct ReviewView: View {
             }
             .background(GS.background)
             .navigationTitle("Review")
+            .pageLink(model.title, model.deliverable.map { "deliverables?open=\($0.id)" }, company: model.company, shares: false)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

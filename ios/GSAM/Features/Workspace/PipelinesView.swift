@@ -276,6 +276,7 @@ struct WSPipelineBoardView: View {
         .gsTopGlow(height: 420)
         .navigationTitle(model.pipeline.name)
         .navigationBarTitleDisplayMode(.inline)
+        .pageLink(model.pipeline.name, "pipelines/\(model.pipeline.id)", company: model.company)
         .task { await model.load() }
         .navigationDestination(for: WSLink<WSOrganisation>.self) { link in
             WSClientDetailView(link: link, session: model.session, onSessionEnded: model.onSessionEnded)

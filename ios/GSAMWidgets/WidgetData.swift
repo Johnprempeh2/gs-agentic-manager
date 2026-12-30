@@ -14,6 +14,10 @@ struct NeedsYou: Sendable {
     var signedIn: Bool
     var failed: Bool
 
+    /// A dash when GSAM did not answer or nobody is signed in: never a made-up zero.
+    var known: Bool { signedIn && !failed }
+    var number: String { known ? "\(count)" : "–" }
+
     static let preview = NeedsYou(count: 2, top: .sample, topCompanyId: nil, signedIn: true, failed: false)
 }
 

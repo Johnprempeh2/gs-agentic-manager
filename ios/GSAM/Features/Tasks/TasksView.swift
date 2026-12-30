@@ -427,6 +427,7 @@ struct TaskDetailView: View {
                 barTitle: current.task.identifier
             )
         }
+        .pageLink(current.task.title, "issues/\(current.task.identifier ?? current.task.id)", company: current.company)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Edit") { editing = true }
