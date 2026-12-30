@@ -232,7 +232,9 @@ final class ProjectsListModel {
                         async let agents = client.agents(companyId: company.id)
                         // Stars and agents only decorate the rows: a failure leaves them off, not the list.
                         async let memberships = try? client.projectMemberships(companyId: company.id)
-                        let (list, open) = try await (projects, tasks)
+                        async let unread = client.unreadTaskIds(companyId: company.id)
+                        let (list, found) = try await (projects, tasks)
+                        let open = found.marked(unread: await unread)
                         let team = (try? await agents) ?? []
                         let marks = await memberships
                         let starred = Set(marks?.starredProjectIds ?? [])

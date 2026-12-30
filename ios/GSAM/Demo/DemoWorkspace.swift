@@ -16,6 +16,9 @@ enum DemoWorkspace {
         case "/api/companies/c1/organisations/counts":
             return organisationCounts(empty ? "[]" : organisations(ago))
         case let p where p.hasPrefix("/api/companies/c1/organisations/"):
+            if p.hasSuffix("/history") {
+                return #"{"cases":[{"id":"d4","title":"Harbour Innovation Day 2027","pipelineId":"p1","pipelineName":"New business","stageName":"Negotiation"}]}"#
+            }
             let id = String(p.split(separator: "/").last ?? "")
             return organisationDetail(id: id, ago)
         case "/api/companies/c1/pipelines":

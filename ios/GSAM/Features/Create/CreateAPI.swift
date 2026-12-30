@@ -37,6 +37,26 @@ private struct WSIngestResult: Decodable {
     let error: Failure?
 }
 
+/// Where somebody is kept: at a client, or on one deal.
+enum ContactHome {
+    case client(WSLink<WSOrganisation>)
+    case deal(id: String, title: String)
+
+    var title: String {
+        switch self {
+        case let .client(link): link.item.name
+        case let .deal(_, title): title
+        }
+    }
+
+    var path: String {
+        switch self {
+        case let .client(link): "/api/companies/\(link.company.id)/organisations/\(link.item.id)/contacts"
+        case let .deal(id, _): "/api/cases/\(id)/contacts"
+        }
+    }
+}
+
 extension GSAMClient {
     /// A project, planned, as the website's New project makes it.
     func createProject(companyId: String, name: String, description: String?, leadAgentId: String?) async throws -> WSProject {
@@ -59,13 +79,15 @@ extension GSAMClient {
         return try await send("POST", "/api/companies/\(companyId)/organisations", body: body)
     }
 
-    /// Someone at a client.
-    func createContact(_ contact: BusinessCard, at link: WSLink<WSOrganisation>) async throws -> WSContact {
+    /// The people on one deal, in the order the website shows them.
+    func dealContacts(_ id: String) async throws -> [WSContact] { try await send("GET", ContactHome.deal(id: id, title: "").path) }
+
+    func createContact(_ contact: BusinessCard, at home: ContactHome) async throws -> WSContact {
         var body = ["name": contact.name.trimmingCharacters(in: .whitespacesAndNewlines)]
         body["role"] = CreateCheck.optional(contact.role)
         body["email"] = CreateCheck.optional(contact.email)
         body["phone"] = CreateCheck.optional(contact.phone)
-        return try await send("POST", "/api/companies/\(link.company.id)/organisations/\(link.item.id)/contacts", body: body)
+        return try await send("POST", home.path, body: body)
     }
 
     func updateOrganisation(_ link: WSLink<WSOrganisation>, _ changes: [String: JSONValue]) async throws -> WSOrganisation {
@@ -79,8 +101,14 @@ extension GSAMClient {
     }
 
     func archiveContact(_ id: String, at link: WSLink<WSOrganisation>, _ archived: Bool) async throws -> WSContact {
-        guard archived else { return try await updateContact(id, at: link, ["archived": .bool(false)]) }
-        return try await change("POST", "/api/companies/\(link.company.id)/organisations/\(link.item.id)/contacts/\(id)/archive")
+        guard archived else { return try await updateContact(id, at: .client(link), ["archived": .bool(false)]) }
+        return try await change("POST", "\(ContactHome.client(link).path)/\(id)/archive")
+    }
+
+    /// For good: a deal keeps no archive. The client's own contacts stay as they are.
+    func removeContact(_ id: String, fromDeal deal: String) async throws {
+        struct Done: Decodable {}
+        let _: Done = try await send("DELETE", "\(ContactHome.deal(id: deal, title: "").path)/\(id)")
     }
 
     func archiveProject(_ id: String, _ archived: Bool) async throws -> WSProject {
@@ -108,8 +136,8 @@ extension GSAMClient {
         try await change("POST", "/api/goals/\(goalId)/check-ins", ["body": .string(note), "blockers": .array(blockers.map(JSONValue.string))])
     }
 
-    func updateContact(_ id: String, at link: WSLink<WSOrganisation>, _ changes: [String: JSONValue]) async throws -> WSContact {
-        try await change("PATCH", "/api/companies/\(link.company.id)/organisations/\(link.item.id)/contacts/\(id)", changes)
+    func updateContact(_ id: String, at home: ContactHome, _ changes: [String: JSONValue]) async throws -> WSContact {
+        try await change("PATCH", "\(home.path)/\(id)", changes)
     }
 
     /// A deal in a pipeline, through the website's Add items (a batch of one).

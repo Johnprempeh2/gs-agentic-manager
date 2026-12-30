@@ -61,6 +61,19 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 203...203, date: "2026-12-30", headline: "The people on a deal",
+              changes: [
+                  "A deal\u{2019}s page lists its people, with Call and Email beside each name.",
+                  "Add someone from the client\u{2019}s own contacts in two taps, or write in someone new. A business card works too.",
+                  "Change somebody\u{2019}s details on the deal, or take them off it. The client\u{2019}s own contacts stay as they are.",
+                  "A client\u{2019}s page lists each deal by name, and a tap opens it. Before, the deals disappeared once the page had loaded.",
+                  "Archived contacts no longer stay in a client\u{2019}s list.",
+                  "Approve or reject each: a reject now asks for the reason your agent needs, only the answers it offers show, and you can read the item first.",
+                  "Siri can say your status again when something has a day to decide by.",
+                  "Unread tasks now stand out in Tasks, on the board and in Projects, as they do in Updates.",
+                  "A project with more than 100 tasks shows its newest ones and counts them properly.",
+              ],
+              tags: [.workspace, .decisions, .tasks, .siri, .fixes]),
         Build(builds: 202...202, date: "2026-12-30", headline: "Change a deal from its page",
               changes: [
                   "A deal\u{2019}s page has Edit: its title, value, client, summary, and every field your pipeline asks for.",

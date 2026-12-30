@@ -112,4 +112,55 @@ import Testing
         #expect(events.map(\.label) == ["Moved to Agreed", "Added"])
         #expect(events.first?.actorAgent?.name == "Ada")
     }
+
+    /// Somebody at the client goes on the deal, is changed there, and comes off it. The client keeps them as they were.
+    @Test func peopleOnADealAreItsOwn() async throws {
+        let sample = GSAMClient(baseURL: SampleCompany.address, token: "sample", transport: SampleServer(now: { .now }))
+        let company = try #require(try await sample.companies().first), home = ContactHome.deal(id: "d1", title: "")
+        #expect(try await sample.dealContacts("d1").isEmpty)
+        let dana = try #require(try await sample.wsOrganisation(companyId: company.id, id: "lumen").contacts.first)
+        let added = try await sample.createContact(dana.draft, at: home)
+        _ = try await sample.updateContact(added.id, at: home, ["role": .string("Host")])
+        #expect(try await sample.dealContacts("d1").map(\.role) == ["Host"])
+        #expect(try await sample.wsOrganisation(companyId: company.id, id: "lumen").contacts.first?.role == dana.role)
+        try await sample.removeContact(added.id, fromDeal: "d1")
+        #expect(try await sample.dealContacts("d1").isEmpty)
+        #expect(try await sample.wsDealEvents(id: "d1").map(\.label).prefix(3) == ["Person removed", "Person\u{2019}s details changed", "Person added"])
+    }
+
+    @Test func peopleOnADealUseItsOwnRoutes() async throws {
+        let transport = FakeTransport()
+        transport.on("POST /api/cases/d1/contacts", json: #"{"id":"p1","companyId":"c1","caseId":"d1","name":"Ada","role":null,"phone":null,"email":null,"position":0}"#, status: 201)
+        transport.on("PATCH /api/cases/d1/contacts/p1", json: #"{"id":"p1","name":"Ada","role":"Host","phone":null,"email":null}"#)
+        transport.on("DELETE /api/cases/d1/contacts/p1", json: #"{"deleted":true}"#)
+        let client = TaskThreadsTests.session(transport).client, home = ContactHome.deal(id: "d1", title: "")
+        var card = BusinessCard()
+        card.name = "Ada"
+        #expect(try await client.createContact(card, at: home).name == "Ada")
+        #expect(try await client.updateContact("p1", at: home, ["role": .string("Host")]).role == "Host")
+        try await client.removeContact("p1", fromDeal: "d1")
+        #expect(transport.sent.map(\.httpMethod) == ["POST", "PATCH", "DELETE"])
+    }
+
+    /// The server's client page: no deals, and the archived contacts too. The deals come from its history.
+    @Test func aClientsPageLeavesOutArchivedContactsAndFindsItsDeals() async throws {
+        let transport = FakeTransport()
+        transport.on("GET /api/companies/c1/organisations/o1/history", json: #"{"organisationId":"o1","lastContactAt":null,"cases":[{"id":"d1","caseKey":"NB-1","title":"Spring launch","pipelineId":"p1","pipelineName":"New work","stageName":"Proposal","stageKind":"open","terminalKind":null,"stageChanges":[],"projects":[],"tasks":[]}]}"#)
+        transport.on("GET /api/companies/c1/organisations/o1", json: #"{"id":"o1","name":"Lumen","contacts":[{"id":"a","name":"Ada","archivedAt":"2026-12-01T09:00:00.000Z"},{"id":"b","name":"Ben","archivedAt":null}]}"#)
+        let client = TaskThreadsTests.session(transport).client
+        #expect(try await client.wsOrganisation(companyId: "c1", id: "o1").contacts.map(\.name) == ["Ben"])
+        #expect(try await client.wsClientDeals(companyId: "c1", id: "o1").map(\.title) == ["Spring launch"])
+    }
+
+    /// Only a list asked for as unread says so.
+    @Test func unreadMarksComeFromTheUnreadList() async throws {
+        let transport = FakeTransport()
+        transport.on("GET /api/companies/c1/issues", json: #"[{"id":"t1","title":"A","status":"todo","priority":"medium","companyId":"c1","updatedAt":"2026-12-01T09:00:00.000Z","isUnreadForMe":true},{"id":"t2","title":"B","status":"todo","priority":"medium","companyId":"c1","updatedAt":"2026-12-01T09:00:00.000Z"}]"#)
+        let client = TaskThreadsTests.session(transport).client
+        let unread = await client.unreadTaskIds(companyId: "c1")
+        #expect(unread == ["t1"] && transport.sent.last?.url?.query()?.contains("unreadForUserId=me") == true)
+        var plain = try await client.tasks(companyId: "c1", statuses: ["todo"])
+        plain[0].isUnreadForMe = nil
+        #expect(plain.marked(unread: unread).map(\.isUnreadForMe) == [true, nil])
+    }
 }

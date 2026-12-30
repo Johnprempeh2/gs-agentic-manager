@@ -19,12 +19,12 @@ enum DemoAnswerList {
 
     private static var feed: String {
         let at = DemoExtra.ago(1_800)
-        let items = [("int-confirm", "request_confirmation"), ("int-tasks", "suggest_tasks"), ("int-draft", "request_draft_review"), ("int-steps", "request_steps")]
+        let items = [("int-confirm", "request_confirmation"), ("int-tasks", "suggest_tasks"), ("int-verdicts", "request_item_verdicts"), ("int-draft", "request_draft_review"), ("int-steps", "request_steps")]
             .map { String(format: item, $0.0, $0.0, $0.1, at) }.joined(separator: ",")
         return """
         {"count":1,"assignableAgents":[{"id":"ag1","name":"Everest"}],"cards":[
           {"id":"task:i520","kind":"question","task":{"kind":"issue","id":"i520","title":"Launch the client portal","identifier":"GRE-520","status":"in_progress","href":"/GRE/issues/GRE-520"},
-           "title":"Launch the client portal","decision":"Everest needs four answers before the portal goes live.",
+           "title":"Launch the client portal","decision":"Everest needs five answers before the portal goes live.",
            "why":{"text":"The launch waits on it.","waitingSince":"\(at)"},"recommendation":null,"questions":[],
            "reason":"Everest asked you.","waiting":{"id":"ag1","name":"Everest"},"nextStep":"Everest launches the portal.","severity":"medium","activityAt":"\(at)",
            "actions":[
@@ -44,6 +44,9 @@ enum DemoAnswerList {
           {"clientKey":"faq","title":"Write the portal FAQ","description":"Ten common questions, from sign-in to invoices."},
           {"clientKey":"video","title":"Record a two-minute walkthrough","description":"Screen recording of the first sign-in."},
           {"clientKey":"survey","title":"Send a feedback survey after a week","priority":"low"}]}},
+         {"id":"int-verdicts","kind":"request_item_verdicts","status":"pending","payload":{"version":1,"prompt":"Which of these posts may go out this week?","reasonLabel":"What should change?","items":[
+          {"id":"p1","label":"Portal launch post","description":"LinkedIn, Monday.","previewMarkdown":"**Your projects in one place**\\n\\nThe new client portal opens on Monday."},
+          {"id":"p2","label":"Behind the scenes","description":"Instagram, Wednesday."}]}},
          {"id":"int-draft","kind":"request_draft_review","status":"pending","payload":{"version":1,"purpose":"Launch email to clients","channel":"email",
           "subject":"Your new client portal is ready","recipients":["clients@example.com"],
           "body":"Hello,\\n\\nYour client portal opens on Monday. You can see your projects, invoices and files in one place.\\n\\nYour sign-in link is below. It takes about a minute.\\n\\nKind regards,\\nThe team"}},

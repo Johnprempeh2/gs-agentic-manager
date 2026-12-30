@@ -144,10 +144,20 @@ import UIKit
         #expect(transport.sent.last?.url?.path == "/api/issues/i1/interactions/int-v/verdicts")
         let verdicts = body(transport.sent.last)?["verdicts"] as? [[String: String]]
         #expect(verdicts == [["id": "i-1", "verdict": "approve"]])
+        try await client.answer(ref("int-v"), with: .verdicts([ItemVerdict(id: "i-1", verdict: "reject", reason: "Too long")]))
+        #expect(body(transport.sent.last)?["verdicts"] as? [[String: String]] == [["id": "i-1", "verdict": "reject", "reason": "Too long"]])
 
         try await client.answer(ref("int-q"), with: .questions([QuestionAnswer(questionId: "q1", optionIds: ["y"])]))
         #expect(transport.sent.last?.url?.path == "/api/issues/i1/interactions/int-q/respond")
         #expect(transport.sent.allSatisfy { $0.httpMethod == "POST" })
+    }
+
+    /// As the server checks: a reject needs a reason unless the agent says otherwise.
+    @Test func aRejectNeedsAReasonUnlessTheAgentSaysOtherwise() {
+        var payload = AgentQuestionSet.Payload()
+        #expect(payload.needsReason("reject") && !payload.needsReason("approve") && !payload.needsReason(nil))
+        payload.requireReasonOn = ["defer"]
+        #expect(!payload.needsReason("reject") && payload.needsReason("defer"))
     }
 
     @Test func childTasksNeedTheirParent() {

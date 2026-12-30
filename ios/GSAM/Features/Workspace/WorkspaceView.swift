@@ -585,6 +585,8 @@ struct WSClientDetailView: View {
     let session: Session
     let onSessionEnded: @MainActor () -> Void
     @State private var detail: WSOrganisationDetail?
+    @State private var deals: LoadState<[WSClientDeal]> = .loading
+    @State private var openLink: AppLink?
     @State private var error: String?
     @State private var addsContact = false
     @State private var editing: WSLink<WSOrganisation>?
@@ -640,21 +642,35 @@ struct WSClientDetailView: View {
                         .foregroundStyle(GS.destructive)
                 }
 
-                if let deals = org.pipelines, !deals.isEmpty {
+                switch deals {
+                case .loading: EmptyView()
+                case let .failed(message):
+                    WSCard(title: "Deals") { Text(message).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground) }
+                case let .loaded(deals) where !deals.isEmpty:
                     WSCard(title: "Deals") {
-                        ForEach(Array(deals.enumerated()), id: \.offset) { _, deal in
-                            HStack {
-                                Text(deal.pipelineName ?? "Pipeline")
-                                    .font(GS.font(.subheadline, .semibold))
-                                    .foregroundStyle(GS.foreground)
-                                Spacer()
-                                if let stage = deal.stageName {
-                                    WSPill(text: stage, symbol: deal.terminalKind == nil ? "arrow.right.circle" : "flag.checkered", color: GS.primary)
+                        ForEach(deals) { deal in
+                            Button { openLink = .pipeline(prefix: link.company.issuePrefix, id: deal.pipelineId, dealId: deal.id) } label: {
+                                SettingsChevron {
+                                    GSAdaptiveStack(spacing: GS.Space.s) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(deal.title).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
+                                            if let pipeline = deal.pipelineName { Text(pipeline).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground) }
+                                        }
+                                        .multilineTextAlignment(.leading)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        if let stage = deal.stageName {
+                                            WSPill(text: stage, symbol: deal.terminalKind == nil ? "arrow.right.circle" : "flag.checkered", color: GS.primary)
+                                        }
+                                    }
                                 }
+                                .frame(minHeight: GS.Size.control)
+                                .contentShape(Rectangle())
+                                .accessibilityElement(children: .combine)
                             }
-                            .accessibilityElement(children: .combine)
+                            .buttonStyle(.plain)
                         }
                     }
+                case .loaded: EmptyView()
                 }
 
                 WSCard(title: "People (\(contacts.count))") {
@@ -702,6 +718,7 @@ struct WSClientDetailView: View {
         .gsTitleAfterScroll(org.name, past: 60)
         .pageLink(org.name, "organisations/\(org.id)", company: link.company)
         .navigationBarTitleDisplayMode(.inline)
+        .appLink($openLink, session: session, onSessionEnded: onSessionEnded, push: true)
         .refreshable { await load() }
         .task { await load() }
         .toolbar {
@@ -713,7 +730,7 @@ struct WSClientDetailView: View {
             }
         }
         .sheet(isPresented: $addsContact) {
-            ContactSheet(link: link, session: session) {
+            ContactSheet(home: .client(link), session: session) {
                 addsContact = false
                 Task { await load() }
             }
@@ -725,7 +742,7 @@ struct WSClientDetailView: View {
             }
         }
         .sheet(item: $editingContact) { contact in
-            ContactSheet(link: link, session: session, editing: contact, onArchived: { archived in
+            ContactSheet(home: .client(link), session: session, editing: contact, onGone: { archived in
                 editingContact = nil
                 archivedContact = archived
                 Task { await load() }
@@ -745,6 +762,7 @@ struct WSClientDetailView: View {
     }
 
     private func load() async {
+        async let found = session.client.wsClientDeals(companyId: link.company.id, id: link.item.id)
         do {
             detail = try await session.client.wsOrganisation(companyId: link.company.id, id: link.item.id)
             error = nil
@@ -753,6 +771,12 @@ struct WSClientDetailView: View {
             onSessionEnded()
         } catch {
             self.error = "Could not load the latest details. \(error.localizedDescription)"
+        }
+        do {
+            deals = .loaded(try await found)
+        } catch is CancellationError {
+        } catch {
+            deals = .failed(message: "Could not load the deals. \(error.localizedDescription)")
         }
     }
 
@@ -798,7 +822,7 @@ private struct WSActionLink: View {
     }
 }
 
-private struct WSContactRow: View {
+struct WSContactRow: View {
     let contact: WSContact
     let company: String
     let onEdit: () -> Void

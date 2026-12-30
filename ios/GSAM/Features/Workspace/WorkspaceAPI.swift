@@ -14,6 +14,17 @@ struct WSContact: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let role: String?
     let email: String?
     let phone: String?
+    var archivedAt: Date? = nil
+}
+
+/// A client's deal, as its history lists it.
+struct WSClientDeal: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let title: String
+    let pipelineId: String
+    let pipelineName: String?
+    let stageName: String?
+    let terminalKind: String?
 }
 
 /// One pipeline an organisation has a deal in, and where that deal stands.
@@ -66,7 +77,8 @@ struct WSOrganisationDetail: Decodable, Equatable, Sendable {
         let container = try decoder.container(keyedBy: Keys.self)
         organisation = try container.decodeIfPresent(WSOrganisation.self, forKey: .organisation)
             ?? WSOrganisation(from: decoder)
-        contacts = try container.decodeIfPresent([WSContact].self, forKey: .contacts) ?? []
+        // The server sends the archived ones too.
+        contacts = (try container.decodeIfPresent([WSContact].self, forKey: .contacts) ?? []).filter { $0.archivedAt == nil }
     }
 }
 
@@ -380,6 +392,13 @@ extension GSAMClient {
         try await send("GET", "/api/companies/\(companyId)/organisations/\(id)")
     }
 
+    /// Its deals in every pipeline, newest activity first.
+    func wsClientDeals(companyId: String, id: String) async throws -> [WSClientDeal] {
+        struct History: Decodable { let cases: [WSClientDeal] }
+        let history: History = try await send("GET", "/api/companies/\(companyId)/organisations/\(id)/history")
+        return history.cases
+    }
+
     func wsPipelines(companyId: String) async throws -> [WSPipeline] {
         try await send("GET", "/api/companies/\(companyId)/pipelines")
     }
@@ -412,7 +431,9 @@ extension GSAMClient {
 
     func wsProjectTasks(companyId: String, projectId: String) async throws -> [TaskItem] {
         try await send("GET", "/api/companies/\(companyId)/issues", query: [
-            "view": "compact", "projectId": projectId, "limit": "100",
+            // Without an order the server cuts off the lowest priorities, however new.
+            // ponytail: one page; past 500 tasks the progress counts only these.
+            "view": "compact", "projectId": projectId, "sortField": "updated", "sortDir": "desc", "limit": "500",
         ])
     }
 

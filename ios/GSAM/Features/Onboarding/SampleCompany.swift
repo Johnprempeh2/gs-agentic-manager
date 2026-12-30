@@ -195,7 +195,14 @@ actor SampleServer: HTTPTransport {
         case "POST companies/*/deliverables/*/opened": return [:] as Row
         case "GET companies/*/organisations/*":
             if call.id(3) == "counts" { return counts(call.query) }
-            return row("clients", call.id(3)).map { ["organisation": client($0), "contacts": live($0["contacts"] as? [Row] ?? [])] as Row }
+            // As on the server: the list's own extras are not here, and archived contacts are.
+            return row("clients", call.id(3)).map { row in
+                client(row).filter { !["pipelines", "keyContacts", "contactCount"].contains($0.key) }.merging(["contacts": row["contacts"] ?? []]) { $1 }
+            }
+        case "GET companies/*/organisations/*/history":
+            return ["cases": rows("deals").filter { $0["client"] as? String == call.id(3) }.map {
+                ["id": $0["id"] ?? "", "title": $0["title"] ?? "", "pipelineId": "work", "pipelineName": "New work", "stageName": stage($0["stage"] as? String ?? "lead")]
+            }] as Row
         case "GET companies/*/organisations": return clients(call.query)
         case "POST companies/*/organisations": return add("clients", call.body, ["at": Self.stamp(now()), "contacts": []]).map(client)
         case "POST companies/*/organisations/*/archive":
@@ -226,6 +233,19 @@ actor SampleServer: HTTPTransport {
             changes["events"] = events(call.id(1), adding: "updated")
             set("deals", call.id(1), changes)
             return row("deals", call.id(1)).map { deal($0)["case"] ?? [:] }
+        case "GET cases/*/contacts": return row("deals", call.id(1))?["contacts"] as? [Row] ?? []
+        case "POST cases/*/contacts":
+            made += 1
+            let contact = call.body.merging(["id": "new\(made)"]) { $1 }
+            setDealPeople(call, "added", (row("deals", call.id(1))?["contacts"] as? [Row] ?? []) + [contact])
+            return contact
+        case "PATCH cases/*/contacts/*":
+            let people = (row("deals", call.id(1))?["contacts"] as? [Row] ?? []).map { $0["id"] as? String == call.id(3) ? $0.merging(call.body) { $1 } : $0 }
+            setDealPeople(call, "updated", people)
+            return people.first { $0["id"] as? String == call.id(3) }
+        case "DELETE cases/*/contacts/*":
+            setDealPeople(call, "removed", (row("deals", call.id(1))?["contacts"] as? [Row] ?? []).filter { $0["id"] as? String != call.id(3) })
+            return ["deleted": true]
         case "GET cases/*/events": return ["items": events(call.id(1)), "pagination": ["nextOffset": NSNull()] as Row] as Row
         case "POST cases/*/transition":
             set("deals", call.id(1), ["stage": call.body["toStageKey"] ?? "lead", "days": 0, "version": (row("deals", call.id(1))?["version"] as? Int ?? 1) + 1,
@@ -537,6 +557,11 @@ actor SampleServer: HTTPTransport {
         let known = deal?["events"] as? [Row]
             ?? [event("ingested", days: 20, by: "Noah")] + (start == "lead" ? [] : [event("transitioned", to: start, days: deal?["days"] as? Int ?? 0, by: "Noah")])
         return known + (type.map { [event($0, to: stage)] } ?? [])
+    }
+
+    private func setDealPeople(_ call: Call, _ change: String, _ people: [Row]) {
+        let changed = event("updated").merging(["payload": ["action": "contact_\(change)"]]) { $1 }
+        set("deals", call.id(1), ["contacts": people, "events": events(call.id(1)) + [changed]])
     }
 
     private func event(_ type: String, to stage: String? = nil, days: Int = 0, by agent: String? = nil) -> Row {
