@@ -110,7 +110,7 @@ struct WhatsNewRow: View {
                     Button("Try it") { onTry(link) }
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.primary)
-                        .frame(minHeight: 44)
+                        .buttonStyle(.gsTap)
                         // Six rows each say "Try it": name which one.
                         .accessibilityLabel("Try \(entry.title)")
                         .accessibilityInputLabels(["Try it", entry.title])

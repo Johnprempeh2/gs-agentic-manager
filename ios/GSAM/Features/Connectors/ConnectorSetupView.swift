@@ -451,8 +451,7 @@ struct CopyRow: View {
             }
             .font(GS.font(.subheadline, .semibold))
             .foregroundStyle(GS.primary)
-            .buttonStyle(.plain)
-            .frame(minHeight: GS.Size.control)
+            .buttonStyle(.gsTap)
             .accessibilityLabel(copied ? "Copied" : "Copy \(title.lowercased())")
         }
     }

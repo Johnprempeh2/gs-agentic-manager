@@ -108,7 +108,7 @@ struct DecisionExplainBox: View {
                 Label("Explain", systemImage: "sparkles")
                     .font(GS.font(.subheadline, .semibold))
                     .foregroundStyle(GS.primary)
-                    .frame(minHeight: 44)
+                    .frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityHint("Explains this decision on your \(UIDevice.current.model)")

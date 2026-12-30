@@ -655,8 +655,7 @@ struct TodayView: View {
                             Button(notNow.label) { act(notNow, on: next) }
                                 .font(GS.font(.body, .semibold))
                                 .foregroundStyle(GS.foreground)
-                                .padding(.horizontal, 16)
-                                .frame(minWidth: 96, maxWidth: stacked ? .infinity : nil, minHeight: 44)
+                                .buttonStyle(.gsTap(inset: 16, minWidth: 96, maxWidth: stacked ? .infinity : nil))
                                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border))
                         }
                     }
@@ -699,7 +698,7 @@ struct TodayView: View {
                 Button("Desk") { go(.needsYou) }
                     .font(GS.font(.subheadline, .semibold))
                     .foregroundStyle(GS.primary)
-                    .frame(minHeight: GS.Size.control)
+                    .buttonStyle(.gsTap)
                     .accessibilityHint("Opens Desk")
             }
             .padding(.horizontal, GS.Space.l)

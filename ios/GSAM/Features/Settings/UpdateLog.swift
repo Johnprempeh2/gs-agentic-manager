@@ -61,6 +61,11 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 183...183, date: "2026-12-30", headline: "Buttons are easier to hit",
+              changes: [
+                  "About thirty small buttons across the app answer anywhere in the space around them, not only on their words or icon: Not now on Today, Undo, Skip, Desk, Explain, Open the task and the small crosses.",
+              ],
+              tags: [.today, .fixes]),
         Build(builds: 182...182, date: "2026-12-30", headline: "Share your look with your team",
               changes: [
                   "Settings, Theme and background, Share your look: a code and a link that put your theme, colour and background on a colleague's GSAM. They see it at once, and keep it or go back with one tap. Your own photo is never sent. It works from a GSAM chat too.",

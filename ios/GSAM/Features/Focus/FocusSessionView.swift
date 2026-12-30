@@ -114,9 +114,10 @@ struct FocusSessionView: View {
                     .background(Capsule().fill(GS.primary.opacity(0.12)))
                     .foregroundStyle(GS.primary)
                     .contentTransition(.numericText())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .frame(minHeight: 44)
             .accessibilityLabel(deliverablesTitle(compact: false))
             .accessibilityHint("Shows what this session has made")
             Menu {
@@ -134,8 +135,9 @@ struct FocusSessionView: View {
                     .background(Capsule().fill(model.isDone ? GS.status("done").opacity(0.15) : GS.card))
                     .overlay(Capsule().strokeBorder(GS.border))
                     .foregroundStyle(model.isDone ? GS.status("done") : GS.foreground)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
-            .frame(minHeight: 44)
             .accessibilityLabel("Status")
             .accessibilityValue(model.isDone ? "Done" : "Open")
             .sensoryFeedback(.selection, trigger: model.isDone)

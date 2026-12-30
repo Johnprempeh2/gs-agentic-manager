@@ -50,7 +50,7 @@ struct TaskDeliverablesSection: View {
                     Button("Try again") { Task { await model.load() } }
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.primary)
-                        .frame(minHeight: 44)
+                        .buttonStyle(.gsTap)
                 }
             }
         }

@@ -63,7 +63,7 @@ struct ChatDecisionReceipt: View {
                 Button("Undo", action: onUndo)
                     .font(GS.font(.footnote, .bold))
                     .foregroundStyle(GS.primary)
-                    .frame(minWidth: 44, minHeight: 44)
+                    .buttonStyle(.gsTap(minWidth: GS.Size.control))
             }
         }
         .padding(.horizontal, 14)

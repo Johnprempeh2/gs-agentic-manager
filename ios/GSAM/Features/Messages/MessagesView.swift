@@ -192,7 +192,7 @@ struct MessagesView: View {
                             Button("Message a person") { showingNewMessage = true }
                                 .font(GS.font(.body, .semibold))
                                 .foregroundStyle(GS.primary)
-                                .frame(minHeight: GS.Size.control)
+                                .buttonStyle(.gsTap)
                         }
                     }
                     .task { await model.loadPeople() }
@@ -387,6 +387,9 @@ struct GSPrimaryButtonStyle: ButtonStyle {
                         .overlay { if !isEnabled { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border) } }
                 }
             }
+            // A small capsule still gets a finger's height.
+            .frame(minHeight: GS.Size.control)
+            .contentShape(Rectangle())
             .opacity(configuration.isPressed ? 0.8 : 1)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
