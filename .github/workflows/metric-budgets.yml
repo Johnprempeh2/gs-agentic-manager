@@ -71,6 +71,9 @@ jobs:
       - name: Measure skill preparation (part of S1)
         run: pnpm bench:skill-prep
       - name: Enforce CI budgets
+        # GRE-9917: judge every report that was written even if a measuring step
+        # failed; a report that is not there is MISSING and fails the job.
+        if: always()
         run: pnpm metrics:budgets --group ci --budgets "${METRIC_BUDGETS_FILE:-tests/metrics-budgets/budgets.json}"
         env:
           # Runner calibration (GRE-9251); budgets.json is the Apple-silicon one.

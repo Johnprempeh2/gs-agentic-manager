@@ -20,18 +20,36 @@ const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8",
 
 // The step scripts the worker calls, as stubs. Each appends one line to $CALLS.
 const STUBS = {
-  // The GitHub gate: $GH_GATE lists "<commit> <exit code>" lines (default 0 = passed).
+  // The GitHub gate: $GH_GATE lists "<commit> <exit code>[:<failing job>] [<exit code after a rerun>]"
+  // lines (default 0 = passed; the failing job defaults to "Tests (server 3/6)", the rerun's code
+  // to the first). A gate call with --wait appends "github <commit>" (with "attempt <n>" when it
+  // waits for a rerun), a rerun "rerun <commit> <run id>".
   "greatstone-github-gate.mjs": `import { appendFileSync, existsSync, readFileSync } from "node:fs";
 const [sha, ...rest] = process.argv.slice(2);
 const json = rest.includes("--json");
-if (!json) appendFileSync(process.env.CALLS, \`github \${sha}\\n\`);
+const opt = (name) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : null);
 const line = existsSync(process.env.GH_GATE) ? readFileSync(process.env.GH_GATE, "utf8").split("\\n").find((l) => l.startsWith(sha)) : null;
-const code = line ? Number(line.split(" ")[1]) : 0;
+const [, firstCode = "0", job = "Tests (server 3/6)", again] = /^\\S+ (\\d)(?::(.+?))?(?: (\\d))?$/.exec(line ?? "") ?? [];
+const run = { id: 4242, attempt: 1, url: "https://github.com/o/r/actions/runs/4242" };
+if (opt("--rerun-failed")) {
+  appendFileSync(process.env.CALLS, \`rerun \${sha} \${opt("--rerun-failed")}\\n\`);
+  if (existsSync(process.env.GH_RERUN_REFUSED)) {
+    console.log(JSON.stringify({ state: "refused", message: "GitHub refused to rerun the failed jobs of run " + run.url, runId: run.id, attempt: null, tests: [] }));
+    process.exit(1);
+  }
+  console.log(JSON.stringify({ state: "rerun", message: "GitHub: rerunning the failed jobs of run " + run.url + " (attempt 2): " + job, runId: run.id, attempt: 2, url: run.url, tests: [{ job, tests: ["src/a.test.ts > adds up"] }] }));
+  process.exit(0);
+}
+const minAttempt = opt("--min-attempt");
+if (opt("--wait")) appendFileSync(process.env.CALLS, \`github \${sha}\${minAttempt ? " attempt " + minAttempt : ""}\\n\`);
+const code = Number(minAttempt ? (again ?? firstCode) : firstCode);
+if (minAttempt) run.attempt = Number(minAttempt.split(":")[1]);
 const seconds = existsSync(process.env.GH_GATE_SECONDS) ? Number(readFileSync(process.env.GH_GATE_SECONDS, "utf8")) : 0;
 await new Promise((r) => setTimeout(r, seconds * 1000));
 const state = ["passed", "failed", "pending", "unreachable"][code];
-const message = { passed: "GitHub: the full test matrix passed on " + sha.slice(0, 9), failed: "GitHub: Fork CI failed on " + sha.slice(0, 9) + ": Tests (server 3/6) (failure)", pending: "GitHub: Fork CI is still running", unreachable: "GitHub could not be asked: offline" }[state];
-console.log(json ? JSON.stringify({ state, message, names: state === "failed" ? ["Tests (server 3/6) (failure)"] : [] }) : message);
+const message = { passed: "GitHub: the full test matrix passed on " + sha.slice(0, 9), failed: "GitHub: Fork CI failed on " + sha.slice(0, 9) + ": " + job + " (failure)", pending: "GitHub: Fork CI is still running", unreachable: "GitHub could not be asked: offline" }[state];
+const failedFields = state === "failed" ? { run, failed: [{ id: 77, name: job, conclusion: "failure" }, { id: 78, name: "Fork CI", conclusion: "failure" }] } : {};
+console.log(json ? JSON.stringify({ state, message, names: state === "failed" ? [job + " (failure)"] : [], ...failedFields }) : message);
 process.exit(code);
 `,
   "greatstone-test-gate.sh": `#!/usr/bin/env bash
@@ -192,6 +210,7 @@ async function sandbox(t, { running = () => 0, liveRuns = null, issues = {} } = 
       GATE_SECONDS_FILE: join(root, "gate-seconds"),
       GH_GATE: join(root, "gh-gate"),
       GH_GATE_SECONDS: join(root, "gh-gate-seconds"),
+      GH_RERUN_REFUSED: join(root, "gh-rerun-refused"),
       ...extra,
     };
   };
@@ -344,7 +363,7 @@ test("GitHub red refuses with the failing jobs; GitHub out of reach fails withou
   assert.equal((await box.worker().done).code, 0);
   let item = box.state().items.find((i) => i.id === a.id);
   assert.equal(item.status, "failed");
-  assert.match(item.reason, /^GitHub: Fork CI failed on [0-9a-f]{9}: Tests \(server 3\/6\) \(failure\)$/);
+  assert.match(item.reason, /^GitHub: Fork CI failed on [0-9a-f]{9}: Tests \(server 3\/6\) \(failure\) \(after one rerun of the failed test jobs, run 4242 attempt 2\)$/);
   assert.ok(!box.callLines().some((c) => c.startsWith("gate ") || c.startsWith("release ")));
 
   const offline = box.merge("offline");
@@ -366,6 +385,96 @@ test("GitHub red refuses with the failing jobs; GitHub out of reach fails withou
   assert.equal((await box.worker().done).code, 0);
   assert.ok(box.callLines().includes(`gate ${pcAsked} yield=0`));
   assert.ok(!box.callLines().includes(`github ${pcAsked}`));
+});
+
+// GRE-9909: one test job red is often a flaky test (rq-58ca62, 23 Dec: one test stopped a release
+// and then passed 5 of 5 reruns on the same code). Only test jobs are rerun, once, at the same commit.
+const registerRows = (box) => box.fake.calls.filter((c) => c.what === "comment" && c.issueId === "GRE-483");
+
+test("only a test job red, then a green rerun at the same commit: it releases, and the test goes on the flaky-test register (GRE-9909)", async (t) => {
+  const box = await sandbox(t);
+  const head = box.merge("flaky");
+  writeFileSync(join(box.root, "gh-gate"), `${head} 1 0\n`);
+  const a = enqueue(box, "main", "Flaky");
+  assert.equal((await box.worker().done).code, 0);
+  const item = box.state().items.find((i) => i.id === a.id);
+  assert.equal(item.status, "released", JSON.stringify(item));
+  const calls = box.callLines();
+  assert.deepEqual(calls.filter((c) => /^(github|rerun) /.test(c)), [`github ${head}`, `rerun ${head} 4242`, `github ${head} attempt 4242:2`]);
+  assert.ok(calls.some((c) => c.startsWith("release ")), calls.join("\n"));
+  assert.deepEqual([item.rerun.commit, item.rerun.runId, item.rerun.failedAttempt, item.rerun.attempt, item.rerun.result], [head, 4242, 1, 2, "passed"]);
+  assert.equal(item.rerun.register, "filed on GRE-483");
+  const log = readFileSync(item.log, "utf8");
+  assert.match(log, /gate: rerun of run 4242 started \(attempt 2\)/);
+  assert.match(log, /gate: rerun of run 4242 \(attempt 2\) passed; flaky-test register: filed on GRE-483/);
+  const rows = registerRows(box);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].body.resume, undefined, "the register row wakes no one");
+  assert.match(rows[0].body.body, /`src\/a\.test\.ts > adds up` \(Tests \(server 3\/6\)\)/);
+  assert.match(rows[0].body.body, /run id 4242, attempt 1/);
+  assert.ok(rows[0].body.body.includes(`Commit: ${head}`));
+  assert.match(rows[0].body.body, /passed, so request rq-\w+ went on: this is a flaky test/);
+});
+
+test("only a test job red, then a red rerun: the request fails without releasing, after exactly one rerun, and the test is still filed (GRE-9909)", async (t) => {
+  const box = await sandbox(t);
+  const head = box.merge("broken");
+  writeFileSync(join(box.root, "gh-gate"), `${head} 1 1\n`);
+  const a = enqueue(box, "main", "Broken");
+  assert.equal((await box.worker().done).code, 0);
+  const item = box.state().items.find((i) => i.id === a.id);
+  assert.equal(item.status, "failed");
+  assert.match(item.reason, /after one rerun of the failed test jobs, run 4242 attempt 2\)$/);
+  const calls = box.callLines();
+  assert.deepEqual(calls.filter((c) => /^(github|rerun) /.test(c)), [`github ${head}`, `rerun ${head} 4242`, `github ${head} attempt 4242:2`]);
+  assert.ok(!calls.some((c) => c.startsWith("candidate ") || c.startsWith("release ")), calls.join("\n"));
+  assert.equal(item.rerun.result, "failed");
+  assert.match(readFileSync(item.log, "utf8"), /gate: rerun of run 4242 \(attempt 2\) failed; flaky-test register: filed on GRE-483/);
+  const rows = registerRows(box);
+  assert.equal(rows.length, 1);
+  assert.match(rows[0].body.body, /failed again, so request rq-\w+ failed/);
+
+  // The same request started again by a new worker (the old one stopped at the gate) never reruns twice.
+  box.cli(["cancel", a.id]);
+  const b = enqueue(box, "main", "Again");
+  writeFileSync(join(box.root, "release-queue", "queue.json"), JSON.stringify({ ...box.state(), items: box.state().items.map((i) => (i.id === b.id ? { ...i, rerun: { ...item.rerun } } : i)) }));
+  assert.equal((await box.worker().done).code, 0);
+  const again = box.state().items.find((i) => i.id === b.id);
+  assert.equal(again.status, "failed");
+  assert.equal(box.callLines().filter((c) => c.startsWith("rerun ")).length, 1, "never more than one rerun per request");
+  assert.match(readFileSync(again.log, "utf8"), /no rerun: request rq-\w+ already reran once \(run 4242\)/);
+});
+
+test("a non-test job red (build, typecheck, security) fails at once, with no rerun and no register row (GRE-9909)", async (t) => {
+  const box = await sandbox(t);
+  for (const job of ["Build", "Typecheck", "Tests (server security)"]) {
+    const head = box.merge(`red ${job}`);
+    writeFileSync(join(box.root, "gh-gate"), `${head} 1:${job} 0\n`);
+    const a = enqueue(box, "main", `Red ${job}`);
+    assert.equal((await box.worker().done).code, 0);
+    const item = box.state().items.find((i) => i.id === a.id);
+    assert.equal(item.status, "failed", job);
+    assert.equal(item.reason, `GitHub: Fork CI failed on ${head.slice(0, 9)}: ${job} (failure)`);
+    assert.equal(item.rerun, undefined, job);
+    assert.match(readFileSync(item.log, "utf8"), /gate: no rerun: not only test jobs failed/);
+  }
+  assert.ok(!box.callLines().some((c) => c.startsWith("rerun ") || c.startsWith("release ")), box.callLines().join("\n"));
+  assert.equal(registerRows(box).length, 0);
+});
+
+test("GitHub refuses the rerun: the request fails and the test is still filed (GRE-9909)", async (t) => {
+  const box = await sandbox(t);
+  const head = box.merge("refused");
+  writeFileSync(join(box.root, "gh-gate"), `${head} 1 0\n`);
+  writeFileSync(join(box.root, "gh-rerun-refused"), "");
+  const a = enqueue(box, "main", "Refused");
+  assert.equal((await box.worker().done).code, 0);
+  const item = box.state().items.find((i) => i.id === a.id);
+  assert.equal(item.status, "failed");
+  assert.match(item.reason, /the rerun of the failed test jobs did not start$/);
+  assert.equal(item.rerun.result, "not started");
+  assert.deepEqual(box.callLines().filter((c) => /^(github|rerun) /.test(c)), [`github ${head}`, `rerun ${head} 4242`]);
+  assert.match(registerRows(box)[0].body.body, /GitHub did not start the rerun/);
 });
 
 test("a GitHub check still running at the cap fails the request without releasing", async (t) => {
@@ -800,7 +909,7 @@ test("failed, cancelled and skipped each post one comment with the reason (GRE-9
     return list[0].body.body;
   };
   assert.equal(one("GRE-3"), `Release request ${skipped.id} for ${box.first} (${box.first.slice(0, 9)}) was skipped.\n\nReason: live already runs ${box.first.slice(0, 9)}; nothing to release\n\nLog: \`${byId[skipped.id].log}\``);
-  assert.match(one("GRE-1"), new RegExp(`^Release request ${failed.id} for main \\(${red.slice(0, 9)}\\) failed\\.\n\nReason: GitHub: Fork CI failed on ${red.slice(0, 9)}: Tests \\(server 3/6\\) \\(failure\\)\n\nLog: `));
+  assert.match(one("GRE-1"), new RegExp(`^Release request ${failed.id} for main \\(${red.slice(0, 9)}\\) failed\\.\n\nReason: GitHub: Fork CI failed on ${red.slice(0, 9)}: Tests \\(server 3/6\\) \\(failure\\) \\(after one rerun of the failed test jobs, run 4242 attempt 2\\)\n\nLog: `));
   assert.match(one("GRE-2"), new RegExp(`^Release request ${cancelled.id} for ${red} was cancelled\\.\n\nReason: cancelled by user:john\n\nLog: `));
 });
 

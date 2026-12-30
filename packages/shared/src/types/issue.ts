@@ -759,6 +759,11 @@ export interface IssueExecutionMonitorPolicy {
   timeoutAt?: string | null;
   maxAttempts?: number | null;
   recoveryPolicy?: IssueExecutionMonitorRecoveryPolicy | null;
+  /**
+   * True when the caller gave no maxAttempts or timeoutAt and the server set
+   * the default bound (GRE-9910). At that bound the manager is told.
+   */
+  defaultBound?: boolean;
 }
 
 export interface IssueExecutionPolicy {
@@ -789,6 +794,7 @@ export interface IssueExecutionMonitorState {
   timeoutAt?: string | null;
   maxAttempts?: number | null;
   recoveryPolicy?: IssueExecutionMonitorRecoveryPolicy | null;
+  defaultBound?: boolean;
   clearedAt: string | null;
   clearReason: IssueExecutionMonitorClearReason | null;
 }

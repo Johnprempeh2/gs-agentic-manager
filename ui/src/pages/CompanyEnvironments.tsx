@@ -2051,7 +2051,7 @@ export function CompanyEnvironments({ mode = "list" }: CompanyEnvironmentsProps)
                   <div
                     className={
                       probe.ok
-                        ? "mt-3 rounded bg-green-500/5 px-2.5 py-2 text-xs text-green-700"
+                        ? "mt-3 rounded bg-status-success/5 px-2.5 py-2 text-xs text-status-success-foreground"
                         : "mt-3 rounded bg-destructive/5 px-2.5 py-2 text-xs text-destructive"
                     }
                   >
@@ -2430,7 +2430,7 @@ export function CompanyEnvironments({ mode = "list" }: CompanyEnvironmentsProps)
                 </div>
               ) : null}
               {draftEnvironmentProbeMutation.data ? (
-                <div className={draftEnvironmentProbeMutation.data.ok ? "text-xs text-green-600" : "text-xs text-destructive"}>
+                <div className={draftEnvironmentProbeMutation.data.ok ? "text-xs text-status-success" : "text-xs text-destructive"}>
                   {draftEnvironmentProbeMutation.data.summary}
                 </div>
               ) : null}

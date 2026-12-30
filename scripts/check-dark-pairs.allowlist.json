@@ -1,0 +1,74 @@
+[
+  {
+    "file": "ui/src/components/SidebarNavItem.tsx",
+    "class": "bg-red-600/90",
+    "count": 1,
+    "reason": "Count pill that carries its own foreground (text-red-50), so the theme does not change its contrast. Confirmed as a real exception in GRE-9902."
+  },
+  {
+    "file": "ui/src/components/SwipeToArchive.tsx",
+    "class": "bg-emerald-600",
+    "count": 1,
+    "reason": "Solid swipe-action surface with its own text-white; the same in both themes. Confirmed as a real exception in GRE-9902."
+  },
+  {
+    "file": "ui/src/pages/InviteUxLab.tsx",
+    "class": "bg-zinc-100",
+    "count": 2,
+    "reason": "Selected tab on the invite lab page, which is a fixed dark mock-up (bg-zinc-950 panels) in both themes; the light tab is the design, not a missing pair (GRE-10144)."
+  },
+  {
+    "file": "ui/src/plugins/bridge-init.ts",
+    "class": "text-slate-600",
+    "count": 1,
+    "reason": "Status pill that sets its own light background (bg-slate-50), so the text sits on the same surface in both themes. Confirmed as a real exception in GRE-9902."
+  },
+  {
+    "file": "ui/src/plugins/bridge-init.ts",
+    "class": "text-emerald-700",
+    "count": 1,
+    "reason": "Plugin status pill (ok) that sets its own light background (bg-emerald-50), so the text sits on the same surface in both themes. Same exception as text-slate-600 above (GRE-9902); widened step in GRE-9954."
+  },
+  {
+    "file": "ui/src/plugins/bridge-init.ts",
+    "class": "text-amber-800",
+    "count": 1,
+    "reason": "Plugin status pill (warning) that sets its own light background (bg-amber-50), so the text sits on the same surface in both themes. Same exception as text-slate-600 above (GRE-9902); widened step in GRE-9954."
+  },
+  {
+    "file": "ui/src/plugins/bridge-init.ts",
+    "class": "text-red-700",
+    "count": 1,
+    "reason": "Plugin status pill (error) that sets its own light background (bg-red-50), so the text sits on the same surface in both themes. Same exception as text-slate-600 above (GRE-9902); widened step in GRE-9954."
+  },
+  {
+    "file": "ui/src/plugins/bridge-init.ts",
+    "class": "text-slate-700",
+    "count": 1,
+    "reason": "Plugin status pill (info) that sets its own light background (bg-slate-50), so the text sits on the same surface in both themes. Same exception as text-slate-600 above (GRE-9902); widened step in GRE-9954."
+  },
+  {
+    "file": "ui/src/plugins/bridge-init.ts",
+    "class": "bg-emerald-50",
+    "count": 1,
+    "reason": "Plugin status pill (ok): the light surface the allowlisted text-emerald-700 above sits on; the pill is the same in both themes by design (GRE-9902). Widened bg step in GRE-10144."
+  },
+  {
+    "file": "ui/src/plugins/bridge-init.ts",
+    "class": "bg-amber-50",
+    "count": 1,
+    "reason": "Plugin status pill (warning): the light surface the allowlisted text-amber-800 above sits on; the pill is the same in both themes by design (GRE-9902). Widened bg step in GRE-10144."
+  },
+  {
+    "file": "ui/src/plugins/bridge-init.ts",
+    "class": "bg-red-50",
+    "count": 1,
+    "reason": "Plugin status pill (error): the light surface the allowlisted text-red-700 above sits on; the pill is the same in both themes by design (GRE-9902). Widened bg step in GRE-10144."
+  },
+  {
+    "file": "ui/src/plugins/bridge-init.ts",
+    "class": "bg-slate-50",
+    "count": 2,
+    "reason": "Plugin status pills (info, pending): the light surface the allowlisted text-slate-600/700 above sit on; the pills are the same in both themes by design (GRE-9902). Widened bg step in GRE-10144."
+  }
+]

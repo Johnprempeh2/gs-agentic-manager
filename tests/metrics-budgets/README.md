@@ -69,6 +69,12 @@ table. `pnpm test:metrics:s2` fails the same way and prints the age on its
 `measured:` line. Fix: collect or measure again, then rerun the check
 (register row 102, GRE-837).
 
+A report file that is not there is marked `MISSING` and fails its row, and a
+`MISSING:` line after the table names it. The weekly workflow runs "Enforce CI
+budgets" with `if: always()`, so when one measuring step fails, the reports
+that were written are still judged and the job still fails (register row 942,
+GRE-9917).
+
 ## Omitted budgets
 
 A budget left out of a budget file (too noisy on that machine, or blocked by

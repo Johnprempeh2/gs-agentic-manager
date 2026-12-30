@@ -69,3 +69,26 @@ it("restores cleared defaults after switching back before the intermediate schem
   await act(async () => root?.render(view(firstType)));
   expect(set).toHaveBeenCalledExactlyOnceWith({ adapterSchemaValues: { model: "default-model" } });
 });
+
+// GRE-10268 (row 983): the combobox's icon-only chevron button has an accessible name.
+it("names the combobox chevron button for screen readers", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const adapterType = "combobox-a11y-test";
+  invalidateConfigSchemaCache(adapterType);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({ fields: [{ key: "flavour", label: "Flavour", type: "combobox", options: [{ label: "Alpha", value: "alpha" }, { label: "Beta", value: "beta" }] }] }),
+  }));
+  const props: AdapterConfigFieldsProps = {
+    mode: "create", isCreate: true, adapterType, section: "configuration",
+    values: { ...defaultCreateValues, adapterSchemaValues: { flavour: "alpha" } }, set: vi.fn(),
+    config: {}, eff: (_group, _field, original) => original, mark: vi.fn(), models: [],
+  };
+  const container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root?.render(<TooltipProvider><SchemaConfigFields {...props} /></TooltipProvider>));
+  const chevron = container.querySelector<HTMLButtonElement>('button[aria-label="Open options"]');
+  expect(chevron).not.toBeNull();
+  expect(chevron?.getAttribute("type")).toBe("button");
+});

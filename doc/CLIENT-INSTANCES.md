@@ -419,6 +419,17 @@ fails.
 `company.invites` also return 403 since GRE-107. `verify` proves they are
 hidden; it does not yet send a change request to each of them.
 
+To run all the setup script unit tests at once (the same command as the CI
+step "Client instance setup script tests" in `.github/workflows/fork-ci.yml`):
+
+```sh
+node cli/node_modules/tsx/dist/cli.mjs --test scripts/client-instance/*.test.ts
+```
+
+These files run under `tsx --test`, not vitest. `npx vitest run
+scripts/client-instance` finds 0 tests; that does not mean there are none.
+The `*.sandbox-test.sh` files start Postgres and stay manual.
+
 ## Billing account (GRE-1369)
 
 Each instance has one billing account record: plan, modules, fees, AI
@@ -542,6 +553,12 @@ scripts/client-instance.sh billing-archive --billing-config /etc/gsam/billing.en
   export fails or does not read back, `delete` stops and removes nothing.
   The retention end is the deletion day + the set years. The deletion record
   names the export file.
+
+Sandbox test: `scripts/client-instance/billing.sandbox-test.sh <empty scratch dir>`.
+It checks billing-export (same rows, a second run changes nothing, a stopped
+instance gives the same file), billing-archive (lists, removes nothing) and the
+AT-4.10 `delete` refusals (no billing config, no retention years, a failed
+export), then a `delete` that exports and names the export.
 
 ## Copy a drafted plan to the client (GRE-1190)
 

@@ -8586,6 +8586,21 @@ registry.registerPath({
 
 registry.registerPath({
   method: "get",
+  path: "/api/companies/{companyId}/activity/mine",
+  tags: ["activity"],
+  summary: "List what others did on the signed-in person's own tasks",
+  request: {
+    params: z.object({ companyId: z.string() }),
+    query: z.object({
+      since: z.string().datetime().optional(),
+      limit: z.coerce.number().int().min(1).max(200).optional(),
+    }),
+  },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
   path: "/api/companies/{companyId}/audit/agent-actions",
   tags: ["activity"],
   summary: "List agent action audit entries",
@@ -11031,7 +11046,7 @@ registry.registerPath({
   tags: ["issues"],
   summary: "Edit a queued issue comment",
   request: {
-    params: z.object({ id: z.string(), commentId: z.string() }),
+    params: z.object({ id: z.string(), commentId: z.string().uuid() }),
     body: jsonBody(
       z.object({
         queueId: z.string().min(1),
@@ -11079,7 +11094,7 @@ registry.registerPath({
   tags: ["issues"],
   summary: "Delete a queued issue comment",
   request: {
-    params: z.object({ id: z.string(), commentId: z.string() }),
+    params: z.object({ id: z.string(), commentId: z.string().uuid() }),
     body: jsonBody(
       z.object({
         queueId: z.string().min(1),
@@ -11107,7 +11122,7 @@ registry.registerPath({
       z.object({
         queueId: z.string().min(1),
         revision: z.string().min(1),
-        targetRunId: z.string().min(1),
+        targetRunId: z.string().uuid().nullable(),
       }),
     ),
   },
@@ -11127,12 +11142,12 @@ registry.registerPath({
   tags: ["issues"],
   summary: "Steer a queued issue comment into the active native run",
   request: {
-    params: z.object({ id: z.string(), commentId: z.string() }),
+    params: z.object({ id: z.string(), commentId: z.string().uuid() }),
     body: jsonBody(
       z.object({
         queueId: z.string().min(1),
         revision: z.string().min(1),
-        targetRunId: z.string().min(1),
+        targetRunId: z.string().uuid(),
       }),
     ),
   },

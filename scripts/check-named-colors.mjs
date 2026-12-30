@@ -3,9 +3,10 @@
  * check-named-colors.mjs
  *
  * Ratchet check for named Tailwind palette colour classes (`bg-amber-100`,
- * `text-red-600`, `dark:border-zinc-800/50`, ...) in `ui/src`. These name a
- * literal colour, not a semantic role, so new code should use the tokens in
- * `ui/src/index.css` instead (DESIGN.md rule 2).
+ * `text-red-600`, `dark:border-zinc-800/50`, ...) and raw black/white tints
+ * (`bg-black/[0.18]`, `text-white/80`, `bg-white`, ...) in `ui/src`. These
+ * name a literal colour, not a semantic role, so new code should use the
+ * tokens in `ui/src/index.css` instead (DESIGN.md rule 2).
  *
  * There are thousands of these today, so the check does not demand zero.
  * It compares each file's count with the saved baseline in
@@ -48,10 +49,15 @@ const UTILITY = [
   "stroke", "from", "via", "to", "decoration", "accent", "caret", "placeholder", "shadow",
 ].join("|");
 
+// A palette shade (`amber-100`) or a raw `black` / `white`; either may carry
+// an opacity suffix, numeric (`/50`) or arbitrary (`/[0.18]`).
+const COLOR = `(?:(?:${PALETTE})-(?:50|[1-9]00|950)|black|white)`;
+const OPACITY = `(?:/(?:\\d+|\\[[^\\]\\s]+\\]))?`;
+
 // Not glued to a longer identifier on either side; variant prefixes such as
 // `dark:` or `hover:` end in `:`, so the utility after them still matches.
 export const NAMED_COLOR_RE = new RegExp(
-  `(?<![\\w-])(?:${UTILITY})-(?:${PALETTE})-(?:50|[1-9]00|950)(?:/\\d+)?(?![\\w-])`,
+  `(?<![\\w-])(?:${UTILITY})-${COLOR}${OPACITY}(?![\\w-])`,
   "g",
 );
 

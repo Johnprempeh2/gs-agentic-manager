@@ -200,11 +200,11 @@
       "path": "r2.platformFailureRate",
       "samplesPath": "r2.platformFinished",
       "minSamples": 30,
-      "baseline": 0.00295,
-      "baselineSamples": 6810,
-      "baselineWindow": "5 weekly `pnpm metrics:collect` reports to 2026-11-09, 11-16, 11-23 (06-01-45 rerun), 11-30 and 12-07 (.lifecycle-baseline/metrics/<measuredAt>/metrics.json), re-baselined 2026-12-07 after the 7 Dec weekly run marked the row LOOSE (GRE-7661, GRE-7652). Baseline is the median weekly rate.",
-      "margin": "Limit 8% -> 1.5% (about 5x baseline). Weekly rates: 1.02% (24/2358), 0.36% (4/1117), 0.30% (2/677), 0.10% (1/1025), 0.18% (3/1633); worst week 3.45x baseline, 0.68x the limit. The counts are small, so the margin is wide: at ~1 000 runs a week, 1.5% is 15 failures where the baseline expects 3 (Poisson 95% upper bound ~7). The October weeks (1.1-2.0%, before the fixes) would now breach. Previous limit 8% (GRE-69, GRE-590).",
-      "max": 0.015
+      "baseline": 0.00188,
+      "baselineSamples": 8709,
+      "baselineWindow": "7 weekly `pnpm metrics:collect` reports to 2026-11-16, 11-23 (06-01-45 rerun), 11-30, 12-07, 12-14, 12-21 and 12-28 (.lifecycle-baseline/metrics/<measuredAt>/metrics.json), re-baselined 2026-12-28 after the 28 Dec weekly run marked the row LOOSE at 0/1166 (GRE-10181, GRE-10176). Baseline is the median weekly rate. The 11-09 week (24/2358, the tail before the fixes) is left out; the 0-failure week is kept so one quiet week does not set the baseline alone. Pooled rate over the window is 22/8709 = 0.25%. Previous baseline 0.00295 (GRE-7661).",
+      "margin": "Limit 1.5% -> 1.0% (about 5.3x baseline). Weekly rates: 0.36% (4/1117), 0.30% (2/677), 0.10% (1/1025), 0.18% (3/1633), 0.19% (3/1596), 0.60% (9/1495), 0.00% (0/1166); worst week 3.2x baseline, 0.60x the limit. At ~1 200 runs a week the baseline expects ~2 failures and 1.0% is 12 (Poisson 99.9% upper bound for a mean of 2.3 is ~9). The 11-09 week (1.02%) and the October weeks (1.1-2.0%) would breach. A week with 0 failures is always LOOSE (0x baseline); that alone is not a reason to re-baseline again. Previous limit 1.5% (GRE-7661).",
+      "max": 0.01
     },
     {
       "id": "r2-unattended-recovery-share",

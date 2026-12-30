@@ -222,7 +222,7 @@ export function NotificationSettings() {
           />
           <ChoiceRow
             label="A task I asked for is done"
-            description="An agent or a teammate finishes a task you created. It opens that task."
+            description="An agent or a teammate finishes a task you created, or every task under it. It opens that task."
             checked={prefs.finishedWork}
             onChange={(finishedWork) => change({ finishedWork })}
           />

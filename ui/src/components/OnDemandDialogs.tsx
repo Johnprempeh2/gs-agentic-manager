@@ -8,6 +8,7 @@ import { isOnboardingPath } from "../lib/onboarding-route";
 const loadNewIssueDialog = () => import("./NewIssueDialog");
 /** Quiet time after mount before the New task dialog's code is fetched ahead of a click. */
 export const NEW_ISSUE_DIALOG_PREFETCH_DELAY_MS = 3000;
+let newIssueDialogPrefetched = false;
 const NewIssueDialog = lazyPage(loadNewIssueDialog, "NewIssueDialog");
 const NewProjectDialog = lazyPage(() => import("./NewProjectDialog"), "NewProjectDialog");
 const NewGoalDialog = lazyPage(() => import("./NewGoalDialog"), "NewGoalDialog");
@@ -29,8 +30,17 @@ export function OnDemandCreateDialogs() {
   // but only after a quiet moment. The browser reports idle while a cold page
   // still waits on its own requests, and the dialog brings the Markdown editor
   // (about 20 files, 1 MB) that then queued ahead of the board's columns (GRE-8192).
+  // A navigation is not a quiet moment either: the wait restarts on each one, so
+  // on a slow machine the dialog's files do not land inside a task open (GRE-10170).
+  const { pathname } = useLocation();
   useEffect(() => {
-    const prefetch = () => void loadNewIssueDialog().catch(() => {});
+    if (newIssueDialogPrefetched) return;
+    const prefetch = () => {
+      newIssueDialogPrefetched = true;
+      void loadNewIssueDialog().catch(() => {
+        newIssueDialogPrefetched = false;
+      });
+    };
     let idleId: number | undefined;
     const timer = window.setTimeout(() => {
       if (typeof window.requestIdleCallback === "function") {
@@ -43,7 +53,7 @@ export function OnDemandCreateDialogs() {
       window.clearTimeout(timer);
       if (idleId !== undefined) window.cancelIdleCallback(idleId);
     };
-  }, []);
+  }, [pathname]);
 
   return (
     <Suspense fallback={null}>

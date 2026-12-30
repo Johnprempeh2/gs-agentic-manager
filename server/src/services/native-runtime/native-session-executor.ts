@@ -7,7 +7,7 @@ import {
 import { createNativeToolTrace, type NativeToolTrace } from "./native-tool-trace.js";
 import { createNativeGitHubAccess, type NativeGitHubAccess } from "./native-github-access.js";
 import { resolveGitHubOperationCredentials } from "../github-operation-credentials.js";
-import { bindManagedNativeCredentialTurn, completeManagedNativeCredentialTurn } from "./managed-native-credentials.js";
+import { bindManagedNativeCredentialTurn, completeManagedNativeCredentialTurn, removeLaunchCredentialsOnClose } from "./managed-native-credentials.js";
 import { createLocalNativeQuestionBridge } from "./local-native-question-bridge.js";
 import { readVerifiedRemoteWorkspaceFile } from "./remote-deliverable-file.js";
 import { copyBackCodexAuth } from "@greatstone/adapter-codex-local/server";
@@ -12794,7 +12794,18 @@ async function createRunnerdBackendWithinSessionClaim(
   });
   const boundManagedSessions = new WeakSet<NativeSession>();
   const wrapManagedSession = (session: NativeSession): NativeSession => {
-    if (!input.managedAiCredentialHome || input.execution.provider.kind !== "codex" || boundManagedSessions.has(session)) return session;
+    if (input.execution.provider.kind !== "codex" || boundManagedSessions.has(session)) return session;
+    if (!input.managedAiCredentialHome) {
+      // Upstream #27900: an agent's own API key is written to the local
+      // codex-home too. Remove it when the session closes so the key does not
+      // stay on disk after the provider stopped.
+      if (!remoteRunnerFilesystemRoot) {
+        removeLaunchCredentialsOnClose(session, async () => {
+          rmSync(join(root, "codex-home", "auth.json"), { force: true });
+        });
+      }
+      return session;
+    }
     boundManagedSessions.add(session);
     const remoteAuth = remoteRunnerFilesystemRoot ? posix.join(remoteRunnerFilesystemRoot, "codex-home", "auth.json") : null;
     const localAuth = join(root, "codex-home", "auth.json");

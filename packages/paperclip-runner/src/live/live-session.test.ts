@@ -1440,7 +1440,9 @@ describe("Capability live runnerd and Codex session", () => {
     expect((await store.load(replacement.id))?.status).toBe("suspended");
   });
 
-  it("durably resumes a distinct attempt, preserves partial usage, and deduplicates the semantic effect", async () => {
+  it("durably resumes a distinct attempt, preserves partial usage, and deduplicates the semantic effect", async ({
+    signal,
+  }) => {
     const state = providerState();
     const directory = await mkdtemp(join(tmpdir(), "capability-live-durable-"));
     const binding = {
@@ -1461,12 +1463,28 @@ describe("Capability live runnerd and Codex session", () => {
       turnTimeoutMs: 500,
     });
     state.holdAfterTool = true;
-    const killedTurn = captureTurnRejection(first.sendMessage("Apply idempotent progress once."));
-    await vi.waitFor(async () => {
-      expect((await firstStore.load(binding.sessionId))?.mockState).toContain(
-        "Progress persisted through the live Codex tool loop.",
-      );
+    const observed = observeSavedEffect(firstStore, {
+      ...binding,
+      turnId: "turn-1",
+      body: "Progress persisted through the live Codex tool loop.",
     });
+    const killedTurn = captureTurnRejection(first.sendMessage("Apply idempotent progress once."));
+    // Wait for the completed durable save, not a 1s polling clock: on a loaded
+    // runner the fsync'd checkpoint can land after vi.waitFor gives up. The
+    // 500ms turn timeout is expected to fire here and does not stop the tool
+    // loop, so it is not raced; the test's own deadline bounds this wait.
+    try {
+      await waitForSavedEffect(
+        observed.saved,
+        new Promise<never>(() => undefined),
+        signal,
+      );
+    } finally {
+      observed.restore();
+    }
+    expect((await firstStore.load(binding.sessionId))?.mockState).toContain(
+      "Progress persisted through the live Codex tool loop.",
+    );
     await expect(first.recordUsage({
       receiptId: "provider-response-1",
       providerResponseId: "response-1",
