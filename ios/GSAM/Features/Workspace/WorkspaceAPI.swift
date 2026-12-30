@@ -92,8 +92,20 @@ struct WSPipeline: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let lastActivityAt: Date?
     let archivedAt: Date?
     let stages: [WSStage]?
+    /// The fields its owner set up; only in the pipeline's own answer.
+    var fieldDefinitions: [WSPipelineField]?
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+/// One of a pipeline's own fields. `type` is the server's: text, long_text, number, boolean, date, select, multi_select, email, phone or url.
+struct WSPipelineField: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let key: String
+    let label: String
+    let type: String
+    var required: Bool?
+    var options: [String]?
 }
 
 /// A deal.
@@ -110,6 +122,20 @@ struct WSCase: Decodable, Equatable, Hashable, Identifiable, Sendable {
     var pendingSuggestion: JSONValue?
     /// The pipeline's own fields (intake form answers).
     var fields: [String: JSONValue]?
+
+    /// Where a deal keeps its value and currency, in the order the server's totals look.
+    static let valueKeys = ["dealValue", "value", "amount", "deal_value"]
+    static let currencyKeys = ["dealCurrency", "currency"]
+
+    /// The key its value is under, when it has one.
+    var valueKey: String? { Self.valueKeys.first { fields?[$0]?.wsNumber != nil } }
+
+    var currency: String? {
+        Self.currencyKeys.lazy.compactMap { key -> String? in
+            guard case let .string(code) = fields?[key], code.count == 3 else { return nil }
+            return code.uppercased()
+        }.first
+    }
 
     func hash(into hasher: inout Hasher) {
         hasher.combine(id)
@@ -143,14 +169,16 @@ struct WSCaseRow: Decodable, Equatable, Hashable, Identifiable, Sendable {
         return now.timeIntervalSince(entered) > 14 * 86_400
     }
 
-    /// The deal's value, when its fields carry one ("value", "amount" or
-    /// "dealValue", with an optional "currency" code).
+    /// The deal's value, when its fields carry one, with its currency code.
     var amount: (value: Double, currency: String?)? {
-        guard let fields = `case`.fields,
-              let value = ["value", "amount", "dealValue", "deal_value"].lazy.compactMap({ fields[$0]?.wsNumber }).first
-        else { return nil }
-        if case let .string(code) = fields["currency"], code.count == 3 { return (value, code.uppercased()) }
-        return (value, nil)
+        `case`.valueKey.flatMap { `case`.fields?[$0]?.wsNumber }.map { ($0, `case`.currency) }
+    }
+
+    /// "£8,400", or the bare number when the deal names no currency.
+    var amountText: String? {
+        amount.map { value, currency in
+            currency.map { value.formatted(.currency(code: $0).precision(.fractionLength(0))) } ?? value.formatted(.number.precision(.fractionLength(0 ... 2)))
+        }
     }
 }
 
@@ -275,7 +303,7 @@ extension JSONValue {
     var wsNumber: Double? {
         switch self {
         case let .number(value): value
-        case let .string(text): Double(text)
+        case let .string(text): Double(text.replacing(/[£$€,\s]/, with: "")) // "£1,200", as the server reads it
         default: nil
         }
     }
@@ -371,6 +399,11 @@ extension GSAMClient {
         let body: [String: JSONValue] = ["toStageKey": .string(toStageKey), "expectedVersion": .number(Double(expectedVersion))]
         let result: WSTransitionResult = try await send("POST", "/api/cases/\(id)/transition", rawBody: try JSONEncoder().encode(body))
         return result.case
+    }
+
+    /// Saves an edit. A 409 means it changed since `expectedVersion`, or an agent holds it.
+    func updateDeal(_ id: String, _ changes: [String: JSONValue]) async throws -> WSCase {
+        try await change("PATCH", "/api/cases/\(id)", changes)
     }
 
     func wsProjects(companyId: String, archived: Bool = false) async throws -> [WSProject] {

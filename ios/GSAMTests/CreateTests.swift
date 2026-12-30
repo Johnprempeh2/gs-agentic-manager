@@ -128,7 +128,7 @@ import UIKit
         [{"ok":true,"created":true,"case":{"id":"d9","title":"Northwind rollout","stageId":"s1","version":1,"organisationId":"o9"}}]
         """)
 
-        let deal = try await client.createDeal(pipelineId: "p1", title: "Northwind rollout", organisationId: "o9", stageKey: "lead", summary: nil)
+        let deal = try await client.createDeal(pipelineId: "p1", ["title": .string("Northwind rollout"), "organisationId": .string("o9"), "stageKey": .string("lead")])
 
         #expect(deal.id == "d9")
         let request = try #require(transport.sent.first)
@@ -142,7 +142,7 @@ import UIKit
         [{"ok":false,"caseKey":null,"error":{"status":422,"message":"Budget is required"}}]
         """)
         await #expect(throws: GSAMError.server(status: 422, message: "Budget is required")) {
-            try await client.createDeal(pipelineId: "p1", title: "Deal", organisationId: "o9", stageKey: nil, summary: nil)
+            try await client.createDeal(pipelineId: "p1", ["title": .string("Deal"), "organisationId": .string("o9")])
         }
         #expect(GSAMError.server(status: 422, message: "Budget is required").localizedDescription == "GSAM said: Budget is required")
     }
