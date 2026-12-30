@@ -3,7 +3,7 @@ import SwiftUI
 /// Over every screen of the sample company: says what it is, and the two ways on.
 struct SampleBar: View {
     let leave: () -> Void
-    @State private var asks = false
+    @Bindable private var guide = SampleGuide.shared
     @AppStorage(GSAMEnquiry.askedKey) private var askedAt = 0.0
 
     var body: some View {
@@ -18,7 +18,7 @@ struct SampleBar: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Sample company")
             Spacer(minLength: 0)
-            Button("Ask for your own") { asks = true }.foregroundStyle(GS.primary).fixedSize()
+            Button("Ask for your own") { guide.asksForOwn = true }.foregroundStyle(GS.primary).fixedSize()
             Button("Leave", action: leave).foregroundStyle(GS.foreground).fixedSize()
         }
         .font(GS.font(.footnote, .semibold))
@@ -28,6 +28,6 @@ struct SampleBar: View {
         .padding(.horizontal, GS.Space.margin)
         .padding(.vertical, 6)
         .background(GS.muted.ignoresSafeArea(edges: .top))
-        .sheet(isPresented: $asks) { NewToGSAMView(asked: askedAt > 0) }
+        .sheet(isPresented: $guide.asksForOwn) { NewToGSAMView(asked: askedAt > 0) }
     }
 }

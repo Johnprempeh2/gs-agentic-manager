@@ -201,7 +201,7 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     var meetingToWriteUp: String?
     /// Counts decisions taken off the Decisions list (the review screen), so its count reloads.
     var decided = 0
-    /// Counts agents hired or let go in Settings, so Today and Messages reload.
+    /// Counts agents hired or let go, and new leads, so Today and Messages reload.
     var teamChanged = 0
     /// A link from a URL (widget, Control Center, Shortcuts) or a quick action;
     /// HomeView opens it once it shows, so one picked while signing in still lands.

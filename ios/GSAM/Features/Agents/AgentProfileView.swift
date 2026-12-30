@@ -331,7 +331,7 @@ struct AgentDetailView: View {
         makingLead = true
         defer { makingLead = false }
         do {
-            await messages.apply(try await model.makeLead(row))
+            try await model.makeLead(row)
         } catch {
             leadError = error.localizedDescription
         }

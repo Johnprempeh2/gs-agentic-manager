@@ -61,6 +61,16 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 195...195, date: "2026-12-30", headline: "Things to try, and a proper place to choose your lead",
+              changes: [
+                  "The sample company gives you three things to try on Today: make a decision, ask Ada a question and give someone a job. Each one ticks itself off, then you can ask for your own GSAM.",
+                  "Default lead is a page of its own in Settings, with a tick beside your lead. Before, it closed Settings and opened the org chart.",
+                  "A new lead shows everywhere straight away: Ask, pinned chats and new chats. Before, some screens kept the old one until you opened the app again.",
+                  "Back works on a settings page you opened from a link, an alert or a chat. Before, it opened the same page again.",
+                  "Tap anywhere on a row such as Priority or Give to and its choices open. Before, only the word on the right worked.",
+                  "New task, Edit task, New project and Add to the group say when some choices could not load, with Try again. Before, the list only looked empty.",
+              ],
+              tags: [.today, .team, .settings, .tasks, .fixes]),
         Build(builds: 194...194, date: "2026-12-30", headline: "Try the whole app before you have a GSAM",
               changes: [
                   "New to GSAM? On the sign-in page tap Look around first, then Open the whole app. You get every screen, filled in for a made-up company.",

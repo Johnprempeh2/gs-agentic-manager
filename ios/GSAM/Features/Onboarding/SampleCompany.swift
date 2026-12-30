@@ -43,9 +43,12 @@ actor SampleServer: HTTPTransport {
     }
 
     private let now: @Sendable () -> Date
+    /// Tells the guide on Today what was tried.
+    private let did: @Sendable (SampleGuide.Step) -> Void
     private var data: Row
     private var tasks: [Row] = []
-    private var cards: [Row]
+    /// One that leaves was dealt with, whichever way.
+    private var cards: [Row] { didSet { if cards.count < oldValue.count { did(.decide) } } }
     private var notes: [String: [Note]] = [:]
     private var read: [String: Date] = [:]
     private var archived: Set<String> = []
@@ -55,8 +58,9 @@ actor SampleServer: HTTPTransport {
     private static let me = "sam"
     private static let missing = "This part is not in the sample company. It works in your own GSAM."
 
-    init(now: @escaping @Sendable () -> Date = { Date() }) {
+    init(now: @escaping @Sendable () -> Date = { Date() }, did: @escaping @Sendable (SampleGuide.Step) -> Void = { _ in }) {
         self.now = now
+        self.did = did
         let start = now()
         let file = Bundle.main.url(forResource: "SampleCompany", withExtension: "json").flatMap { try? Data(contentsOf: $0) } ?? Data("{}".utf8)
         data = Self.dated((try? JSONSerialization.jsonObject(with: file)) ?? [:], from: start) as? Row ?? [:]
@@ -107,6 +111,7 @@ actor SampleServer: HTTPTransport {
         switch shape {
         case "PATCH companies/*": set("companies", call.id(1), call.body); return row("companies", call.id(1))
         case "GET companies/*/agents": return rows("agents")
+        case "GET companies/*/default-chat-agent": return [:] as Row
         case "GET companies/*/user-directory":
             return ["users": rows("people").map { ["principalId": $0["id"] ?? "", "status": "active", "user": $0] as Row }]
         case "GET companies/*/labels", "GET companies/*/approvals": return call.id(2) == "labels" ? [] : approvals
@@ -268,6 +273,7 @@ actor SampleServer: HTTPTransport {
     }
 
     private func accept(_ task: String, _ agent: String) {
+        did(.give)
         answer(task, by: agent, "I have it. In your own GSAM I would start now, and come back here with the work.")
     }
 
@@ -385,6 +391,7 @@ actor SampleServer: HTTPTransport {
         if let same = notes[id]?.first(where: { $0.id == key }) { return comment(same, in: id) }
         let note = Note(id: key, by: Self.me, body: words, at: now())
         notes[id, default: []].append(note)
+        if id.hasPrefix("chat-") { did(.ask) }
         read[id] = note.at
         let holder = tasks.first { $0["id"] as? String == id }?["assigneeAgentId"] as? String
         if let agent = id.hasPrefix("chat-") ? String(id.dropFirst(5)) : id == "group" ? "noah" : holder {

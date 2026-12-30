@@ -61,7 +61,7 @@ enum FirstRunAction: Equatable, Sendable {
     /// (the New project sheet, the first conversation, the alerts permission, Quick starts).
     func link(prefix: String?) -> AppLink? {
         switch self {
-        case .chooseLead: .lead
+        case .chooseLead: .settings("lead")
         case .hireAgent: .settings("hire")
         case .addConnector: .settings(FirstRun.addConnectorSection)
         case .invite: .settings("invites")

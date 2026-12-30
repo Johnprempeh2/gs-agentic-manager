@@ -363,3 +363,60 @@ struct PhotoPickButton: View {
         }
     }
 }
+
+/// Who leads the team: the agent that new chats, Ask, the widgets and Siri go to.
+struct LeadSettingsView: View {
+    let context: SettingsContext
+    @State private var runner = SettingsRunner()
+
+    var body: some View {
+        SettingsScroll {
+            if let client = context.client, let companyId = context.companyId {
+                SettingsLoad {
+                    async let agents = client.agents(companyId: companyId)
+                    // Read again: this page may have changed it a moment ago.
+                    async let companies = client.companies()
+                    let team = try await agents.filter { $0.status != "terminated" }
+                    return (team, team.lead(preferring: try await companies.first { $0.id == companyId }?.defaultChatAgentId)?.id)
+                } content: { loaded, reload in
+                    let (team, lead) = loaded
+                    SettingsSection {
+                        ForEach(team) { agent in row(agent, isLead: agent.id == lead, client: client, companyId: companyId, reload: reload) }
+                    } footer: {
+                        Text(context.canManage ? "New chats, Ask, the widgets and Siri go to your lead. It shares the work out to the others." : "Only an owner or admin can change the lead.")
+                    }
+                }
+            }
+        }
+        .settingsErrors(runner)
+        .settingsPage("Default lead")
+        .sensoryFeedback(.selection, trigger: runner.busy) { was, _ in was }
+    }
+
+    private func row(_ agent: Agent, isLead: Bool, client: GSAMClient, companyId: String, reload: @escaping () async -> Void) -> some View {
+        Button {
+            Task {
+                guard await runner.run("Change the lead", { try await client.makeLead(agent.id, companyId: companyId) }) else { return }
+                NotificationRouter.shared.teamChanged += 1
+                await reload()
+            }
+        } label: {
+            HStack(spacing: GS.Space.m) {
+                Avatar(name: agent.name, imagePath: agent.avatarPath, size: 40, live: agent.isWorking).settingsPicture(width: 40).accessibilityHidden(true)
+                // A paused agent, or one still to be approved, cannot answer.
+                SettingsFact(title: agent.name, detail: FirstRun.canWork(agent) ? agent.title : [agent.title, "Can't lead while it is paused or waiting for approval"].compactMap(\.self).joined(separator: " · "))
+                Spacer(minLength: 0)
+                Image(systemName: isLead ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(isLead ? GS.primary : GS.mutedForeground)
+                    .contentTransition(.symbolEffect(.replace))
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .foregroundStyle(GS.foreground)
+        .disabled(!context.canManage || runner.busy || !FirstRun.canWork(agent))
+        .allowsHitTesting(!isLead)
+        .accessibilityAddTraits(isLead ? .isSelected : [])
+    }
+}

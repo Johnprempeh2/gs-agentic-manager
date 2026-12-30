@@ -154,6 +154,29 @@ struct SettingsLoad<Value, Content: View>: View {
     }
 }
 
+/// A form's choices. Nil only when they did not arrive: a list this login may not see, or an older server does not have, is empty.
+func choices<Choice>(_ load: () async throws -> [Choice]) async -> [Choice]? {
+    do {
+        return try await load()
+    } catch GSAMError.forbidden, GSAMError.server(status: 404, _), is CancellationError {
+        return []
+    } catch {
+        return nil
+    }
+}
+
+/// Said on a form when some choices did not arrive, so an empty list does not look like there is nothing to choose.
+struct ChoicesMissing: View {
+    let retry: () async -> Void
+
+    var body: some View {
+        SettingsSection {
+            Text("Some choices could not load. What you typed is kept.").font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
+            Button("Try again") { Task { await retry() } }
+        }
+    }
+}
+
 /// Runs a page's one-off changes (remove, revoke, approve): one at a time,
 /// Face ID first when sensitive, and the reason when the server says no.
 @MainActor

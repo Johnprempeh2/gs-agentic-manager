@@ -60,11 +60,11 @@ struct SettingsView: View {
     @State private var webPage: WebPage?
     @State private var confirmingSignOut = false
     @State private var showsTour = false
-    /// Pages to open once the company is known (a `gsam://settings/…` link).
-    private let startPath: [SettingsRoute]
+    /// Pages to open once the company is known (a `gsam://settings/…` link); emptied then, or Back would open them again.
+    @State private var startPath: [SettingsRoute]
 
     init(startPath: [SettingsRoute] = []) {
-        self.startPath = startPath
+        _startPath = State(initialValue: startPath)
     }
 
     /// The pages a settings link's section opens.
@@ -373,9 +373,6 @@ struct SettingsView: View {
         switch action {
         case .reportProblem: ReportProblem.shared.open()
         case .tour: showsTour = true
-        case .defaultLead:
-            dismiss()
-            NotificationRouter.shared.pendingLink = .open("gsam://settings/lead")
         case .openWebsite:
             if let url = account.webURL { webPage = WebPage(url: url) }
         }
@@ -395,6 +392,7 @@ struct SettingsView: View {
         case .problems: ProblemsSettingsView()
         case .whatsNew: WhatsNewList { dismiss() }
         case .company: CompanySettingsView(context: context)
+        case .lead: LeadSettingsView(context: context)
         case .stopCompany: CompanyStopSettingsView(context: context)
         case .exportCompany: ExportCompanyView(context: context)
         case .importCompany: ImportCompanyView(context: context)
@@ -489,11 +487,13 @@ struct SettingsView: View {
         async let companies = try? client.companies()
         async let access = try? client.settingsAccess()
         async let hidden = client.hiddenSettings()
-        self.companies = await companies ?? []
-        self.access = await access ?? .none
+        // Read again each time a page closes: one that fails keeps what is on screen.
+        if let companies = await companies { self.companies = companies }
+        if let access = await access { self.access = access }
         self.hidden = await hidden
+        guard !Task.isCancelled else { return }
         if companyId == nil { companyId = self.companies.first?.id }
-        if !startPath.isEmpty, path.isEmpty { path = startPath }
+        if !startPath.isEmpty { path = startPath; startPath = [] }
         #if DEBUG
         if !Task.isCancelled, let page = DemoMode.settingsPage {
             DemoMode.settingsPage = nil
@@ -799,34 +799,34 @@ struct SettingsPicker<Value: Hashable, Options: View>: View {
         self.options = options()
     }
 
+    /// The whole row opens the menu, not only its value. A menu picker writes its value in the
+    /// system's font and nothing changes that, so the button is ours.
     var body: some View {
-        // A value too long for the line goes under its title.
-        ViewThatFits(in: .horizontal) {
-            HStack { name; Spacer(minLength: GS.Space.s); picker.fixedSize() }
-            VStack(alignment: .leading, spacing: 0) { name; picker }
+        Menu {
+            Picker(title, selection: $selection) { options }.pickerStyle(.inline).labelsHidden()
+        } label: {
+            // A value too long for the line goes under its title.
+            ViewThatFits(in: .horizontal) {
+                HStack { name; Spacer(minLength: GS.Space.s); value.fixedSize() }
+                VStack(alignment: .leading, spacing: 0) { name; value }
+            }
+            .font(GS.font(.body)).foregroundStyle(GS.foreground).multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, minHeight: GS.Size.control, alignment: .leading)
+            .contentShape(Rectangle())
         }
+        .accessibilityLabel { value in Text(title); value }
     }
 
     private var name: some View { Text(title).accessibilityHidden(true) }
 
-    /// A menu picker writes its value in the system's font and nothing changes
-    /// that, so the button is ours: the chosen option as it is, and the arrows.
-    private var picker: some View {
-        Menu {
-            Picker(title, selection: $selection) { options }.pickerStyle(.inline).labelsHidden()
-        } label: {
-            HStack(spacing: GS.Space.xs) {
-                if let current { Text(current) } else {
-                    Group(subviews: options) { all in all.first { $0.containerValues.tag(for: Value.self) == selection } }
-                }
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(GS.font(.footnote, .semibold)).foregroundStyle(GS.primary).accessibilityHidden(true)
+    private var value: some View {
+        HStack(spacing: GS.Space.xs) {
+            if let current { Text(current) } else {
+                Group(subviews: options) { all in all.first { $0.containerValues.tag(for: Value.self) == selection } }
             }
-            .font(GS.font(.body)).foregroundStyle(GS.foreground).multilineTextAlignment(.leading)
-            .opacity(isEnabled ? 1 : 0.5)
-            .frame(minHeight: GS.Size.control)
-            .contentShape(Rectangle())
+            Image(systemName: "chevron.up.chevron.down")
+                .font(GS.font(.footnote, .semibold)).foregroundStyle(GS.primary).accessibilityHidden(true)
         }
-        .accessibilityLabel { value in Text(title); value }
+        .opacity(isEnabled ? 1 : 0.5)
     }
 }

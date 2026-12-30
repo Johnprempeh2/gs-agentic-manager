@@ -270,7 +270,7 @@ import UserNotifications
         #expect(FirstRunStep.project.action(liveAgents: 1) == .newProject)
         #expect(FirstRunStep.alerts.action(liveAgents: 1) == .turnOnAlerts)
 
-        #expect(FirstRunAction.chooseLead.link(prefix: "NWL") == .lead)
+        #expect(FirstRunAction.chooseLead.link(prefix: "NWL") == .settings("lead"))
         #expect(FirstRunAction.hireAgent.link(prefix: "NWL") == .settings("hire"))
         #expect(FirstRunAction.addConnector.link(prefix: "NWL") == .settings("add-connector"))
         #expect(FirstRunAction.invite.link(prefix: "NWL") == .settings("invites"))
@@ -283,8 +283,8 @@ import UserNotifications
         #expect(FirstRun.decisionsAction(alertsOn: false) == .turnOnAlerts)
         #expect(FirstRun.decisionsAction(alertsOn: true) == nil)
 
-        // The links land: the lead picker, and Settings › Connectors › Add.
-        #expect(AppLink(href: "gsam://settings/lead") == .lead)
+        // The links land: the Default lead page, and Settings › Connectors › Add.
+        #expect(SettingsView.path(forSection: "lead") == [.lead])
         #expect(AppLink(href: "gsam://settings/add-connector") == .settings("add-connector"))
         #expect(SettingsView.path(forSection: "add-connector") == [.connectors, .connectorCatalog])
         #expect(SettingsView.path(forSection: nil).isEmpty)

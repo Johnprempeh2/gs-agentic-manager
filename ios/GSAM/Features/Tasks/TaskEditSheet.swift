@@ -23,6 +23,7 @@ struct TaskEditSheet: View {
     @State private var goals: [WSGoal] = []
     @State private var labels: [TaskLabel] = []
     @State private var tasks: [TaskItem] = []
+    @State private var choicesMissing = false
 
     private var me: String { session.account.userId }
     private var unsaved: Bool { !draft.changes(from: original).isEmpty }
@@ -96,6 +97,7 @@ struct TaskEditSheet: View {
                     .lineLimit(4 ... 14)
                     .accessibilityLabel("Description")
             }
+            if choicesMissing { ChoicesMissing { await loadChoices() } }
             SettingsSection {
                 SettingsPicker("Status", selection: $draft.status, current: TaskItem.statusLabel(draft.status)) {
                     ForEach(TaskItem.statusOrder, id: \.self) { status in
@@ -211,7 +213,6 @@ struct TaskEditSheet: View {
     private func load() async {
         loadError = nil
         let client = session.client
-        let companyId = row.company.id
         do {
             let loaded = try await client.taskDetails(id: row.id)
             details = loaded
@@ -226,17 +227,27 @@ struct TaskEditSheet: View {
             loadError = error.localizedDescription
             return
         }
-        // The pickers' choices: one that fails leaves its list short, not the sheet.
-        async let people = try? client.people(companyId: companyId, except: me)
-        async let projects = try? client.wsProjects(companyId: companyId)
-        async let goals = try? client.wsGoals(companyId: companyId)
-        async let labels = try? client.labels(companyId: companyId)
-        async let tasks = try? client.tasks(companyId: companyId, statuses: ["backlog", "todo", "in_progress", "in_review", "blocked"])
-        self.people = await people ?? []
-        self.projects = (await projects ?? []).filter { $0.archivedAt == nil }
-        self.goals = await goals ?? []
-        self.labels = await labels ?? []
-        self.tasks = (await tasks ?? []).filter { $0.id != row.id }
+        await loadChoices()
+    }
+
+    /// The pickers' choices: one that fails leaves its list short and says so; the sheet still works.
+    private func loadChoices() async {
+        let client = session.client
+        let companyId = row.company.id
+        let me = me
+        async let people = choices { try await client.people(companyId: companyId, except: me) }
+        async let projects = choices { try await client.wsProjects(companyId: companyId) }
+        async let goals = choices { try await client.wsGoals(companyId: companyId) }
+        async let labels = choices { try await client.labels(companyId: companyId) }
+        async let tasks = choices { try await client.tasks(companyId: companyId, statuses: ["backlog", "todo", "in_progress", "in_review", "blocked"]) }
+        let loaded = await (people, projects, goals, labels, tasks)
+        guard !Task.isCancelled else { return }
+        if let people = loaded.0 { self.people = people }
+        if let projects = loaded.1 { self.projects = projects.filter { $0.archivedAt == nil } }
+        if let goals = loaded.2 { self.goals = goals }
+        if let labels = loaded.3 { self.labels = labels }
+        if let tasks = loaded.4 { self.tasks = tasks.filter { $0.id != row.id } }
+        choicesMissing = loaded.0 == nil || loaded.1 == nil || loaded.2 == nil || loaded.3 == nil || loaded.4 == nil
     }
 
     private func save() async {

@@ -71,7 +71,7 @@ import UIKit
             .map(\.target) == [.settings("notifications")])
         // The default lead opens the native lead picker.
         let lead = ChatLinkCards.cards(in: "gsam://settings/lead", server: Self.server)
-        #expect(lead.map(\.target) == [.lead])
+        #expect(lead.map(\.target) == [.settings("lead")])
         #expect(lead.first?.title == "Default lead")
         // And as a link from outside, through the same routing.
         #expect(DeepLink(url: URL(string: "gsam://settings/notifications")!) == .open("gsam://settings/notifications"))

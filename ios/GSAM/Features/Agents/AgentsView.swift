@@ -89,7 +89,7 @@ struct AgentsView: View {
     private var content: some View {
         Group {
             if showsChart, case let .loaded(rows) = model.state {
-                OrgChartView(rows: rows, model: model, messages: messages, showsCompany: session.companies.count > 1)
+                OrgChartView(rows: rows, model: model, showsCompany: session.companies.count > 1)
             } else {
                 list
             }

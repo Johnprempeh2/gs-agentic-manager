@@ -3,7 +3,7 @@ import Foundation
 /// Where a settings row goes inside the app.
 enum SettingsRoute: Hashable {
     case profile, personalKeys, notifications, appearance, shareLook, widgets, anotherDevice, problems, whatsNew
-    case company, stopCompany, exportCompany, importCompany, deleteCompany, members, member(String), invites, secrets, integrations
+    case company, lead, stopCompany, exportCompany, importCompany, deleteCompany, members, member(String), invites, secrets, integrations
     case skills, skill(String), skillText(String, String, editable: Bool)
     case agents, agentSetup(String), agentInstructions(String), agentFile(String, String, editable: Bool), hire
     case budgets, costs, billing
@@ -21,7 +21,7 @@ enum SettingsRoute: Hashable {
 
 /// Things a row does instead of opening a page.
 enum SettingsAction: Hashable {
-    case reportProblem, tour, defaultLead, openWebsite
+    case reportProblem, tour, openWebsite
 }
 
 /// One setting, searchable. The groups and rows of Settings come from this
@@ -143,7 +143,7 @@ enum SettingsCatalog {
                      subtitle: "Name, logo, working hours, hiring approval",
                      keywords: ["organisation", "organization", "rename", "approval", "hire", "logo", "working hours", "timezone", "colour"], destination: .page(.company)),
         SettingsItem(id: "lead", group: .company, title: "Default lead", symbol: "star.circle",
-                     keywords: ["lead agent", "chat", "ceo", "default chat agent"], needs: .manager, destination: .action(.defaultLead)),
+                     keywords: ["lead agent", "chat", "ceo", "default chat agent"], needs: .manager, destination: .page(.lead)),
         SettingsItem(id: "members", group: .company, title: "Members and roles", symbol: "person.2",
                      keywords: ["people", "team", "users", "permissions", "access", "owner", "admin", "viewer", "join requests"],
                      needs: .manager, hiddenKey: "company.members", destination: .page(.members)),
