@@ -15,6 +15,7 @@ import {
 import { memoryRoutes } from "../routes/memory.js";
 import { memoryToolRoutes } from "../routes/memory-tools.js";
 import { companyMemoryEnabled } from "../services/memory-gateway/service.js";
+import { MY_WORK_CONTRIBUTE_ERROR, MY_WORK_SKIPPED_NOTE } from "../services/memory-tools.js";
 import type { MemoryEngine, MemoryEngineDocument } from "../services/memory-gateway/engine.js";
 import {
   describeEmbeddedPostgres,
@@ -157,6 +158,37 @@ describeEmbeddedPostgres("agent memory tools (MCP)", () => {
 
     const got = await callTool(app, "memory_get", { recordId: record.id });
     expect(got.body.result.structuredContent.content).toBe("Kestrel Works pays on 30-day terms");
+  });
+
+  // GRE-10394: every agent is offered `my_work`; one with no person scope gets a note, not an error.
+  it("skips my_work with a note when the agent has no person scope", async () => {
+    const { companyId, asRun, board } = await setup("NoPerson");
+    const base = `/api/companies/${companyId}/memory`;
+    await request(board).patch(`${base}/settings`).send({ enabled: true, retainMode: "chunks" });
+    const org = (await request(board).get(`${base}/scopes`)).body.find((scope: { kind: string }) => scope.kind === "organization");
+    const saved = await request(board).post(`${base}/records`).send({ scopeId: org.id, content: "Invoices go out on the first working day" });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    const run = await seedRun(companyId, "Flint");
+    const app = asRun(run.agentId, run.runId);
+
+    const only = await callTool(app, "memory_recall", { query: "invoices", scopes: ["my_work"] });
+    expect(only.body.result.isError).toBeUndefined();
+    expect(only.body.result.structuredContent).toMatchObject({ available: true, results: [], scopeNote: MY_WORK_SKIPPED_NOTE });
+
+    const mixed = await callTool(app, "memory_recall", { query: "invoices", scopes: ["my_work", "organization"] });
+    expect(mixed.body.result.isError).toBeUndefined();
+    expect(mixed.body.result.structuredContent.scopeNote).toBe(MY_WORK_SKIPPED_NOTE);
+    expect(mixed.body.result.structuredContent.results.map((hit: { record: { id: string } }) => hit.record.id)).toEqual([saved.body.record.id]);
+
+    // Without `my_work` the answer carries no note.
+    const plain = await callTool(app, "memory_recall", { query: "invoices", scopes: ["organization"] });
+    expect(plain.body.result.structuredContent.scopeNote).toBeUndefined();
+
+    const write = await callTool(app, "memory_contribute", { content: "x", scope: "my_work" });
+    expect(write.body.result).toMatchObject({ isError: true, content: [{ text: MY_WORK_CONTRIBUTE_ERROR }] });
+    // A bank name that does not resolve still fails as before.
+    const byBank = await callTool(app, "memory_recall", { query: "invoices", scopes: ["greatstone-nobody"] });
+    expect(byBank.body.result).toMatchObject({ isError: true, content: [{ text: "Memory scope not found" }] });
   });
 
   it("rejects forged identity in arguments and runs that are not the caller's", async () => {
