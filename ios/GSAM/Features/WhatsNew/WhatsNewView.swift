@@ -46,7 +46,7 @@ struct WhatsNewSheet: View {
                         .font(GS.font(size: 30, .bold, relativeTo: .largeTitle))
                         .foregroundStyle(GS.foreground)
                         .accessibilityAddTraits(.isHeader)
-                    Text("Since your last update")
+                    Text("The best of what is new since you last looked")
                         .font(GS.font(.subheadline, .medium))
                         .foregroundStyle(GS.mutedForeground)
                 }
