@@ -342,6 +342,8 @@ struct ProjectView: View {
                         .font(GS.font(.title3, .bold))
                         .foregroundStyle(GS.foreground)
                         .gsLineLimit(2)
+                        // The list's header row offers too little height for a second line.
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityAddTraits(.isHeader)
                     if let health = ProjectHealth.of(project, blocked: progress.blocked) { health.pill }
@@ -728,6 +730,7 @@ struct FocusSessionRow: View {
                 Image(systemName: session.isDone ? "checkmark.bubble" : "bubble.left.and.text.bubble.right")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(session.isDone ? GS.mutedForeground : GS.primary)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .frame(width: 40, height: 40)
                     .background(Circle().fill((session.isDone ? GS.mutedForeground : GS.primary).opacity(0.12)))
                 if session.isUnread {
@@ -738,13 +741,15 @@ struct FocusSessionRow: View {
             }
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                // The time goes under the title at the largest sizes, so a word never breaks.
+                GSAdaptiveStack(horizontal: .firstTextBaseline, spacing: 6) {
                     Text(session.task.title)
                         .font(GS.font(.subheadline, session.isUnread ? .bold : .semibold))
                         .foregroundStyle(session.isDone ? GS.mutedForeground : GS.foreground)
                         .gsLineLimit(2)
                         .multilineTextAlignment(.leading)
-                    Spacer(minLength: 0)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Text(session.activityAt.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))
                         .font(GS.font(.caption2))
                         .foregroundStyle(session.isUnread ? GS.primary : GS.mutedForeground)

@@ -283,7 +283,8 @@ extension DecisionCard {
     func waitingLabel(now: Date = .now) -> String {
         let seconds = max(60, now.timeIntervalSince(waitingSinceOrActivity))
         let age = Duration.seconds(seconds).formatted(.units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 1))
-        return "Waiting \(age)"
+        // "2 hrs" stays on one line.
+        return "Waiting \(age.replacing(" ", with: "\u{00A0}"))"
     }
 
     var notNowAction: DecisionCardAction? {
