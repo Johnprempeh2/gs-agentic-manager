@@ -91,6 +91,30 @@ import UIKit
         #expect(again.image == nil && BackdropPhoto(file: file).image == nil)
     }
 
+    /// A logo on white: a navy word in thin strokes, an orange dot and grey small print.
+    private func logo(_ colours: [UIColor], paper: UIColor?) -> Data {
+        UIGraphicsImageRenderer(size: CGSize(width: 900, height: 200)).pngData { context in
+            if let paper { paper.setFill(); context.fill(CGRect(x: 0, y: 0, width: 900, height: 200)) }
+            for (index, colour) in colours.enumerated() {
+                colour.setFill()
+                for stroke in 0..<(12 - index * 4) { context.cgContext.fillEllipse(in: CGRect(x: index * 420 + stroke * 30, y: 30, width: 12, height: 140)) }
+            }
+        }
+    }
+
+    private func isNear(_ a: UInt32, _ b: UInt32) -> Bool { (a.parts - b.parts).max() < 0.05 && (b.parts - a.parts).max() < 0.05 }
+
+    @Test func aLogoGivesItsColours() throws {
+        let navy = UIColor(red: 0.05, green: 0.15, blue: 0.45, alpha: 1), orange = UIColor(red: 1, green: 0.5, blue: 0, alpha: 1)
+        for paper in [UIColor.white, .black, nil] {
+            let found = try #require(LogoColours.find(in: logo([navy, orange], paper: paper)))
+            #expect(found.count == 2)
+            #expect(found.contains { isNear($0, 0x0D2673) } && found.contains { isNear($0, 0xFF8000) }, "\(found.map { String($0, radix: 16) })")
+        }
+        #expect(LogoColours.find(in: logo([.black, .gray], paper: .white)) == [])
+        #expect(LogoColours.find(in: Data("not a picture".utf8)) == nil)
+    }
+
     /// The widgets cannot see the app's settings, so the app hands its theme over.
     @MainActor @Test func widgetsAreHandedTheTheme() {
         let before = (ThemeChoice.wear(ThemeChoice.shared), ThemeChoice.colour)

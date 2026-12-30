@@ -38,14 +38,7 @@ import UIKit
     /// Read from a small copy without its last twentieth at each end: one dark rock
     /// does not fade the whole view.
     private static func ends(of picture: UIImage) -> (dark: SIMD3<Double>, light: SIMD3<Double>) {
-        let side = 32
-        var bytes = [UInt8](repeating: 0, count: side * side * 4)
-        guard let small = picture.cgImage,
-              let context = CGContext(data: &bytes, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
-        else { return (.zero, .one) }
-        context.interpolationQuality = .medium
-        context.draw(small, in: CGRect(x: 0, y: 0, width: side, height: side))
+        guard let bytes = picture.pixels(side: 32, quality: .medium) else { return (.zero, .one) }
         // In small steps: GitHub's Macs give up on this as one expression.
         var colours: [SIMD3<Double>] = []
         for at in stride(from: 0, to: bytes.count, by: 4) {
