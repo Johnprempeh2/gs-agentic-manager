@@ -105,6 +105,7 @@ import UIKit
             let decision = try Self.decision(items: [Self.item("int", kind)])
             #expect(decision.card.answerRefs == [QuestionRef(issueId: "i1", interactionId: "int", kind: kind)])
             #expect(decision.card.primaryAction?.label == "Answer")
+            #expect(decision.card.swipeYes == nil)
             #expect(TriageStep.for(decision.card.primaryAction) == .ask(.answerQuestions))
         }
         // Only a kind the app does not know falls back, and says so.

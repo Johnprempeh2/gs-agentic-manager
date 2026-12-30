@@ -167,6 +167,7 @@ import UIKit
         transport.on("POST /api/approvals/ap1/approve", json: "{}")
         let (model, decision) = try await loaded()
         let approve = try #require(decision.card.primaryAction)
+        #expect(decision.card.swipeYes?.id == approve.id)
 
         // Suggested replies give way to a card under the last message, and to an answer
         // given since; a newer message gets them back.
