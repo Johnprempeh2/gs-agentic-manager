@@ -54,7 +54,7 @@ struct PulseView: View {
     }
     private var problem: String? {
         if !data.signedIn { return "Open GSAM to sign in." }
-        if data.failed { return "Can't reach GSAM. Is Tailscale on?" }
+        if data.failed { return "Can't reach GSAM right now." }
         return nil
     }
 
@@ -117,13 +117,13 @@ struct PulseView: View {
     @ViewBuilder private func stat(_ value: Int, _ label: String, _ symbol: String, hot: Bool, wide: Bool) -> some View {
         if wide {
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(value)").font(W.font(28)).foregroundStyle(hot ? accent : .primary).minimumScaleFactor(0.6)
+                Text(data.known ? "\(value)" : "–").font(W.font(28)).foregroundStyle(hot ? accent : .primary).minimumScaleFactor(0.6)
                 Label(label, systemImage: symbol).font(W.font(11, "Montserrat-Medium")).foregroundStyle(.soft).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             HStack(spacing: 6) {
-                Text("\(value)").font(W.font(22)).foregroundStyle(hot ? accent : .primary).minimumScaleFactor(0.6)
+                Text(data.known ? "\(value)" : "–").font(W.font(22)).foregroundStyle(hot ? accent : .primary).minimumScaleFactor(0.6)
                 Text(label).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.soft).lineLimit(1)
                 Spacer(minLength: 0)
             }
@@ -199,7 +199,7 @@ struct TeamView: View {
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(working.count) agents working now")
+            .accessibilityLabel(message == nil ? "\(working.count) agents working now" : "Working now")
             if let message {
                 Spacer(minLength: 0)
                 Text(message).font(W.font(13, "Montserrat-Medium")).foregroundStyle(.soft)
@@ -229,7 +229,7 @@ struct TeamView: View {
 
     private var message: String? {
         if !entry.team.signedIn { return "Open GSAM to sign in." }
-        if entry.team.failed { return "Can't reach GSAM. Is Tailscale on?" }
+        if entry.team.failed { return "Can't reach GSAM right now." }
         if working.isEmpty { return entry.team.members.isEmpty ? "No agents yet." : "Nobody is working right now." }
         return nil
     }

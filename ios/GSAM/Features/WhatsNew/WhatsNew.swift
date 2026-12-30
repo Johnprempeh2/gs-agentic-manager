@@ -58,6 +58,8 @@ enum WhatsNew {
     /// The best of each build, in a line; the update log has everything. A test
     /// fails once this falls ten builds behind.
     static let all: [Entry] = [
+        Entry(build: 192, symbol: "square.and.arrow.up", title: "Share a page, or carry on elsewhere",
+              detail: "Tap Share on a task or project. With Handoff, it opens on your computer too.", link: .link(.tasks)),
         Entry(build: 190, symbol: "flag", title: "See what to move first",
               detail: "On Today, Blocked starts with the task that holds up the most others, and its next step.", link: .link(.today)),
         Entry(build: 182, symbol: "qrcode", title: "Share your look with your team",

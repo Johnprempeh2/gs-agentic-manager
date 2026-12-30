@@ -52,6 +52,8 @@
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>INSendMessageIntent</string>
+		<!-- Handoff: the page open on another device (PageLink.swift). -->
+		<string>com.greatstone.gsam.page</string>
 	</array>
 </dict>
 </plist>

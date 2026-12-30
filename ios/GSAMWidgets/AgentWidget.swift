@@ -128,7 +128,7 @@ struct AgentView: View {
 
     private var emptyText: String {
         if !entry.team.signedIn { return "Open GSAM to sign in." }
-        if entry.team.failed { return "Can't reach GSAM. Is Tailscale on?" }
+        if entry.team.failed { return "Can't reach GSAM right now." }
         return "That agent is not on the team any more."
     }
 

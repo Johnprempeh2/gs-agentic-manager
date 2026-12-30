@@ -44,6 +44,7 @@ struct WSDealDetailView: View {
         .tint(GS.primary)
         .navigationTitle(deal?.case.caseKey ?? "Deal")
         .navigationBarTitleDisplayMode(.inline)
+        .pageLink(deal?.case.title ?? "Deal", deal.map { "pipelines/\(model.pipeline.id)/items/\($0.id)" }, company: model.company)
         .task { await loadEvents() }
         .refreshable { await model.load(); await loadEvents() }
     }
