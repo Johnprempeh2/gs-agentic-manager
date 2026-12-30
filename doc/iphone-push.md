@@ -25,6 +25,8 @@ The payload has `url` (the page to open) and `companyId`. Two kinds of push also
 
 A summary of several decisions, an outage notice and the other pushes have no category. Web push does not get `cardId`.
 
+Every visible push also has `aps.filter-criteria`: `message`, `decision` or `update` (everything else). A Focus filter in the app sorts by it, so a person can let only some of them through while a Focus is on. iOS does the filtering on the phone.
+
 ## Keeping the Lock Screen current
 
 When an agent finishes a task under a conversation the person started, the server checks how many of that conversation's tasks are done (cancelled ones do not count):
