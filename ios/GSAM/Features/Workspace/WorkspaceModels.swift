@@ -169,7 +169,7 @@ final class PipelineBoardModel {
     private(set) var state: LoadState<[WSColumn]> = .loading
     private(set) var pipeline: WSPipeline
     private(set) var moving: Set<String> = []
-    /// The company's clients by id, for the deal cards; loaded once.
+    /// The company's clients by id, for the deal cards; loaded again when a deal names one that is not here.
     private(set) var organisations: [String: WSOrganisation] = [:]
     /// Bumps on each successful move, for the haptic.
     private(set) var moves = 0
@@ -211,7 +211,7 @@ final class PipelineBoardModel {
             let (loaded, rows) = try await (detail, deals)
             pipeline = loaded
             state = .loaded(Self.columns(stages: loaded.stages ?? pipeline.stages ?? [], deals: rows))
-            if organisations.isEmpty, let company, rows.contains(where: { $0.case.organisationId != nil }),
+            if let company, rows.contains(where: { $0.case.organisationId.map { organisations[$0] == nil } ?? false }),
                let orgs = try? await client.wsOrganisations(companyId: company.id, pipelineId: id) {
                 // Clients may be switched off; the cards just go without.
                 organisations = Dictionary(orgs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -223,6 +223,29 @@ final class PipelineBoardModel {
         } catch {
             state = .failed(message: error.localizedDescription)
         }
+    }
+
+    /// The deal as the board has it now.
+    func deal(_ id: String) -> WSCaseRow? { columns.lazy.flatMap(\.deals).first { $0.id == id } }
+
+    /// Saves an edit. `changes` gets the newest deal, so saving again after somebody else's change keeps both.
+    func edit(_ id: String, client: WSOrganisation?, _ changes: (WSCase) -> [String: JSONValue]) async throws -> WSCase {
+        guard var deal = deal(id) else { throw GSAMError.server(status: 404, message: "This deal is no longer open on the board.") }
+        var body = changes(deal.case)
+        guard !body.isEmpty else { return deal.case }
+        body["expectedVersion"] = .number(Double(deal.case.version))
+        do {
+            deal.case = try await session.client.updateDeal(id, body)
+        } catch let GSAMError.server(status, message) where status == 409 {
+            await load()
+            let isHeld = message?.localizedCaseInsensitiveContains("lease") == true
+            throw GSAMError.server(status: status, message: isHeld
+                ? "An agent is working on this deal right now. Try again in a few minutes."
+                : "Somebody else changed this deal just now. Save again to add your changes to theirs.")
+        }
+        if let client { organisations[client.id] = client }
+        apply(deal)
+        return deal.case
     }
 
     /// Moves a deal to another stage: on the board now, then on the server.

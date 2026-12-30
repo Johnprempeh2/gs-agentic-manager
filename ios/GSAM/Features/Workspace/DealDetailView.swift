@@ -2,21 +2,51 @@ import SwiftUI
 
 /// One thing that happened to a deal (moved, edited, a task linked…).
 struct WSCaseEvent: Decodable, Equatable, Identifiable, Sendable {
-    let id: String
-    let kind: String
-    let createdAt: Date
-    let actorAgentName: String?
+    struct Named: Decodable, Equatable, Sendable { let name: String }
 
-    /// "stage_changed" → "Stage changed".
+    let id: String
+    let type: String
+    let createdAt: Date
+    var toStage: Named?
+    var actorAgent: Named?
+
+    /// In plain words. One this version does not know: "drift_acknowledged" → "Drift acknowledged".
     var label: String {
-        let words = kind.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: ".", with: " ")
-        return words.prefix(1).uppercased() + words.dropFirst()
+        switch type {
+        case "ingested": "Added"
+        case "updated": "Details changed"
+        case "transitioned", "transition_forced": "Moved to \(toStage?.name ?? "another stage")"
+        case "transition_suggested": "A move was suggested"
+        case "suggestion_resolved": "Suggestion answered"
+        case "review_decided": "Review finished"
+        case "conversation_opened": "Conversation started"
+        case "issue_linked": "Linked to a task"
+        case "issue_unlinked": "Task link removed"
+        case "claimed": "Work started"
+        case "lease_released", "lease_expired": "Work stopped"
+        case "automation_executed": "Automation ran"
+        case "automation_failed": "Automation needs attention"
+        default: WSDealDetailView.humanize(type)
+        }
     }
 }
 
 extension GSAMClient {
+    /// The newest 50 things that happened to a deal, newest first.
+    /// The server only counts from the oldest, so every page is read.
     func wsDealEvents(id: String) async throws -> [WSCaseEvent] {
-        try await send("GET", "/api/cases/\(id)/events", query: ["limit": "30"])
+        struct Page: Decodable {
+            struct Place: Decodable { let nextOffset: Int? }
+            let items: [WSCaseEvent]
+            let pagination: Place
+        }
+        var events: [WSCaseEvent] = [], next: Int? = 0
+        while let offset = next {
+            let page: Page = try await send("GET", "/api/cases/\(id)/events", query: ["limit": "100", "offset": "\(offset)"])
+            events += page.items
+            next = page.pagination.nextOffset
+        }
+        return Array(events.reversed().prefix(50))
     }
 }
 
@@ -29,8 +59,9 @@ struct WSDealDetailView: View {
     let dealId: String
     let model: PipelineBoardModel
     @State private var events: LoadState<[WSCaseEvent]> = .loading
+    @State private var editing: WSCaseRow?
 
-    private var deal: WSCaseRow? { model.columns.lazy.flatMap(\.deals).first { $0.id == dealId } }
+    private var deal: WSCaseRow? { model.deal(dealId) }
 
     var body: some View {
         Group {
@@ -45,7 +76,17 @@ struct WSDealDetailView: View {
         .navigationTitle(deal?.case.caseKey ?? "Deal")
         .navigationBarTitleDisplayMode(.inline)
         .pageLink(deal?.case.title ?? "Deal", deal.map { "pipelines/\(model.pipeline.id)/items/\($0.id)" }, company: model.company)
-        .task { await loadEvents() }
+        .toolbar {
+            if let deal { ToolbarItem(placement: .topBarTrailing) { Button("Edit") { editing = deal } } }
+        }
+        .sheet(item: $editing) { deal in
+            DealSheet(model: model, editing: deal) { _ in
+                editing = nil
+                Task { await loadEvents() }
+            }
+        }
+        // Again after each move, so the history has it.
+        .task(id: model.moves) { await loadEvents() }
         .refreshable { await model.load(); await loadEvents() }
     }
 
@@ -57,18 +98,11 @@ struct WSDealDetailView: View {
                     Text(deal.case.title)
                         .font(GS.font(.title3, .bold))
                         .foregroundStyle(GS.foreground)
-                    HStack(spacing: 8) {
+                    GSAdaptiveStack(spacing: 8) {
                         if let stage = deal.stage?.name ?? model.stages[safe: stageIndex]?.name {
                             WSPill(text: stage, symbol: "flag", color: GS.primary)
                         }
-                        if let amount = deal.amount {
-                            WSPill(
-                                text: amount.currency.map { amount.value.formatted(.currency(code: $0).precision(.fractionLength(0))) }
-                                    ?? amount.value.formatted(.number.precision(.fractionLength(0 ... 2))),
-                                symbol: "banknote",
-                                color: GS.primary
-                            )
-                        }
+                        if let amount = deal.amountText { WSPill(text: amount, symbol: "banknote", color: GS.primary) }
                     }
                     if let entered = deal.stageEnteredAt {
                         Label(
@@ -134,12 +168,12 @@ struct WSDealDetailView: View {
                 }
             }
 
-            let fields = Self.fieldRows(deal.case.fields)
+            let fields = Self.fieldRows(deal.case.fields, model.pipeline.fieldDefinitions ?? [])
             if !fields.isEmpty {
                 SettingsSection("Details") {
                     ForEach(fields, id: \.0) { key, value in
                         LabeledContent(key) {
-                            Text(value).multilineTextAlignment(.trailing)
+                            Text(value).foregroundStyle(GS.mutedForeground).multilineTextAlignment(.trailing)
                         }
                         .font(GS.font(.subheadline))
                     }
@@ -159,7 +193,7 @@ struct WSDealDetailView: View {
                     ForEach(items) { event in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(event.label).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
-                            Text([event.actorAgentName, event.createdAt.formatted(.relative(presentation: .named))].compactMap { $0 }.joined(separator: " · "))
+                            Text([event.actorAgent?.name, event.createdAt.formatted(.relative(presentation: .named))].compactMap { $0 }.joined(separator: " · "))
                                 .font(GS.font(.caption))
                                 .foregroundStyle(GS.mutedForeground)
                         }
@@ -171,23 +205,29 @@ struct WSDealDetailView: View {
         .sensoryFeedback(.success, trigger: model.moves)
     }
 
-    /// The pipeline's own fields as readable rows (value and currency show above).
-    static func fieldRows(_ fields: [String: JSONValue]?) -> [(String, String)] {
-        guard let fields else { return [] }
-        let skip: Set<String> = ["value", "amount", "dealValue", "deal_value", "currency"]
-        return fields
-            .filter { !skip.contains($0.key) }
-            .compactMap { key, value -> (String, String)? in
-                let text: String? = switch value {
-                case let .string(s): s.isEmpty ? nil : s
-                case let .number(n): n.formatted()
-                case let .bool(b): b ? "Yes" : "No"
-                case let .array(items): items.isEmpty ? nil : "\(items.count) items"
-                case .object, .null: nil
-                }
-                return text.map { (humanize(key), $0) }
+    /// The pipeline's own fields as readable rows, in its owner's order and words, then anything else
+    /// the deal carries (value and currency show above).
+    static func fieldRows(_ fields: [String: JSONValue]?, _ definitions: [WSPipelineField] = []) -> [(String, String)] {
+        let skip = Set(WSCase.valueKeys + WSCase.currencyKeys)
+        var rows: [(place: Int, label: String, text: String)] = []
+        for (key, value) in fields ?? [:] where !skip.contains(key) {
+            let place = definitions.firstIndex { $0.key == key }
+            let text: String? = switch value {
+            case let .string(s): s.isEmpty ? nil : place.map { definitions[$0].type } == "date" ? WSDay.label(s) ?? s : s
+            case let .number(n): n.formatted()
+            case let .bool(b): b ? "Yes" : "No"
+            case let .array(items): items.isEmpty ? nil : choices(items) ?? "\(items.count) items"
+            case .object, .null: nil
             }
-            .sorted { $0.0 < $1.0 }
+            if let text { rows.append((place ?? definitions.count, place.map { definitions[$0].label } ?? humanize(key), text)) }
+        }
+        return rows.sorted { ($0.place, $0.label) < ($1.place, $1.label) }.map { ($0.label, $0.text) }
+    }
+
+    /// "Photos, Film"; nil when the list holds anything but words.
+    private static func choices(_ items: [JSONValue]) -> String? {
+        let words = items.compactMap { if case let .string(word) = $0 { word } else { nil } }
+        return words.count == items.count ? words.joined(separator: ", ") : nil
     }
 
     /// "nextActivityDate" / "next_activity_date" → "Next activity date".

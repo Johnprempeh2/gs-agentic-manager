@@ -61,6 +61,16 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 202...202, date: "2026-12-30", headline: "Change a deal from its page",
+              changes: [
+                  "A deal\u{2019}s page has Edit: its title, value, client, summary, and every field your pipeline asks for.",
+                  "New deal asks for the same fields. Before, a pipeline with a required field refused every deal made here.",
+                  "If somebody else changes the deal while you are editing, save again and both changes are kept.",
+                  "A deal\u{2019}s details use your pipeline\u{2019}s own names and order, and a list shows its choices instead of \u{201C}2 items\u{201D}.",
+                  "A deal\u{2019}s History loads, newest first, and says what happened: \u{201C}Moved to Proposal\u{201D}.",
+                  "A value written as \u{201C}\u{00A3}1,200\u{201D} now shows on its deal.",
+              ],
+              tags: [.workspace, .fixes]),
         Build(builds: 201...201, date: "2026-12-30", headline: "Archive what you have finished with",
               changes: [
                   "Edit on a client, a contact or a project now ends with Archive. It leaves your lists and nothing is deleted.",

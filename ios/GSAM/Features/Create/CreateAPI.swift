@@ -114,10 +114,7 @@ extension GSAMClient {
 
     /// A deal in a pipeline, through the website's Add items (a batch of one).
     /// Every deal needs its client; with no stage it starts in the first one.
-    func createDeal(pipelineId: String, title: String, organisationId: String, stageKey: String?, summary: String?) async throws -> WSCase {
-        var item: [String: JSONValue] = ["title": .string(title), "organisationId": .string(organisationId)]
-        if let stageKey { item["stageKey"] = .string(stageKey) }
-        if let summary { item["summary"] = .string(summary) }
+    func createDeal(pipelineId: String, _ item: [String: JSONValue]) async throws -> WSCase {
         let body = try JSONEncoder().encode(["items": [item]])
         let results: [WSIngestResult] = try await send("POST", "/api/pipelines/\(pipelineId)/cases/batch", rawBody: body)
         guard let result = results.first else { throw GSAMError.unreadableResponse }
