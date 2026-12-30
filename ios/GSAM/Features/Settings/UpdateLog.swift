@@ -61,6 +61,13 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 185...185, date: "2026-12-30", headline: "Tips for the things you can't see",
+              changes: [
+                  "The app now tells you about its hidden gestures: hold the Ask bar to talk, hold a message to react, pin, copy or share, and swipe a decision to answer it (iOS 27).",
+                  "Each tip waits until your third visit and shows where it works, with at most one new tip a day.",
+                  "Close a tip and it stays closed. Hold the bar or swipe a decision, and that tip goes by itself.",
+              ],
+              tags: [.today, .chat, .decisions]),
         Build(builds: 184...184, date: "2026-12-30", headline: "The largest text sizes read better",
               changes: [
                   "With very large text, a project's name is no longer cut short, and a focus session's title no longer breaks inside a word.",

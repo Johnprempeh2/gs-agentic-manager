@@ -10,6 +10,7 @@ struct GSAMApp: App {
         GS.applyAppearance()
         DecisionAlerts.register()
         ExportFile.sweep()
+        GSTips.start()
         #if DEBUG
         if let demo = DemoMode.fromLaunchArguments() {
             _store = State(initialValue: demo.makeStore())
@@ -84,6 +85,7 @@ struct RootView: View {
                 }
                     .id(session.homeID)
                     .task(id: session.account.userId) { await RemotePush.start() }
+                    .task { GSTips.visited() }
                     .flushesOutbox(client: session.client)
                     // After an offline start, check the sign-in once the server answers.
                     .onChange(of: OfflineStatus.shared.updatedAt == nil) { _, online in
