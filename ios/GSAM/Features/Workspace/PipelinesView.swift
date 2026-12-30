@@ -296,7 +296,7 @@ struct WSPipelineBoardView: View {
             }
         }
         .sheet(isPresented: $showingNewDeal) {
-            NewDealSheet(model: model) { deal in
+            DealSheet(model: model) { deal in
                 showingNewDeal = false
                 Task {
                     await model.load()
@@ -494,14 +494,8 @@ struct WSDealCard: View {
                     .multilineTextAlignment(.leading)
                     .lineLimit(3)
             }
-            if let amount = deal.amount {
-                WSPill(
-                    text: amount.currency.map { amount.value.formatted(.currency(code: $0).precision(.fractionLength(0))) }
-                        ?? amount.value.formatted(.number.precision(.fractionLength(0 ... 2))),
-                    symbol: "banknote",
-                    color: GS.primary
-                )
-                .accessibilityLabel("Value \(amount.value.formatted())")
+            if let amount = deal.amountText {
+                WSPill(text: amount, symbol: "banknote", color: GS.primary).accessibilityLabel("Value \(amount)")
             }
             if let entered = deal.stageEnteredAt {
                 let moved = entered.formatted(.relative(presentation: .named))

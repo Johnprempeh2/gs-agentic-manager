@@ -67,7 +67,7 @@ struct CreateCompanyPicker: View {
 }
 
 /// The required-field hint under a sheet's first section.
-private struct MissingHint: View {
+struct MissingHint: View {
     let problem: String?
     var body: some View {
         if let problem { Text(problem) }
@@ -116,7 +116,7 @@ struct ArchivedCard: View {
 
 /// Runs one create: Create spins, a failure stays on the sheet.
 @MainActor
-private func attempt<Item>(_ saving: Binding<Bool>, _ failure: Binding<String?>, _ work: () async throws -> Item) async -> Item? {
+func attempt<Item>(_ saving: Binding<Bool>, _ failure: Binding<String?>, _ work: () async throws -> Item) async -> Item? {
     saving.wrappedValue = true
     defer { saving.wrappedValue = false }
     do {
@@ -749,74 +749,6 @@ struct ClientPickerSheet: View {
                 await model.load()
             }
         }
-    }
-}
-
-/// A deal on one pipeline's board. Its company is the pipeline's, so there is
-/// no company picker; every deal needs a client.
-struct NewDealSheet: View {
-    let model: PipelineBoardModel
-    let onCreated: (WSCase) -> Void
-    @State private var title = ""
-    @State private var summary = ""
-    @State private var stageKey = ""
-    @State private var client: WSOrganisation?
-    @State private var choosing = false
-    @State private var saving = false
-    @State private var failure: String?
-    @FocusState private var focused: Bool
-
-    /// Deals start in an open stage, never a closed one.
-    private var stages: [WSStage] { model.stages.filter { !["done", "cancelled"].contains($0.kind ?? "") } }
-
-    private var problem: String? {
-        CreateCheck.problem([("a title", title), ("a client", client?.id ?? "")])
-    }
-
-    var body: some View {
-        CreateSheet(title: "New deal", problem: problem, failure: failure, saving: saving, unsaved: CancelButton.typed(title, summary), onCreate: create) {
-            SettingsSection {
-                TextField("Deal title", text: $title, axis: .vertical)
-                    .font(GS.font(.body, .semibold))
-                    .lineLimit(1 ... 3)
-                    .focused($focused)
-                TextField("Summary (optional)", text: $summary, axis: .vertical)
-                    .lineLimit(3 ... 8)
-            } footer: { MissingHint(problem: problem) }
-            SettingsSection {
-                Button { choosing = true } label: {
-                    LabeledContent("Client") { Text(client?.name ?? "Choose") }
-                }
-                .foregroundStyle(GS.foreground)
-                if !stages.isEmpty {
-                    SettingsPicker("Stage", selection: $stageKey) {
-                        ForEach(stages) { Text($0.name).tag($0.key) }
-                    }
-                }
-            } footer: {
-                Text("It goes on the \(model.pipeline.name) board.")
-            }
-        }
-        .onAppear {
-            focused = true
-            if stageKey.isEmpty { stageKey = stages.first?.key ?? "" }
-        }
-        .sheet(isPresented: $choosing) {
-            if let company = model.company {
-                ClientPickerSheet(session: model.session, company: company) { client = $0 }
-            }
-        }
-    }
-
-    private func create() async {
-        let deal = await attempt($saving, $failure) {
-            try await model.session.client.createDeal(
-                pipelineId: model.pipeline.id, title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                organisationId: client?.id ?? "", stageKey: stageKey.isEmpty ? nil : stageKey,
-                summary: CreateCheck.optional(summary)
-            )
-        }
-        if let deal { onCreated(deal) }
     }
 }
 

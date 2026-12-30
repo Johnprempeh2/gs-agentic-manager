@@ -98,10 +98,17 @@
   ],
   "stages": [["lead", "First contact"], ["meeting", "Meeting"], ["proposal", "Proposal"], ["agreed", "Agreed"]],
   "deals": [
-    {"id": "d1", "title": "Lumen spring launch", "summary": "Launch day for 120 people, with photos and a short film.", "stage": "proposal", "client": "lumen", "value": 8400, "days": 2},
-    {"id": "d2", "title": "Brook & Co, second year", "summary": "Renew the contract before it ends in three weeks.", "stage": "meeting", "client": "brook", "value": 12000, "days": 16},
+    {"id": "d1", "title": "Lumen spring launch", "summary": "Launch day for 120 people, with photos and a short film.", "stage": "proposal", "client": "lumen", "value": 8400, "days": 2, "fields": {"eventDay": "2027-04-16", "guests": 120, "extras": ["Photos", "Film"], "source": "A friend"}},
+    {"id": "d2", "title": "Brook & Co, second year", "summary": "Renew the contract before it ends in three weeks.", "stage": "meeting", "client": "brook", "value": 12000, "days": 16, "fields": {"source": "Worked with us before"}},
     {"id": "d3", "title": "Fern & Field tasting evening", "summary": "One evening in early summer.", "stage": "meeting", "client": "fern", "value": 3200, "days": 4},
     {"id": "d4", "title": "Copper Lane opening night", "summary": "They like the studio's work. No date yet.", "stage": "lead", "client": "copper", "value": null, "days": 6}
+  ],
+  "dealFields": [
+    {"id": "f1", "key": "eventDay", "label": "Event day", "type": "date"},
+    {"id": "f2", "key": "guests", "label": "Guests", "type": "number"},
+    {"id": "f3", "key": "extras", "label": "Extras", "type": "multi_select", "options": ["Photos", "Film", "Catering"]},
+    {"id": "f4", "key": "source", "label": "How they found us", "type": "select", "options": ["A friend", "The website", "Worked with us before"], "required": true},
+    {"id": "f5", "key": "venue", "label": "Venue booked", "type": "boolean"}
   ],
   "checkIns": [
     {"id": "k1", "goal": "g1", "authorAgentId": "noah", "body": "Two signed in the first month, and the third this week.", "progressPercent": 60, "blockers": [], "createdAt": "@-8640m"},

@@ -215,11 +215,21 @@ actor SampleServer: HTTPTransport {
         case "GET pipelines/*/cases": return rows("deals").map(deal)
         case "POST pipelines/*/cases/*":
             guard let item = (call.body["items"] as? [Row])?.first else { return nil }
-            let new = add("deals", ["title": item["title"] ?? "", "summary": item["summary"] ?? NSNull(), "client": item["organisationId"] ?? "", "stage": item["stageKey"] ?? "lead", "days": 0], [:])
+            let new = add("deals", ["title": item["title"] ?? "", "summary": item["summary"] ?? NSNull(), "client": item["organisationId"] ?? "", "stage": item["stageKey"] ?? "lead", "days": 0, "fields": item["fields"] ?? [:] as Row, "events": [event("ingested")]], [:])
             return [["ok": true, "case": new.map { deal($0)["case"] ?? [:] } ?? [:]] as Row]
-        case "GET cases/*/events": return [["id": "made", "kind": "created", "createdAt": Self.stamp(now().addingTimeInterval(-20 * 86_400)), "actorAgentName": "Noah"]]
+        case "PATCH cases/*":
+            let old = row("deals", call.id(1))
+            var changes: Row = ["version": (old?["version"] as? Int ?? 1) + 1]
+            for key in ["title", "summary"] { changes[key] = call.body[key] }
+            changes["client"] = call.body["organisationId"]
+            if let fields = call.body["fields"] as? Row { changes.merge(["fields": fields, "value": NSNull()]) { $1 } }
+            changes["events"] = events(call.id(1), adding: "updated")
+            set("deals", call.id(1), changes)
+            return row("deals", call.id(1)).map { deal($0)["case"] ?? [:] }
+        case "GET cases/*/events": return ["items": events(call.id(1)), "pagination": ["nextOffset": NSNull()] as Row] as Row
         case "POST cases/*/transition":
-            set("deals", call.id(1), ["stage": call.body["toStageKey"] ?? "lead", "days": 0, "version": (row("deals", call.id(1))?["version"] as? Int ?? 1) + 1])
+            set("deals", call.id(1), ["stage": call.body["toStageKey"] ?? "lead", "days": 0, "version": (row("deals", call.id(1))?["version"] as? Int ?? 1) + 1,
+                                         "events": events(call.id(1), adding: "transitioned", to: call.body["toStageKey"] as? String)])
             return ["case": row("deals", call.id(1)).map { deal($0)["case"] ?? [:] } ?? [:]]
 
         // Intelligence
@@ -495,9 +505,10 @@ actor SampleServer: HTTPTransport {
                             "pipelines": deals.map { ["caseId": $0["id"] ?? "", "pipelineId": "work", "pipelineName": "New work", "stageId": $0["stage"] ?? "", "stageName": stage($0["stage"] as? String ?? "")] }]) { $1 }
     }
 
-    private func clients(_ query: [String: String]) -> Row {
-        let found = named(query).filter { query["status"] == nil || $0["status"] as? String == query["status"] }
-        return ["items": found.map(client), "nextCursor": NSNull()]
+    /// As on the server: a page when a size is asked for, else the plain list (a pipeline's clients).
+    private func clients(_ query: [String: String]) -> Any {
+        let found = named(query).filter { query["status"] == nil || $0["status"] as? String == query["status"] }.map(client)
+        return query["limit"] == nil ? found : ["items": found, "nextCursor": NSNull()] as Row
     }
 
     private func named(_ query: [String: String]) -> [Row] {
@@ -516,13 +527,26 @@ actor SampleServer: HTTPTransport {
     private var pipeline: Row {
         let deals = rows("deals")
         return ["id": "work", "key": "new-work", "name": "New work", "description": "From the first call to signed work.", "stageCount": stages.count, "openCaseCount": deals.count, "attentionCount": 0,
-                "lastActivityAt": Self.stamp(now().addingTimeInterval(-2_520)),
+                "lastActivityAt": Self.stamp(now().addingTimeInterval(-2_520)), "fieldDefinitions": rows("dealFields"),
                 "stages": stages.enumerated().map { index, stage in ["id": stage[0], "key": stage[0], "name": stage[1], "position": index, "openCaseCount": deals.filter { $0["stage"] as? String == stage[0] }.count] as Row }]
+    }
+
+    /// What happened to a deal, oldest first as on the server. The ones it starts with were made by Noah.
+    private func events(_ id: String, adding type: String? = nil, to stage: String? = nil) -> [Row] {
+        let deal = row("deals", id), start = deal?["stage"] as? String ?? "lead"
+        let known = deal?["events"] as? [Row]
+            ?? [event("ingested", days: 20, by: "Noah")] + (start == "lead" ? [] : [event("transitioned", to: start, days: deal?["days"] as? Int ?? 0, by: "Noah")])
+        return known + (type.map { [event($0, to: stage)] } ?? [])
+    }
+
+    private func event(_ type: String, to stage: String? = nil, days: Int = 0, by agent: String? = nil) -> Row {
+        ["id": UUID().uuidString, "type": type, "createdAt": Self.stamp(now().addingTimeInterval(-86_400 * Double(days))),
+         "toStage": stage.map { ["name": self.stage($0)] as Row } ?? NSNull(), "actorAgent": agent.map { ["name": $0] as Row } ?? NSNull()]
     }
 
     private func deal(_ row: Row) -> Row {
         let stage = row["stage"] as? String ?? "lead", entered = Self.stamp(now().addingTimeInterval(-86_400 * Double(row["days"] as? Int ?? 0)))
-        let value: Row = (row["value"] as? NSNumber).map { ["value": $0, "currency": "GBP"] } ?? [:]
+        let value: Row = ((row["value"] as? NSNumber).map { ["value": $0] } ?? [:]).merging(["currency": "GBP"].merging(row["fields"] as? Row ?? [:]) { $1 }) { $1 }
         return ["case": ["id": row["id"] ?? "", "title": row["title"] ?? "", "summary": row["summary"] ?? NSNull(), "stageId": stage, "organisationId": row["client"] ?? NSNull(),
                          "version": row["version"] ?? 1, "updatedAt": entered, "fields": value] as Row,
                 "stage": ["id": stage, "key": stage, "name": self.stage(stage)], "stageEnteredAt": entered]

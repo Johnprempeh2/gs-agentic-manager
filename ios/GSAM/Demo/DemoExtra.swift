@@ -156,7 +156,7 @@ enum DemoExtra {
             return #"{"decisions":true,"assignedTasks":true,"teamChat":false,"finishedWork":true,"dealsClosed":true,"morningSummary":true,"morningSummaryHour":8,"eveningSummary":false,"eveningSummaryHour":18,"weeklyReport":true,"quietHoursStart":22,"quietHoursEnd":7,"quietWeekends":false,"pausedUntil":null}"#
         }
         if path.hasPrefix("/api/cases/"), path.hasSuffix("/events") {
-            return #"[{"id":"e2","kind":"stage_changed","createdAt":"\#(ago(3 * 86_400))","actorAgentName":"Everest"},{"id":"e1","kind":"created","createdAt":"\#(ago(20 * 86_400))","actorAgentName":null}]"#
+            return #"{"items":[{"id":"e1","type":"ingested","createdAt":"\#(ago(20 * 86_400))","toStage":null,"actorAgent":null},{"id":"e2","type":"transitioned","createdAt":"\#(ago(3 * 86_400))","toStage":{"name":"Proposal"},"actorAgent":{"name":"Everest"}}],"pagination":{"nextOffset":null}}"#
         }
         if path.hasSuffix("/morning-summary") {
             return #"""
