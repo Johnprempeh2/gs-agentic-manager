@@ -83,6 +83,8 @@ import {
 import { queueIssueAssignmentWakeup, type IssueAssignmentWakeupDeps } from "./issue-assignment-wakeup.js";
 import { logActivity } from "./activity-log.js";
 import { BLOCK_CHECK_HUMAN_ASK_AGE_MS, blockCheckService } from "./block-check.js";
+import { documentService } from "./documents.js";
+import { evaluateDocumentFreshness, type DocumentFreshness } from "./document-freshness.js";
 import type { PluginWorkerManager } from "./plugin-worker-manager.js";
 import { runtimePublicOrigin } from "./cloud-runtime-identity.js";
 
@@ -447,6 +449,16 @@ function isMissingRoutineVariableValue(value: string | number | boolean | null) 
   return value == null || (typeof value === "string" && value.trim().length === 0);
 }
 
+type StaleDocumentGateResult = {
+  fire: boolean;
+  reason: "document_fresh" | null;
+  documentFreshness: Partial<Omit<DocumentFreshness, "verdict">> & {
+    documentIssue: string | null;
+    documentKey: string | null;
+    verdict: DocumentFreshness["verdict"] | "missing" | "error";
+  };
+};
+
 function assertRoutineVariableDefinitions(variables: RoutineVariable[]) {
   for (const variable of variables) {
     if (variable.defaultValue != null) {
@@ -751,6 +763,7 @@ export function routineService(
 ) {
   const issueSvc = issueService(db);
   const blockChecks = blockCheckService(db);
+  const documentsSvc = documentService(db);
   const secretsSvc = secretService(db);
   const instanceSettings = instanceSettingsService(db);
   const runtimeEnv = deps.runtimeEnv ?? process.env;
@@ -1532,6 +1545,45 @@ export function routineService(
     return { fire: false, reason: "block_check_unchanged", blockCheck };
   }
 
+  /**
+   * GRE-10386: a stale-document routine reads one issue document, named by its
+   * `documentIssue` (e.g. GRE-5107) and `documentKey` (e.g. cost-log) variable
+   * defaults, before a scheduled tick makes a task. It skips while the newest
+   * dated line is today or yesterday in the trigger's time zone. A document
+   * that is missing, undated or fails to load fires the run, so the guard is
+   * never silent.
+   */
+  async function evaluateStaleDocumentGate(
+    routine: typeof routines.$inferSelect,
+    timeZone: string | null,
+    now: Date,
+  ): Promise<StaleDocumentGateResult> {
+    const variableDefault = (name: string) => {
+      const value = routine.variables.find((variable) => variable.name === name)?.defaultValue;
+      return typeof value === "string" && value.trim() ? value.trim() : null;
+    };
+    const documentIssue = variableDefault("documentIssue");
+    const documentKey = variableDefault("documentKey");
+    const fireWith = (verdict: "missing" | "error"): StaleDocumentGateResult =>
+      ({ fire: true, reason: null, documentFreshness: { documentIssue, documentKey, verdict } });
+    if (!documentIssue || !documentKey) return fireWith("missing");
+    try {
+      const issue = await issueSvc.getByIdentifier(documentIssue);
+      // Company boundary: a routine only reads its own company's documents.
+      if (!issue || issue.companyId !== routine.companyId) return fireWith("missing");
+      const document = await documentsSvc.getIssueDocumentByKey(issue.id, documentKey);
+      if (!document || typeof document.body !== "string") return fireWith("missing");
+      const freshness = evaluateDocumentFreshness({ body: document.body, now, timeZone: timeZone || "UTC" });
+      const documentFreshness = { documentIssue, documentKey, ...freshness };
+      return freshness.verdict === "fresh"
+        ? { fire: false, reason: "document_fresh", documentFreshness }
+        : { fire: true, reason: null, documentFreshness };
+    } catch (err) {
+      logger.warn({ err, routineId: routine.id }, "stale document gate failed; firing the routine");
+      return fireWith("error");
+    }
+  }
+
   // Records an automatic firing that was claimed but intentionally not dispatched. The
   // scheduler advances its tick before calling this helper, so suppressed work is never
   // replayed after a setting or project state changes.
@@ -1614,7 +1666,9 @@ export function routineService(
               ? "Skipped because the block check has no items"
               : input.reason === "block_check_unchanged"
                 ? "Skipped because the block check has not changed since the last run"
-                : input.reason.startsWith("company_")
+                : input.reason === "document_fresh"
+                  ? "Skipped because the document is up to date"
+                  : input.reason.startsWith("company_")
                   ? `Skipped because the company is ${input.reason.slice("company_".length)}`
                   : "skipped_worktree_execution_cutoff",
         nextRunAt: input.nextRunAt,
@@ -3598,13 +3652,33 @@ export function routineService(
           continue;
         }
 
+        const staleDocumentGate = row.routine.activityGatePolicy === "require_stale_document"
+          ? await evaluateStaleDocumentGate(row.routine, row.trigger.timezone, now)
+          : null;
+        if (staleDocumentGate && !staleDocumentGate.fire) {
+          await recordSuppressedAutomaticRun({
+            routine: row.routine,
+            trigger: row.trigger,
+            source: "schedule",
+            reason: staleDocumentGate.reason!,
+            nextRunAt: claimedNextRunAt,
+            details: { documentFreshness: staleDocumentGate.documentFreshness },
+          });
+          continue;
+        }
+
+        const gateDetails = blockCheckGate?.blockCheck
+          ? { blockCheck: blockCheckGate.blockCheck }
+          : staleDocumentGate
+            ? { documentFreshness: staleDocumentGate.documentFreshness }
+            : null;
         for (let i = 0; i < runCount; i += 1) {
           await dispatchRoutineRun({
             routine: row.routine,
             trigger: row.trigger,
             source: "schedule",
             nextRunAtOverride: claimedNextRunAt,
-            gateDetails: blockCheckGate?.blockCheck ? { blockCheck: blockCheckGate.blockCheck } : null,
+            gateDetails,
           });
           triggered += 1;
         }
