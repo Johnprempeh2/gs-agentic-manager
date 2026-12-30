@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { SCRIPT, git, fixture, run, runEnv, stubGh, advisory } from "./upstream-pending.fixture.mjs";
+import { SCRIPT, BASE_ENV, git, fixture, run, runEnv, stubGh, advisory } from "./upstream-pending.fixture.mjs";
 
 test("drops taken, partial, skipped, backfilled and cherry-picked commits; security first", () => {
   const { dir, base, up } = fixture();
@@ -71,6 +71,40 @@ test("drops upstream commits that a sync merge brought into main and names the s
     assert.ok(!advOut.includes(short(up.security) + " "), advOut);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// GRE-10430: in a shallow clone merge-base fails, and the line read "Synced to: "
+// with a raw "fatal:" from git.
+test("names the sync point unknown when merge-base fails, with no git error", () => {
+  const { dir, base } = fixture();
+  const shallow = `${dir}-shallow`;
+  try {
+    const full = spawnSync("bash", [SCRIPT, "--base", base, "--main", "main"], { cwd: dir, encoding: "utf8", env: BASE_ENV });
+    assert.match(full.stdout, new RegExp(`^Synced to: ${base.slice(0, 7)}$`, "m"));
+
+    git(dir, "clone", "--quiet", "--depth", "1", "-b", "main", `file://${dir}`, shallow);
+    git(shallow, "fetch", "--quiet", "--depth", "1", "origin", "refs/upstream/master:refs/upstream/master");
+    assert.equal(git(shallow, "rev-parse", "--is-shallow-repository"), "true");
+    const tip = git(shallow, "rev-parse", "main");
+    const r = spawnSync("bash", [SCRIPT, "--base", tip, "--main", "main"], { cwd: shallow, encoding: "utf8", env: BASE_ENV });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^Synced to: unknown \(shallow clone: run git fetch --unshallow\)$/m);
+    assert.match(r.stdout, /^Upstream commits: 1\. Pending: 1\. Partial: 0\.$/m);
+    assert.doesNotMatch(r.stdout + r.stderr, /fatal:/);
+
+    // A full clone where main and upstream share no commit.
+    git(dir, "checkout", "--quiet", "--orphan", "alone");
+    git(dir, "commit", "--quiet", "-m", "no shared history");
+    git(dir, "update-ref", "refs/upstream/master", "alone");
+    git(dir, "checkout", "--quiet", "main");
+    const lone = spawnSync("bash", [SCRIPT, "--base", base, "--main", "main"], { cwd: dir, encoding: "utf8", env: BASE_ENV });
+    assert.equal(lone.status, 0, lone.stderr);
+    assert.match(lone.stdout, /^Synced to: unknown \(no common ancestor\)$/m);
+    assert.doesNotMatch(lone.stdout + lone.stderr, /fatal:/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(shallow, { recursive: true, force: true });
   }
 });
 

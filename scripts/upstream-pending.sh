@@ -1192,7 +1192,15 @@ pending=$(( ${#security[@]} + ${#other[@]} ))
 total="$(git rev-list --count --no-merges "$BASE..$UPSTREAM")"
 echo "Upstream $(git rev-parse --short "$UPSTREAM") vs $MAIN $(git rev-parse --short "$MAIN"), since $BASE"
 # The newest upstream commit in main: the last sync merge, or the fork point.
-echo "Synced to: $(git rev-parse --short "$(git merge-base "$MAIN" "$UPSTREAM")")"
+# A shallow clone (every GSAM worktree) cuts the history merge-base needs; a
+# blank field read as "synced, nothing to check" (GRE-10430).
+if synced="$(git merge-base "$MAIN" "$UPSTREAM" 2>/dev/null)"; then
+  echo "Synced to: $(git rev-parse --short "$synced")"
+elif [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+  echo "Synced to: unknown (shallow clone: run git fetch --unshallow)"
+else
+  echo "Synced to: unknown (no common ancestor)"
+fi
 echo "Upstream commits: $total. Pending: $pending. Partial: ${#partial[@]}."
 [ -z "$SORTED_FILE" ] || echo "Unsorted: $UNSORTED."
 [ -z "$THROUGH" ] || echo "Sorted through: $(git rev-parse --short "$through_sha") ($through_date, $through_task)."
