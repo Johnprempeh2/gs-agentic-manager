@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import type { z } from "zod";
 import { and, asc, desc, eq, inArray, isNull, max, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Db } from "@greatstone/db";
@@ -18,12 +20,25 @@ import {
   pipelines,
   projects,
 } from "@greatstone/db";
-import type { CrmFile, CrmRecordField, CrmTimelineEntry, OrganisationHistory, OrganisationHistoryCase } from "@greatstone/shared";
+import type {
+  createOrganisationTimelineEntrySchema,
+  CrmFile,
+  CrmRecordField,
+  CrmTimelineEntry,
+  IssueExecutionStagePrincipal,
+  OrganisationHistory,
+  OrganisationHistoryCase,
+} from "@greatstone/shared";
+import { unprocessable } from "../errors.js";
+import { principalName } from "./review-override.js";
 
 /** Newest timeline entries shown on the organisation page. */
 const MAX_TIMELINE_ENTRIES = 300;
 /** Newest CRM files shown on the organisation page. */
 const MAX_FILES = 200;
+
+/** The source of an entry somebody wrote here; an import never touches these. */
+export const GSAM_TIMELINE_SOURCE = "gsam";
 
 export function crmFileContentPath(companyId: string, fileId: string) {
   return `/api/companies/${companyId}/crm-files/${fileId}/content`;
@@ -48,6 +63,26 @@ function fieldValue(value: unknown): CrmRecordField["value"] | null {
   return null;
 }
 
+function timelineEntry(entry: typeof crmTimelineEntries.$inferSelect, contactName: string | null, caseTitle: string | null): CrmTimelineEntry {
+  return {
+    id: entry.id,
+    source: entry.source,
+    kind: entry.kind as CrmTimelineEntry["kind"],
+    activityType: entry.activityType,
+    subject: entry.subject,
+    body: entry.body,
+    occurredAt: iso(entry.occurredAt),
+    durationMinutes: entry.durationMinutes,
+    done: entry.done,
+    ownerName: entry.ownerName,
+    contactId: entry.contactId,
+    contactName,
+    caseId: entry.caseId,
+    caseTitle,
+    details: entry.details ?? {},
+  };
+}
+
 function latest(values: Array<string | null>) {
   let best: string | null = null;
   for (const value of values) {
@@ -63,6 +98,77 @@ function latest(values: Array<string | null>) {
  */
 export function organisationHistoryService(db: Db) {
   return {
+    /** Writes a call, meeting or note on the client's timeline. The contact and the case must be the client's own. */
+    async log(
+      companyId: string,
+      organisationId: string,
+      input: z.output<typeof createOrganisationTimelineEntrySchema>,
+      author: IssueExecutionStagePrincipal | null,
+    ): Promise<CrmTimelineEntry> {
+      const contact = input.contactId
+        ? await db
+          .select({ name: organisationContacts.name })
+          .from(organisationContacts)
+          .where(and(
+            eq(organisationContacts.companyId, companyId),
+            eq(organisationContacts.organisationId, organisationId),
+            eq(organisationContacts.id, input.contactId),
+          ))
+          .then((rows) => rows[0] ?? null)
+        : null;
+      if (input.contactId && !contact) throw unprocessable("That person is not one of this organisation's contacts");
+      const linkedCase = input.caseId
+        ? await db
+          .select({ title: pipelineCases.title })
+          .from(pipelineCases)
+          .where(and(
+            eq(pipelineCases.companyId, companyId),
+            eq(pipelineCases.organisationId, organisationId),
+            eq(pipelineCases.id, input.caseId),
+          ))
+          .then((rows) => rows[0] ?? null)
+        : null;
+      if (input.caseId && !linkedCase) throw unprocessable("That case is not one of this organisation's");
+
+      // principalName answers the id when there is no name; an id is no use on a page.
+      const name = author ? await principalName(db, author) : null;
+      const isNote = input.kind === "note";
+      const [entry] = await db
+        .insert(crmTimelineEntries)
+        .values({
+          companyId,
+          organisationId,
+          source: GSAM_TIMELINE_SOURCE,
+          externalId: randomUUID(),
+          kind: isNote ? "note" : "activity",
+          activityType: isNote ? null : input.kind,
+          subject: input.subject,
+          body: input.body,
+          occurredAt: input.occurredAt ? new Date(input.occurredAt) : new Date(),
+          durationMinutes: input.durationMinutes,
+          done: isNote ? null : true,
+          ownerName: name === (author?.userId ?? author?.agentId) ? null : name,
+          contactId: input.contactId,
+          caseId: input.caseId,
+        })
+        .returning();
+      return timelineEntry(entry!, contact?.name ?? null, linkedCase?.title ?? null);
+    },
+
+    /** Removes an entry written here. What an import brought in stays: the CRM owns it. */
+    async removeLogged(companyId: string, organisationId: string, entryId: string) {
+      return db
+        .delete(crmTimelineEntries)
+        .where(and(
+          eq(crmTimelineEntries.companyId, companyId),
+          eq(crmTimelineEntries.organisationId, organisationId),
+          eq(crmTimelineEntries.source, GSAM_TIMELINE_SOURCE),
+          eq(crmTimelineEntries.id, entryId),
+        ))
+        .returning({ id: crmTimelineEntries.id, kind: crmTimelineEntries.kind })
+        .then((rows) => rows[0] ?? null);
+    },
+
     async get(companyId: string, organisationId: string): Promise<OrganisationHistory | null> {
       const organisation = await db
         .select({ id: organisations.id })
@@ -125,23 +231,7 @@ export function organisationHistoryService(db: Db) {
         ))
         .orderBy(sql`${crmTimelineEntries.occurredAt} desc nulls last`, desc(crmTimelineEntries.createdAt))
         .limit(MAX_TIMELINE_ENTRIES);
-      const timeline: CrmTimelineEntry[] = timelineRows.map(({ entry, contactName, caseTitle }) => ({
-        id: entry.id,
-        source: entry.source,
-        kind: entry.kind as CrmTimelineEntry["kind"],
-        activityType: entry.activityType,
-        subject: entry.subject,
-        body: entry.body,
-        occurredAt: iso(entry.occurredAt),
-        durationMinutes: entry.durationMinutes,
-        done: entry.done,
-        ownerName: entry.ownerName,
-        contactId: entry.contactId,
-        contactName,
-        caseId: entry.caseId,
-        caseTitle,
-        details: entry.details ?? {},
-      }));
+      const timeline = timelineRows.map(({ entry, contactName, caseTitle }) => timelineEntry(entry, contactName, caseTitle));
       const fileRows = await db
         .select({ file: crmFiles, contactName: organisationContacts.name, caseTitle: pipelineCases.title })
         .from(crmFiles)

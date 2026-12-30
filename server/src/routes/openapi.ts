@@ -479,6 +479,7 @@ import {
   createIntelligenceRecommendationSchema,
   createIntelligenceRecommendationTaskSchema,
   createOrganisationContactSchema,
+  createOrganisationTimelineEntrySchema,
   createOrganisationSchema,
   createPipelineFieldSchema,
   createWebsitePropertySchema,
@@ -16789,6 +16790,23 @@ registerCurrentRoute({
   path: "/api/companies/{companyId}/organisations/{organisationId}/contacts/{contactId}/archive",
   tags: ["organisations"],
   summary: "Archive an organisation's contact (Work cases)",
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: "/api/companies/{companyId}/organisations/{organisationId}/timeline",
+  tags: ["organisations"],
+  summary: "Write a call, meeting or note on an organisation's timeline (Work cases)",
+  body: createOrganisationTimelineEntrySchema,
+  responses: { 201: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
+});
+
+registerCurrentRoute({
+  method: "delete",
+  path: "/api/companies/{companyId}/organisations/{organisationId}/timeline/{entryId}",
+  tags: ["organisations"],
+  summary: "Remove a timeline entry written in GSAM; entries from a CRM import stay (Work cases)",
   responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
 });
 
