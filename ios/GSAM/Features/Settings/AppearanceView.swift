@@ -62,14 +62,14 @@ struct AppearanceSettingsView: View {
                     // Not SwiftUI's ColorPicker: only its small ring answers a tap.
                     Button { colourPicker.open(at: ownColour) } label: {
                         HStack {
-                            Text("Pick a colour").foregroundStyle(GS.foreground)
-                            Spacer()
+                            SettingsLabel(title: "Pick a colour", symbol: "eyedropper")
                             Circle().fill(ownColour.wrappedValue).strokeBorder(GS.border).frame(width: 28, height: 28)
                         }
                         .frame(minHeight: GS.Size.control)
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
+                    LogoColourRows()
                 }
             } header: {
                 Text("Theme")
@@ -279,8 +279,11 @@ private struct BackdropTile: View {
     let theme: ThemeChoice
     let backdrop: BackdropChoice
     @Environment(\.colorScheme) private var scheme
+    /// "Your colour" draws again when its colour changes.
+    @Environment(\.gsTheme) private var worn
 
     var body: some View {
+        let _ = worn
         let shade = theme.shade(dark: scheme == .dark)
         ZStack {
             Color(rgb: shade.page)
@@ -326,8 +329,11 @@ private struct ThemeHalf: View {
     let theme: ThemeChoice
     let backdrop: BackdropChoice
     @Environment(\.colorScheme) private var scheme
+    /// "Your colour" draws again when its colour changes.
+    @Environment(\.gsTheme) private var worn
 
     var body: some View {
+        let _ = worn
         let shade = theme.shade(dark: scheme == .dark)
         ZStack {
             BackdropTile(theme: theme, backdrop: backdrop)

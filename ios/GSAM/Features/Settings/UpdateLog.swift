@@ -61,6 +61,13 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 181...181, date: "2026-12-30", headline: "Your colours, straight from your logo",
+              changes: [
+                  "Choose a picture of your company's logo, and GSAM finds the colours in it and puts the main one on. The others are one tap away, and a black and white logo gets Mono. It is in Settings, Theme and background, under \u{201C}Your colour\u{201D}. The picture stays on your device and is not kept.",
+                  "New to GSAM? \u{201C}Look around first\u{201D} now ends with the app in your own logo's colour.",
+                  "The colour picker opens on the first tap, even just after a restart.",
+              ],
+              tags: [.settings, .fixes]),
         Build(builds: 180 ... 180, date: "2026-12-29", headline: "Your colour, all through GSAM",
               changes: [
                   "A new theme, Your colour: pick your company's colour, or any other, in Settings, Theme and background. The whole app wears it at once, in light and dark, and so do your widgets.",
