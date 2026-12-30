@@ -205,6 +205,17 @@ struct WSMilestone: Decodable, Equatable, Identifiable, Sendable {
     let status: String?
 }
 
+/// How a goal is going, as a person or an agent wrote it.
+struct WSCheckIn: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let authorAgentId: String?
+    let authorUserId: String?
+    let body: String
+    let progressPercent: Double?
+    let blockers: [String]?
+    let createdAt: Date?
+}
+
 struct WSGoal: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let id: String
     let title: String
@@ -227,8 +238,18 @@ struct WSGoal: Decodable, Equatable, Hashable, Identifiable, Sendable {
     var ownerAgentId: String? = nil
     var baselineDate: String? = nil
     var createdAt: Date? = nil
+    /// "kpi" when the goal is measured by dated readings.
+    var kind: String? = nil
+    /// "down" when lower is better; anything else means up.
+    var kpiDirection: String? = nil
+    var baselineValue: JSONValue? = nil
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
+
+    var aimsLower: Bool { kpiDirection == "down" }
+    var isOver: Bool { status == "achieved" || status == "cancelled" }
+    /// Whether a check-in can give the goal a new number.
+    var takesNumber: Bool { target != nil || kind == "kpi" }
 
     var target: Double? { targetValue?.wsNumber }
     var current: Double? { currentValue?.wsNumber }
@@ -236,6 +257,12 @@ struct WSGoal: Decodable, Equatable, Hashable, Identifiable, Sendable {
     /// Progress 0...1: the KPI's reading against its target when it is a KPI,
     /// else the server's task-based percent.
     var fraction: Double? {
+        if aimsLower, let target, let current {
+            // Lower is better: how much of the way down from where it started. Current over target would call a bad number done.
+            if current <= target { return 1 }
+            guard let start = baselineValue?.wsNumber, start > target else { return nil }
+            return max(0, min(1, (start - current) / (start - target)))
+        }
         if let target, target != 0, let current { return max(0, min(1, current / target)) }
         guard let percent = progress?.percent else { return nil }
         return max(0, min(1, percent / 100))
@@ -360,6 +387,11 @@ extension GSAMClient {
 
     func wsGoal(id: String) async throws -> WSGoal {
         try await send("GET", "/api/goals/\(id)")
+    }
+
+    /// Newest first.
+    func goalCheckIns(_ id: String) async throws -> [WSCheckIn] {
+        try await send("GET", "/api/goals/\(id)/check-ins")
     }
 
     /// Newest first. `limit` is at most 200 (DELIVERABLES_MAX_LIMIT on the server).

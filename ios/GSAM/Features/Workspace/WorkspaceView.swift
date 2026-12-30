@@ -958,7 +958,7 @@ extension WSGoal {
     /// Red, amber or green as a word and a glyph, never colour alone.
     /// Nothing once the goal is over: "Achieved" and "At risk" cannot both be true.
     var rag: (label: String, symbol: String, color: Color)? {
-        switch ["achieved", "cancelled"].contains(status) ? nil : ragRollup?.status {
+        switch isOver ? nil : ragRollup?.status {
         case "green": ("On track", "checkmark.circle.fill", GS.status("done"))
         case "amber": ("At risk", "exclamationmark.triangle.fill", GS.status("todo"))
         case "red": ("Off track", "xmark.octagon.fill", GS.destructive)
@@ -970,7 +970,9 @@ extension WSGoal {
     var kpiLine: String? {
         guard let target else { return nil }
         let unitText = unit.map { " \($0)" } ?? ""
-        return "\((current ?? 0).formatted(.number.precision(.fractionLength(0 ... 1)))) of \(target.formatted(.number.precision(.fractionLength(0 ... 1))))\(unitText)"
+        let now = (current ?? 0).formatted(.number.precision(.fractionLength(0 ... 1)))
+        let aim = target.formatted(.number.precision(.fractionLength(0 ... 1)))
+        return aimsLower ? "\(now)\(unitText) now, aiming for \(aim) or less" : "\(now) of \(aim)\(unitText)"
     }
 
     var taskLine: String? {
@@ -982,7 +984,7 @@ extension WSGoal {
     /// blocked tasks and how near the target date is. Nil when done or
     /// when there is nothing to say.
     func reason(now: Date = Date()) -> String? {
-        guard status != "achieved", status != "cancelled" else { return nil }
+        guard !isOver else { return nil }
         var parts: [String] = []
         if let blocked = progress?.blocked, blocked > 0 { parts.append("\(blocked) blocked") }
         if let text = targetDate, let due = WSDay.date(text) {
@@ -1162,6 +1164,13 @@ struct WSGoalDetailView: View {
     @State private var detail: WSGoal?
     @State private var error: String?
     @State private var editing: WSGoal?
+    /// Newest first; nil until they have loaded.
+    @State private var checkIns: [WSCheckIn]?
+    @State private var showsEveryCheckIn = false
+    @State private var checkingIn = false
+    /// Who wrote each check-in, by agent or person id.
+    @State private var names: [String: String] = [:]
+    @State private var opened: AppLink?
 
     private var goal: WSGoal { detail ?? link.item }
 
@@ -1170,10 +1179,9 @@ struct WSGoalDetailView: View {
         ScrollView {
             VStack(spacing: 16) {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 8) {
-                        WSPill(text: status.label, symbol: status.symbol, color: status.color)
-                        if let rag = goal.rag { WSPill(text: rag.label, symbol: rag.symbol, color: rag.color) }
-                        if let level = goal.level { Text(level.capitalized).font(GS.font(.caption, .semibold)).foregroundStyle(GS.mutedForeground) }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { pills(status) }
+                        VStack(alignment: .leading, spacing: 8) { pills(status) }
                     }
                     Text(goal.title)
                         .font(GS.font(.title2, .bold))
@@ -1193,6 +1201,8 @@ struct WSGoalDetailView: View {
                 if let error {
                     Text(error).font(GS.font(.footnote)).foregroundStyle(GS.destructive)
                 }
+
+                if let checkIns, !goal.isOver || !checkIns.isEmpty { checkInCard(checkIns) }
 
                 if let description = goal.description?.trimmingCharacters(in: .whitespacesAndNewlines), !description.isEmpty {
                     WSCard(title: "About") {
@@ -1217,22 +1227,26 @@ struct WSGoalDetailView: View {
                     WSCard(title: "Milestones (\(done) of \(milestones.count) done)") {
                         ForEach(milestones) { milestone in
                             let status = milestone.status ?? "todo"
-                            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                Image(systemName: TaskItem.statusSymbol(status))
-                                    .foregroundStyle(GS.status(status))
-                                    .accessibilityHidden(true)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(milestone.title)
-                                        .font(GS.font(.subheadline, .semibold))
-                                        .foregroundStyle(GS.foreground)
-                                        .strikethrough(status == "cancelled")
-                                    Text("\(milestone.identifier.map { "\($0) · " } ?? "")\(TaskItem.statusLabel(status))")
-                                        .font(GS.font(.footnote))
-                                        .foregroundStyle(GS.mutedForeground)
+                            Button { opened = .task(prefix: link.company.issuePrefix, id: milestone.id) } label: {
+                                SettingsChevron {
+                                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                        Image(systemName: TaskItem.statusSymbol(status))
+                                            .foregroundStyle(GS.status(status))
+                                            .accessibilityHidden(true)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(milestone.title)
+                                                .font(GS.font(.subheadline, .semibold))
+                                                .foregroundStyle(GS.foreground)
+                                                .strikethrough(status == "cancelled")
+                                            Text("\(milestone.identifier.map { "\($0) · " } ?? "")\(TaskItem.statusLabel(status))")
+                                                .font(GS.font(.footnote))
+                                                .foregroundStyle(GS.mutedForeground)
+                                        }
+                                    }
                                 }
-                                Spacer(minLength: 0)
+                                .frame(minHeight: 44)
                             }
-                            .frame(minHeight: 44)
+                            .buttonStyle(.plain)
                             .accessibilityElement(children: .combine)
                         }
                     }
@@ -1254,20 +1268,93 @@ struct WSGoalDetailView: View {
                 Task { await load() }
             }
         }
+        // However it closes: the number may be in even when the note was not sent.
+        .sheet(isPresented: $checkingIn, onDismiss: { Task { await load() } }) {
+            CheckInSheet(goal: goal, session: session) { checkingIn = false }
+        }
+        .appLink($opened, session: session, onSessionEnded: onSessionEnded)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }
     }
 
+    @ViewBuilder private func pills(_ status: (label: String, symbol: String, color: Color)) -> some View {
+        WSPill(text: status.label, symbol: status.symbol, color: status.color)
+        if let rag = goal.rag { WSPill(text: rag.label, symbol: rag.symbol, color: rag.color) }
+        if let level = goal.level { Text(level.capitalized).font(GS.font(.caption, .semibold)).foregroundStyle(GS.mutedForeground) }
+    }
+
+    private func checkInCard(_ checkIns: [WSCheckIn]) -> some View {
+        WSCard(title: checkIns.isEmpty ? "Check-ins" : "Check-ins (\(checkIns.count))") {
+            if checkIns.isEmpty {
+                Text("Nobody has said how this is going yet.").font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
+            }
+            ForEach(showsEveryCheckIn ? checkIns : Array(checkIns.prefix(3))) { checkIn in
+                CheckInRow(checkIn: checkIn, author: (checkIn.authorAgentId ?? checkIn.authorUserId).flatMap { names[$0] } ?? "Someone")
+                Divider().overlay(GS.border)
+            }
+            if checkIns.count > 3, !showsEveryCheckIn {
+                Button("Show all \(checkIns.count)") { showsEveryCheckIn = true }.buttonStyle(.gsTap)
+            }
+            if !goal.isOver {
+                Button { checkingIn = true } label: { Label("Check in", systemImage: "square.and.pencil") }
+                    .buttonStyle(GSPrimaryButtonStyle())
+            }
+        }
+    }
+
     private func load() async {
         do {
             detail = try await session.client.wsGoal(id: link.item.id)
+            let found = try await session.client.goalCheckIns(link.item.id)
+            await nameAuthors(of: found)
+            checkIns = found
             error = nil
         } catch is CancellationError {
         } catch GSAMError.signedOut {
             onSessionEnded()
         } catch {
-            self.error = "Could not load sub-goals and milestones. \(error.localizedDescription)"
+            self.error = "Could not load \(detail == nil ? "sub-goals and milestones" : "the check-ins"). \(error.localizedDescription)"
         }
+    }
+
+    /// Names are a courtesy: without them a check-in still reads, by "Someone".
+    private func nameAuthors(of checkIns: [WSCheckIn]) async {
+        let (client, company, me) = (session.client, link.company.id, session.account.userId)
+        names[me] = "You"
+        if checkIns.contains(where: { $0.authorAgentId.map { names[$0] == nil } ?? false }) {
+            for agent in (try? await client.agents(companyId: company)) ?? [] { names[agent.id] = agent.name }
+        }
+        if checkIns.contains(where: { $0.authorUserId.map { names[$0] == nil } ?? false }) {
+            for person in (try? await client.people(companyId: company, except: me)) ?? [] { names[person.id] = person.name }
+        }
+    }
+}
+
+private struct CheckInRow: View {
+    let checkIn: WSCheckIn
+    let author: String
+
+    var body: some View {
+        let when = [checkIn.createdAt?.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)),
+                    checkIn.progressPercent.map { "\(Int($0.rounded()))%" }].compactMap { $0 }.joined(separator: " · ")
+        VStack(alignment: .leading, spacing: GS.Space.xs) {
+            GSAdaptiveStack(horizontal: .firstTextBaseline, spacing: GS.Space.s) {
+                Text(author).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
+                Spacer(minLength: 0)
+                Text(when).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground)
+            }
+            Text(MessageBubble.render(checkIn.body)).font(GS.font(.subheadline)).foregroundStyle(GS.foreground)
+            ForEach(checkIn.blockers ?? [], id: \.self) { blocker in
+                Label(blocker, systemImage: "hand.raised.fill")
+                    .labelStyle(CompactLabelStyle())
+                    .font(GS.font(.footnote, .medium))
+                    .foregroundStyle(GS.status("blocked"))
+                    .accessibilityLabel("In the way: \(blocker)")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
     }
 }
