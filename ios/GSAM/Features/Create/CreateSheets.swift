@@ -735,7 +735,7 @@ struct ClientPickerSheet: View {
 
     init(session: Session, company: Company, onPick: @escaping (WSOrganisation) -> Void) {
         self.onPick = onPick
-        _model = State(initialValue: ClientsModel(session: session, companies: [company], findsArchived: false))
+        _model = State(initialValue: ClientsModel(session: session, companies: [company], status: "", findsArchived: false))
     }
 
     var body: some View {
