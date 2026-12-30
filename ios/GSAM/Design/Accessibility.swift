@@ -22,19 +22,28 @@ extension DecisionCard {
         // A desk card cannot be decided here: name its kind, not a yes it has not got.
         let verb = atDesk == nil ? primaryAction?.label ?? kindLabel : kindLabel
         var parts = ["\(verb): \(title)", "\(severity.rawValue) risk"]
-        if let by = waiting?.name ?? recommendation?.by?.name { parts.append("from \(by)") }
+        if let asker { parts.append("from \(asker)") }
         if let company { parts.append("in \(company)") }
         parts.append("waiting \(Spoken.age(now.timeIntervalSince(waitingSinceOrActivity)))")
         return parts.joined(separator: ", ")
     }
 
+    /// Who waits for the answer, else who advises.
+    var asker: String? { waiting?.name ?? recommendation?.by?.name }
+
     /// What is asked, why, and the agent's pick: read after the summary.
     var spokenDetail: String {
-        var parts = [decision, "Why: \(why.text)"]
+        var parts = [decision]
+        for question in questions {
+            if question.prompt != decision { parts.append(question.prompt) }
+            if !question.options.isEmpty { parts.append("Choices: " + question.options.map { $0.label + ($0.recommended ? ", recommended" : "") }.joined(separator: "; ")) }
+        }
+        parts.append("Why: \(why.text)")
         if let recommendation, !recommendation.text.isEmpty {
             parts.append("\(recommendation.by?.name ?? "The agent") recommends: \(recommendation.text)")
         }
-        return parts.joined(separator: ". ")
+        // Most parts are sentences already: no second full stop.
+        return parts.dropFirst().reduce(parts[0]) { $0 + ($0.last.map { ".?!".contains($0) } == true ? " " : ". ") + $1 }
     }
 }
 

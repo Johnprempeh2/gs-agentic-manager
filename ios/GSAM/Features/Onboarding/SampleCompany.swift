@@ -332,7 +332,11 @@ actor SampleServer: HTTPTransport {
                            "input": ["field": "decisionNote", "type": "text", "label": "What should change?", "required": true] as Row]
         let subject: Row = isQuestion ? ["id": "ask-\(id)", "metadata": ["kind": "ask_user_questions", "issueId": id]] : ["id": "approval-\(id)", "metadata": NSNull()]
         let project = self.row("projects", task["projectId"] as? String ?? "")
-        return ["id": "task:\(id)", "kind": row["kind"] ?? "review", "title": task["title"] ?? "", "decision": row["decision"] ?? "", "questions": [], "reason": "Waiting for you.",
+        let questions: [Row] = isQuestion ? asked(id).map { question in
+            let options = (question["options"] as? [Row] ?? []).map { $0.merging(["recommended": false]) { mine, _ in mine } }
+            return ["prompt": question["prompt"] ?? "", "options": options]
+        } : []
+        return ["id": "task:\(id)", "kind": row["kind"] ?? "review", "title": task["title"] ?? "", "decision": row["decision"] ?? "", "questions": questions, "reason": "Waiting for you.",
                 "task": ["kind": "issue", "id": id, "title": task["title"] ?? "", "identifier": task["identifier"] ?? "", "status": task["status"] ?? "", "href": "/HAR/issues/\(id)"],
                 "why": ["text": row["why"] ?? "", "waitingSince": task["updatedAt"] ?? NSNull()] as Row,
                 "recommendation": (row["recommendation"] as? String).map { ["by": ["id": "ada", "name": name("ada")], "text": $0, "actionId": "approve"] as Row } ?? NSNull(),
@@ -342,8 +346,10 @@ actor SampleServer: HTTPTransport {
                            "project": project.map { ["id": $0["id"] ?? "", "name": $0["name"] ?? "", "color": $0["color"] ?? NSNull()] as Row } ?? NSNull()] as Row]]
     }
 
+    private func asked(_ task: String) -> [Row] { (data["questions"] as? Row)?[task] as? [Row] ?? [] }
+
     private func questionSet(_ task: String) -> Row {
-        ["id": "ask-\(task)", "kind": "ask_user_questions", "status": "pending", "payload": ["questions": (data["questions"] as? Row)?[task] ?? []]]
+        ["id": "ask-\(task)", "kind": "ask_user_questions", "status": "pending", "payload": ["questions": asked(task)]]
     }
 
     private func decide(_ task: String, yes: Bool, note: String? = nil) -> Row {

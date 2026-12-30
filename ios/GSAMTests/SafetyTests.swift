@@ -242,13 +242,16 @@ import Testing
         ]))
         let model = DecisionsModel(session: session)
         await model.load()
-        let deck = model.phoneCards
-        try #require(deck.count == 2)
+        let cards = model.phoneCards
+        try #require(cards.count == 2)
+        var deck = TriageDeck(cards)
 
-        #expect(TriageView.index(after: deck[0].id, in: deck, at: 0) == 1)
+        deck.decide(cards[0].id)
+        deck.pass(cards[0].id)
+        #expect(deck.current?.id == cards[1].id)
         // Face ID began on "a"; the deck is on "b" when it answers: "b" stays.
-        #expect(TriageView.index(after: deck[0].id, in: deck, at: 1) == 1)
-        #expect(TriageView.index(after: deck[1].id, in: deck, at: 2) == 2)
+        deck.pass(cards[0].id)
+        #expect(deck.current?.id == cards[1].id)
     }
 
     /// L10: sign-out deletes the files saved for Quick Look and the review screen.
