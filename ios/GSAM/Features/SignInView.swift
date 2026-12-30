@@ -40,7 +40,7 @@ struct SignInView: View {
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
-                    Text("Your agents, decisions and messages, on your phone.")
+                    Text("Your agents, decisions and messages, wherever you are.")
                         .font(GS.font(.subheadline))
                         .foregroundStyle(GS.mutedForeground)
                 }
@@ -155,7 +155,7 @@ struct SignInView: View {
     }
 
     private var enquiryLabel: SettingsLabel {
-        if draft != nil { return SettingsLabel(title: "Finish your enquiry", symbol: "square.and.pencil", subtitle: "Your answers are saved on this phone") }
+        if draft != nil { return SettingsLabel(title: "Finish your enquiry", symbol: "square.and.pencil", subtitle: "Your answers are saved on this device") }
         if let asked { return SettingsLabel(title: "Your GSAM enquiry", symbol: "sparkles", subtitle: "Started \(asked.formatted(.dateTime.day().month())). See what happens next") }
         return SettingsLabel(title: "New to GSAM?", symbol: "sparkles", subtitle: "Ask for your own digital office")
     }

@@ -159,13 +159,13 @@ enum RichText {
         )) ?? AttributedString(text)
     }
 
-    /// Bare "https://…" becomes a Markdown autolink; links already written
+    /// Bare "https://…" (or "gsam://…") becomes a Markdown autolink; links already written
     /// as [text](url) or <url>, and code spans, stay as they are.
     static func autolink(_ text: String) -> String {
         var result = ""
         var rest = Substring(text)
         // Skip code spans and existing links, wrap bare addresses.
-        let pattern = /(`[^`\n]*`|\[[^\]]*\]\([^)]*\)|<[^>\s]+>)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/
+        let pattern = /(`[^`\n]*`|\[[^\]]*\]\([^)]*\)|<[^>\s]+>)|((?:https?|gsam):\/\/[^\s<>()]+[^\s<>().,;:!?'"])/
         while let match = rest.firstMatch(of: pattern) {
             result += rest[..<match.range.lowerBound]
             if let url = match.2 { result += "<\(url)>" } else { result += match.0 }

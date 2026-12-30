@@ -114,6 +114,7 @@ struct AppearanceSettingsView: View {
                     }
                     .font(GS.font(.subheadline, .semibold))
                     .frame(minHeight: GS.Size.control)
+                    .buttonStyle(.borderless)
                 }
                 Toggle("Keep it still", isOn: $still)
                     .disabled(!backdrop.moves)
@@ -138,6 +139,9 @@ struct AppearanceSettingsView: View {
                 Text("App icon")
             } footer: {
                 if let iconProblem { Text(iconProblem) }
+            }
+            SettingsSection("Your team") {
+                SettingsLink(value: .shareLook) { SettingsLabel(title: "Share your look", symbol: "qrcode", subtitle: "Send your theme and background to a colleague") }
             }
             SettingsSection("Today") { MeetingsSettingsToggle() }
         }

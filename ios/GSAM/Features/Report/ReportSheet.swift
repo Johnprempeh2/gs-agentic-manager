@@ -200,6 +200,7 @@ struct ProblemSheet: View {
                         .font(GS.font(.headline, .semibold))
                     Spacer()
                     Button("Change") { self.kind = nil }
+                        .buttonStyle(.borderless)
                         .font(GS.font(.subheadline, .medium))
                         .accessibilityLabel("Change type, now \(kind.name)")
                         .accessibilityInputLabels(["Change", "Change type"])
