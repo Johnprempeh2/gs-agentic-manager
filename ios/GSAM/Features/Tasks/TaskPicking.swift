@@ -59,7 +59,7 @@ struct TaskPickBar: View {
                         Button(TaskItem.statusLabel(status), systemImage: TaskItem.statusSymbol(status)) { change(.status(status)) }
                     }
                 }
-                menu("Who has it", symbol: "person.crop.circle") {
+                menu("Assign", symbol: "person.crop.circle") {
                     Button("Me") { change(.assignee(agent: nil, userId: model.session.account.userId)) }
                     // An agent works for one company.
                     if let company = rows.first?.company, rows.allSatisfy({ $0.company.id == company.id }) {
