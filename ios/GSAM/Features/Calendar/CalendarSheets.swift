@@ -75,6 +75,7 @@ struct CalendarEntrySheet: View {
     let canEdit: Bool
     let edit: (String) -> Void
     @State private var prepping = false
+    @State private var client: WSOrganisation?
     @State private var note: String?
     @State private var failure: String?
     @Environment(\.dismiss) private var dismiss
@@ -120,13 +121,18 @@ struct CalendarEntrySheet: View {
                             return true
                         }
                     } else {
-                        PrepSheet(text: meeting.prepMessage(), lead: leadName) { text in await send(text) }
+                        PrepSheet(text: meeting.prepMessage(client: client), lead: leadName) { text in await send(text) }
                     }
                 }
             }
         }
         .presentationDetents([.medium, .large])
         .sensoryFeedback(.success, trigger: note) { _, new in new != nil }
+        .task(id: lead?.company.id) {
+            guard let meeting = entry.meeting, !meeting.attendees.isEmpty, let company = lead?.company,
+                  let clients = await session.client.meetingClients(of: company) else { return }
+            withAnimation(.snappy) { client = meeting.client(among: clients) }
+        }
     }
 
     private var leadName: String { lead?.agent.name ?? "your lead" }
@@ -178,6 +184,12 @@ struct CalendarEntrySheet: View {
             .buttonBorderShape(.capsule)
         }
         .font(GS.font(.subheadline, .semibold))
+        if let client, let company = lead?.company, let href = client.href(in: company) {
+            MeetingClientCard(client: client, company: company, session: session) {
+                dismiss()
+                NotificationRouter.shared.pendingLink = .open(href)
+            }
+        }
         if let place = meeting.place, meeting.meetingLink?.service.rawValue != place {
             detail("Location", symbol: "mappin.and.ellipse", place)
         }

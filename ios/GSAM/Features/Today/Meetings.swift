@@ -96,10 +96,11 @@ struct Meeting: Identifiable, Equatable, Sendable {
     // MARK: Prep
 
     /// What "Prep" sends the lead agent. John sees and can change it first.
-    func prepMessage(locale: Locale = .current, timeZone: TimeZone = .current) -> String {
+    func prepMessage(client: WSOrganisation? = nil, locale: Locale = .current, timeZone: TimeZone = .current) -> String {
         let time = start.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, timeZone: timeZone))
         var text = "Please prepare me for my meeting: \(title) at \(time), \(Self.duration(end.timeIntervalSince(start)))."
         if !attendees.isEmpty { text += " With: \(attendees.joined(separator: ", "))." }
+        if let client { text += " Client: \(client.name)." }
         let notes = (notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         // One full stop at the end, even when the notes already have one.
         let cut = String(notes.prefix(500)).trimmingCharacters(in: CharacterSet(charactersIn: ".").union(.whitespacesAndNewlines))
@@ -318,6 +319,7 @@ struct MeetingsCard: View {
     @State private var writingUp: Meeting?
     @State private var note: String?
     @State private var failure: String?
+    @State private var clients: [WSOrganisation] = []
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
 
@@ -329,6 +331,7 @@ struct MeetingsCard: View {
         if shows {
             content
                 .task { model.refresh() }
+                .task(id: clientsKey) { await loadClients() }
                 .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in model.refresh() }
                 .sheet(item: $prepping) { prep in
                     PrepSheet(text: prep.text, lead: leadName) { text in await send(text) }
@@ -344,6 +347,17 @@ struct MeetingsCard: View {
                 .onChange(of: NotificationRouter.shared.meetingToWriteUp, initial: true) { openWriteUp() }
                 .onChange(of: AppLock.shared.isLocked) { openWriteUp() }
         }
+    }
+
+    /// The company whose clients are wanted: none until there is a meeting with other people.
+    private var clientsKey: String? {
+        guard case let .loaded(meetings) = model.state, meetings.contains(where: { !$0.attendees.isEmpty }) else { return nil }
+        return agents.lead?.company.id
+    }
+
+    private func loadClients() async {
+        guard clientsKey != nil, let company = agents.lead?.company, let found = await session.client.meetingClients(of: company) else { return }
+        withAnimation(.snappy) { clients = found }
     }
 
     /// The reminder was tapped: straight to its note, once GSAM is unlocked.
@@ -376,7 +390,7 @@ struct MeetingsCard: View {
             }
             if let meeting = model.finished {
                 TodayRow(symbol: "square.and.pencil", title: meeting.title,
-                         detail: "Finished at \(meeting.end.formatted(date: .omitted, time: .shortened))") {
+                         detail: "Finished at \(meeting.end.formatted(date: .omitted, time: .shortened))", endsInWords: true) {
                     action("Write up") { writingUp = meeting }
                         .accessibilityLabel("Write up \(meeting.title)")
                         .accessibilityHint("Sends what was agreed to \(leadName)")
@@ -391,24 +405,24 @@ struct MeetingsCard: View {
             }
             switch model.state {
             case .notAsked:
-                TodayRow(symbol: "calendar", title: "Meetings", detail: "So \(leadName) can prep you") {
+                TodayRow(symbol: "calendar", title: "Meetings", detail: "So \(leadName) can prep you", endsInWords: true) {
                     action("Show") { Task { await model.ask() } }
                         .accessibilityLabel("Show my meetings")
                         .accessibilityHint("Your calendar stays on this device")
                 }
             case .denied:
-                TodayRow(symbol: "calendar", title: "Meetings", detail: "GSAM can't see your calendar") {
+                TodayRow(symbol: "calendar", title: "Meetings", detail: "GSAM can't see your calendar", endsInWords: true) {
                     action("Settings") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                     }
                     .accessibilityHint("Opens iOS Settings")
                 }
             case let .loaded(meetings) where meetings.isEmpty:
-                TodayRow(symbol: "calendar", title: "Meetings", detail: "None in the next 24 hours") {
+                TodayRow(symbol: "calendar", title: "Meetings", detail: "None in the next 24 hours", endsInWords: true) {
                     action("Calendar", run: openCalendar).accessibilityHint("Opens Calendar")
                 }
             case let .loaded(meetings):
-                TodayRow(symbol: "calendar", title: "Meetings", detail: "Next 24 hours · \(meetings.count)") {
+                TodayRow(symbol: "calendar", title: "Meetings", detail: "Next 24 hours · \(meetings.count)", endsInWords: true) {
                     action("Calendar", run: openCalendar).accessibilityHint("Opens Calendar")
                 }
                 ForEach(meetings) { meeting in
@@ -436,7 +450,8 @@ struct MeetingsCard: View {
     }
 
     private func row(_ meeting: Meeting) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let client = meeting.client(among: clients)
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(meeting.start, format: .dateTime.hour().minute())
                     .font(GS.font(.subheadline, .bold))
@@ -446,15 +461,18 @@ struct MeetingsCard: View {
                     Text(meeting.title)
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.foreground)
-                        .lineLimit(2)
+                        .gsLineLimit(2)
                     Text(details(meeting))
                         .font(GS.font(.footnote))
                         .foregroundStyle(GS.mutedForeground)
-                        .lineLimit(1)
+                        .gsLineLimit(2)
                 }
             }
             .accessibilityElement(children: .combine)
-            HStack(spacing: 8) {
+            if let client, let href = agents.lead.flatMap({ client.href(in: $0.company) }) {
+                MeetingClientLine(client: client) { NotificationRouter.shared.pendingLink = .open(href) }
+            }
+            GSAdaptiveStack(spacing: 8) {
                 if let link = meeting.meetingLink {
                     Button { openURL(link.url) } label: {
                         Label("Join", systemImage: "video.fill").frame(minHeight: 32)
@@ -464,11 +482,12 @@ struct MeetingsCard: View {
                     .foregroundStyle(GS.primaryForeground)
                     .accessibilityLabel("Join \(meeting.title) on \(link.service.rawValue)")
                 }
-                Button { prepping = Prep(id: meeting.id, text: meeting.prepMessage()) } label: {
+                Button { prepping = Prep(id: meeting.id, text: meeting.prepMessage(client: client)) } label: {
                     Label("Prep with \(leadName)", systemImage: "sparkles").frame(minHeight: 32)
                 }
                 .buttonStyle(.bordered)
                 .tint(GS.primary)
+                .accessibilityLabel("Prep with \(leadName) for \(meeting.title)")
             }
             .font(GS.font(.footnote, .semibold))
         }
@@ -625,13 +644,11 @@ struct PrepSheet: View {
         .contentShape(Rectangle())
     }
 
-    /// ponytail: suggests from the first 200 clients by name. Any other can still be chosen.
+    /// Suggests one when only one fits. Any other can still be chosen.
     private func findClient() async {
-        guard let writeUp, let company, let page = try? await writeUp.session.client.wsOrganisationPage(
-            companyId: company.id, status: "", search: "", archived: false, limit: 200
-        ) else { return }
-        client = writeUp.meeting.client(among: page.items)
-        withAnimation(.snappy) { hasClients = !page.items.isEmpty }
+        guard let writeUp, let company, let clients = await writeUp.session.client.meetingClients(of: company) else { return }
+        client = writeUp.meeting.client(among: clients)
+        withAnimation(.snappy) { hasClients = !clients.isEmpty }
     }
 
     /// To the lead first: the words are then safe, whatever the client's page says.
@@ -690,7 +707,7 @@ struct DemoCalendar: CalendarSource {
             Meeting(id: "d3", title: "Skipped standup", start: at(3), end: at(3.25), declined: true),
             Meeting(
                 id: "d4", title: "Innovation Day planning", start: at(4), end: at(5),
-                notes: "Join: https://teams.microsoft.com/l/meetup-join/19%3ameeting", attendees: ["Mica", "Leah Okafor", "Sam Wu", "Tom Hale"]
+                notes: "Join: https://teams.microsoft.com/l/meetup-join/19%3ameeting", attendees: ["Mica", "Sarah Okafor", "Sam Wu", "Tom Hale"]
             ),
         ]
     }
