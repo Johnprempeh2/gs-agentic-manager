@@ -61,6 +61,16 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 189...189, date: "2026-12-30", headline: "Clearer first steps, and choices that match",
+              changes: [
+                  "Every choice in Settings and in the task forms is in GSAM's own lettering, lines up with the edge of its card and is easier to tap.",
+                  "A grey button now says what it is waiting for: your name and company when you ask for your own GSAM, or a part to add when you change your plan.",
+                  "The page for asking for your own GSAM has lost the hard line across its top, and shows its name there as you scroll.",
+                  "In Look around first, every step opens at its very top.",
+                  "After you archive an update, the bar names the task instead of giving its number.",
+                  "Report a problem no longer cuts words in half at the largest text sizes, and wide pictures stay inside their tiles in Settings.",
+              ],
+              tags: [.settings, .tasks, .accessibility, .fixes]),
         Build(builds: 188...188, date: "2026-12-30", headline: "Catch me up finishes in Updates",
               changes: [
                   "In Updates, Catch me up now finishes. It could stay on \"Reading\" for ever. It has a card of its own, and its links keep opening the right tasks after you read or archive one.",

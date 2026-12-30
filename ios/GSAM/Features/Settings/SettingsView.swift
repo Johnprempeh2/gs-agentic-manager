@@ -552,16 +552,21 @@ struct SettingsIcon: View {
     var size: CGFloat = SettingsIcon.size
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: size * 0.5, weight: .semibold))
-            .dynamicTypeSize(.large)
-            .foregroundStyle(GS.primaryForeground)
-            .frame(width: size, height: size)
-            .background(
-                LinearGradient(colors: [GS.primary, GS.primary.opacity(0.78)], startPoint: .topLeading, endPoint: .bottomTrailing),
-                in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-            )
-            .accessibilityHidden(true)
+        // A wide picture, such as three people, is drawn smaller to stay inside its tile.
+        ViewThatFits(in: .horizontal) {
+            ForEach([0.5, 0.45, 0.4, 0.35], id: \.self) { scale in
+                Image(systemName: symbol).font(.system(size: size * scale, weight: .semibold))
+            }
+        }
+        .frame(width: size * 0.8)
+        .dynamicTypeSize(.large)
+        .foregroundStyle(GS.primaryForeground)
+        .frame(width: size, height: size)
+        .background(
+            LinearGradient(colors: [GS.primary, GS.primary.opacity(0.78)], startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+        )
+        .accessibilityHidden(true)
     }
 }
 
@@ -780,6 +785,7 @@ struct SettingsPicker<Value: Hashable, Options: View>: View {
     /// The chosen value's word, for options with an icon: iOS jams that icon against it.
     let current: String?
     @ViewBuilder var options: Options
+    @Environment(\.isEnabled) private var isEnabled
 
     init(_ title: String, selection: Binding<Value>, current: String? = nil, @ViewBuilder options: () -> Options) {
         self.title = title
@@ -789,26 +795,33 @@ struct SettingsPicker<Value: Hashable, Options: View>: View {
     }
 
     var body: some View {
-        // A menu picker does not report the height of a wrapped value, so rows
-        // overlapped: a value too long for the line goes under its title.
+        // A value too long for the line goes under its title.
         ViewThatFits(in: .horizontal) {
             HStack { name; Spacer(minLength: GS.Space.s); picker.fixedSize() }
-            VStack(alignment: .leading, spacing: 0) { name; picker.fixedSize() }
-            VStack(alignment: .leading, spacing: 0) { name; picker.lineLimit(1) }
+            VStack(alignment: .leading, spacing: 0) { name; picker }
         }
     }
 
     private var name: some View { Text(title).accessibilityHidden(true) }
 
+    /// A menu picker writes its value in the system's font and nothing changes
+    /// that, so the button is ours: the chosen option as it is, and the arrows.
     private var picker: some View {
-        Group {
-            if let current {
-                Picker(selection: $selection) { options } label: { Text(title) } currentValueLabel: { Text(current) }
-            } else {
-                Picker(title, selection: $selection) { options }
+        Menu {
+            Picker(title, selection: $selection) { options }.pickerStyle(.inline).labelsHidden()
+        } label: {
+            HStack(spacing: GS.Space.xs) {
+                if let current { Text(current) } else {
+                    Group(subviews: options) { all in all.first { $0.containerValues.tag(for: Value.self) == selection } }
+                }
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(GS.font(.footnote, .semibold)).foregroundStyle(GS.primary).accessibilityHidden(true)
             }
+            .font(GS.font(.body)).foregroundStyle(GS.foreground).multilineTextAlignment(.leading)
+            .opacity(isEnabled ? 1 : 0.5)
+            .frame(minHeight: GS.Size.control)
+            .contentShape(Rectangle())
         }
-        .labelsHidden()
-        .pickerStyle(.menu)
+        .accessibilityLabel { value in Text(title); value }
     }
 }

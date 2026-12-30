@@ -164,12 +164,13 @@ struct NewToGSAMView: View {
         _enquiry = State(initialValue: enquiry)
     }
 
+    private var heading: String { enquiry.purpose == .newOffice ? "Your own digital office" : "Talk about your plan" }
     private var unsent: Bool { enquiry != blank && !handedOver }
 
     var body: some View {
         NavigationStack {
             Group { if handedOver { thanks } else { form } }
-                .gsHardTopEdge()
+                .gsTitleAfterScroll(handedOver ? "What happens next" : heading, past: 90)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -213,7 +214,7 @@ struct NewToGSAMView: View {
         SettingsScroll {
             VStack(alignment: .leading, spacing: GS.Space.s) {
                 GreatstoneMark(height: 34)
-                Text(enquiry.purpose == .newOffice ? "Your own digital office" : "Talk about your plan")
+                Text(heading)
                     .font(GS.font(size: 30, .bold, relativeTo: .largeTitle))
                     .foregroundStyle(GS.foreground)
                     .accessibilityAddTraits(.isHeader)
@@ -258,12 +259,12 @@ struct NewToGSAMView: View {
                 Button { send() } label: { Text("Ask Greatstone").frame(maxWidth: .infinity) }
                     .buttonStyle(GSPrimaryButtonStyle())
                     .disabled(!enquiry.ready)
+                Text(enquiry.ready ? "This opens an email for you to check and send. Greatstone uses it to reply to you." : "Add your name and your company first. Then this opens an email for you to check and send.")
+                    .font(GS.font(.caption)).foregroundStyle(GS.mutedForeground)
                 Button { web = WebPage(url: GSAMEnquiry.webForm) } label: {
                     Text("Use the website form instead").frame(maxWidth: .infinity, minHeight: GS.Size.control)
                 }
                 .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary)
-                Text("This opens an email for you to check and send. Greatstone uses it to reply to you.")
-                    .font(GS.font(.caption)).foregroundStyle(GS.mutedForeground)
                 Button("Privacy policy") { web = WebPage(url: GSAMEnquiry.privacy) }
                     .font(GS.font(.caption, .semibold)).foregroundStyle(GS.primary).buttonStyle(.gsTap)
             }
