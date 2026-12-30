@@ -193,7 +193,7 @@ struct SearchView: View {
                 }
                 .font(GS.font(.subheadline, .semibold))
                 .foregroundStyle(GS.primary)
-                .frame(minHeight: 44)
+                .buttonStyle(.gsTap)
                 .accessibilityLabel("Clear recent searches")
             }
             .padding(.top, 6)

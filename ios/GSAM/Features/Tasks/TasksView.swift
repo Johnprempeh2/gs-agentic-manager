@@ -235,7 +235,7 @@ struct TasksView: View {
                 }
                 .font(GS.font(.subheadline, .bold))
                 .foregroundStyle(GS.primary)
-                .frame(minWidth: 44, minHeight: 44)
+                .buttonStyle(.gsTap(minWidth: GS.Size.control))
             }
             .padding(.horizontal, 16)
             .gsGlass(cornerRadius: 24)

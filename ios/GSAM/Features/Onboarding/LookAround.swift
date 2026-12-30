@@ -377,7 +377,7 @@ struct LookAroundView: View {
     private func quiet(_ title: String, _ action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary)
-            .padding(.horizontal, GS.Space.m).frame(minHeight: GS.Size.control)
+            .buttonStyle(.gsTap(inset: GS.Space.m))
     }
 
     private func next() {

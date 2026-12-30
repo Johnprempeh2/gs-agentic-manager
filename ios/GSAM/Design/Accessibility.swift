@@ -101,6 +101,8 @@ extension View {
     /// An icon button's 44 pt target. The icon grows with the text size until it fills the circle, then stops.
     func gsIconButton() -> some View {
         dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: GS.Size.control, height: GS.Size.control)
+            // The room around the icon answers too, whatever the button's style.
+            .contentShape(Rectangle())
     }
 }
 

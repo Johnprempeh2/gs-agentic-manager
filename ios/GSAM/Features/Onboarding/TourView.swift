@@ -22,8 +22,7 @@ struct TourView: View {
                         Button("Skip", action: onFinish)
                             .font(GS.font(.subheadline, .semibold))
                             .foregroundStyle(GS.foreground)
-                            .padding(.horizontal, 16)
-                            .frame(minHeight: 44)
+                            .buttonStyle(.gsTap(inset: 16))
                             .gsGlass(cornerRadius: 22, interactive: true)
                     }
                 }
@@ -100,7 +99,7 @@ struct TourView: View {
                 Button("Not now", action: onFinish)
                     .font(GS.font(.subheadline, .semibold))
                     .foregroundStyle(GS.mutedForeground)
-                    .frame(minHeight: 44)
+                    .buttonStyle(.gsTap)
             }
         }
         // The same height on every card, so the dots never jump.

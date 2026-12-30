@@ -35,7 +35,7 @@ struct CalendarPermissionCard: View {
                 }
                 .font(GS.font(.subheadline, .semibold))
                 .foregroundStyle(GS.primary)
-                .frame(minHeight: 44)
+                .buttonStyle(.gsTap)
             }
         }
         .padding(16)

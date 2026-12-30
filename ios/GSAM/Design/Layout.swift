@@ -86,6 +86,33 @@ struct GSSectionHeader: View {
     }
 }
 
+// MARK: Words as a button
+
+/// A button that is only words: the finger-sized room around them answers too.
+/// A `.frame` set on the button from outside only looks that big.
+struct GSTapButtonStyle: PrimitiveButtonStyle {
+    var inset: CGFloat = 0
+    var minWidth: CGFloat?
+    var maxWidth: CGFloat?
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button(role: configuration.role, action: configuration.trigger) {
+            configuration.label
+                .padding(.horizontal, inset)
+                .frame(minWidth: minWidth, maxWidth: maxWidth, minHeight: GS.Size.control)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+    }
+}
+
+extension PrimitiveButtonStyle where Self == GSTapButtonStyle {
+    static var gsTap: Self { .init() }
+    static func gsTap(inset: CGFloat = 0, minWidth: CGFloat? = nil, maxWidth: CGFloat? = nil) -> Self {
+        .init(inset: inset, minWidth: minWidth, maxWidth: maxWidth)
+    }
+}
+
 // MARK: Grouped card
 
 /// Rows on one card, divided: Today's team, tasks and meetings. A row that

@@ -671,7 +671,7 @@ struct DecisionCardView: View {
                     Label("Open the task", systemImage: "arrow.up.right.square")
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.primary)
-                        .frame(minHeight: 44)
+                        .frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -894,7 +894,7 @@ struct DecisionUndoBar: View {
                 Button("Undo", action: undo)
                     .font(GS.font(.subheadline, .bold))
                     .foregroundStyle(GS.primary)
-                    .frame(minWidth: 44, minHeight: 44)
+                    .buttonStyle(.gsTap(minWidth: GS.Size.control))
             }
             .padding(.horizontal, 16)
             .gsGlass(cornerRadius: 24)
