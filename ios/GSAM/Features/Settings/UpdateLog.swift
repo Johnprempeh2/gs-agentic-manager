@@ -61,6 +61,17 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 196...196, date: "2026-12-30", headline: "One at a time tells you what you skipped",
+              changes: [
+                  "When you go through your decisions one at a time and skip some, the end says how many still wait and lets you look at them again. Before, it said All clear.",
+                  "Skipped one by mistake? The arrow at the top brings it back.",
+                  "Each card says who is asking and how long they have waited, and a question lists its choices before you open it.",
+                  "Not now says what it does: the task is paused until you bring it back. An alert used to say it was hidden for a day.",
+                  "A quick second tap on a card you just decided no longer opens its answer page.",
+                  "A question on your Desk no longer repeats itself above its choices.",
+                  "VoiceOver reads a decision without the extra full stops, and includes the choices.",
+              ],
+              tags: [.decisions, .accessibility, .fixes]),
         Build(builds: 195...195, date: "2026-12-30", headline: "Things to try, and a proper place to choose your lead",
               changes: [
                   "The sample company gives you three things to try on Today: make a decision, ask Ada a question and give someone a job. Each one ticks itself off, then you can ask for your own GSAM.",

@@ -41,6 +41,13 @@ import Testing
         #expect(desk.spokenSummary(now: Self.twoHoursLater).hasPrefix("Approval: T a, high risk"))
     }
 
+    @Test func decisionDetailHasOneFullStopBetweenSentences() throws {
+        let json = DecisionsTests.card(id: "a", severity: "low", at: Self.at, actions: "[]").replacingOccurrences(of: "Decide a", with: "Send it now?")
+            .replacingOccurrences(of: #""Why""#, with: #""They asked today.""#)
+        let card = try GSAMClient.decoder.decode(DecisionCard.self, from: Data(json.utf8))
+        #expect(card.spokenDetail == "Send it now? Why: They asked today.")
+    }
+
     @Test func decisionDetailReadsWhatIsAskedWhyAndThePick() throws {
         let card = try Self.card(recommendation: #"{"by":{"id":"ag1","name":"Everest"},"text":"Ship it","actionId":"approve"}"#)
         #expect(card.spokenDetail == "Decide a. Why: Why. Everest recommends: Ship it")

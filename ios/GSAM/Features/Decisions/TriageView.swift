@@ -51,6 +51,82 @@ extension TriageButtons {
     }
 }
 
+/// The cards in hand, which one is on top, and which are decided. The rest still wait, skipped or not.
+struct TriageDeck {
+    private(set) var cards: [CompanyDecision]
+    private(set) var index = 0
+    private var decided: Set<CompanyDecision.ID> = []
+    /// Decided with Not now: the server pauses the whole task until a person brings it back.
+    private(set) var paused: Set<CompanyDecision.ID> = []
+    /// Passed without deciding, in order: the way back.
+    private var skipped: [CompanyDecision.ID] = []
+
+    init(_ cards: [CompanyDecision]) { self.cards = cards }
+
+    var current: CompanyDecision? { cards.indices.contains(index) ? cards[index] : nil }
+    /// The top card and the one peeking behind it.
+    var top: [CompanyDecision] {
+        guard let current else { return [] }
+        return [current] + cards[(index + 1)...].filter { !decided.contains($0.id) }.prefix(1)
+    }
+
+    /// Counts it as decided; it leaves the top with `pass`.
+    mutating func decide(_ id: CompanyDecision.ID, pauses: Bool = false) {
+        decided.insert(id)
+        if pauses { paused.insert(id) }
+    }
+
+    /// Moves past a card while it is on top. The deck may have moved meanwhile (Undo during
+    /// Face ID): then the card now on top stays.
+    mutating func pass(_ id: CompanyDecision.ID) {
+        guard current?.id == id else { return }
+        if !decided.contains(id) { skipped.append(id) }
+        repeat { index += 1 } while current.map { decided.contains($0.id) } == true
+    }
+
+    var canGoBack: Bool { !skipped.isEmpty }
+    mutating func goBack() { if let last = skipped.last { show(last) } }
+
+    /// The card is on top again, undecided (Undo, or back to a skipped one).
+    mutating func show(_ id: CompanyDecision.ID) {
+        guard let position = cards.firstIndex(where: { $0.id == id }) else { return }
+        decided.remove(id)
+        paused.remove(id)
+        index = position
+        // The ones after it come round again anyway.
+        let ahead = Set(cards[position...].map(\.id))
+        skipped.removeAll { ahead.contains($0) }
+    }
+
+    /// The send failed: the card comes round again at the end.
+    mutating func putBack(_ decision: CompanyDecision) {
+        decided.remove(decision.id)
+        paused.remove(decision.id)
+        // Still flying off the top: it is among the waiting ones when it lands.
+        guard let onTop = current?.id, onTop != decision.id else {
+            if current == nil { show(decision.id) }
+            return
+        }
+        cards.removeAll { $0.id == decision.id }
+        cards.append(decision)
+        skipped.removeAll { $0 == decision.id }
+        index = cards.firstIndex { $0.id == onTop } ?? index
+    }
+
+    /// What still waits at the end, and any that came in meanwhile.
+    func waiting(now listed: [CompanyDecision]) -> [CompanyDecision] {
+        cards.filter { !decided.contains($0.id) } + listed.filter { new in !cards.contains { $0.id == new.id } }
+    }
+
+    /// Goes through those as well.
+    mutating func again(_ waiting: [CompanyDecision]) {
+        cards.removeAll { card in waiting.contains { $0.id == card.id } }
+        index = cards.count
+        cards += waiting
+        skipped = []
+    }
+}
+
 /// Triage: one decision at a time, big, with the next one peeking behind.
 /// Swipe right for the yes, left for Not now, or use the buttons at the bottom.
 struct TriageView: View {
@@ -61,10 +137,11 @@ struct TriageView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     /// Taken at open so cards do not jump while the list reloads behind.
-    @State private var deck: [CompanyDecision]
-    @State private var index = 0
+    @State private var deck: TriageDeck
     @State private var offset: CGSize = .zero
     @State private var armed: TriageVerdict?
+    /// Flying off: a second tap on it must not decide it twice.
+    @State private var leaving: CompanyDecision.ID?
     @State private var decided = 0
     @State private var pending: DecisionsView.PendingInput?
     @State private var link: AppLink?
@@ -81,16 +158,10 @@ struct TriageView: View {
     init(model: DecisionsModel, session: Session) {
         self.model = model
         self.session = session
-        _deck = State(initialValue: model.phoneCards)
+        _deck = State(initialValue: TriageDeck(model.phoneCards))
     }
 
-    private var current: CompanyDecision? { deck.indices.contains(index) ? deck[index] : nil }
-
-    /// Where the deck stands after deciding `decided`: past it while it is on
-    /// top, unchanged if the deck moved meanwhile (Undo during Face ID).
-    static func index(after decided: CompanyDecision.ID, in deck: [CompanyDecision], at index: Int) -> Int {
-        deck.indices.contains(index) && deck[index].id == decided ? index + 1 : index
-    }
+    private var current: CompanyDecision? { deck.current }
     /// How far the drag is towards deciding, 0 to 1.
     private var progress: CGFloat { min(abs(offset.width) / TriageVerdict.threshold, 1) }
     private var leaning: TriageVerdict? { offset.width > 0 ? .yes : offset.width < 0 ? .notNow : nil }
@@ -109,9 +180,10 @@ struct TriageView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            DecisionUndoBar(model: model, bottomPadding: 96) { decision in
+            DecisionUndoBar(model: model, bottomPadding: current == nil ? 160 : 96) { decision in
                 offset = .zero
-                if let position = deck.firstIndex(where: { $0.id == decision.id }) { index = position }
+                leaving = nil
+                deck.show(decision.id)
             }
         }
         .animation(.snappy, value: model.held)
@@ -159,6 +231,9 @@ struct TriageView: View {
 
     // MARK: Top
 
+    /// The end has its own way back to them all.
+    private var goesBack: Bool { deck.canGoBack && current != nil }
+
     private var topBar: some View {
         VStack(spacing: 10) {
             HStack {
@@ -172,17 +247,27 @@ struct TriageView: View {
                 .accessibilityLabel("Close")
                 Spacer()
                 if current != nil {
-                    Text("\(index + 1) of \(deck.count)")
+                    Text("\(deck.index + 1) of \(deck.cards.count)")
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.mutedForeground)
                         .monospacedDigit()
                         .contentTransition(.numericText())
                 }
                 Spacer()
-                Color.clear.frame(width: 44, height: 44)
+                Button { withAnimation(.snappy) { deck.goBack() } } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(GS.foreground)
+                        .gsIconButton()
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Back to the card you skipped")
+                .opacity(goesBack ? 1 : 0)
+                .disabled(!goesBack)
+                .accessibilityHidden(!goesBack)
             }
             .gsClearsWindowButtons()
-            ProgressView(value: Double(min(index, deck.count)), total: Double(max(deck.count, 1)))
+            ProgressView(value: Double(deck.index), total: Double(max(deck.cards.count, 1)))
                 .tint(GS.primary)
                 .accessibilityHidden(true)
         }
@@ -194,12 +279,12 @@ struct TriageView: View {
 
     private var stack: some View {
         ZStack {
-            ForEach(Array(deck[index ..< min(index + 2, deck.count)]).reversed()) { decision in
+            ForEach(deck.top.reversed()) { decision in
                 deckCard(decision, isTop: decision.id == current?.id)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: index) { focusedCard = current?.id }
+        .onChange(of: current?.id) { focusedCard = current?.id }
     }
 
     // One card in the deck, split from `stack` and into a few steps so the
@@ -241,7 +326,7 @@ struct TriageView: View {
                 if let yes = decision.card.primaryAction { Button(yes.label) { act(.yes) } }
                 if let notNow = decision.card.notNowAction { Button(notNow.label) { act(.notNow) } }
                 // Not now sends something; Skip only moves on, so it is never a visible second button.
-                Button("Skip") { decide(.notNow, on: decision, send: nil, value: nil) }
+                Button("Skip") { decide(.notNow, on: decision, send: nil, value: nil, skips: true) }
             }
             .accessibilityFocused($focusedCard, equals: decision.id)
             .accessibilityHidden(!isTop)
@@ -335,7 +420,7 @@ struct TriageView: View {
     // MARK: Deciding
 
     private func act(_ verdict: TriageVerdict) {
-        guard let decision = current else { return }
+        guard let decision = current, leaving != decision.id else { return }
         switch TriageStep.for(verdict == .yes ? decision.card.primaryAction : decision.card.notNowAction) {
         case let .run(action) where decision.card.needsConfirmation(action):
             withAnimation(.spring(duration: 0.3)) { offset = .zero }
@@ -360,17 +445,19 @@ struct TriageView: View {
             withAnimation(.spring(duration: 0.3)) { offset = .zero }
             reviewing = decision
         case .skip:
-            decide(verdict, on: decision, send: nil, value: nil)
+            decide(verdict, on: decision, send: nil, value: nil, skips: true)
         }
     }
 
     /// Sends in the background and moves to the next card at once. A failure
-    /// puts the card back at the end and shows why.
-    private func decide(_ verdict: TriageVerdict, on decision: CompanyDecision, send action: DecisionCardAction?, value: String?) {
+    /// puts the card back at the end and shows why. `skips`: nothing was decided.
+    private func decide(_ verdict: TriageVerdict, on decision: CompanyDecision, send action: DecisionCardAction?, value: String?, skips: Bool = false) {
+        guard leaving != decision.id else { return }
+        if !skips { deck.decide(decision.id, pauses: action?.id == "not_now") }
         if let action {
             // A failure puts the card back at the end of the deck.
             let onDone: @MainActor (Bool) -> Void = { ok in
-                if ok { decided += 1 } else if model.actionError != nil { deck.append(decision) }
+                if ok { decided += 1 } else if model.actionError != nil { deck.putBack(decision) }
             }
             if action.input == nil {
                 // Held in the model so Undo can take it back; sent when the bar runs out.
@@ -383,18 +470,22 @@ struct TriageView: View {
         if reduceMotion {
             withAnimation(.easeInOut(duration: 0.25)) {
                 offset = .zero
-                index = Self.index(after: decision.id, in: deck, at: index)
+                deck.pass(decision.id)
             }
         } else {
             let direction: CGFloat = verdict == .yes ? 1 : -1
+            leaving = decision.id
             withAnimation(.easeIn(duration: 0.22)) {
                 offset = CGSize(width: direction * 700, height: offset.height + 40)
             } completion: {
+                // Undo was quicker.
+                guard leaving == decision.id else { return }
+                leaving = nil
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
                 withTransaction(transaction) {
                     offset = .zero
-                    index = Self.index(after: decision.id, in: deck, at: index)
+                    deck.pass(decision.id)
                 }
             }
         }
@@ -403,26 +494,38 @@ struct TriageView: View {
     // MARK: Finish
 
     private var finished: some View {
-        VStack(spacing: 18) {
+        let waiting = deck.waiting(now: model.phoneCards)
+        return VStack(spacing: 18) {
             Spacer()
-            Image(systemName: "checkmark.seal.fill")
+            Image(systemName: waiting.isEmpty ? "checkmark.seal.fill" : "tray.full.fill")
                 .font(.system(size: 88, weight: .semibold))
                 .foregroundStyle(GS.primary)
                 .symbolEffect(.bounce, value: cleared)
                 .accessibilityHidden(true)
-            Text("All clear")
+            Text(waiting.isEmpty ? "All clear" : "\(waiting.count) still \(waiting.count == 1 ? "waits" : "wait") for you")
                 .font(GS.font(size: 32, .bold, relativeTo: .largeTitle))
                 .foregroundStyle(GS.foreground)
+                .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
-            Text("You went through every card. Your agents can carry on.")
+            Text(waiting.isEmpty ? (deck.paused.isEmpty ? "You went through every card. Your agents can carry on."
+                    : "You went through every card. What you put off stays paused until you bring it back.")
+                : "Nothing was sent for \(waiting.count == 1 ? "it" : "them"). Your agents wait until you decide.")
                 .font(GS.font(.body))
                 .foregroundStyle(GS.mutedForeground)
                 .multilineTextAlignment(.center)
             Spacer()
-            Button { dismiss() } label: {
-                Text("Done").frame(maxWidth: .infinity, minHeight: 56)
+            if waiting.isEmpty {
+                Button { dismiss() } label: { Text("Done").frame(maxWidth: .infinity, minHeight: 56) }
+                    .buttonStyle(GSPrimaryButtonStyle())
+            } else {
+                Button { withAnimation(.snappy) { deck.again(waiting) } } label: {
+                    Text(waiting.count == 1 ? "Look at it again" : "Look at them again").frame(maxWidth: .infinity, minHeight: 56)
+                }
+                .buttonStyle(GSPrimaryButtonStyle())
+                Button(waiting.count == 1 ? "Leave it on your Desk" : "Leave them on your Desk") { dismiss() }
+                    .font(GS.font(.body, .semibold))
+                    .buttonStyle(.gsTap)
             }
-            .buttonStyle(GSPrimaryButtonStyle())
         }
         .padding(24)
         .onAppear { cleared = true }
@@ -455,13 +558,19 @@ private struct TriageCard: View {
                             .foregroundStyle(GS.mutedForeground)
                     }
                 }
-                Text(card.title)
-                    .font(GS.font(size: 26, .bold, relativeTo: .title))
-                    .foregroundStyle(GS.foreground)
-                    .accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(card.title)
+                        .font(GS.font(size: 26, .bold, relativeTo: .title))
+                        .foregroundStyle(GS.foreground)
+                        .accessibilityAddTraits(.isHeader)
+                    Text([card.asker.map { "From \($0)" }, card.waitingLabel()].compactMap { $0 }.joined(separator: " · "))
+                        .font(GS.font(.subheadline))
+                        .foregroundStyle(GS.mutedForeground)
+                }
                 Text(card.decision)
                     .font(GS.font(size: 18, .medium, relativeTo: .body))
                     .foregroundStyle(GS.foreground)
+                DecisionChoices(card: card)
                 let files = card.previewAttachments
                 if !files.isEmpty {
                     FileGallery(files: files)
