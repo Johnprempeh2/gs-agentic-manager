@@ -379,7 +379,7 @@ private struct ProfileSection<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: GS.Space.m) {
             // The shared section header, its note at the end.
-            HStack(alignment: .firstTextBaseline, spacing: GS.Space.s) {
+            GSAdaptiveStack(horizontal: .firstTextBaseline, spacing: GS.Space.s) {
                 GSSectionHeader(title, symbol: symbol)
                 if let trailing {
                     Text(trailing)
@@ -420,7 +420,7 @@ private struct BudgetCard: View {
 
     var body: some View {
         ProfileSection(title: "Budget", symbol: "creditcard.fill", trailing: "This month") {
-            HStack(spacing: 16) {
+            GSAdaptiveStack(spacing: 16) {
                 ZStack {
                     Circle().stroke(GS.muted, lineWidth: 10)
                     Circle()
@@ -446,8 +446,8 @@ private struct BudgetCard: View {
                         .foregroundStyle(level == .fine ? GS.mutedForeground : level.color)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer(minLength: 0)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Spend this month")
             .accessibilityValue("\(BudgetLevel.money(agent.spentMonthlyCents ?? 0)) of \(BudgetLevel.money(agent.budgetMonthlyCents ?? 0)), \(percent) percent. \(note)")
@@ -643,10 +643,10 @@ private struct InstructionsCard: View {
     var body: some View {
         ProfileSection(title: "Instructions", symbol: "doc.text.fill") {
             VStack(alignment: .leading, spacing: 10) {
-                Text(text)
-                    .font(.system(.footnote, design: .monospaced))
-                    .foregroundStyle(GS.foreground.opacity(0.85))
-                    .lineLimit(open ? nil : 3)
+                Text(MessageBubble.render(text))
+                    .font(GS.font(.subheadline))
+                    .foregroundStyle(GS.foreground)
+                    .lineLimit(open ? nil : 5)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
                 Button(open ? "Show less" : "Show more") {
@@ -654,6 +654,7 @@ private struct InstructionsCard: View {
                 }
                 .font(GS.font(.footnote, .semibold))
                 .foregroundStyle(GS.primary)
+                .buttonStyle(.gsTap)
                 .accessibilityHint(open ? "Folds the instructions" : "Shows the first lines of the instructions")
             }
         }

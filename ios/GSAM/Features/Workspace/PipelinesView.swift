@@ -462,7 +462,7 @@ struct WSDealCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 if let key = deal.case.caseKey {
                     Text(key)
-                        .font(.system(.caption, design: .monospaced))
+                        .font(GS.font(.caption).monospacedDigit())
                         .foregroundStyle(GS.mutedForeground)
                 }
                 Text(deal.case.title)

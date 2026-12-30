@@ -981,7 +981,7 @@ struct TodayRow<Trailing: View>: View {
                 Text(detail)
                     .font(GS.font(.footnote))
                     .foregroundStyle(GS.mutedForeground)
-                    .lineLimit(2)
+                    .gsLineLimit(2)
                     .contentTransition(.numericText())
             }
             Spacer(minLength: GS.Space.xs)

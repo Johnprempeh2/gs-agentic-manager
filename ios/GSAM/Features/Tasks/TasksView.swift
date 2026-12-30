@@ -315,7 +315,7 @@ struct TaskRowView: View {
         if showsCompany { parts.append(row.company.name) }
         let rest = parts.isEmpty ? "" : " · " + parts.joined(separator: " · ")
         return (
-            Text(row.task.identifier.map { "\($0) · " } ?? "").font(.caption.monospaced())
+            Text(row.task.identifier.map { "\($0) · " } ?? "").font(GS.font(size: 12, relativeTo: .caption).monospacedDigit())
                 + Text(TaskItem.statusLabel(row.task.status)).font(GS.font(size: 12, .medium, relativeTo: .caption))
                     .foregroundColor(GS.status(row.task.status))
                 + Text(rest).font(GS.font(size: 12, relativeTo: .caption))
