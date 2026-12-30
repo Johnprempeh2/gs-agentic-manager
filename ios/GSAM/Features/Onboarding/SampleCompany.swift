@@ -190,6 +190,11 @@ actor SampleServer: HTTPTransport {
             return row("clients", call.id(3)).map { ["organisation": client($0), "contacts": $0["contacts"] ?? []] as Row }
         case "GET companies/*/organisations": return clients(call.query)
         case "POST companies/*/organisations": return add("clients", call.body, ["at": Self.stamp(now()), "contacts": []]).map(client)
+        case "PATCH companies/*/organisations/*": set("clients", call.id(3), call.body); return row("clients", call.id(3)).map(client)
+        case "PATCH companies/*/organisations/*/contacts/*":
+            let people = (row("clients", call.id(3))?["contacts"] as? [Row] ?? []).map { $0["id"] as? String == call.id(5) ? $0.merging(call.body) { $1 } : $0 }
+            set("clients", call.id(3), ["contacts": people])
+            return people.first { $0["id"] as? String == call.id(5) }
         case "POST companies/*/organisations/*/contacts":
             made += 1
             let contact = call.body.merging(["id": "new\(made)"]) { $1 }

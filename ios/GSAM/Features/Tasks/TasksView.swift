@@ -16,7 +16,6 @@ struct TasksView: View {
     @State private var path: [TaskRow] = []
     @State private var showingNewTask = false
     @FocusState private var searchFocused: Bool
-    @ScaledMetric(relativeTo: .body) private var buttonClearance: CGFloat = 72
     @State private var statusChanges = 0
     /// The ids ticked with Select tasks; nil when not choosing.
     @State private var picked: Set<String>?
@@ -212,9 +211,7 @@ struct TasksView: View {
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
         }
-        Color.clear.frame(height: buttonClearance)
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
+        GSNewButton.Room()
     }
 
     private func styled(_ list: some View) -> some View {
@@ -321,20 +318,7 @@ struct TasksView: View {
     }
 
     private var newTaskButton: some View {
-        Button {
-            showingNewTask = true
-        } label: {
-            Label("New task", systemImage: "plus")
-                .font(GS.font(.body, .semibold))
-                .padding(.horizontal, 20)
-                .padding(.vertical, 14)
-        }
-        .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
-        .padding(.trailing, 16)
-        .padding(.bottom, 12)
-        .disabled(model.agents.isEmpty)
+        GSNewButton("New task") { showingNewTask = true }.disabled(model.agents.isEmpty)
     }
 }
 

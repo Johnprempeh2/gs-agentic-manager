@@ -72,6 +72,7 @@ struct ProjectsListView: View {
                 List { content }
                     .modifier(ProjectRoutes(session: session, tasks: tasks, onSessionEnded: onSessionEnded))
             }
+            GSNewButton.Room()
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -79,6 +80,12 @@ struct ProjectsListView: View {
         .animation(.snappy, value: model.visible.map(\.id))
         .animation(.snappy, value: model.pinned.map(\.id))
         .overlay { overlay }
+        .overlay(alignment: .bottomTrailing) {
+            // As on Tasks and Messages: away while searching, and an empty list has its own button.
+            if model.search.isEmpty, !searchFocused, !model.cards.isEmpty {
+                GSNewButton("New project") { showsNewProject = true }
+            }
+        }
         .refreshable { await model.load() }
         .task { await model.load() }
         .alert("Something went wrong", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
