@@ -1,4 +1,5 @@
 import SwiftUI
+import TipKit
 
 /// Today: the one screen to open first. What needs John, who is working, what
 /// is stuck, and the money, in a thumb's reach. Everything opens in place.
@@ -83,13 +84,16 @@ struct TodayView: View {
             // never sits under a chat's own composer. A bar, not a plain
             // inset, so the content under it fades instead of showing through.
             .gsBottomBar {
-                AskLeadAccessory(messages: messages, session: session, onSessionEnded: onSessionEnded)
-                    .frame(minHeight: 48)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .gsGlass(cornerRadius: GS.Space.xl, interactive: true)
-                    .frame(maxWidth: Adaptive.readableWidth - 2 * GS.Space.margin)
-                    .padding(.horizontal, GS.Space.margin)
-                    .padding(.bottom, GS.Space.s)
+                VStack(spacing: GS.Space.s) {
+                    TipView(GSTips.HoldToTalk()).gsTip()
+                    AskLeadAccessory(messages: messages, session: session, onSessionEnded: onSessionEnded)
+                        .frame(minHeight: 48)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .gsGlass(cornerRadius: GS.Space.xl, interactive: true)
+                }
+                .frame(maxWidth: Adaptive.readableWidth - 2 * GS.Space.margin)
+                .padding(.horizontal, GS.Space.margin)
+                .padding(.bottom, GS.Space.s)
             }
             .background { AuroraBackground(vivid: true).overlay { Backdrop() } }
             .refreshable {

@@ -1,4 +1,5 @@
 import SwiftUI
+import TipKit
 
 /// "Ask Everest…": the lead agent one tap away on Today, above the tab bar.
 /// Opens the lead's chat in a sheet.
@@ -71,6 +72,7 @@ struct AskLeadAccessory: View {
     private func open(listening: Bool) {
         guard let (agent, company) = lead else { return }
         listens = listening
+        if listening { GSTips.HoldToTalk().invalidate(reason: .actionPerformed) }
         chat = messages.conversation(for: agent, in: company)
     }
 }

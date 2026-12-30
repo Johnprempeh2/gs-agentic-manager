@@ -287,6 +287,11 @@ extension DecisionCard {
         return "Waiting \(age.replacing(" ", with: "\u{00A0}"))"
     }
 
+    /// The yes a swipe can give: one that needs nothing typed. A question has none.
+    var swipeYes: DecisionCardAction? {
+        primaryAction.flatMap { $0.type == "request" && $0.input == nil ? $0 : nil }
+    }
+
     var notNowAction: DecisionCardAction? {
         actions.first { $0.id == "not_now" && $0.disabledReason == nil }
     }

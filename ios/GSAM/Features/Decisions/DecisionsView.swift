@@ -1,4 +1,5 @@
 import SwiftUI
+import TipKit
 import UserNotifications
 
 /// Desk (the website's Desk, John 19 Dec 2026): Decisions, one card per thing
@@ -268,6 +269,9 @@ struct DecisionsView: View {
         let cards = shownCards
         let deskCards = shownDeskCards
         Group {
+            #if compiler(>=6.4)
+            if #available(iOS 27, *), cards.contains(where: { $0.card.swipeYes != nil }) { TipView(GSTips.SwipeDecision()).gsTip() }
+            #endif
             ForEach(cards) { decision in
                 swipeable(cardView(decision, project: project(decision, lookup)), decision)
             }
@@ -360,6 +364,11 @@ struct DecisionsView: View {
         .contextMenu { AskAboutButton(AskAbout.decision(decision)) }
     }
 
+    private func swiped(_ action: DecisionCardAction, on decision: CompanyDecision) {
+        GSTips.SwipeDecision().invalidate(reason: .actionPerformed)
+        handle(action, on: decision)
+    }
+
     /// Leading full swipe decides (when nothing needs typing); trailing is Not now.
     /// ScrollView swipe actions need iOS 27; before that the buttons do it.
     @ViewBuilder
@@ -368,14 +377,14 @@ struct DecisionsView: View {
         if #available(iOS 27, *) {
             card
                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                    if let primary = decision.card.primaryAction, primary.type == "request", primary.input == nil {
-                        Button(primary.label, systemImage: "checkmark") { handle(primary, on: decision) }
+                    if let primary = decision.card.swipeYes {
+                        Button(primary.label, systemImage: "checkmark") { swiped(primary, on: decision) }
                             .tint(SwipeContainer.emerald)
                     }
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                     if let notNow = decision.card.notNowAction {
-                        Button(notNow.label, systemImage: "clock") { handle(notNow, on: decision) }
+                        Button(notNow.label, systemImage: "clock") { swiped(notNow, on: decision) }
                             .tint(SwipeContainer.slate)
                     }
                 }

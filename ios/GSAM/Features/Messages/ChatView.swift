@@ -1,4 +1,5 @@
 import SwiftUI
+import TipKit
 
 /// One chat, laid out like Messages on iPhone: newest at the bottom, the
 /// composer above the keyboard, replies arriving on their own.
@@ -574,6 +575,9 @@ struct ChatView: View {
     /// The website's composer: a floating card over the page, not a system bar.
     private var composer: some View {
         VStack(spacing: 6) {
+            if model.messages.contains(where: { !$0.fromMe }) {
+                TipView(GSTips.HoldMessage()).gsTip().padding(.horizontal, 12)
+            }
             if showsQuickReplies {
                 // Generated ones fill the composer to edit; the static ones send.
                 let smart = smartReplies.replies(for: model.messages.last?.id)
