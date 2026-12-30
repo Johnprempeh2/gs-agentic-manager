@@ -1280,6 +1280,37 @@ describe("admitWakeBehindIssueExecution", () => {
     expect(writer.insertNewDeferredWake).toHaveBeenCalledOnce();
   });
 
+  it("defers a wake for another issue behind a live run instead of coalescing into it", async () => {
+    const writer = createFakeAdmissionWriter();
+    const admit = createAdmitWakeBehindIssueExecution({
+      reader: createFakeAdmissionReader(), writer, helpers: createFakeAdmissionHelpers(),
+    });
+    const result = await admit(SCOPE, admissionInput({
+      issueId: "issue-b",
+      contextSnapshot: { issueId: "issue-b", taskId: "issue-b", wakeReason: "issue_assigned" },
+      payload: { issueId: "issue-b" },
+      activeExecutionRun: { ...ACTIVE_EXECUTION_RUN, status: "running", nativeIssueId: "issue-a",
+        contextSnapshot: { issueId: "issue-a", taskId: "issue-a", wakeCommentId: "comment-a" } },
+    }));
+    expect(result).toEqual({ kind: "deferred" });
+    expect(writer.coalesceIntoActiveExecutionRun).not.toHaveBeenCalled();
+    expect(writer.insertNewDeferredWake).toHaveBeenCalledOnce();
+  });
+
+  it("still coalesces a wake for the same issue into its live run", async () => {
+    const writer = createFakeAdmissionWriter();
+    const admit = createAdmitWakeBehindIssueExecution({
+      reader: createFakeAdmissionReader(), writer, helpers: createFakeAdmissionHelpers(),
+    });
+    const result = await admit(SCOPE, admissionInput({
+      contextSnapshot: { issueId: "issue-1", wakeReason: "issue_commented" },
+      activeExecutionRun: { ...ACTIVE_EXECUTION_RUN, status: "running", nativeIssueId: "issue-1",
+        contextSnapshot: { issueId: "issue-1" } },
+    }));
+    expect(result).toMatchObject({ kind: "coalesced" });
+    expect(writer.coalesceIntoActiveExecutionRun).toHaveBeenCalledOnce();
+  });
+
   it("partitions durable admission by the exact actor before considering a deferred merge", async () => {
     const durableReceipt = {
       id: "other-actor-receipt",

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { enrichPromotedWakeContext } from "./context.js";
+import { enrichPromotedWakeContext, wakeTargetsAnotherIssueThanActiveRun } from "./context.js";
 
 describe("enrichPromotedWakeContext", () => {
   it("clears stale derived comment projections when the canonical id list is empty, but keeps an independent interaction continuation", () => {
@@ -120,5 +120,20 @@ describe("enrichPromotedWakeContext", () => {
     });
     expect(result.contextSnapshot.acceptedPlanWakeRouting).toEqual({ targetAgentId: "agent-1" });
     expect(result.contextSnapshot.workspaceRefreshReason).toBe("accepted_plan_confirmation");
+  });
+});
+
+describe("wakeTargetsAnotherIssueThanActiveRun", () => {
+  it("never lets a wake for one issue join an active run scoped to a different issue", () => {
+    const runOnIssueA = { issueId: "issue-a", taskId: "issue-a", wakeCommentId: "comment-a" };
+    const wakeForIssueB = { issueId: "issue-b", taskId: "issue-b", wakeReason: "issue_assigned" };
+    expect(wakeTargetsAnotherIssueThanActiveRun(runOnIssueA, wakeForIssueB)).toBe(true);
+    expect(wakeTargetsAnotherIssueThanActiveRun(
+      { wakeCommentId: "comment-a" }, wakeForIssueB, { activeRunIssueId: "issue-a", wakeIssueId: "issue-b" },
+    )).toBe(true);
+    expect(wakeTargetsAnotherIssueThanActiveRun(
+      runOnIssueA, { issueId: "issue-a", wakeReason: "issue_assigned" }, { activeRunIssueId: "issue-a", wakeIssueId: "issue-a" },
+    )).toBe(false);
+    expect(wakeTargetsAnotherIssueThanActiveRun({}, wakeForIssueB)).toBe(false);
   });
 });

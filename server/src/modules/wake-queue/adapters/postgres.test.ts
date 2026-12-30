@@ -207,6 +207,49 @@ describeEmbeddedPostgres("wake-queue postgres adapter", () => {
   });
 
   it.each([
+    { label: "active primary issue", primaryStatus: "in_progress" },
+    { label: "done primary issue", primaryStatus: "done" },
+  ])("promotes a secondary issue's deferred wake when the primary run finishes ($label)", async ({ primaryStatus }) => {
+    const companyId = await seedCompany();
+    const agentId = await seedAgent({ companyId });
+    const primaryIssueId = randomUUID();
+    const runId = await seedRun({ companyId, agentId, status: "succeeded",
+      contextSnapshot: { issueId: primaryIssueId, taskId: primaryIssueId } });
+    await db.update(heartbeatRuns).set({ finishedAt: new Date() }).where(eq(heartbeatRuns.id, runId));
+    await seedIssue({ companyId, issueId: primaryIssueId, status: primaryStatus, assigneeAgentId: agentId,
+      executionRunId: runId, checkoutRunId: runId });
+    // Checked out during the primary run; it never had a run of its own.
+    const secondaryIssueId = await seedIssue({ companyId, status: "in_progress", assigneeAgentId: agentId,
+      executionRunId: runId, checkoutRunId: runId });
+    const wakeId = await seedDeferredWake({
+      companyId, agentId, issueId: secondaryIssueId, requestedByActorType: "system",
+      payload: { _paperclipWakeContext: { issueId: secondaryIssueId, taskId: secondaryIssueId, wakeReason: "issue_assigned" } },
+    });
+
+    const release = createReleaseIssueExecution({
+      issueLock: createPostgresWakeQueueAdapter(db, stubDeps),
+      recovery: {
+        escalateStrandedAssignedIssue: async () => undefined,
+        escalateStrandedRecoveryIssueInPlace: async () => undefined,
+        scheduleReviewWaitMonitor: async () => undefined,
+      },
+    });
+    const result = await release({ companyId, runId, now: new Date(), suppressImmediateRecovery: true });
+
+    const [wake] = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, wakeId));
+    expect(wake?.status).toBe("queued");
+    expect(wake?.runId).toBeTruthy();
+    const [secondary] = await db.select().from(issues).where(eq(issues.id, secondaryIssueId));
+    expect(secondary?.checkoutRunId).toBeNull();
+    const [promotedRun] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, wake!.runId!));
+    expect(promotedRun?.status).toBe("queued");
+    expect((promotedRun?.contextSnapshot as Record<string, unknown> | null)?.issueId).toBe(secondaryIssueId);
+    expect(result.postCommitEffects).toContainEqual(expect.objectContaining({
+      kind: "run_queued", run: expect.objectContaining({ id: promotedRun!.id }),
+    }));
+  });
+
+  it.each([
     "completed", "multiple_comments", "repeated_reference", "parent_reference", "mixed_issue_references", "mixed_foreign_references", "mixed_unknown_references", "no_comments", "missing_comment",
     "human_comment", "other_run_comment", "foreign_comment", "other_issue_comment", "deleted_comment",
     "mixed_human_comments", "mixed_other_run_comments", "mixed_unrelated_comments",
@@ -946,6 +989,30 @@ describeEmbeddedPostgres("wake-queue postgres adapter", () => {
       expect(await db.select().from(agentWakeupRequests).where(and(
         eq(agentWakeupRequests.runId, runId), eq(agentWakeupRequests.status, "coalesced"),
       ))).toHaveLength(1);
+    });
+
+    it("refuses to coalesce a wake for another issue into a running run and leaves its contextSnapshot intact", async () => {
+      const companyId = await seedCompany();
+      const agentId = await seedAgent({ companyId });
+      const issueA = await seedIssue({ companyId, assigneeAgentId: agentId, status: "in_progress" });
+      const issueB = await seedIssue({ companyId, assigneeAgentId: agentId, status: "in_progress" });
+      const originalContext = { issueId: issueA, taskId: issueA, wakeCommentId: "comment-on-issue-a" };
+      const runId = await seedRun({ companyId, agentId, status: "running", contextSnapshot: originalContext });
+      await db.update(heartbeatRuns).set({ nativeIssueId: issueA }).where(eq(heartbeatRuns.id, runId));
+
+      const result = await db.transaction(async tx => createWakeAdmissionWriter().coalesceIntoActiveExecutionRun(
+        createAdmissionTransactionScope(companyId, tx as unknown as Db), {
+          companyId, agentId, activeExecutionRunId: runId, activeExecutionRunStatus: "running",
+          mergedContextSnapshot: { ...originalContext, issueId: issueB, taskId: issueB, wakeReason: "issue_assigned" },
+          source: "assignment", triggerDetail: "system", payload: { issueId: issueB, mutation: "assigned_work_invariant" },
+          requestedByActorType: "system", requestedByActorId: null, idempotencyKey: null,
+        },
+      ));
+
+      expect(result).toBeNull();
+      expect((await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, runId)))[0]?.contextSnapshot)
+        .toEqual(originalContext);
+      expect(await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.runId, runId))).toHaveLength(0);
     });
 
     it("rolls back a deferred merge when its own durable receipt insert fails", async () => {

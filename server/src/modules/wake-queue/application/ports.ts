@@ -14,6 +14,17 @@ export type { InvokableAgentSnapshot, IssueSnapshot, ReleaseRecoveryBlockedNotic
 export type LockedIssueExecution = {
   /** Plan bounded recovery without draining messages while the finishing owner cleans up. */
   recoveryOnly?: boolean;
+  /**
+   * Issues other than the primary one whose execution or checkout lock this
+   * finishing run held (a task checked out during another task's run). Their
+   * deferred wakes are drained once the lock clears, without recovery.
+   */
+  secondaryIssues?: IssueSnapshot[];
+  /**
+   * Set when the lock adapter already decided the primary issue's release
+   * outcome; the drain keeps it and only drains `secondaryIssues`.
+   */
+  primaryOutcome?: ReleaseOutcome;
   primaryIssue: IssueSnapshot;
   run: RunSnapshot;
 };
@@ -341,6 +352,7 @@ export type WakeAdmissionActiveExecutionRun = {
   id: string;
   agentId: string;
   status: string;
+  nativeIssueId?: string | null;
   contextSnapshot: unknown;
   wakeupRequestId?: string | null;
 };

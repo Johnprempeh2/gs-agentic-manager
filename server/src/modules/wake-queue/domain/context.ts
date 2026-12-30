@@ -5,7 +5,7 @@
 // building the release half's promoted-run snapshot.
 
 import { extractWakeCommentIds, WAKE_COMMENT_IDS_KEY } from "../../run-dispatch/index.js";
-import { readNonEmptyString } from "./values.js";
+import { parseObject, readNonEmptyString } from "./values.js";
 
 const GSAM_WAKE_PAYLOAD_KEY = "paperclipWake";
 const GSAM_WAKE_COMMENT_KEY = "paperclipWakeComment";
@@ -63,6 +63,30 @@ function mergeWakeCommentIds(...values: Array<unknown>): string[] {
     append(value);
   }
   return merged;
+}
+
+function readIssueScope(context: unknown, explicitIssueId?: string | null): string | null {
+  const explicit = readNonEmptyString(explicitIssueId);
+  if (explicit) return explicit;
+  const parsed = parseObject(context);
+  return readNonEmptyString(parsed.issueId) ?? readNonEmptyString(parsed.taskId);
+}
+
+/**
+ * Whether a wake is for a different issue than the active run it would join.
+ * A run on one task can check out a second task, so that task's
+ * executionRunId names the first task's live run. A wake for the second task
+ * must wait behind that run, never merge into it: merging overwrites the
+ * run's issue scope but keeps its source comment, and the continuation fails.
+ */
+export function wakeTargetsAnotherIssueThanActiveRun(
+  activeRunContext: unknown,
+  wakeContext: Record<string, unknown>,
+  scope?: { activeRunIssueId?: string | null; wakeIssueId?: string | null },
+): boolean {
+  const activeIssueId = readIssueScope(activeRunContext, scope?.activeRunIssueId);
+  const wakeIssueId = readIssueScope(wakeContext, scope?.wakeIssueId);
+  return Boolean(activeIssueId && wakeIssueId && activeIssueId !== wakeIssueId);
 }
 
 export function hasInteractionContinuationWakeContext(contextSnapshot: Record<string, unknown>): boolean {

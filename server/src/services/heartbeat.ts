@@ -31436,6 +31436,7 @@ export function heartbeatService(
                   id: activeExecutionRun.id,
                   agentId: activeExecutionRun.agentId,
                   status: activeExecutionRun.status,
+                  nativeIssueId: activeExecutionRun.nativeIssueId,
                   contextSnapshot: activeExecutionRun.contextSnapshot,
                   wakeupRequestId: activeExecutionRun.wakeupRequestId,
                 },

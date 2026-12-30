@@ -1034,6 +1034,20 @@ export function createWakeAdmissionWriter(): WakeAdmissionWriter {
         eq(heartbeatRuns.agentId, input.agentId),
       )).for("update").limit(1);
       if (!current || current.status !== input.activeExecutionRunStatus || current.wakeupRequestId !== candidate.wakeupRequestId) return null;
+      // A run on one issue never absorbs a wake for another issue (a task
+      // checked out during the run holds its executionRunId). Overwriting the
+      // run's issue scope breaks its continuation source.
+      const mergedIssueId = readNonEmptyString(input.mergedContextSnapshot.issueId) ??
+        readNonEmptyString(input.mergedContextSnapshot.taskId);
+      if (mergedIssueId) {
+        const currentContext = parseObject(current.contextSnapshot);
+        const currentIssueScopes = [
+          readNonEmptyString(current.nativeIssueId),
+          readNonEmptyString(currentContext.issueId),
+          readNonEmptyString(currentContext.taskId),
+        ].filter((value): value is string => value !== null);
+        if (currentIssueScopes.some((scopeId) => scopeId !== mergedIssueId)) return null;
+      }
       const commentIds = queuedCommentIdsFromRunContext(input.mergedContextSnapshot);
       const synchronizeBatch = current.status === "queued" && commentIds.length > 0
         && primary?.status === "queued" && queuedCommentIdsFromWakePayload(primary.payload).length > 0;
@@ -1210,6 +1224,43 @@ export function createPostgresWakeQueueAdapter(db: Db, deps: WakeQueuePostgresAd
         const issueRow =
           (contextIssueId ? candidateIssues.find((candidate) => candidate.id === contextIssueId) : candidateIssues[0]) ?? null;
 
+        // A task checked out during this run (a secondary issue) had its lock
+        // cleared above. Drain its deferred wakes too, or they wait forever:
+        // it may never have had a run of its own to release through.
+        const secondaryCandidates = candidateIssues.filter((candidate) =>
+          candidate.id !== issueRow?.id && (candidate.executionRunId === run.id || candidate.checkoutRunId === run.id));
+        const secondaryIssues: IssueSnapshot[] = [];
+        if (secondaryCandidates.length > 0) {
+          const secondaryIds = secondaryCandidates.map((candidate) => candidate.id);
+          const activeSecondaryRuns = await tx.select({
+            nativeIssueId: heartbeatRuns.nativeIssueId,
+            contextIssueId: sql<string | null>`${heartbeatRuns.contextSnapshot}->>'issueId'`,
+          }).from(heartbeatRuns).where(and(
+            eq(heartbeatRuns.companyId, input.companyId),
+            sql`${heartbeatRuns.id} <> ${run.id}`,
+            or(inArray(heartbeatRuns.nativeIssueId, secondaryIds),
+              inArray(sql<string>`(${heartbeatRuns.contextSnapshot}->>'issueId')`, secondaryIds)),
+            inArray(heartbeatRuns.status, ["queued", "running", "scheduled_retry"]),
+          ));
+          const activeSecondaryIssueIds = new Set(activeSecondaryRuns.flatMap((activeRun) =>
+            [activeRun.nativeIssueId, activeRun.contextIssueId].filter((id): id is string => Boolean(id))));
+          for (const secondary of secondaryCandidates) {
+            if (activeSecondaryIssueIds.has(secondary.id)) continue;
+            if (await getExecutionBlocker(tx, input.companyId, secondary.id)) continue;
+            secondaryIssues.push(toIssueSnapshot(secondary));
+          }
+        }
+        const releasedOutcome = async (
+          outcome: ReleaseTransactionResult["outcome"],
+        ): Promise<ReleaseTransactionResult & { run: RunSnapshot }> => {
+          if (secondaryIssues.length === 0) return { outcome, postCommitEffects: [], run: runSnapshot };
+          const drained = await fn(
+            { primaryIssue: issueRow ? toIssueSnapshot(issueRow) : secondaryIssues[0]!, run: runSnapshot, secondaryIssues, primaryOutcome: outcome },
+            { host: buildHost(tx, deps), transaction: buildTransaction(tx, deps, db, run) },
+          );
+          return { ...drained, run: runSnapshot };
+        };
+
         // A queue interrupt authorizes only its original pending queue. Replays
         // after dispatch or deleting the final message cannot launch other work.
         const interruptQueueId = run.runtimeMode !== "native"
@@ -1247,7 +1298,7 @@ export function createPostgresWakeQueueAdapter(db: Db, deps: WakeQueuePostgresAd
         const preDrain = decidePreDrain(preDrainFacts);
 
         if (preDrain.kind === "released") {
-          return { outcome: { kind: "released" }, postCommitEffects: [], run: runSnapshot };
+          return releasedOutcome({ kind: "released" });
         }
 
         // decidePreDrain only returns "blocked" or "proceed" when the issue row is present.
@@ -1267,19 +1318,15 @@ export function createPostgresWakeQueueAdapter(db: Db, deps: WakeQueuePostgresAd
             sql`${heartbeatRuns.contextSnapshot}->>'issueId' = ${issueRow.id}`),
           inArray(heartbeatRuns.status, ["queued", "running", "scheduled_retry"]),
         )).limit(1);
-        if (successor) return { outcome: { kind: "released" }, postCommitEffects: [], run: runSnapshot };
+        if (successor) return releasedOutcome({ kind: "released" });
 
         if (preDrain.kind === "blocked") {
-          return {
-            outcome: {
-              kind: "blocked",
-              issue: toIssueSnapshot(issueRow),
-              previousStatus: issueRow.status as "todo" | "in_progress",
-              noticeKind: preDrain.noticeKind,
-            },
-            postCommitEffects: [],
-            run: runSnapshot,
-          };
+          return releasedOutcome({
+            kind: "blocked",
+            issue: toIssueSnapshot(issueRow),
+            previousStatus: issueRow.status as "todo" | "in_progress",
+            noticeKind: preDrain.noticeKind,
+          });
         }
 
         // The durable external answer owns the sole successor of this retired
@@ -1295,15 +1342,11 @@ export function createPostgresWakeQueueAdapter(db: Db, deps: WakeQueuePostgresAd
             runId: run.id,
           }))
         ) {
-          return {
-            outcome: { kind: "released" },
-            postCommitEffects: [],
-            run: runSnapshot,
-          };
+          return releasedOutcome({ kind: "released" });
         }
 
         if (await recordNativeTerminalRecoveryIfNeeded(tx, run, issueRow, input.now)) {
-          return { outcome: { kind: "released" }, postCommitEffects: [], run: runSnapshot };
+          return releasedOutcome({ kind: "released" });
         }
 
         // A release must leave deferred messages intact while execution is held.
@@ -1314,10 +1357,11 @@ export function createPostgresWakeQueueAdapter(db: Db, deps: WakeQueuePostgresAd
           executionBlocker.cause === "execution_owner_active" && executionBlocker.runId === run.id &&
           runSnapshot.conversationContinuation && ["failed", "timed_out", "interrupted"].includes(run.status));
         if (executionBlocker && !recoveryOnly) {
-          return { outcome: { kind: "released" }, postCommitEffects: [], run: runSnapshot };
+          return releasedOutcome({ kind: "released" });
         }
 
-        const locked: LockedIssueExecution = { primaryIssue: toIssueSnapshot(issueRow), run: runSnapshot, recoveryOnly };
+        const locked: LockedIssueExecution = { primaryIssue: toIssueSnapshot(issueRow), run: runSnapshot, recoveryOnly,
+          ...(secondaryIssues.length > 0 ? { secondaryIssues } : {}) };
         const result = await fn(locked, { host: buildHost(tx, deps), transaction: buildTransaction(tx, deps, db, run) });
         return { ...result, run: runSnapshot };
       });
