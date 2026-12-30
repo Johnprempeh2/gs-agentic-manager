@@ -74,6 +74,46 @@ private struct MissingHint: View {
     }
 }
 
+/// The last thing on an edit form. It can be undone from the page, so it takes one tap.
+private struct ArchiveSection: View {
+    let noun: String
+    let unsaved: Bool
+    let isDisabled: Bool
+    let archive: () async -> Void
+
+    var body: some View {
+        SettingsSection {
+            Button("Archive this \(noun)", role: .destructive) { Task { await archive() } }
+                .frame(maxWidth: .infinity, minHeight: GS.Size.control, alignment: .leading)
+                .disabled(unsaved || isDisabled)
+        } footer: {
+            Text(unsaved ? "Save your changes first, or cancel them." : "It leaves your lists. Nothing is deleted, and you can bring it back.")
+        }
+    }
+}
+
+/// On the page of something archived.
+struct ArchivedCard: View {
+    let title: String
+    let bringBack: () async throws -> Void
+    @State private var isWorking = false
+    @State private var failure: String?
+
+    var body: some View {
+        WSCard {
+            GSAdaptiveStack(spacing: GS.Space.s) {
+                SettingsLabel(title: "Archived", symbol: "archivebox", subtitle: "Not in your lists. Search still finds it.")
+                    .font(GS.font(.body))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                BringBackButton(title: title, isWorking: isWorking, hint: "Puts it back in your lists") {
+                    Task { _ = await attempt($isWorking, $failure, bringBack) }
+                }
+            }
+            if let failure { Text(failure).font(GS.font(.footnote)).foregroundStyle(GS.destructive) }
+        }
+    }
+}
+
 /// Runs one create: Create spins, a failure stays on the sheet.
 @MainActor
 private func attempt<Item>(_ saving: Binding<Bool>, _ failure: Binding<String?>, _ work: () async throws -> Item) async -> Item? {
@@ -314,13 +354,15 @@ struct ContactSheet: View {
     let link: WSLink<WSOrganisation>
     let session: Session
     var editing: WSContact?
+    var onArchived: (WSContact) -> Void = { _ in }
     let onSaved: () -> Void
     @State private var contact: BusinessCard
     @State private var saving = false
     @State private var failure: String?
 
-    init(link: WSLink<WSOrganisation>, session: Session, editing: WSContact? = nil, onSaved: @escaping () -> Void) {
-        (self.link, self.session, self.editing, self.onSaved) = (link, session, editing, onSaved)
+    init(link: WSLink<WSOrganisation>, session: Session, editing: WSContact? = nil,
+         onArchived: @escaping (WSContact) -> Void = { _ in }, onSaved: @escaping () -> Void) {
+        (self.link, self.session, self.editing, self.onArchived, self.onSaved) = (link, session, editing, onArchived, onSaved)
         _contact = State(initialValue: editing?.draft ?? BusinessCard())
     }
 
@@ -342,6 +384,11 @@ struct ContactSheet: View {
             } header: {
                 Text(link.item.name)
             } footer: { MissingHint(problem: problem) }
+            if let editing {
+                ArchiveSection(noun: "contact", unsaved: contact != editing.draft, isDisabled: saving) {
+                    if await attempt($saving, $failure, { try await session.client.archiveContact(editing.id, at: link, true) }) != nil { onArchived(editing) }
+                }
+            }
         }
     }
 }
@@ -416,6 +463,11 @@ struct EditProjectSheet: View {
                     ForEach(agents) { Text($0.name).tag($0.id) }
                 }
                 DayRows(toggle: "Target date", label: "Finish by", day: $draft.due)
+            }
+            if link.item.archivedAt == nil {
+                ArchiveSection(noun: "project", unsaved: draft != ProjectDraft(link.item), isDisabled: saving) {
+                    if let project = await attempt($saving, $failure, { try await session.client.archiveProject(link.item.id, true) }) { onSaved(project) }
+                }
             }
         }
         .task { await loadAgents() }
@@ -635,6 +687,11 @@ struct EditClientSheet: View {
                 SettingsField(title: "Industry", text: $draft.industry)
                 SettingsField(title: "Country", text: $draft.country).textContentType(.countryName)
             }
+            if link.item.archivedAt == nil {
+                ArchiveSection(noun: "client", unsaved: draft != ClientDraft(link.item), isDisabled: saving) {
+                    if await attempt($saving, $failure, { try await session.client.archive(link, true) }) != nil { onSaved() }
+                }
+            }
         }
     }
 
@@ -658,7 +715,7 @@ struct ClientPickerSheet: View {
 
     init(session: Session, company: Company, onPick: @escaping (WSOrganisation) -> Void) {
         self.onPick = onPick
-        _model = State(initialValue: ClientsModel(session: session, companies: [company]))
+        _model = State(initialValue: ClientsModel(session: session, companies: [company], findsArchived: false))
     }
 
     var body: some View {
@@ -667,6 +724,7 @@ struct ClientPickerSheet: View {
                 SearchField(text: $model.search, prompt: "Search clients", focused: $searchFocused)
                     .padding(.horizontal, 16)
                     .wsHeaderRow()
+                if model.noMatch { GSNoMatch(title: "No clients match", message: "Try another word.") }
                 ForEach(model.sections.flatMap(\.items)) { org in
                     Button { onPick(org); dismiss() } label: { WSClientRow(org: org, showsStatus: model.status.isEmpty) }
                         .wsRow()
@@ -679,7 +737,7 @@ struct ClientPickerSheet: View {
             .scrollContentBackground(.hidden)
             .background(GS.background)
             .overlay {
-                WSListOverlay(model: model, noun: "clients", isEmpty: model.sections.isEmpty,
+                WSListOverlay(model: model, noun: "clients", isEmpty: model.sections.isEmpty && !model.noMatch,
                               emptySymbol: "building.2", emptyMessage: "Add one in Clients first.")
             }
             .navigationTitle("Choose a client")
@@ -688,8 +746,6 @@ struct ClientPickerSheet: View {
             .task(id: model.search) {
                 if !model.search.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
                 guard !Task.isCancelled else { return }
-                // Any organisation can have a deal, so a search looks past clients.
-                model.status = model.search.isEmpty ? "client" : ""
                 await model.load()
             }
         }

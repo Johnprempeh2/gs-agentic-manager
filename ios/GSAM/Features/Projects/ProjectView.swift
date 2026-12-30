@@ -251,6 +251,11 @@ struct ProjectView: View {
         List {
             header.listRowBackground(Color.clear).listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: GS.Space.s, leading: GS.Space.margin, bottom: GS.Space.xs, trailing: GS.Space.margin))
+            if project.archivedAt != nil {
+                ArchivedCard(title: project.name) { saved = try await session.client.archiveProject(project.id, false) }
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: GS.Space.xs, leading: GS.Space.margin, bottom: GS.Space.xs, trailing: GS.Space.margin))
+            }
             sessionsSection
             newSessionSection
             deliverablesSection
@@ -293,6 +298,7 @@ struct ProjectView: View {
                 editing = nil
             }
         }
+        .onChange(of: saved) { NotificationCenter.default.post(name: .gsamProjectEdited, object: nil) }
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.load() }
         .task {
