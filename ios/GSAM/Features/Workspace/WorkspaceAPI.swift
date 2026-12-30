@@ -43,6 +43,8 @@ struct WSOrganisation: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let contactCount: Int?
     let pipelines: [WSOrgPipeline]?
 
+    var archivedAt: Date? = nil
+
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
@@ -371,8 +373,8 @@ extension GSAMClient {
         return result.case
     }
 
-    func wsProjects(companyId: String) async throws -> [WSProject] {
-        try await send("GET", "/api/companies/\(companyId)/projects")
+    func wsProjects(companyId: String, archived: Bool = false) async throws -> [WSProject] {
+        try await send("GET", "/api/companies/\(companyId)/projects", query: archived ? ["includeArchived": "true"] : [:])
     }
 
     func wsProjectTasks(companyId: String, projectId: String) async throws -> [TaskItem] {

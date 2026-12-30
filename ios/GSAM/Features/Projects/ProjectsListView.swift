@@ -10,6 +10,11 @@ enum ProjectRoute: Hashable {
     case session(FocusRoute)
 }
 
+extension Notification.Name {
+    /// A project's page saved a change: an edit, archived or brought back.
+    static let gsamProjectEdited = Notification.Name("gsam.projectEdited")
+}
+
 extension View {
     /// Where a project's page goes, for every stack that can open one.
     func projectRoutes(session: Session, tasks: TasksModel, onSessionEnded: @escaping @MainActor () -> Void) -> some View {
@@ -88,6 +93,7 @@ struct ProjectsListView: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Loading projects")
             }
+            if !model.cards.isEmpty, model.visible.isEmpty { GSNoMatch(title: "No projects match") }
             if !model.pinned.isEmpty {
                 Section { rows(model.pinned) } header: { WSSectionHeader(title: "Pinned") }
             }
@@ -112,6 +118,8 @@ struct ProjectsListView: View {
         }
         .refreshable { await model.load() }
         .task { await model.load() }
+        // A link opens a project over this list, which then never leaves the screen.
+        .onReceive(NotificationCenter.default.publisher(for: .gsamProjectEdited)) { _ in Task { await model.load() } }
         .alert("Something went wrong", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -181,7 +189,7 @@ struct ProjectsListView: View {
                 Button("Try again") { Task { await model.load() } }.buttonStyle(GSPrimaryButtonStyle())
             }
         case .loaded:
-            if model.cards.isEmpty {
+            if model.cards.isEmpty, model.visible.isEmpty {
                 GSEmptyState(
                     title: "Start your first project", symbol: "folder.badge.plus",
                     message: "A project gives your agents a goal. Your lead plans the tasks and keeps them moving."
@@ -189,8 +197,6 @@ struct ProjectsListView: View {
                     Button("New project") { showsNewProject = true }
                         .buttonStyle(GSPrimaryButtonStyle())
                 }
-            } else if model.visible.isEmpty {
-                GSEmptyState(title: "No projects match", symbol: "magnifyingglass", message: "Try another word or filter.")
             }
         }
     }
@@ -304,7 +310,7 @@ struct ProjectRowView: View {
                     }
                 }
                 GSAdaptiveStack(spacing: 6) {
-                    if let health = card.health() { health.pill }
+                    if project.archivedAt != nil { WSPill.archived } else if let health = card.health() { health.pill }
                     if card.blocked > 0 {
                         WSPill(text: "\(card.blocked) blocked", symbol: "hand.raised.fill", color: GS.status("blocked"))
                     }

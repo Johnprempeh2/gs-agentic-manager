@@ -403,6 +403,27 @@ struct GSEmptyState<Actions: View>: View {
     }
 }
 
+/// A search or a filter that finds nothing: a row under the list's own search box and
+/// filters. In an overlay it covered them while the keyboard was up.
+struct GSNoMatch: View {
+    let title: String
+    var message = "Try another word or filter."
+
+    var body: some View {
+        VStack(spacing: GS.Space.xs) {
+            Text(title).font(GS.font(.title3, .bold)).foregroundStyle(GS.foreground)
+            Text(message).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, GS.Space.xl)
+        .padding(.horizontal, GS.Space.margin)
+        .accessibilityElement(children: .combine)
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+    }
+}
+
 /// The empty state's symbol in the brand colours on a softly glowing glass
 /// disc. It bounces once on appear, unless Reduce Motion is on.
 private struct EmptyStateGlyph: View {

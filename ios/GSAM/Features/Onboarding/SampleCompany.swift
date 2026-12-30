@@ -172,7 +172,7 @@ actor SampleServer: HTTPTransport {
         case "GET companies/*/team-chats": return [group]
 
         // Workspace
-        case "GET companies/*/projects": return rows("projects").map(counted)
+        case "GET companies/*/projects": return live(rows("projects"), call.query).map(counted)
         case "POST companies/*/projects": return add("projects", call.body, ["createdAt": Self.stamp(now())])
         case "PATCH projects/*": set("projects", call.id(1), call.body); return row("projects", call.id(1)).map(counted)
         case "GET companies/*/goals": return rows("goals")
@@ -194,15 +194,17 @@ actor SampleServer: HTTPTransport {
         case "GET companies/*/deliverables/*": return row("deliverables", call.id(3)).map(deliverable)
         case "POST companies/*/deliverables/*/opened": return [:] as Row
         case "GET companies/*/organisations/*":
-            if call.id(3) == "counts" { return counts }
-            return row("clients", call.id(3)).map { ["organisation": client($0), "contacts": $0["contacts"] ?? []] as Row }
+            if call.id(3) == "counts" { return counts(call.query) }
+            return row("clients", call.id(3)).map { ["organisation": client($0), "contacts": live($0["contacts"] as? [Row] ?? [])] as Row }
         case "GET companies/*/organisations": return clients(call.query)
         case "POST companies/*/organisations": return add("clients", call.body, ["at": Self.stamp(now()), "contacts": []]).map(client)
-        case "PATCH companies/*/organisations/*": set("clients", call.id(3), call.body); return row("clients", call.id(3)).map(client)
+        case "POST companies/*/organisations/*/archive":
+            set("clients", call.id(3), ["archivedAt": Self.stamp(now())])
+            return row("clients", call.id(3)).map(client)
+        case "POST companies/*/organisations/*/contacts/*/archive": return setContact(call, ["archivedAt": Self.stamp(now())])
+        case "PATCH companies/*/organisations/*": set("clients", call.id(3), restored(call.body)); return row("clients", call.id(3)).map(client)
         case "PATCH companies/*/organisations/*/contacts/*":
-            let people = (row("clients", call.id(3))?["contacts"] as? [Row] ?? []).map { $0["id"] as? String == call.id(5) ? $0.merging(call.body) { $1 } : $0 }
-            set("clients", call.id(3), ["contacts": people])
-            return people.first { $0["id"] as? String == call.id(5) }
+            return setContact(call, restored(call.body))
         case "POST companies/*/organisations/*/contacts":
             made += 1
             let contact = call.body.merging(["id": "new\(made)"]) { $1 }
@@ -488,18 +490,23 @@ actor SampleServer: HTTPTransport {
 
     private func client(_ row: Row) -> Row {
         let deals = rows("deals").filter { $0["client"] as? String == row["id"] as? String }
-        return row.merging(["updatedAt": row["at"] ?? NSNull(), "keyContacts": row["contacts"] ?? [], "contactCount": (row["contacts"] as? [Row])?.count ?? 0,
+        let people = live(row["contacts"] as? [Row] ?? [])
+        return row.merging(["updatedAt": row["at"] ?? NSNull(), "keyContacts": people, "contactCount": people.count,
                             "pipelines": deals.map { ["caseId": $0["id"] ?? "", "pipelineId": "work", "pipelineName": "New work", "stageId": $0["stage"] ?? "", "stageName": stage($0["stage"] as? String ?? "")] }]) { $1 }
     }
 
     private func clients(_ query: [String: String]) -> Row {
-        let words = query["q"]?.lowercased() ?? ""
-        let found = rows("clients").filter { (query["status"] == nil || $0["status"] as? String == query["status"]) && (words.isEmpty || ($0["name"] as? String ?? "").lowercased().contains(words)) }
+        let found = named(query).filter { query["status"] == nil || $0["status"] as? String == query["status"] }
         return ["items": found.map(client), "nextCursor": NSNull()]
     }
 
-    private var counts: Row {
-        let all = rows("clients")
+    private func named(_ query: [String: String]) -> [Row] {
+        let words = query["q"]?.lowercased() ?? ""
+        return live(rows("clients"), query).filter { words.isEmpty || ($0["name"] as? String ?? "").lowercased().contains(words) }
+    }
+
+    private func counts(_ query: [String: String]) -> Row {
+        let all = named(query)
         return Dictionary(grouping: all) { $0["status"] as? String ?? "" }.mapValues(\.count).merging(["all": all.count]) { $1 }
     }
 
@@ -597,6 +604,22 @@ actor SampleServer: HTTPTransport {
 
     private func set(_ name: String, _ id: String, _ fields: Row) {
         data[name] = rows(name).map { $0["id"] as? String == id ? $0.merging(fields) { $1 } : $0 }
+    }
+
+    /// Without what is archived, unless the question asks for it.
+    private func live(_ rows: [Row], _ query: [String: String] = [:]) -> [Row] {
+        query["includeArchived"] == "true" ? rows : rows.filter { !($0["archivedAt"] is String) }
+    }
+
+    /// `archived: false` in a change brings the row back.
+    private func restored(_ fields: Row) -> Row {
+        fields["archived"] as? Bool == false ? fields.merging(["archivedAt": NSNull()]) { $1 } : fields
+    }
+
+    private func setContact(_ call: Call, _ fields: Row) -> Row? {
+        let people = (row("clients", call.id(3))?["contacts"] as? [Row] ?? []).map { $0["id"] as? String == call.id(5) ? $0.merging(fields) { $1 } : $0 }
+        set("clients", call.id(3), ["contacts": people])
+        return people.first { $0["id"] as? String == call.id(5) }
     }
 
     private func add(_ name: String, _ fields: Row, _ extra: Row) -> Row? {
