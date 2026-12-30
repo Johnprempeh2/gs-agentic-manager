@@ -88,6 +88,12 @@ const activityGatePolicyOptions = [
     description:
       "For block check routines. Run the block check first, and only start if it has items that changed since last time, or an old ask is due a nudge.",
   },
+  {
+    value: "require_stale_document",
+    title: "Skip while a log document is up to date",
+    description:
+      "For log guards. Read the document named by the documentIssue and documentKey variables first, and only start if its newest dated line is older than yesterday.",
+  },
 ];
 
 const activityGateScopeOptions = [

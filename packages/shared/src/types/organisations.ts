@@ -275,7 +275,7 @@ export interface CrmFile {
   caseTitle: string | null;
 }
 
-/** One activity, note or call imported from a CRM. */
+/** One activity, note or call: imported from a CRM, or written in GSAM (source "gsam"). */
 export interface CrmTimelineEntry {
   id: string;
   source: string;

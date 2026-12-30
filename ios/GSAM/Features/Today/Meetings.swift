@@ -18,13 +18,14 @@ struct Meeting: Identifiable, Equatable, Sendable {
     var notes: String?
     /// The other people invited: names, or emails when there is no name.
     var attendees: [String] = []
+    var emails: [String] = []
     /// The phone calendar it is in (EventKit's calendar identifier).
     var calendarId: String? = nil
 
     /// The calendar on this device.
     static var source: CalendarSource {
         #if DEBUG
-        if DemoMode.meetingsDemo { return DemoCalendar() }
+        if DemoMode.meetingsDemo || UserDefaults.standard.bool(forKey: "GSAMMeetingEnds") { return DemoCalendar() }
         #endif
         return EventKitCalendar()
     }
@@ -109,7 +110,39 @@ struct Meeting: Identifiable, Equatable, Sendable {
     /// Starts the note to the lead agent after a meeting; John adds what was agreed.
     var writeUpMessage: String {
         let people = attendees.isEmpty ? "" : " with \(attendees.formatted(.list(type: .and)))"
-        return "My meeting \"\(title)\"\(people) has finished. Please make a task for each follow-up, and ask me if anything is unclear.\n\nWhat we agreed: "
+        return "My meeting \"\(title)\"\(people) has finished. Please make a task for each follow-up, and ask me if anything is unclear.\n\n\(Self.agreedMark) "
+    }
+
+    private static let agreedMark = "What we agreed:"
+
+    /// What was agreed, without the words that ask the agent for tasks.
+    func agreed(in text: String) -> String {
+        let after = text.range(of: Self.agreedMark).map { String(text[$0.upperBound...]).trimmed } ?? ""
+        return after.isEmpty ? text.trimmed : after
+    }
+
+    // MARK: The client it was with
+
+    /// Worked out on this device: nobody invited is sent anywhere to find out. Nil unless it can only be one.
+    func client(among clients: [WSOrganisation]) -> WSOrganisation? {
+        let domains = Set(emails.compactMap { $0.split(separator: "@").last.map { Self.plain(String($0)) } })
+        let found = clients.filter { org in
+            let sites = [org.domain, org.websiteURL?.host()].compactMap { $0.map(Self.plain) }.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
+            return !domains.isDisjoint(with: sites) || !met(org.keyContacts ?? []).isEmpty
+        }
+        return found.count == 1 ? found[0] : nil
+    }
+
+    /// Which of a client's people were invited.
+    func met(_ people: [WSContact]) -> [WSContact] {
+        let invited = Set((attendees + emails).map(Self.plain))
+        return people.filter { person in
+            invited.contains(Self.plain(person.name)) || person.email.map { invited.contains(Self.plain($0)) } == true
+        }
+    }
+
+    private static func plain(_ text: String) -> String {
+        text.trimmed.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
     }
 
     /// "30 minutes", "1 hour", "1 hour 30 minutes".
@@ -179,6 +212,10 @@ struct EventKitCalendar: CalendarSource {
         let predicate = Self.store.predicateForEvents(withStart: from, end: to, calendars: nil)
         return Self.store.events(matching: predicate).map { event in
             let others = (event.attendees ?? []).filter { !$0.isCurrentUser }
+            let email = { (person: EKParticipant) -> String? in
+                let address = person.url.absoluteString
+                return address.hasPrefix("mailto:") ? String(address.dropFirst(7)) : nil
+            }
             return Meeting(
                 id: event.eventIdentifier ?? UUID().uuidString,
                 title: event.title ?? "Untitled meeting",
@@ -191,9 +228,9 @@ struct EventKitCalendar: CalendarSource {
                 notes: event.notes,
                 attendees: others.compactMap { person in
                     if let name = person.name, !name.isEmpty { return name }
-                    let address = person.url.absoluteString
-                    return address.hasPrefix("mailto:") ? String(address.dropFirst(7)) : address
+                    return email(person) ?? person.url.absoluteString
                 },
+                emails: others.compactMap(email),
                 calendarId: event.calendar?.calendarIdentifier
             )
         }
@@ -261,9 +298,9 @@ final class MeetingsModel {
         if await source.requestAccess() { load(now: now) } else { state = .denied }
     }
 
-    /// Sends the prep text into the lead agent's chat. Returns "Sent to <lead>."
-    static func sendPrep(_ text: String, client: GSAMClient) async throws -> String {
-        try await SiriCommands(client: client).tell(agentId: nil, message: text)
+    /// Sends the prep text into the chat of the lead the sheet named, else the first lead's. Returns "Sent to <lead>."
+    static func sendPrep(_ text: String, to leadId: String? = nil, client: GSAMClient) async throws -> String {
+        try await SiriCommands(client: client).tell(agentId: leadId, message: text)
     }
 }
 
@@ -286,10 +323,7 @@ struct MeetingsCard: View {
 
     struct Prep: Identifiable { let id: String; var text: String }
 
-    private var leadName: String {
-        guard case let .loaded(rows) = agents.state, let lead = rows.first(where: \.isLead) else { return "your lead" }
-        return lead.agent.name
-    }
+    private var leadName: String { agents.lead?.agent.name ?? "your lead" }
 
     var body: some View {
         if shows {
@@ -300,7 +334,7 @@ struct MeetingsCard: View {
                     PrepSheet(text: prep.text, lead: leadName) { text in await send(text) }
                 }
                 .sheet(item: $writingUp) { meeting in
-                    PrepSheet(writeUp: meeting, lead: leadName) { text in
+                    PrepSheet(writeUp: meeting, lead: agents.lead, session: session, note: $note) { text in
                         guard await send(text) else { return false }
                         model.putAway(meeting)
                         return true
@@ -323,6 +357,23 @@ struct MeetingsCard: View {
     /// One row on Today's grouped card; the meetings, when there are any, under it.
     private var content: some View {
         VStack(alignment: .leading, spacing: GS.Space.s) {
+            // First, where the write-up's row was: under the meetings nobody sees it.
+            if let note {
+                Label(note, systemImage: "checkmark.circle.fill")
+                    .font(GS.font(.subheadline, .semibold))
+                    .foregroundStyle(GS.primary)
+                    .padding(.vertical, GS.Space.s)
+                    .task(id: note) {
+                        AccessibilityNotification.Announcement(note).post()
+                        try? await Task.sleep(for: .seconds(6))
+                        if !Task.isCancelled { withAnimation { self.note = nil } }
+                    }
+            }
+            if let failure {
+                Text(failure)
+                    .font(GS.font(.footnote))
+                    .foregroundStyle(GS.destructive)
+            }
             if let meeting = model.finished {
                 TodayRow(symbol: "square.and.pencil", title: meeting.title,
                          detail: "Finished at \(meeting.end.formatted(date: .omitted, time: .shortened))") {
@@ -366,20 +417,6 @@ struct MeetingsCard: View {
                 }
                 .padding(.leading, GS.Size.icon + GS.Space.m)
                 .padding(.bottom, GS.Space.xs)
-            }
-            if let note {
-                Label(note, systemImage: "checkmark.circle.fill")
-                    .font(GS.font(.footnote, .semibold))
-                    .foregroundStyle(GS.primary)
-                    .task(id: note) {
-                        try? await Task.sleep(for: .seconds(4))
-                        self.note = nil
-                    }
-            }
-            if let failure {
-                Text(failure)
-                    .font(GS.font(.footnote))
-                    .foregroundStyle(GS.destructive)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -448,7 +485,7 @@ struct MeetingsCard: View {
 
     private func send(_ text: String) async -> Bool {
         do {
-            note = try await MeetingsModel.sendPrep(text, client: session.client)
+            note = try await MeetingsModel.sendPrep(text, to: agents.lead?.id, client: session.client)
             failure = nil
             return true
         } catch {
@@ -467,23 +504,37 @@ struct PrepSheet: View {
     private let intro: String
     /// A write-up's opening words: nothing to send until something is added.
     private let opening: String?
+    private let lead: String
     private let send: (String) async -> Bool
+    /// A write-up can go on a client's page as well. Nil for a prep.
+    private var writeUp: (meeting: Meeting, session: Session, note: Binding<String?>)?
+    @State private var hasClients = false
+    @State private var client: WSOrganisation?
+    @State private var picking = false
+    /// Sent, but not on the client's page: why.
+    @State private var notKept: String?
+    /// The lead's own: its clients, never another company's.
+    private var company: Company?
     @State private var sending = false
     @State private var failed = false
     @FocusState private var focused: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dismiss) private var dismiss
 
     init(text: String, lead: String, send: @escaping (String) async -> Bool) {
         _text = State(initialValue: text)
         start = text
-        (title, opening, self.send) = ("Prep with \(lead)", nil, send)
+        (title, opening, self.lead, self.send) = ("Prep with \(lead)", nil, lead, send)
         intro = "This sends these meeting details to \(lead) on your GSAM server. Change anything first."
     }
 
-    init(writeUp meeting: Meeting, lead: String, send: @escaping (String) async -> Bool) {
+    init(writeUp meeting: Meeting, lead: AgentRow?, session: Session, note: Binding<String?>, send: @escaping (String) async -> Bool) {
+        writeUp = (meeting, session, note)
+        company = lead?.company
+        let lead = lead?.agent.name ?? "your lead"
         _text = State(initialValue: meeting.writeUpMessage + MeetingsModel.unsent(meeting.occurrence))
         start = meeting.writeUpMessage
-        (title, opening, self.send) = ("Write up", meeting.writeUpMessage, send)
+        (title, opening, self.lead, self.send) = ("Write up", meeting.writeUpMessage, lead, send)
         intro = "Type or dictate what was agreed. All of this goes to \(lead) on your GSAM server, with a request to make the follow-up tasks."
     }
 
@@ -497,43 +548,109 @@ struct PrepSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(intro)
-                    .font(GS.font(.footnote))
-                    .foregroundStyle(GS.mutedForeground)
-                TextEditor(text: $text)
-                    .font(GS.font(.body))
-                    .focused($focused)
-                    .scrollContentBackground(.hidden)
-                    .padding(8)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(GS.card))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(GS.border))
-                if opening != nil { MeetingReminderToggle().font(GS.font(.subheadline)) }
-                if failed {
-                    Text("Not sent. Check your connection and try again.").font(GS.font(.footnote)).foregroundStyle(GS.destructive)
-                }
+            Group {
+                // Large text needs more than one screen; else the words get all the room there is.
+                if typeSize.isAccessibilitySize { ScrollView { fields } } else { fields }
             }
-            .padding(16)
             .navigationTitle(title)
             .onAppear { focused = opening != nil }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { CancelButton(unsaved: unsaved) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Send") {
-                        sending = true
-                        Task {
-                            failed = false
-                            if await send(text) { dismiss() } else { failed = true }
-                            sending = false
-                        }
-                    }
-                    .disabled(sending || !isReady)
+                    Button("Send") { Task { await deliver() } }
+                        .disabled(sending || !isReady)
                 }
             }
+            .sheet(isPresented: $picking) {
+                if let writeUp, let company { ClientPickerSheet(session: writeUp.session, company: company) { client = $0 } }
+            }
+            .alert("Sent to \(lead)", isPresented: .constant(notKept != nil), presenting: notKept) { _ in
+                Button("OK") { dismiss() }
+            } message: { Text($0) }
+            .task(id: company?.id) { await findClient() }
         }
         .presentationDetents([.medium, .large])
         .interactiveDismissDisabled(unsaved || sending)
+    }
+
+    private var fields: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(intro)
+                .font(GS.font(.footnote))
+                .foregroundStyle(GS.mutedForeground)
+                .fixedSize(horizontal: false, vertical: true)
+            TextEditor(text: $text)
+                .font(GS.font(.body))
+                .frame(minHeight: typeSize.isAccessibilitySize ? 280 : nil)
+                .focused($focused)
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(GS.card))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(GS.border))
+            if hasClients { keepRow }
+            if opening != nil { MeetingReminderToggle().font(GS.font(.subheadline)) }
+            if failed {
+                Text("Not sent. Check your connection and try again.").font(GS.font(.footnote)).foregroundStyle(GS.destructive)
+            }
+        }
+        .padding(16)
+    }
+
+    private var keepRow: some View {
+        Group {
+            if let client {
+                Menu {
+                    Button("Choose another client", systemImage: "building.2") { picking = true }
+                    Button("Do not keep it", systemImage: "xmark") { self.client = nil }
+                } label: { keepLabel("\(client.name)\u{2019}s page", symbol: "chevron.up.chevron.down") }
+            } else {
+                Button { picking = true } label: { keepLabel("Choose a client", symbol: "chevron.forward") }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func keepLabel(_ value: String, symbol: String) -> some View {
+        GSAdaptiveStack(spacing: GS.Space.s) {
+            Text("Also keep it on").foregroundStyle(GS.foreground)
+            Spacer(minLength: 0)
+            HStack(spacing: GS.Space.s) {
+                Text(value).foregroundStyle(GS.mutedForeground).multilineTextAlignment(.trailing)
+                Image(systemName: symbol).foregroundStyle(GS.primary).accessibilityHidden(true)
+            }
+        }
+        .font(GS.font(.subheadline))
+        .frame(minHeight: GS.Size.control)
+        .contentShape(Rectangle())
+    }
+
+    /// ponytail: suggests from the first 200 clients by name. Any other can still be chosen.
+    private func findClient() async {
+        guard let writeUp, let company, let page = try? await writeUp.session.client.wsOrganisationPage(
+            companyId: company.id, status: "", search: "", archived: false, limit: 200
+        ) else { return }
+        client = writeUp.meeting.client(among: page.items)
+        withAnimation(.snappy) { hasClients = !page.items.isEmpty }
+    }
+
+    /// To the lead first: the words are then safe, whatever the client's page says.
+    private func deliver() async {
+        (sending, failed) = (true, false)
+        defer { sending = false }
+        guard await send(text) else { return failed = true }
+        if let (meeting, session, note) = writeUp, let company, let client {
+            do {
+                // The list has only the key contacts.
+                let people = (try? await session.client.wsOrganisation(companyId: company.id, id: client.id))?.contacts ?? client.keyContacts ?? []
+                try await session.client.logContact(ContactLog(after: meeting, saying: meeting.agreed(in: text), with: meeting.met(people)),
+                                                    companyId: company.id, clientId: client.id, dealId: nil)
+                note.wrappedValue = "Sent to \(lead), and kept on \(client.name)\u{2019}s page."
+            } catch {
+                return notKept = "It could not be kept on \(client.name)\u{2019}s page. \(error.localizedDescription)"
+            }
+        }
+        dismiss()
     }
 }
 

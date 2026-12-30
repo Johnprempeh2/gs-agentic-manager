@@ -33,6 +33,8 @@ import {
 } from "./helpers/embedded-postgres.js";
 import { createRoutineSchema } from "@greatstone/shared";
 import { issueService } from "../services/issues.ts";
+import { documentService } from "../services/documents.ts";
+import { localDateString } from "../services/document-freshness.ts";
 import { instanceSettingsService } from "../services/instance-settings.ts";
 import * as providerRegistry from "../secrets/provider-registry.ts";
 import { routineService } from "../services/routines.ts";
@@ -3289,6 +3291,104 @@ describeEmbeddedPostgres("routine service live-execution coalescing", () => {
       expect(await svc.tickScheduledTriggers(now)).toEqual({ triggered: 1 });
       const [run] = await db.select().from(routineRuns).where(eq(routineRuns.routineId, routine.id));
       expect(run?.triggerPayload).toBeNull();
+    });
+  });
+
+  describe("stale document gate (GRE-10386)", () => {
+    const daysAgo = (now: Date, days: number) => localDateString(new Date(now.getTime() - days * 86_400_000), "Europe/London");
+
+    async function seedLogGuard(opts: { logIssueCompanyId?: "own" | "other"; body?: string | null } = {}) {
+      const fixture = await seedFixture();
+      let logCompanyId = fixture.companyId;
+      if (opts.logIssueCompanyId === "other") {
+        logCompanyId = randomUUID();
+        await db.insert(companies).values({
+          id: logCompanyId,
+          name: "Other company",
+          issuePrefix: `O${logCompanyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`,
+          requireBoardApprovalForNewAgents: false,
+        });
+      }
+      const logIssue = await issueService(db).create(logCompanyId, { title: "Running costs", status: "todo" });
+      if (opts.body !== null) {
+        await documentService(db).upsertIssueDocument({
+          issueId: logIssue.id,
+          key: "cost-log",
+          format: "markdown",
+          body: opts.body ?? "",
+        });
+      }
+      const variable = (name: string, defaultValue: string) =>
+        ({ name, label: null, type: "text", defaultValue, required: true, options: [] }) as const;
+      await db.update(routines).set({
+        activityGatePolicy: "require_stale_document",
+        variables: [variable("documentIssue", logIssue.identifier!), variable("documentKey", "cost-log")],
+      }).where(eq(routines.id, fixture.routine.id));
+      const { trigger } = await fixture.svc.createTrigger(fixture.routine.id, {
+        kind: "schedule",
+        cronExpression: "30 8 * * *",
+        timezone: "Europe/London",
+      }, {});
+      const tick = async (at: Date) => {
+        await db.update(routineTriggers).set({ nextRunAt: new Date(at.getTime() - 1_000) }).where(eq(routineTriggers.id, trigger.id));
+        return fixture.svc.tickScheduledTriggers(at);
+      };
+      const runs = () => db.select().from(routineRuns).where(eq(routineRuns.routineId, fixture.routine.id));
+      const executionIssues = () => db.select().from(issues).where(eq(issues.originId, fixture.routine.id));
+      return { ...fixture, logIssue, trigger, tick, runs, executionIssues };
+    }
+
+    it("creates no task and no wake while the newest line is yesterday", async () => {
+      const now = new Date();
+      const f = await seedLogGuard({ body: `| Date | Status |\n|---|---|\n| ${daysAgo(now, 3)} | GREEN |\n| ${daysAgo(now, 1)} | GREEN |` });
+
+      expect(await f.tick(now)).toEqual({ triggered: 0 });
+
+      expect(await f.executionIssues()).toHaveLength(0);
+      expect(f.wakeups).toHaveLength(0);
+      const [run] = await f.runs();
+      expect(run).toMatchObject({
+        status: "skipped",
+        failureReason: "document_fresh",
+        linkedIssueId: null,
+        triggerPayload: { documentFreshness: { verdict: "fresh", newestDate: daysAgo(now, 1), documentKey: "cost-log" } },
+      });
+      expect((await f.svc.getTrigger(f.trigger.id))?.lastResult).toBe("Skipped because the document is up to date");
+    });
+
+    it("creates the task and wakes the agent when the newest line is older than yesterday", async () => {
+      const now = new Date();
+      const f = await seedLogGuard({ body: `| ${daysAgo(now, 2)} | GREEN |` });
+
+      expect(await f.tick(now)).toEqual({ triggered: 1 });
+
+      expect(await f.executionIssues()).toHaveLength(1);
+      expect(f.wakeups).toHaveLength(1);
+      const [run] = await f.runs();
+      expect(run).toMatchObject({
+        status: "issue_created",
+        triggerPayload: {
+          documentFreshness: { verdict: "stale", newestDate: daysAgo(now, 2), documentIssue: f.logIssue.identifier },
+        },
+      });
+    });
+
+    it("creates the task when the document is missing or has no dated lines", async () => {
+      const missing = await seedLogGuard({ body: null });
+      expect(await missing.tick(new Date())).toEqual({ triggered: 1 });
+      expect((await missing.runs())[0]?.triggerPayload).toMatchObject({ documentFreshness: { verdict: "missing" } });
+
+      const undated = await seedLogGuard({ body: "# Cost log\n\nNo rows yet." });
+      expect(await undated.tick(new Date())).toEqual({ triggered: 1 });
+      expect((await undated.runs())[0]?.triggerPayload).toMatchObject({ documentFreshness: { verdict: "no_dates" } });
+    });
+
+    it("does not read another company's document", async () => {
+      const now = new Date();
+      const f = await seedLogGuard({ logIssueCompanyId: "other", body: `| ${daysAgo(now, 0)} | GREEN |` });
+
+      expect(await f.tick(now)).toEqual({ triggered: 1 });
+      expect((await f.runs())[0]?.triggerPayload).toMatchObject({ documentFreshness: { verdict: "missing" } });
     });
   });
 });

@@ -233,6 +233,28 @@ export const createOrganisationContactSchema = z
   .strict();
 export type CreateOrganisationContact = z.input<typeof createOrganisationContactSchema>;
 
+/** What people and agents can write on a client's timeline themselves; the other kinds come from a CRM. */
+export const ORGANISATION_LOG_KINDS = ["note", "call", "meeting"] as const;
+
+export const createOrganisationTimelineEntrySchema = z
+  .object({
+    kind: z.enum(ORGANISATION_LOG_KINDS),
+    subject: optionalText(300),
+    body: optionalText(20_000),
+    /** When it happened; now when left out. A plan belongs in the calendar, so not later than now, with room for a phone's clock. */
+    occurredAt: z
+      .string()
+      .datetime({ offset: true })
+      .refine((value) => Date.parse(value) <= Date.now() + 5 * 60_000, "Choose a time that has passed")
+      .nullish(),
+    durationMinutes: z.number().int("Use a whole number").min(1).max(1_440).nullish().transform((value) => value ?? null),
+    contactId: nullableId,
+    caseId: nullableId,
+  })
+  .strict()
+  .refine((value) => value.kind !== "note" || value.subject || value.body, { message: "Write the note", path: ["body"] });
+export type CreateOrganisationTimelineEntry = z.input<typeof createOrganisationTimelineEntrySchema>;
+
 export const updateOrganisationContactSchema = z
   .object({
     name: z.string().trim().min(1, "Name is required").max(300).optional(),

@@ -61,6 +61,17 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 207...207, date: "2026-12-30", headline: "Write up a meeting once",
+              changes: [
+                  "When you write up a meeting, what you agreed can also go on the client\u{2019}s page, with the meeting\u{2019}s name, time and length.",
+                  "The client is already chosen if you met one of their key contacts, or somebody with their web address in an email. You can pick another, or none.",
+                  "GSAM works out the client on your device. Nothing from your calendar is sent to find out.",
+                  "A new deal\u{2019}s list of clients now has your prospects in it too, without a search.",
+                  "With more than one company, a meeting goes to the lead agent the page names, never to another company\u{2019}s.",
+                  "The write-up can be read and scrolled at the largest text sizes, and Calendar always knows your lead agent\u{2019}s name.",
+                  "Your lead agent gets the words first, so nothing is lost if the client\u{2019}s page cannot be changed.",
+              ],
+              tags: [.today, .workspace, .accessibility, .fixes]),
         Build(builds: 206...206, date: "2026-12-30", headline: "From a call to a task",
               changes: [
                   "Make a task from any call, meeting, note or email on a client\u{2019}s or a deal\u{2019}s page: tap its \u{2026} button, then Make a task.",

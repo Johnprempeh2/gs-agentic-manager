@@ -86,7 +86,7 @@ struct CalendarTab: View {
                          options: CalendarMode.allCases.map { .init($0, $0.label) })
             })
             .sheet(item: $opened) { entry in
-                CalendarEntrySheet(entry: entry, model: model, session: session, leadName: leadName,
+                CalendarEntrySheet(entry: entry, model: model, session: session, lead: agents.lead,
                                    canEdit: model.permission == .granted && !isDemo) { editing = .existing($0) }
             }
             .sheet(isPresented: $showsCalendars) {
@@ -104,13 +104,10 @@ struct CalendarTab: View {
             #endif
         }
         .task(id: model.gsamRequest) { await model.loadGSAM() }
+        // Opened before Today, nobody has asked who the lead is yet.
+        .task { await agents.loadIfStale() }
         .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in model.refresh() }
         .sensoryFeedback(.selection, trigger: model.selected)
-    }
-
-    private var leadName: String {
-        guard case let .loaded(rows) = agents.state, let lead = rows.first(where: \.isLead) else { return "your lead" }
-        return lead.agent.name
     }
 
     /// The large title: "Sat 19 Dec", "14 – 20 Dec", "December 2026".

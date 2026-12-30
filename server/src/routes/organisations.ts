@@ -6,6 +6,7 @@ import { assets, crmFiles, organisations, toolConnections, type Db } from "@grea
 import {
   createOrganisationContactSchema,
   createOrganisationSchema,
+  createOrganisationTimelineEntrySchema,
   importOrganisationsFromPipedriveSchema,
   importHubspotExportSchema,
   importNotionSchema,
@@ -626,6 +627,40 @@ export function organisationRoutes(db: Db, deps: OrganisationRouteDeps = {}) {
     if (!contact) throw notFound("Contact not found");
     await audit(req, companyId, "organisation.contact_archived", organisationId, { contactId });
     res.json(contact);
+  });
+
+  /** A call, meeting or note written by hand, beside what a CRM import brought in. */
+  router.post(
+    `${ORGANISATION_ROUTE_PREFIX}/:organisationId/timeline`,
+    validate(createOrganisationTimelineEntrySchema),
+    async (req, res) => {
+      const companyId = req.params.companyId as string;
+      const { createdBy } = await assertCrmWriter(req, companyId);
+      const organisationId = parseId(req.params.organisationId, "Organisation");
+      if (!(await svc.getDetail(companyId, organisationId))) throw notFound("Organisation not found");
+      const author = createdBy.agentId
+        ? { type: "agent" as const, agentId: createdBy.agentId }
+        : createdBy.userId ? { type: "user" as const, userId: createdBy.userId } : null;
+      const entry = await history.log(companyId, organisationId, req.body, author);
+      await audit(req, companyId, "organisation.timeline_logged", organisationId, {
+        entryId: entry.id,
+        kind: entry.activityType ?? entry.kind,
+        contactId: entry.contactId,
+        caseId: entry.caseId,
+      });
+      res.status(201).json(entry);
+    },
+  );
+
+  router.delete(`${ORGANISATION_ROUTE_PREFIX}/:organisationId/timeline/:entryId`, async (req, res) => {
+    const companyId = req.params.companyId as string;
+    await assertCrmWriter(req, companyId);
+    const organisationId = parseId(req.params.organisationId, "Organisation");
+    const entryId = parseId(req.params.entryId, "Entry");
+    const removed = await history.removeLogged(companyId, organisationId, entryId);
+    if (!removed) throw notFound("Entry not found, or it came from a CRM import");
+    await audit(req, companyId, "organisation.timeline_entry_removed", organisationId, { entryId, kind: removed.kind });
+    res.json({ deleted: true });
   });
 
   return router;

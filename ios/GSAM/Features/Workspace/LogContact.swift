@@ -47,6 +47,7 @@ struct ContactLog: Equatable, Identifiable {
     /// 0 is not said.
     var minutes = 0
     var words = ""
+    var subject: String?
 
     init(kind: Kind = .note) { self.kind = kind }
 
@@ -58,10 +59,17 @@ struct ContactLog: Equatable, Identifiable {
         minutes = min(1_440, max(1, Int((ended.timeIntervalSince(left) / 60).rounded(.up))))
     }
 
+    init(after meeting: Meeting, saying words: String, with met: [WSContact]) {
+        (kind, subject, at, self.words) = (.meeting, meeting.title, meeting.start, words)
+        minutes = min(1_440, max(0, Int((meeting.end.timeIntervalSince(meeting.start) / 60).rounded())))
+        if met.count == 1 { contactId = met[0].id }
+    }
+
     var problem: String? { kind == .note ? CreateCheck.problem([("the note", words)]) : nil }
 
     func body(dealId: String?) -> [String: JSONValue] {
         var body: [String: JSONValue] = ["kind": .string(kind.rawValue)]
+        if let subject = subject.flatMap(CreateCheck.optional) { body["subject"] = .string(String(subject.prefix(300))) }
         if let words = CreateCheck.optional(words) { body["body"] = .string(words) }
         if !contactId.isEmpty { body["contactId"] = .string(contactId) }
         if let dealId { body["caseId"] = .string(dealId) }
@@ -75,7 +83,7 @@ struct ContactLog: Equatable, Identifiable {
 
 /// A server from before clients could be written on.
 private struct LogContactUnsupported: LocalizedError {
-    var errorDescription: String? { "Your GSAM can keep this after its next update. Nothing was saved." }
+    var errorDescription: String? { "Your GSAM can keep calls, meetings and notes after its next update." }
 }
 
 extension GSAMClient {
