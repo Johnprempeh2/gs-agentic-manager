@@ -61,6 +61,25 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 189...189, date: "2026-12-30", headline: "Clearer first steps, and choices that match",
+              changes: [
+                  "Every choice in Settings and in the task forms is in GSAM's own lettering, lines up with the edge of its card and is easier to tap.",
+                  "A grey button now says what it is waiting for: your name and company when you ask for your own GSAM, or a part to add when you change your plan.",
+                  "The page for asking for your own GSAM has lost the hard line across its top, and shows its name there as you scroll.",
+                  "In Look around first, every step opens at its very top.",
+                  "After you archive an update, the bar names the task instead of giving its number.",
+                  "Report a problem no longer cuts words in half at the largest text sizes, and wide pictures stay inside their tiles in Settings.",
+              ],
+              tags: [.settings, .tasks, .accessibility, .fixes]),
+        Build(builds: 188...188, date: "2026-12-30", headline: "Catch me up finishes in Updates",
+              changes: [
+                  "In Updates, Catch me up now finishes. It could stay on \"Reading\" for ever. It has a card of its own, and its links keep opening the right tasks after you read or archive one.",
+                  "A summary you close while it is being written stays closed.",
+                  "Catch me up and Explain fill in line by line. The finished summary used to slide down over the one being written.",
+                  "A task's status, deliverables and owner sit closer together, so more of the task shows. They are as easy to tap as before.",
+                  "At the largest text sizes, What's new gives its words the full width.",
+              ],
+              tags: [.chat, .tasks, .accessibility, .fixes]),
         Build(builds: 187...187, date: "2026-12-30", headline: "What's new is up to date again",
               changes: [
                   "What's new had stopped at build 96, so nobody was told about anything after it. It now has the best of every build since, and shows you what you missed, once.",

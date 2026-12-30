@@ -192,16 +192,18 @@ struct ProblemSheet: View {
     private func form(_ kind: ReportKind) -> some View {
         SettingsScroll {
             SettingsSection {
-                HStack(spacing: 12) {
-                    Image(systemName: kind.symbol)
-                        .foregroundStyle(GS.primary)
-                        .accessibilityHidden(true)
-                    Text(kind.name)
-                        .font(GS.font(.headline, .semibold))
-                    Spacer()
+                GSAdaptiveStack {
+                    HStack(spacing: 12) {
+                        Image(systemName: kind.symbol)
+                            .foregroundStyle(GS.primary)
+                            .accessibilityHidden(true)
+                        Text(kind.name)
+                            .font(GS.font(.headline, .semibold))
+                        Spacer()
+                    }
                     Button("Change") { self.kind = nil }
-                        .buttonStyle(.borderless)
-                        .font(GS.font(.subheadline, .medium))
+                        .buttonStyle(.gsTap)
+                        .font(GS.font(.subheadline, .medium)).foregroundStyle(GS.primary)
                         .accessibilityLabel("Change type, now \(kind.name)")
                         .accessibilityInputLabels(["Change", "Change type"])
                 }

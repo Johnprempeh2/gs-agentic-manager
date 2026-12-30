@@ -55,16 +55,11 @@ struct ChatCatchUpCard: View {
 
     var body: some View {
         ZStack {
-            switch phase {
-            case let .working(summary):
-                card(summary, done: false)
-            case let .ready(summary):
-                card(summary, done: true)
-            case let .failed(message):
+            if let shown = phase.card {
+                card(shown.summary, done: shown.done)
+            } else if case let .failed(message) = phase {
                 CatchUpQuietFailure(message: message, onDone: onDismiss)
                     .padding(.top, 6)
-            case .idle, .dismissed:
-                EmptyView()
             }
         }
         .animation(reduceMotion ? nil : .snappy, value: phase)
@@ -72,22 +67,7 @@ struct ChatCatchUpCard: View {
 
     private func card(_ summary: ChatSummary?, done: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("Catch me up", systemImage: "sparkles")
-                    .font(GS.font(.subheadline, .bold))
-                    .foregroundStyle(GS.primary)
-                Spacer()
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(GS.font(.footnote, .bold))
-                        .foregroundStyle(GS.mutedForeground)
-                        .gsIconButton()
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Dismiss summary")
-                .padding(-12)
-            }
+            CatchUpHeader(onDismiss: onDismiss)
             let bullets = summary.map(CatchUp.bullets) ?? []
             if bullets.isEmpty {
                 HStack(spacing: 8) {
@@ -96,6 +76,7 @@ struct ChatCatchUpCard: View {
                         .font(GS.font(.subheadline))
                         .foregroundStyle(GS.mutedForeground)
                 }
+                .transition(.identity)
             }
             ForEach(Array(bullets.enumerated()), id: \.offset) { _, bullet in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -111,11 +92,9 @@ struct ChatCatchUpCard: View {
                         .contentTransition(reduceMotion ? .identity : .opacity)
                 }
                 .accessibilityElement(children: .combine)
-                .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .top)))
+                .transition(reduceMotion ? .identity : .opacity)
             }
-            Text(done ? "Summarised on your \(UIDevice.current.model)" : "Summarising on your \(UIDevice.current.model)…")
-                .font(GS.font(.caption2))
-                .foregroundStyle(GS.mutedForeground)
+            CatchUpFootnote(done: done)
         }
         .padding(14)
         .gsGlass(cornerRadius: 20)
@@ -124,6 +103,42 @@ struct ChatCatchUpCard: View {
         .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Catch me up")
+    }
+}
+
+/// The card's title and its X, in a chat and in Updates.
+private struct CatchUpHeader: View {
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack {
+            Label("Catch me up", systemImage: "sparkles")
+                .labelStyle(CompactLabelStyle())
+                .font(GS.font(.subheadline, .bold))
+                .foregroundStyle(GS.primary)
+            Spacer()
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(GS.font(.footnote, .bold))
+                    .foregroundStyle(GS.mutedForeground)
+                    .gsIconButton()
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss summary")
+            .padding(-12)
+        }
+    }
+}
+
+/// Says the words never left the device.
+private struct CatchUpFootnote: View {
+    let done: Bool
+
+    var body: some View {
+        Text(done ? "Summarised on your \(UIDevice.current.model)" : "Summarising on your \(UIDevice.current.model)…")
+            .font(GS.font(.caption2))
+            .foregroundStyle(GS.mutedForeground)
     }
 }
 
@@ -149,9 +164,12 @@ struct CatchUpQuietFailure: View {
 /// and the three to look at first, each opening its task.
 struct InboxCatchUp: View {
     let rows: [TaskRow]
+    let open: (TaskRow) -> Void
+    /// The rows as they were read: the summary names tasks by their place in
+    /// this list, and reading or archiving one moves the rest up.
+    @State private var summarised: [TaskRow] = []
     @State private var catchUp = CatchUpModel<InboxSummary>()
     @State private var summariser = CatchUp.summariser
-    @State private var runs = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -163,19 +181,26 @@ struct InboxCatchUp: View {
                     .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             }
             .animation(reduceMotion ? nil : .snappy, value: catchUp.phase)
-            .task(id: runs) {
-                guard runs > 0, let summariser else { return }
-                await catchUp.run(summariser.inbox(CatchUp.inboxInput(Self.items(rows), wordCap: summariser.wordCap)))
-            }
         }
+    }
+
+    /// Not a `.task` on the row: a list ends that when the button gives way to
+    /// the card, or scrolls away, so the summary was cancelled and begun again for ever.
+    private func start() {
+        guard let summariser else { return }
+        summarised = Array(rows.prefix(CatchUp.maxItems))
+        let summary = summariser.inbox(CatchUp.inboxInput(Self.items(summarised), wordCap: summariser.wordCap))
+        Task { await catchUp.run(summary) }
     }
 
     @ViewBuilder
     private var content: some View {
-        switch catchUp.phase {
-        case .idle, .dismissed, .failed:
-            Button { runs += 1 } label: {
+        if let shown = catchUp.phase.card {
+            summaryCard(shown.summary, done: shown.done)
+        } else {
+            Button(action: start) {
                 Label("Catch me up", systemImage: "sparkles")
+                    .labelStyle(CompactLabelStyle())
                     .font(GS.font(.subheadline, .semibold))
                     .foregroundStyle(GS.foreground)
                     .padding(.horizontal, 16)
@@ -187,48 +212,52 @@ struct InboxCatchUp: View {
             if case let .failed(message) = catchUp.phase {
                 CatchUpQuietFailure(message: message, onDone: catchUp.dismiss)
             }
-        case let .working(summary):
-            summaryRows(summary, done: false)
-        case let .ready(summary):
-            summaryRows(summary, done: true)
         }
     }
 
-    @ViewBuilder
-    private func summaryRows(_ summary: InboxSummary?, done: Bool) -> some View {
-        HStack(alignment: .top) {
+    /// The chat's card, for the list: it fills in where it stands.
+    private func summaryCard(_ summary: InboxSummary?, done: Bool) -> some View {
+        VStack(alignment: .leading, spacing: GS.Space.s) {
+            CatchUpHeader(onDismiss: catchUp.dismiss)
             if let paragraph = summary?.paragraph, !paragraph.isEmpty {
                 Text(paragraph)
                     .font(GS.font(.subheadline))
                     .foregroundStyle(GS.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
                     .contentTransition(reduceMotion ? .identity : .opacity)
             } else {
-                ProgressView()
-                Text("Reading your inbox…").font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
+                HStack(spacing: GS.Space.s) {
+                    ProgressView()
+                    Text("Reading your updates…").font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
+                }
+                .transition(.identity)
             }
-            Spacer(minLength: 0)
-            Button(action: catchUp.dismiss) {
-                Image(systemName: "xmark")
-                    .font(GS.font(.footnote, .bold))
-                    .foregroundStyle(GS.mutedForeground)
-                    .gsIconButton()
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("Dismiss summary")
-        }
-        ForEach(CatchUp.topItems(summary?.top ?? [], from: Array(rows.prefix(CatchUp.maxItems)))) { row in
-            NavigationLink(value: row) {
-                Label {
-                    Text(row.task.title).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground).lineLimit(2)
-                } icon: {
-                    Image(systemName: "arrow.forward.circle").foregroundStyle(GS.primary)
+            // Each is 44 points tall to tap, so no space between them.
+            VStack(spacing: 0) {
+                ForEach(CatchUp.topItems(summary?.top ?? [], from: summarised)) { row in
+                    Button { open(row) } label: {
+                        HStack(spacing: GS.Space.s) {
+                            Text(row.task.title)
+                                .font(GS.font(.subheadline, .semibold))
+                                .foregroundStyle(GS.foreground)
+                                .multilineTextAlignment(.leading)
+                                .gsLineLimit(2)
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.forward").font(GS.font(.caption, .bold)).foregroundStyle(GS.primary)
+                        }
+                        .frame(minHeight: GS.Size.control)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens this task")
                 }
             }
-            .accessibilityHint("Opens this task")
+            CatchUpFootnote(done: done)
         }
-        Text(done ? "Summarised on your \(UIDevice.current.model)" : "Summarising on your \(UIDevice.current.model)…")
-            .font(GS.font(.caption2))
-            .foregroundStyle(GS.mutedForeground)
+        .padding(14)
+        .gsGlass(cornerRadius: 20)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Catch me up")
     }
 
     static func items(_ rows: [TaskRow]) -> [CatchUp.Item] {
