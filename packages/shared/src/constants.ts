@@ -799,7 +799,12 @@ export type RoutineCatchUpPolicy = (typeof ROUTINE_CATCH_UP_POLICIES)[number];
  * `require_block_check_items` (GRE-7017): a scheduled tick runs the block check
  * first, and skips when it has no items or nothing changed since the last run.
  */
-export const ROUTINE_ACTIVITY_GATE_POLICIES = ["always", "require_external_activity", "require_block_check_items"] as const;
+export const ROUTINE_ACTIVITY_GATE_POLICIES = [
+  "always",
+  "require_external_activity",
+  "require_block_check_items",
+  "require_stale_document",
+] as const;
 export type RoutineActivityGatePolicy = (typeof ROUTINE_ACTIVITY_GATE_POLICIES)[number];
 
 export const ROUTINE_ACTIVITY_GATE_SCOPES = ["company", "project"] as const;
