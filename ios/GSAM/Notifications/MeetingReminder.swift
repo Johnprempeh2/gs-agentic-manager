@@ -34,6 +34,7 @@ enum MeetingReminder {
                 content.sound = .default
                 content.categoryIdentifier = categoryId
                 content.threadIdentifier = "meetings"
+                content.kind = .update
                 content.userInfo = ["link": DeepLink.today.url.absoluteString, "meeting": meeting.occurrence, "opening": meeting.writeUpMessage]
                 return UNNotificationRequest(identifier: prefix + meeting.occurrence, content: content, trigger: UNCalendarNotificationTrigger(
                     dateMatching: calendar.dateComponents([.year, .month, .day, .hour, .minute], from: meeting.end), repeats: false))

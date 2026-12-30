@@ -89,6 +89,7 @@ enum DecisionAlerts {
         content.interruptionLevel = card.severity == .critical || card.severity == .high ? .timeSensitive : .active
         content.relevanceScore = card.severity == .critical ? 1 : card.severity == .high ? 0.8 : 0.4
         content.userInfo = ["cardId": card.id, "companyId": company?.id ?? ""]
+        content.kind = .decision
         // Approve only where one tap can decide it; a review opens its review screen.
         if let primary = oneTapAction(card) {
             content.categoryIdentifier = "\(category):\(primary.label)"

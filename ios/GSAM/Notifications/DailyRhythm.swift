@@ -111,6 +111,7 @@ enum DailyRhythm {
                 content.sound = .default
                 content.threadIdentifier = threadId
                 content.userInfo = ["link": slot.link.url.absoluteString]
+                content.kind = .update
                 requests.append(UNNotificationRequest(identifier: identifier(slot, weekday: weekday), content: content, trigger: trigger))
             }
         }

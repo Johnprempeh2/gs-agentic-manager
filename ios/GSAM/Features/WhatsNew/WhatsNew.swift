@@ -31,7 +31,8 @@ enum WhatsNew {
     /// it shows once. A fresh install (no record, tour not done) shows nothing;
     /// someone who used the app before this list existed sees this build's items.
     static func toShow(current: Int, defaults: UserDefaults = .standard, entries: [Entry] = all) -> [Entry] {
-        let stored = defaults.object(forKey: lastSeenKey) as? Int
+        // This list stood still from 97 to 186, so "seen" there meant nothing was shown.
+        let stored = (defaults.object(forKey: lastSeenKey) as? Int).map { (97...186).contains($0) ? 96 : $0 }
         defaults.set(max(current, stored ?? 0), forKey: lastSeenKey)
         guard let last = stored ?? (defaults.bool(forKey: Tour.seenKey) ? current - 1 : nil), current > last else { return [] }
         return Array(since(last, upTo: current, in: entries).prefix(sheetLimit))
@@ -54,8 +55,43 @@ enum WhatsNew {
         return groups
     }
 
-    // Builds 40 to 60, from the "iOS:" commits and PR 1515's changelog. User-visible only.
+    /// The best of each build, in a line; the update log has everything. A test
+    /// fails once this falls ten builds behind.
     static let all: [Entry] = [
+        Entry(build: 182, symbol: "qrcode", title: "Share your look with your team",
+              detail: "A code or a link puts your theme, colour and background on a colleague's GSAM.", link: .link(.open("gsam://settings/appearance"))),
+        Entry(build: 176, symbol: "bell.badge", title: "Updates that say what happened",
+              detail: "Who wrote, finished, asked or delivered something, in their own words, newest first.", link: .link(.inbox)),
+        Entry(build: 175, symbol: "paintpalette", title: "Make GSAM yours",
+              detail: "Pick a theme, any colour, a moving background or your own photo, and an app icon.", link: .link(.open("gsam://settings/appearance"))),
+        Entry(build: 170, symbol: "play.circle", title: "Keep listening on every tab",
+              detail: "A small player stays with you while your briefing or the news plays (iOS 26.1 or later).", link: .link(.briefing)),
+        Entry(build: 165, symbol: "square.grid.2x2", title: "Find your widgets",
+              detail: "Settings shows every widget, how to add one, and which are already on your screens.", link: .link(.open("gsam://settings/widgets"))),
+        Entry(build: 159, symbol: "lock.iphone", title: "Your plan on the Lock Screen",
+              detail: "See how far your plan is, and who is working on it, without opening GSAM.", link: nil),
+        Entry(build: 150, symbol: "person.2.wave.2", title: "Meetings that turn into tasks",
+              detail: "After a meeting, say what was agreed and your lead agent makes the follow-up tasks.", link: .link(.today)),
+        Entry(build: 146, symbol: "person.text.rectangle", title: "Scan a business card",
+              detail: "In Clients, tap + and take a photo. GSAM fills in the details for you to check.", link: nil),
+        Entry(build: 141, symbol: "chart.line.uptrend.xyaxis", title: "Follow a name on the rankings",
+              detail: "See its score over time, and its place today in your Intelligence.", link: .link(.intelligence)),
+        Entry(build: 136, symbol: "creditcard", title: "Change your plan by picking parts",
+              detail: "Add or take away parts, and read what is sent before you ask.", link: .link(.open("gsam://settings/billing"))),
+        Entry(build: 132, symbol: "headphones", title: "Listen to the news",
+              detail: "Hear the day in about two minutes. It carries on with your screen locked.", link: .link(.intelligence)),
+        Entry(build: 130, symbol: "newspaper", title: "News for your company",
+              detail: "The day's news, rankings, tools and ideas from your agents. Turn an idea into a task.", link: .link(.intelligence)),
+        Entry(build: 126, symbol: "envelope", title: "Email someone from any task",
+              detail: "It goes out from an agent's address, and the answers come back to their own task.", link: .link(.tasks)),
+        Entry(build: 122, symbol: "face.smiling", title: "React, pin and vote in chats",
+              detail: "Hold a message in a chat with people to react to it or pin it.", link: .link(.messages)),
+        Entry(build: 115, symbol: "paperplane", title: "Chat bots for your agents",
+              detail: "Talk to your agents from Telegram, Slack, Discord or Teams.", link: .link(.open("gsam://settings/connectors"))),
+        Entry(build: 112, symbol: "app.connected.to.app.below.fill", title: "Connect your apps from here",
+              detail: "Set up Gmail, Drive, Slack, Notion and more, and choose what your agents may do.", link: .link(.open("gsam://settings/connectors"))),
+        Entry(build: 101, symbol: "shippingbox", title: "See what every project has made",
+              detail: "A project lists all its deliverables, finished work included.", link: .link(.projects)),
         Entry(build: 96, symbol: "arrow.triangle.merge", title: "Add to what your agent is doing",
               detail: "Send a follow-up while an agent is replying and it's answered with that reply.", link: .link(.messages)),
         Entry(build: 95, symbol: "calendar.day.timeline.left", title: "A calendar that's yours",
