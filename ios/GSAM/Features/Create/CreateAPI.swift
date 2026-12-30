@@ -72,6 +72,14 @@ extension GSAMClient {
         try await change("PATCH", "/api/companies/\(link.company.id)/organisations/\(link.item.id)", changes)
     }
 
+    func updateProject(_ id: String, _ changes: [String: JSONValue]) async throws -> WSProject {
+        try await change("PATCH", "/api/projects/\(id)", changes)
+    }
+
+    func updateGoal(_ id: String, _ changes: [String: JSONValue]) async throws -> WSGoal {
+        try await change("PATCH", "/api/goals/\(id)", changes)
+    }
+
     func updateContact(_ id: String, at link: WSLink<WSOrganisation>, _ changes: [String: JSONValue]) async throws -> WSContact {
         try await change("PATCH", "/api/companies/\(link.company.id)/organisations/\(link.item.id)/contacts/\(id)", changes)
     }

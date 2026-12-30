@@ -812,8 +812,12 @@ private struct WSContactRow: View {
 // MARK: Projects
 
 extension WSProject {
+    static let statuses = ["backlog", "planned", "in_progress", "completed", "cancelled"]
+
     /// Task status hue, label and glyph for a project status.
-    var statusParts: (label: String, symbol: String, color: Color) {
+    var statusParts: (label: String, symbol: String, color: Color) { Self.parts(of: status) }
+
+    static func parts(of status: String?) -> (label: String, symbol: String, color: Color) {
         switch status {
         case "in_progress": ("In progress", "circle.lefthalf.filled", GS.status("in_progress"))
         case "planned": ("Planned", "calendar", GS.status("todo"))
@@ -836,6 +840,8 @@ struct WSProjectsView: View {
     let session: Session
     let onSessionEnded: @MainActor () -> Void
     @State private var model: WorkspaceListModel<WSProject>
+    /// For the tasks a project's page opens.
+    @State private var tasks: TasksModel
     @State private var search = ""
     @AppStorage(WSLayout.projectsKey) private var layout = WSLayout.list
     @FocusState private var searchFocused: Bool
@@ -844,6 +850,7 @@ struct WSProjectsView: View {
         self.session = session
         self.onSessionEnded = onSessionEnded
         _model = State(initialValue: .projects(session: session, onSessionEnded: onSessionEnded))
+        _tasks = State(initialValue: TasksModel(session: session, onSessionEnded: onSessionEnded))
     }
 
     private var query: String { search.trimmingCharacters(in: .whitespaces) }
@@ -873,12 +880,13 @@ struct WSProjectsView: View {
         .task { await model.load() }
         .toolbar { ToolbarItem(placement: .topBarTrailing) { WSLayoutMenu(layout: $layout) } }
         .navigationDestination(for: WSLink<WSProject>.self) { link in
-            WSProjectDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+            ProjectView(link: link, session: session, onSessionEnded: onSessionEnded)
         }
+        .projectRoutes(session: session, tasks: tasks, onSessionEnded: onSessionEnded)
         .modifier(NewItemButton(label: "New project", reload: model.load) { created in
             NewProjectSheet(session: session, onCreated: created)
         } destination: { link in
-            WSProjectDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+            ProjectView(link: link, session: session, onSessionEnded: onSessionEnded)
         })
     }
 
@@ -932,105 +940,12 @@ struct WSProjectRow: View {
     }
 }
 
-struct WSProjectDetailView: View {
-    let link: WSLink<WSProject>
-    let session: Session
-    let onSessionEnded: @MainActor () -> Void
-    @State private var tasks: LoadState<[TaskRow]> = .loading
-
-    private var project: WSProject { link.item }
-
-    var body: some View {
-        let status = project.statusParts
-        List {
-            VStack(spacing: 12) {
-                WSProgressRing(fraction: project.progress, size: 96, lineWidth: 9)
-                Text(project.name)
-                    .font(GS.font(.title2, .bold))
-                    .foregroundStyle(GS.foreground)
-                    .multilineTextAlignment(.center)
-                WSPill(text: status.label, symbol: status.symbol, color: status.color)
-                Text(project.progressLine)
-                    .font(GS.font(.subheadline))
-                    .foregroundStyle(GS.mutedForeground)
-                if let description = project.description?.trimmingCharacters(in: .whitespacesAndNewlines), !description.isEmpty {
-                    Text(description)
-                        .font(GS.font(.subheadline))
-                        .foregroundStyle(GS.foreground)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(6)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(20)
-            .gsGlass(cornerRadius: 24)
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 12, trailing: 16))
-
-            switch tasks {
-            case .loading:
-                ProgressView().frame(maxWidth: .infinity).wsRow().listRowSeparator(.hidden)
-            case let .failed(message):
-                GSEmptyState(title: "Could not load tasks", symbol: "wifi.exclamationmark", message: message) {
-                    Button("Try again") { Task { await load() } }.buttonStyle(GSPrimaryButtonStyle())
-                }
-                .frame(maxWidth: .infinity)
-                .wsRow()
-                .listRowSeparator(.hidden)
-            case let .loaded(items):
-                Section {
-                    if items.isEmpty {
-                        Text("No tasks in this project yet.")
-                            .font(GS.font(.subheadline))
-                            .foregroundStyle(GS.mutedForeground)
-                            .wsRow()
-                    }
-                    // Opens natively; the stack that shows this screen pushes TaskRow.
-                    ForEach(items) { row in
-                        NavigationLink(value: row) { TaskRowView(row: row, showsCompany: false) }
-                            .gsHidesDisclosure()
-                            .wsRow()
-                    }
-                } header: {
-                    WSSectionHeader(title: "Tasks (\(items.count))")
-                }
-            }
-        }
-        .gsScrollEdgeFade()
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .gsTopGlow(height: 420)
-        .gsTitleAfterScroll(project.name, past: 60)
-        .pageLink(project.name, "projects/\(project.urlKey ?? project.id)", company: link.company)
-        .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
-        .task { await load() }
-    }
-
-    private func load() async {
-        do {
-            let client = session.client
-            async let items = client.wsProjectTasks(companyId: link.company.id, projectId: project.id)
-            async let agents = client.agents(companyId: link.company.id)
-            let order = ["in_progress", "blocked", "in_review", "todo", "backlog", "done", "cancelled"]
-            func rank(_ task: TaskItem) -> Int { order.firstIndex(of: task.status) ?? 3 }
-            let sorted = try await items.sorted { rank($0) != rank($1) ? rank($0) < rank($1) : $0.activityAt > $1.activityAt }
-            let team = try await agents
-            tasks = .loaded(sorted.map { TaskRow(company: link.company, task: $0, agents: team, account: session.account) })
-        } catch is CancellationError {
-        } catch GSAMError.signedOut {
-            onSessionEnded()
-        } catch {
-            tasks = .failed(message: error.localizedDescription)
-        }
-    }
-}
-
 // MARK: Goals
 
 extension WSGoal {
-    var statusParts: (label: String, symbol: String, color: Color) {
+    var statusParts: (label: String, symbol: String, color: Color) { Self.parts(of: status) }
+
+    static func parts(of status: String?) -> (label: String, symbol: String, color: Color) {
         switch status {
         case "active": ("Active", "bolt.circle.fill", GS.status("in_progress"))
         case "planned": ("Planned", "calendar", GS.status("todo"))
@@ -1041,8 +956,9 @@ extension WSGoal {
     }
 
     /// Red, amber or green as a word and a glyph, never colour alone.
+    /// Nothing once the goal is over: "Achieved" and "At risk" cannot both be true.
     var rag: (label: String, symbol: String, color: Color)? {
-        switch ragRollup?.status {
+        switch ["achieved", "cancelled"].contains(status) ? nil : ragRollup?.status {
         case "green": ("On track", "checkmark.circle.fill", GS.status("done"))
         case "amber": ("At risk", "exclamationmark.triangle.fill", GS.status("todo"))
         case "red": ("Off track", "xmark.octagon.fill", GS.destructive)
@@ -1245,6 +1161,7 @@ struct WSGoalDetailView: View {
     let onSessionEnded: @MainActor () -> Void
     @State private var detail: WSGoal?
     @State private var error: String?
+    @State private var editing: WSGoal?
 
     private var goal: WSGoal { detail ?? link.item }
 
@@ -1328,6 +1245,15 @@ struct WSGoalDetailView: View {
         .gsTopGlow(height: 420)
         .gsTitleAfterScroll(goal.title, past: 60)
         .pageLink(goal.title, "goals/\(goal.id)", company: link.company)
+        .toolbar {
+            if detail != nil { ToolbarItem(placement: .topBarTrailing) { Button("Edit") { editing = goal } } }
+        }
+        .sheet(item: $editing) { goal in
+            EditGoalSheet(goal: goal, session: session) {
+                editing = nil
+                Task { await load() }
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }
