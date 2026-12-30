@@ -968,9 +968,14 @@ struct TodayRow<Trailing: View>: View {
     let symbol: String
     let title: String
     let detail: String
+    /// The end is words, not a sign: at the largest text sizes they go under the lines.
+    var endsInWords = false
     @ViewBuilder var trailing: Trailing
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        let below = endsInWords && typeSize.isAccessibilitySize
+        let layout = below ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: GS.Space.m))
         HStack(spacing: GS.Space.m) {
             Image(systemName: symbol)
                 .font(GS.font(.subheadline, .semibold))
@@ -978,18 +983,21 @@ struct TodayRow<Trailing: View>: View {
                 .frame(width: GS.Size.icon, height: GS.Size.icon)
                 .background(Circle().fill(GS.limeWash))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(GS.font(.subheadline, .bold))
-                    .foregroundStyle(GS.foreground)
-                Text(detail)
-                    .font(GS.font(.footnote))
-                    .foregroundStyle(GS.mutedForeground)
-                    .gsLineLimit(2)
-                    .contentTransition(.numericText())
+            layout {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(GS.font(.subheadline, .bold))
+                        .foregroundStyle(GS.foreground)
+                    Text(detail)
+                        .font(GS.font(.footnote))
+                        .foregroundStyle(GS.mutedForeground)
+                        .gsLineLimit(2)
+                        .contentTransition(.numericText())
+                }
+                if !below { Spacer(minLength: GS.Space.xs) }
+                HStack(spacing: GS.Space.m) { trailing }
             }
-            Spacer(minLength: GS.Space.xs)
-            trailing
+            if below { Spacer(minLength: 0) }
         }
         .contentShape(Rectangle())
     }

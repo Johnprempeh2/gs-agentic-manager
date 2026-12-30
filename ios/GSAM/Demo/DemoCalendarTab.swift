@@ -49,7 +49,7 @@ struct DemoCalendarTab: CalendarSource {
             event("nw", "Northwind pricing review", 0, 10, 60, "work", location: "https://us02web.zoom.us/j/81234567890",
                   notes: "Bring the revised deck. Ben wants the Q1 numbers.", attendees: ["Ben Carter", "Priya Shah", "ana@northwind.example"]),
             event("kofi", "Lunch with Kofi", 0, 12.5, 75, "google", location: "Dishoom, King's Cross", attendees: ["Kofi Mensah"]),
-            event("board", "Board prep", 0, 14, 90, "work", attendees: ["Leah Okafor"]),
+            event("board", "Board prep", 0, 14, 90, "work", attendees: ["Sarah Okafor"]),
             event("call", "Call with Accra office", 0, 14.5, 30, "google", location: "https://meet.google.com/abc-defg-hij"),
             event("drinks", "Drinks with Ama", 0, 19, 120, "personal", location: "The Connaught Bar"),
             event("dentist", "Dentist", -1, 11, 45, "personal", location: "Harley Street Dental"),
