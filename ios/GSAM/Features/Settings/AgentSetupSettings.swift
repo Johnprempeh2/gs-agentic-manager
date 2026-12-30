@@ -257,7 +257,7 @@ struct AgentSetupView: View {
                     async let accounts = client.aiAccounts(companyId: company, agentId: agentId)
                     let setup = try await agent
                     let models = (try? await client.models(companyId: company, harness: setup.adapterType, provider: setup.aiBinding?.provider)) ?? []
-                    return Loaded(agent: setup, team: (try? await team) ?? [], accounts: (try? await accounts) ?? [], models: models)
+                    return Loaded(agent: setup, team: try await team, accounts: (try? await accounts) ?? [], models: models)
                 } content: { loaded, reload in
                     AgentSetupForm(client: client, context: context, loaded: loaded, reload: reload)
                 }

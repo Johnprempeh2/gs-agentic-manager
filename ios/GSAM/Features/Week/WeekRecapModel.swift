@@ -92,7 +92,7 @@ final class WeekRecapModel {
                     let id = company.id
                     async let done = client.doneTasks(companyId: id, since: since)
                     async let agents = client.agents(companyId: id)
-                    async let approvals = try? client.approvals(companyId: id)
+                    async let approvals = client.approvals(companyId: id)
                     async let report = try? client.weeklyReport(companyId: id)
                     async let pipelines = try? client.wsPipelines(companyId: id)
                     async let summary = try? client.morningSummary(companyId: id)
@@ -102,10 +102,13 @@ final class WeekRecapModel {
                     let active = (await pipelines ?? []).filter { $0.archivedAt == nil }
                     let weekly = await report
                     let daily = await summary
+                    // A role may not see approvals. Any other failure must not read as "no decisions".
+                    let answered: [WeekApproval]
+                    do { answered = try await approvals } catch GSAMError.forbidden { answered = [] }
                     return WeekInput(
                         finished: try await done,
                         agents: try await agents,
-                        decisions: (await approvals ?? []).compactMap { approval in
+                        decisions: answered.compactMap { approval in
                             guard let at = approval.decidedAt, approval.decidedByUserId == me else { return nil }
                             return WeekDecision(askedAt: approval.createdAt, answeredAt: at)
                         },

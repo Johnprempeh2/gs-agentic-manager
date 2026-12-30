@@ -18,6 +18,8 @@ struct TasksView: View {
     @FocusState private var searchFocused: Bool
     @ScaledMetric(relativeTo: .body) private var buttonClearance: CGFloat = 72
     @State private var statusChanges = 0
+    /// The ids ticked with Select tasks; nil when not choosing.
+    @State private var picked: Set<String>?
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -30,11 +32,15 @@ struct TasksView: View {
                     content
                 }
             }
-                .safeAreaInset(edge: .bottom) { undoBar }
+                .safeAreaInset(edge: .bottom) {
+                    if picked != nil { TaskPickBar(model: model, picked: $picked) } else { undoBar }
+                }
+                .animation(.snappy, value: picked == nil)
+                .onChange(of: "\(section)\(model.layout)") { picked = nil }
                 .animation(.snappy, value: model.lastMove)
                 .task(id: model.lastMove) {
-                    guard model.lastMove != nil else { return }
-                    try? await Task.sleep(for: .seconds(5))
+                    guard let move = model.lastMove else { return }
+                    try? await Task.sleep(for: .seconds(move.rows.count > 1 ? 10 : 5))
                     if !Task.isCancelled { model.lastMove = nil }
                 }
                 .gsScreen(segment == nil ? "Tasks" : "Projects", trailing: {
@@ -56,7 +62,7 @@ struct TasksView: View {
                     TaskDetailView(row: row, model: model, session: session, onSessionEnded: onSessionEnded)
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if section == .tasks, model.search.isEmpty, !searchFocused, model.lastMove == nil { newTaskButton }
+                    if section == .tasks, model.search.isEmpty, !searchFocused, model.lastMove == nil, picked == nil { newTaskButton }
                 }
                 .sheet(isPresented: $showingNewTask) {
                     NewTaskSheet(model: model, session: session) { row in
@@ -105,23 +111,31 @@ struct TasksView: View {
             .wsHeaderRow()
 
             ForEach(threads.rows) { row in
-                NavigationLink(value: row) {
-                    TaskRowView(row: row, showsCompany: session.companies.count > 1, subtasks: threads.subtasks[row.id].map(TaskRowView.summary))
-                }
-                .gsHidesDisclosure()
-                .contextMenu { AskAboutButton(AskAbout.task(row)) }
-                .listRowSeparator(.hidden)
-                // One thumb: swipe left to finish a task without opening it.
-                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                    if row.task.status != "done" {
-                        Button {
-                            move(row, to: "done")
-                        } label: {
-                            Label("Done", systemImage: "checkmark")
-                        }
-                        .tint(GS.primary)
+                let label = TaskRowView(row: row, showsCompany: session.companies.count > 1, subtasks: threads.subtasks[row.id].map(TaskRowView.summary))
+                Group {
+                    if let ids = picked {
+                        TaskPickRow(isPicked: ids.contains(row.id), label: label) { picked?.formSymmetricDifference([row.id]) }
+                    } else {
+                        NavigationLink(value: row) { label }
+                            .gsHidesDisclosure()
+                            .contextMenu {
+                                AskAboutButton(AskAbout.task(row))
+                                Button("Select", systemImage: "checkmark.circle") { picked = [row.id] }
+                            }
+                            // One thumb: swipe left to finish a task without opening it.
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                if row.task.status != "done" {
+                                    Button {
+                                        move(row, to: "done")
+                                    } label: {
+                                        Label("Done", systemImage: "checkmark")
+                                    }
+                                    .tint(GS.primary)
+                                }
+                            }
                     }
                 }
+                .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
             }
@@ -139,17 +153,20 @@ struct TasksView: View {
     /// Changes a task's status from a swipe or the board, with Undo.
     private func move(_ row: TaskRow, to status: String) {
         statusChanges += 1
-        Task { await model.move(row, to: status) }
+        Task { await model.change(.status(status), for: [row]) }
     }
 
-    /// The last move, with Undo: a swipe to Done or a card moved on the board.
+    /// The last change, with Undo: a swipe to Done, a card moved on the board or tasks changed together.
     @ViewBuilder
     private var undoBar: some View {
         if let move = model.lastMove {
             HStack(spacing: 12) {
-                Image(systemName: move.status == "done" ? "checkmark.circle.fill" : TaskItem.statusSymbol(move.status))
-                    .foregroundStyle(move.status == "done" ? GS.primary : GS.status(move.status))
-                Text("\(TaskItem.statusLabel(move.status)): \(move.row.task.title)")
+                if case let .status(status) = move.change, status != "done" {
+                    Image(systemName: TaskItem.statusSymbol(status)).foregroundStyle(GS.status(status))
+                } else {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(GS.primary)
+                }
+                Text("\(move.change.label): \(move.rows.count == 1 ? move.rows[0].task.title : "\(move.rows.count) tasks")")
                     .font(GS.font(.subheadline, .semibold))
                     .foregroundStyle(GS.foreground)
                     .lineLimit(1)
@@ -180,6 +197,7 @@ struct TasksView: View {
                 Toggle(isOn: $model.showsSubtasks) {
                     Label("Show sub-tasks", systemImage: "list.bullet.indent")
                 }
+                Button("Select tasks", systemImage: "checkmark.circle") { picked = [] }
             }
         } label: {
             Image(systemName: model.layout == .board ? "rectangle.split.3x1" : "list.bullet")

@@ -71,7 +71,7 @@ struct ExperimentalSettingsView: View {
                     async let health = client.serverHealth()
                     let plan = try? await client.serverPlan()
                     var agents: [Agent] = []
-                    if let company = context.companyId { agents = (try? await client.agents(companyId: company)) ?? [] }
+                    if let company = context.companyId { agents = try await client.agents(companyId: company) }
                     return try await Loaded(flags: flags, health: health, plan: plan, agents: agents)
                 } content: { loaded, reload in
                     page(client, loaded, reload)
