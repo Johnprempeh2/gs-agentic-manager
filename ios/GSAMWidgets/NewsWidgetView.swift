@@ -26,7 +26,7 @@ struct NewsWidgetView: View {
         case let .news(headline): headline
         case .none: "No news from your agents today."
         case .signedOut: "Open GSAM to sign in."
-        case .failed: "Can't reach GSAM. Is Tailscale on?"
+        case .failed: "Can't reach GSAM right now."
         }
     }
 

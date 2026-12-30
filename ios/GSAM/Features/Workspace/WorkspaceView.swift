@@ -666,6 +666,7 @@ struct WSClientDetailView: View {
         .gsScrollEdgeFade()
         .gsTopGlow(height: 420)
         .gsTitleAfterScroll(org.name, past: 60)
+        .pageLink(org.name, "organisations/\(org.id)", company: link.company)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }
@@ -972,6 +973,7 @@ struct WSProjectDetailView: View {
         .scrollContentBackground(.hidden)
         .gsTopGlow(height: 420)
         .gsTitleAfterScroll(project.name, past: 60)
+        .pageLink(project.name, "projects/\(project.urlKey ?? project.id)", company: link.company)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }
@@ -1296,6 +1298,7 @@ struct WSGoalDetailView: View {
         .gsScrollEdgeFade()
         .gsTopGlow(height: 420)
         .gsTitleAfterScroll(goal.title, past: 60)
+        .pageLink(goal.title, "goals/\(goal.id)", company: link.company)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }

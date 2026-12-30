@@ -280,6 +280,7 @@ struct ProjectView: View {
         .gsScrollEdgeFade()
         .gsTopGlow(height: 420)
         .gsTitleAfterScroll(project.name, past: 60)
+        .pageLink(project.name, "projects/\(project.urlKey ?? project.id)", company: link.company)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.load() }
         .task {

@@ -165,6 +165,7 @@ struct ChatView: View {
         .safeAreaInset(edge: .bottom) { composer }
         .chatCatchUp(model)
         .navigationTitle(model.conversation.name)
+        .pageLink(model.conversation.name, page, company: model.conversation.company, shares: false)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -489,6 +490,14 @@ struct ChatView: View {
 
     /// A task's conversation (opened from Tasks), not a chat.
     private var isTask: Bool { model.conversation.id.hasPrefix("task:") }
+
+    /// This chat's page on the website; a task's page says its own.
+    private var page: String? {
+        let chat = model.conversation
+        if isTask { return nil }
+        if chat.isFocus { return chat.issueId.map { "issues/\($0)" } }
+        return chat.kind == .agent ? chat.agentId.map { "chats/\($0)" } : chat.issueId.map { "messages/\($0)" }
+    }
 
     private func newReplyPill(action: @escaping () -> Void) -> some View {
         Button(action: action) {

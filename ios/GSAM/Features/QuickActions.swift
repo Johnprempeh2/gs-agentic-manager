@@ -87,6 +87,6 @@ final class QuickActionSceneDelegate: NSObject, UIWindowSceneDelegate {
     }
 
     @MainActor static func continueActivity(_ activity: NSUserActivity) {
-        if let link = Spotlight.link(from: activity) { NotificationRouter.shared.openFromOutside(link) }
+        if let link = Spotlight.link(from: activity) ?? PageLink.link(from: activity) { NotificationRouter.shared.openFromOutside(link) }
     }
 }

@@ -83,6 +83,7 @@ enum AppLink: Hashable, Identifiable {
         case ("decisions", _), ("approvals", _): self = .tab("decisions")
         case ("inbox", _): self = .tab("inbox")
         case let ("chats", agent?): self = .tab("agent/\(agent.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")")
+        case let ("messages", chat?): self = .tab("chat/\(chat.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")")
         case ("messages", _), ("chats", _): self = .tab("messages")
         case ("projects", nil): self = .tab("projects")
         default:

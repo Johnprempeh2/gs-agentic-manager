@@ -59,6 +59,7 @@ struct AgentDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar { pauseButton(row) }
+        .pageLink(row.agent.name, "agents/\(row.id)", company: row.company)
         .refreshable {
             model.session.client.agentsStore.clear()
             await model.load()
