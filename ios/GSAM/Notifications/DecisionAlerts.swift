@@ -269,7 +269,7 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
         } else if response.actionIdentifier == DecisionAlerts.notNowAction {
             let done = await DecisionAlerts.approve(cardId: cardId, companyId: companyId, notNow: true) != nil
             let note = UNMutableNotificationContent()
-            note.title = done ? "Hidden for a day" : "Could not snooze it"
+            note.title = done ? "Paused until you bring it back" : "Could not pause it"
             note.body = response.notification.request.content.title
             note.threadIdentifier = "decisions"
             note.interruptionLevel = .passive

@@ -653,16 +653,7 @@ struct DecisionCardView: View {
 
             DecisionExplainBox(card: card)
 
-            ForEach(Array(card.questions.enumerated()), id: \.offset) { _, question in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(question.prompt).font(GS.font(.subheadline, .semibold))
-                    ForEach(question.options, id: \.id) { option in
-                        Label(option.label, systemImage: option.recommended ? "star.fill" : "circle")
-                            .font(GS.font(.subheadline))
-                            .foregroundStyle(option.recommended ? GS.primary : GS.mutedForeground)
-                    }
-                }
-            }
+            DecisionChoices(card: card)
 
             if let command = card.atDesk?.command {
                 Text(command)
@@ -880,6 +871,26 @@ struct ActionInputSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+/// What a question card can be answered with, to read before opening it.
+struct DecisionChoices: View {
+    let card: DecisionCard
+
+    var body: some View {
+        ForEach(Array(card.questions.enumerated()), id: \.offset) { _, question in
+            VStack(alignment: .leading, spacing: 6) {
+                // One question is what the card asks already.
+                if question.prompt != card.decision { Text(question.prompt).font(GS.font(.subheadline, .semibold)) }
+                ForEach(question.options, id: \.id) { option in
+                    Label(option.label, systemImage: option.recommended ? "star.circle.fill" : "circle")
+                        .font(GS.font(.subheadline))
+                        .foregroundStyle(option.recommended ? GS.primary : GS.mutedForeground)
+                        .accessibilityValue(option.recommended ? "Recommended" : "")
+                }
+            }
+        }
     }
 }
 
