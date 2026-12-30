@@ -11,7 +11,6 @@ struct MessagesView: View {
     /// The lead picker or the hire page, from the empty screen.
     @State private var link: AppLink?
     @FocusState private var searchFocused: Bool
-    @ScaledMetric(relativeTo: .body) private var buttonClearance: CGFloat = 72
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -108,10 +107,7 @@ struct MessagesView: View {
             } else {
                 ForEach(others, content: row)
             }
-            // Room so the last row clears the New message button.
-            Color.clear.frame(height: buttonClearance)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
+            GSNewButton.Room()
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -210,21 +206,7 @@ struct MessagesView: View {
     }
 
     private var newMessageButton: some View {
-        Button {
-            showingNewMessage = true
-        } label: {
-            Label("New message", systemImage: "plus")
-                .font(GS.font(.body, .semibold))
-                .padding(.horizontal, 20)
-                .padding(.vertical, 14)
-        }
-        .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
-        // Grows with text size, but never into a wall over the list.
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
-        .padding(.trailing, 16)
-        .padding(.bottom, 12)
-        .disabled(model.agents.isEmpty)
+        GSNewButton("New message") { showingNewMessage = true }.disabled(model.agents.isEmpty)
     }
 }
 
@@ -356,6 +338,43 @@ private struct WorkingCaption: View {
         .font(GS.font(size: 12, .semibold, relativeTo: .caption))
         .foregroundStyle(GS.primary)
         .accessibilityLabel("Working now")
+    }
+}
+
+/// The button by the thumb that starts something new, floating over a tab's list.
+struct GSNewButton: View {
+    let title: String
+    let action: () -> Void
+
+    init(_ title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: "plus")
+                .font(GS.font(.body, .semibold))
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
+        }
+        .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
+        // Grows with text size, but never into a wall over the list.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+        .padding(.trailing, 16)
+        .padding(.bottom, 12)
+    }
+
+    /// The last row of the list under it, so the row before clears the button.
+    struct Room: View {
+        @ScaledMetric(relativeTo: .body) private var height: CGFloat = 72
+
+        var body: some View {
+            Color.clear.frame(height: height)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        }
     }
 }
 

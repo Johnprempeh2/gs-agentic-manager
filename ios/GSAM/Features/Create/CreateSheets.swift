@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The shell every "New" sheet shares: Settings' glass cards, Cancel and Create in
+/// The shell every "New" and "Edit" sheet shares: Settings' glass cards, Cancel and Create in
 /// the bar, what is still missing under the fields, and the server's answer
 /// in plain words when it says no. The sheet stays open with what was typed.
 struct CreateSheet<Fields: View>: View {
@@ -11,6 +11,7 @@ struct CreateSheet<Fields: View>: View {
     let saving: Bool
     /// Something was typed: leaving asks first.
     let unsaved: Bool
+    var action = "Create"
     let onCreate: () async -> Void
     @ViewBuilder let fields: () -> Fields
 
@@ -36,7 +37,7 @@ struct CreateSheet<Fields: View>: View {
                     if saving {
                         ProgressView()
                     } else {
-                        Button("Create") { Task { await onCreate() } }
+                        Button(action) { Task { await onCreate() } }
                             .keyboardShortcut(.return)
                             .disabled(problem != nil)
                             .accessibilityHint(problem ?? "")
@@ -212,7 +213,7 @@ struct NewClientSheet: View {
     @State private var companyId: String
     @State private var name = ""
     @State private var website = ""
-    @State private var status = "prospect"
+    @State private var status: String
     @State private var contact = BusinessCard()
     /// Made, but its contact did not save: Create tries only the contact again.
     @State private var made: WSLink<WSOrganisation>?
@@ -220,10 +221,12 @@ struct NewClientSheet: View {
     @State private var failure: String?
     @FocusState private var focused: Bool
 
-    init(session: Session, onCreated: @escaping (WSLink<WSOrganisation>) -> Void) {
+    /// Starts in the group the list shows, such as Clients; a former client or All starts as a prospect.
+    init(session: Session, status: String = "", onCreated: @escaping (WSLink<WSOrganisation>) -> Void) {
         self.session = session
         self.onCreated = onCreated
         _companyId = State(initialValue: session.companies.first?.id ?? "")
+        _status = State(initialValue: Self.statuses.contains { $0.0 == status } ? status : "prospect")
     }
 
     private var problem: String? {
@@ -298,36 +301,134 @@ private struct ContactFields: View {
     @Binding var contact: BusinessCard
 
     var body: some View {
-        TextField("Name", text: $contact.name).textContentType(.name)
-        TextField("Job title", text: $contact.role).textContentType(.jobTitle)
-        TextField("Email", text: $contact.email)
+        SettingsField(title: "Name", text: $contact.name).textContentType(.name)
+        SettingsField(title: "Job title", text: $contact.role).textContentType(.jobTitle)
+        SettingsField(title: "Email", text: $contact.email)
             .keyboardType(.emailAddress).textContentType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
-        TextField("Phone", text: $contact.phone).keyboardType(.phonePad).textContentType(.telephoneNumber)
+        SettingsField(title: "Phone", text: $contact.phone).keyboardType(.phonePad).textContentType(.telephoneNumber)
     }
 }
 
-/// Someone new at a client you already have.
-struct NewContactSheet: View {
+/// Someone new at a client you already have, or `editing` someone who is there.
+struct ContactSheet: View {
     let link: WSLink<WSOrganisation>
     let session: Session
-    let onCreated: () -> Void
-    @State private var contact = BusinessCard()
+    var editing: WSContact?
+    let onSaved: () -> Void
+    @State private var contact: BusinessCard
     @State private var saving = false
     @State private var failure: String?
+
+    init(link: WSLink<WSOrganisation>, session: Session, editing: WSContact? = nil, onSaved: @escaping () -> Void) {
+        (self.link, self.session, self.editing, self.onSaved) = (link, session, editing, onSaved)
+        _contact = State(initialValue: editing?.draft ?? BusinessCard())
+    }
 
     private var problem: String? { CreateCheck.problem([("the contact's name", contact.name)]) }
 
     var body: some View {
-        CreateSheet(title: "New contact", problem: problem, failure: failure, saving: saving, unsaved: contact != BusinessCard()) {
-            if await attempt($saving, $failure, { try await session.client.createContact(contact, at: link) }) != nil { onCreated() }
+        CreateSheet(title: editing == nil ? "New contact" : "Edit contact", problem: problem, failure: failure, saving: saving,
+                    unsaved: contact != (editing?.draft ?? BusinessCard()), action: editing == nil ? "Create" : "Save") {
+            let saved = await attempt($saving, $failure) {
+                guard let editing else { _ = try await session.client.createContact(contact, at: link); return }
+                let changes = editing.changes(to: contact)
+                if !changes.isEmpty { _ = try await session.client.updateContact(editing.id, at: link, changes) }
+            }
+            if saved != nil { onSaved() }
         } fields: {
-            SettingsSection { ScanCardButton { contact = $0.person } }
+            if editing == nil { SettingsSection { ScanCardButton { contact = $0.person } } }
             SettingsSection {
                 ContactFields(contact: $contact)
             } header: {
                 Text(link.item.name)
             } footer: { MissingHint(problem: problem) }
         }
+    }
+}
+
+extension WSContact {
+    var draft: BusinessCard {
+        var card = BusinessCard()
+        (card.name, card.role, card.email, card.phone) = (name, role ?? "", email ?? "", phone ?? "")
+        return card
+    }
+
+    func changes(to card: BusinessCard) -> [String: JSONValue] {
+        CreateCheck.changes([("name", name, card.name), ("role", role, card.role), ("email", email, card.email), ("phone", phone, card.phone)])
+    }
+}
+
+// MARK: Edit client
+
+/// What a client's page lets a person change.
+struct ClientDraft: Equatable {
+    var name, website, phone, email, industry, country, status: String
+
+    init(_ org: WSOrganisation) {
+        name = org.name
+        website = org.website.flatMap(CreateCheck.optional) ?? org.domain ?? ""
+        phone = org.phone ?? ""
+        email = org.email ?? ""
+        industry = org.industry ?? ""
+        country = org.country ?? ""
+        status = org.status ?? ""
+    }
+
+    func changes(from org: WSOrganisation) -> [String: JSONValue] {
+        let old = ClientDraft(org)
+        // With no website of its own the field shows the domain, so that is what clearing it clears.
+        let site = org.website.flatMap(CreateCheck.optional) == nil && CreateCheck.optional(website) == nil ? "domain" : "website"
+        return CreateCheck.changes([
+            ("name", old.name, name), (site, old.website, website), ("phone", old.phone, phone), ("email", old.email, email),
+            ("industry", old.industry, industry), ("country", old.country, country), ("status", old.status, status),
+        ])
+    }
+}
+
+struct EditClientSheet: View {
+    let link: WSLink<WSOrganisation>
+    let session: Session
+    let onSaved: () -> Void
+    @State private var draft: ClientDraft
+    @State private var saving = false
+    @State private var failure: String?
+
+    init(link: WSLink<WSOrganisation>, session: Session, onSaved: @escaping () -> Void) {
+        (self.link, self.session, self.onSaved) = (link, session, onSaved)
+        _draft = State(initialValue: ClientDraft(link.item))
+    }
+
+    private var problem: String? { CreateCheck.problem([("the organisation's name", draft.name)]) }
+
+    var body: some View {
+        CreateSheet(title: "Edit client", problem: problem, failure: failure, saving: saving,
+                    unsaved: draft != ClientDraft(link.item), action: "Save", onCreate: save) {
+            SettingsSection {
+                SettingsField(title: "Name", text: $draft.name).textContentType(.organizationName)
+                SettingsPicker("Status", selection: $draft.status) {
+                    ForEach(NewClientSheet.statuses + [("former", "Former")], id: \.0) { Text($0.1).tag($0.0) }
+                }
+            } footer: { MissingHint(problem: problem) }
+            SettingsSection("Get in touch") {
+                SettingsField(title: "Phone", text: $draft.phone).keyboardType(.phonePad).textContentType(.telephoneNumber)
+                SettingsField(title: "Email", text: $draft.email)
+                    .keyboardType(.emailAddress).textContentType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                SettingsField(title: "Website", text: $draft.website)
+                    .keyboardType(.URL).textContentType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            }
+            SettingsSection("About") {
+                SettingsField(title: "Industry", text: $draft.industry)
+                SettingsField(title: "Country", text: $draft.country).textContentType(.countryName)
+            }
+        }
+    }
+
+    private func save() async {
+        let saved = await attempt($saving, $failure) {
+            let changes = draft.changes(from: link.item)
+            if !changes.isEmpty { _ = try await session.client.updateOrganisation(link, changes) }
+        }
+        if saved != nil { onSaved() }
     }
 }
 

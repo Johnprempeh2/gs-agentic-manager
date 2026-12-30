@@ -15,6 +15,14 @@ enum CreateCheck {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
+
+    /// Only what an edit changed, so nobody else's change is written over. A field made blank is null.
+    static func changes(_ fields: [(key: String, old: String?, new: String)]) -> [String: JSONValue] {
+        fields.reduce(into: [:]) { changed, field in
+            let new = optional(field.new)
+            if new != field.old.flatMap(optional) { changed[field.key] = new.map(JSONValue.string) ?? .null }
+        }
+    }
 }
 
 /// One answer of the website's batch deal import.
@@ -58,6 +66,14 @@ extension GSAMClient {
         body["email"] = CreateCheck.optional(contact.email)
         body["phone"] = CreateCheck.optional(contact.phone)
         return try await send("POST", "/api/companies/\(link.company.id)/organisations/\(link.item.id)/contacts", body: body)
+    }
+
+    func updateOrganisation(_ link: WSLink<WSOrganisation>, _ changes: [String: JSONValue]) async throws -> WSOrganisation {
+        try await change("PATCH", "/api/companies/\(link.company.id)/organisations/\(link.item.id)", changes)
+    }
+
+    func updateContact(_ id: String, at link: WSLink<WSOrganisation>, _ changes: [String: JSONValue]) async throws -> WSContact {
+        try await change("PATCH", "/api/companies/\(link.company.id)/organisations/\(link.item.id)/contacts/\(id)", changes)
     }
 
     /// A deal in a pipeline, through the website's Add items (a batch of one).

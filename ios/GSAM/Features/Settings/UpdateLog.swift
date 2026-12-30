@@ -61,6 +61,16 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 198...198, date: "2026-12-30", headline: "Keep a client up to date",
+              changes: [
+                  "A client's page has Edit: change its name, phone, email, website, industry and country, or move it from Prospect to Client.",
+                  "Tap a contact's name and choose Edit to correct their job title, email or phone.",
+                  "Only what you change is sent, so a change someone else made meanwhile stays.",
+                  "New client starts in the group you are looking at, and the list shows the group it went in. Before, a new prospect seemed to vanish from Clients.",
+                  "Projects has a New project button by your thumb, as Tasks and Messages do. Before, only an empty list had one.",
+                  "VoiceOver no longer calls a project or client selected because its status has a tick.",
+              ],
+              tags: [.workspace, .tasks, .fixes]),
         Build(builds: 197...197, date: "2026-12-30", headline: "Put it off, and bring it back",
               changes: [
                   "Not now asks until when: until tomorrow, for a week, or until you bring it back.",
