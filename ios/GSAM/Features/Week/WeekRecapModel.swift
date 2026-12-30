@@ -36,7 +36,7 @@ extension GSAMClient {
     /// Open tasks due on or before `day` ("YYYY-MM-DD").
     func tasksDue(companyId: String, onOrBefore day: String) async throws -> [TaskItem] {
         try await send("GET", "/api/companies/\(companyId)/issues", query: [
-            "view": "compact", "status": "backlog,todo,in_progress,in_review,blocked", "dueBefore": day, "limit": "100",
+            "view": "compact", "status": "backlog,todo,in_progress,in_review,blocked", "dueBefore": day, "limit": "500",
         ])
     }
 

@@ -61,6 +61,31 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 204...204, date: "2026-12-30", headline: "A client\u{2019}s whole story on one page",
+              changes: [
+                  "A client\u{2019}s page shows the projects and tasks behind their deals, open ones first. Tap one to open it.",
+                  "Calls, meetings, notes and emails your old CRM brought in are there too, with what is planned next at the top. Search them all from See all.",
+                  "Files that came with a client open in the app, or on the web when only a link was kept.",
+                  "Notes about a client show on their page, and you can write them under Edit.",
+                  "Details from your old CRM that have no place of their own are listed as it named them.",
+                  "A deal\u{2019}s page shows its own work, calls and files.",
+                  "Finished deals open from a client\u{2019}s page, and can be moved back. They no longer read as stale.",
+                  "Back from a client\u{2019}s deal goes to the client, not to the pipeline.",
+              ],
+              tags: [.workspace, .fixes]),
+        Build(builds: 203...203, date: "2026-12-30", headline: "The people on a deal",
+              changes: [
+                  "A deal\u{2019}s page lists its people, with Call and Email beside each name.",
+                  "Add someone from the client\u{2019}s own contacts in two taps, or write in someone new. A business card works too.",
+                  "Change somebody\u{2019}s details on the deal, or take them off it. The client\u{2019}s own contacts stay as they are.",
+                  "A client\u{2019}s page lists each deal by name, and a tap opens it. Before, the deals disappeared once the page had loaded.",
+                  "Archived contacts no longer stay in a client\u{2019}s list.",
+                  "Approve or reject each: a reject now asks for the reason your agent needs, only the answers it offers show, and you can read the item first.",
+                  "Siri can say your status again when something has a day to decide by.",
+                  "Unread tasks now stand out in Tasks, on the board and in Projects, as they do in Updates.",
+                  "A project with more than 100 tasks shows its newest ones and counts them properly.",
+              ],
+              tags: [.workspace, .decisions, .tasks, .siri, .fixes]),
         Build(builds: 202...202, date: "2026-12-30", headline: "Change a deal from its page",
               changes: [
                   "A deal\u{2019}s page has Edit: its title, value, client, summary, and every field your pipeline asks for.",

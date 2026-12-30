@@ -86,7 +86,9 @@ final class ProjectModel {
         do {
             async let items = client.wsProjectTasks(companyId: company.id, projectId: link.item.id)
             async let team = client.agents(companyId: company.id)
-            let (loaded, loadedAgents) = try await (items, team)
+            async let unread = client.unreadTaskIds(companyId: company.id)
+            let (found, loadedAgents) = try await (items, team)
+            let loaded = found.marked(unread: await unread)
             agents = loadedAgents
             tasks = loaded
             let rows = loaded

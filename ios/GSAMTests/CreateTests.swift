@@ -89,7 +89,7 @@ import UIKit
         #expect(card.website.isEmpty)
         let org = try JSONDecoder().decode(WSOrganisation.self, from: Data(#"{"id":"o9","name":"Northwind","status":"client"}"#.utf8))
         let company = Company(id: "c1", name: "Acme", issuePrefix: nil)
-        let contact = try await client.createContact(card, at: WSLink(company: company, item: org))
+        let contact = try await client.createContact(card, at: .client(WSLink(company: company, item: org)))
 
         #expect(contact.id == "ct1")
         let request = try #require(transport.sent.first)

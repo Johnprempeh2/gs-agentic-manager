@@ -133,7 +133,7 @@ struct AgentPermissionsView: View {
                         return await Loaded(agent: agent, memory: memory, pipelines: pipelines, sites: ((try? sites) ?? []).filter { $0.archivedAt == nil }, projects: [], tasks: [], extraProjects: [])
                     }
                     async let projects = client.named("projects", companyId: company)
-                    async let tasks = client.named("issues", companyId: company, query: ["limit": "200"])
+                    async let tasks = client.named("issues", companyId: company, query: ["sortField": "updated", "limit": "200"])
                     async let extra = client.projectAccess(agentId: agentId)
                     return await Loaded(agent: agent, memory: memory, pipelines: pipelines, sites: ((try? sites) ?? []).filter { $0.archivedAt == nil },
                                         projects: (try? projects) ?? [], tasks: (try? tasks) ?? [], extraProjects: (try? extra) ?? [])

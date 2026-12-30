@@ -16,12 +16,17 @@ enum DemoWorkspace {
         case "/api/companies/c1/organisations/counts":
             return organisationCounts(empty ? "[]" : organisations(ago))
         case let p where p.hasPrefix("/api/companies/c1/organisations/"):
+            if p.hasSuffix("/history") {
+                return clientHistory(ago)
+            }
             let id = String(p.split(separator: "/").last ?? "")
             return organisationDetail(id: id, ago)
         case "/api/companies/c1/pipelines":
             return empty ? "[]" : "[\(pipeline(withStages: true, ago))]"
         case "/api/pipelines/p1":
             return pipeline(withStages: true, ago)
+        case let p where p.hasPrefix("/api/cases/") && p.hasSuffix("/crm-history"): return clientHistory(ago)
+        case let p where p.hasPrefix("/api/cases/") && p.hasSuffix("-links"): return "[]"
         case "/api/pipelines/p1/cases":
             return empty ? "[]" : deals(ago)
         case "/api/companies/c1/projects":
@@ -39,10 +44,27 @@ enum DemoWorkspace {
         }
     }
 
+    /// As an import from another CRM leaves it: files with and without a copy, and a planned call.
+    private static func clientHistory(_ ago: (TimeInterval) -> String) -> String {
+        """
+        {"lastContactAt":"\(ago(90_000))",
+         "cases":[{"id":"d4","title":"Harbour Innovation Day 2027","pipelineId":"p1","pipelineName":"New business","stageName":"Negotiation","terminalKind":null,
+                   "projects":[{"id":"pr1","name":"Innovation Day","status":"in_progress"}],
+                   "tasks":[{"id":"t1","identifier":"GRE-4210","title":"Launch the client portal","status":"in_progress"},{"id":"t2","identifier":"GRE-4198","title":"Send the running order","status":"done"}]}],
+         "timeline":[{"id":"e1","kind":"activity","activityType":"call","subject":"Agree the running order","body":null,"occurredAt":"\(ago(-86_400))","durationMinutes":30,"done":false,"ownerName":"John","contactName":"Sarah Okafor"},
+                     {"id":"e2","kind":"note","subject":null,"body":"Sarah wants two student speakers.","occurredAt":"\(ago(90_000))"},
+                     {"id":"e3","kind":"field_change","subject":"Value changed","occurredAt":"\(ago(95_000))"}],
+         "files":[{"id":"pdf1","name":"Running order 2026.pdf","contentType":"application/pdf","byteSize":48210,"addedAt":"\(ago(900_000))","contentPath":"/api/attachments/pdf1/content","remoteUrl":null},
+                  {"id":"f2","name":"Venue plan","contentType":null,"byteSize":null,"addedAt":"\(ago(1_900_000))","contentPath":null,"remoteUrl":"https://harbour.example/plan"},
+                  {"id":"f3","name":"Old contract.docx","contentType":null,"byteSize":null,"addedAt":null,"contentPath":null,"remoteUrl":null}]}
+        """
+    }
+
     private static func organisations(_ ago: (TimeInterval) -> String) -> String {
         """
         [{"id":"o1","name":"Harbour Business School","status":"client","website":"https://harbour.example","industry":"Education","country":"United Kingdom",
           "domain":"harbour.example","phone":"+44 20 7946 0123","email":"partners@harbour.example","tags":["Innovation Day","Telesales"],"updatedAt":"\(ago(3600))",
+          "notes":"Sarah signs, James runs the day. Term starts on 11 January.","crmFields":[{"key":"a1","label":"Lead source","value":"Referral"},{"key":"a2","label":"Interests","value":["Events","Telesales"]},{"key":"a3","label":"Students","value":2400}],
           "keyContacts":[{"id":"k1","name":"Sarah Okafor","role":"Head of Partnerships","email":"sarah@harbour.example","phone":"+44 7700 900123"}],"contactCount":3,
           "pipelines":[{"caseId":"d4","pipelineId":"p1","pipelineName":"New business","stageId":"s4","stageName":"Negotiation"}]},
          {"id":"o2","name":"Meridian","status":"client","website":"meridian.example","industry":"Professional services","country":"United Kingdom",

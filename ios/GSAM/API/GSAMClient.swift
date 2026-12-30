@@ -411,6 +411,14 @@ struct GSAMClient: Sendable {
         return tasks
     }
 
+    /// The reader's unread tasks. The server only says so on a list asked for as unread, so other lists are
+    /// marked from this one. A mark only decorates a row: a failure leaves it off.
+    func unreadTaskIds(companyId: String) async -> Set<String> {
+        let query = ["view": "compact", "unreadForUserId": "me", "sortField": "updated", "sortDir": "desc", "limit": "200"]
+        let unread: [TaskItem]? = try? await send("GET", "/api/companies/\(companyId)/issues", query: query)
+        return Set((unread ?? []).filter { $0.isUnreadForMe == true }.map(\.id))
+    }
+
     func task(id: String) async throws -> TaskItem {
         let task: TaskItem = try await send("GET", "/api/issues/\(id)")
         taskTitles.keep([task])

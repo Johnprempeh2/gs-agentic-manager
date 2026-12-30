@@ -215,7 +215,7 @@ import Testing
         let rows = items.enumerated().map { index, item in
             """
             {"id":"\(company)-a\(index)","companyId":"\(company)","sourceKind":"approval","severity":"\(item.severity)",
-             "activityAt":"2026-11-06T08:00:00.000Z","decideBy":null,"whyNow":"\(item.why)",
+             "activityAt":"2026-11-06T08:00:00.000Z","decideBy":"today","whyNow":"\(item.why)",
              "subject":{"kind":"approval","id":"\(company)-ap\(index)","title":"\(item.title)","identifier":null,"status":"pending","href":null}}
             """
         }

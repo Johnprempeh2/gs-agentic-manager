@@ -46,6 +46,8 @@ struct AgentQuestionSet: Decodable, Equatable, Sendable, Identifiable {
             let id: String
             let label: String
             var description: String? = nil
+            /// The thing itself, to read before answering.
+            var previewMarkdown: String? = nil
         }
         /// One step for John to do (`request_steps`).
         struct Step: Decodable, Equatable, Sendable {
@@ -108,6 +110,11 @@ struct AgentQuestionSet: Decodable, Equatable, Sendable, Identifiable {
         var tasks: [SuggestedTask]? = nil
         // request_item_verdicts
         var items: [VerdictItem]? = nil
+        /// The answers the agent offers, and which of them need a reason; the server's own defaults when left out.
+        var verdicts: [String]? = nil
+        var requireReasonOn: [String]? = nil
+        var reasonLabel: String? = nil
+        func needsReason(_ verdict: String?) -> Bool { verdict.map((requireReasonOn ?? ["reject"]).contains) ?? false }
         // request_draft_review
         var purpose: String? = nil
         var body: String? = nil
@@ -623,6 +630,8 @@ struct AnswerOptionCard: View {
                 Image(systemName: symbol)
                     .font(.title3)
                     .foregroundStyle(picked ? GS.primary : GS.mutedForeground.opacity(0.7))
+                    // One width, so the titles line up under each other.
+                    .frame(minWidth: 30)
                     // The Selected trait says it; "circle" would not.
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {

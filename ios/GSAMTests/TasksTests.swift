@@ -54,8 +54,10 @@ import Testing
         #expect(model.visible.map(\.task.title) == ["New one", "Old one"])
         #expect(model.visible.first?.assigneeName == "Everest")
         #expect(model.visible.first?.isWorking == true)
-        let list = try #require(transport.sent.first { $0.url?.path() == "/api/companies/c1/issues" })
-        let query = list.url?.query() ?? ""
+        // Beside the list: which of them are unread.
+        let queries = transport.sent.filter { $0.url?.path() == "/api/companies/c1/issues" }.compactMap { $0.url?.query() }
+        #expect(queries.count == 2 && queries.contains { $0.contains("unreadForUserId=me") })
+        let query = try #require(queries.first { !$0.contains("unreadForUserId") })
         #expect(query.contains("status=todo,in_progress,in_review,blocked"))
         #expect(query.contains("view=compact"))
         #expect(!query.contains("assigneeUserId"))
@@ -72,8 +74,7 @@ import Testing
 
         await model.load()
 
-        let list = try #require(transport.sent.first { $0.url?.path() == "/api/companies/c1/issues" })
-        #expect(list.url?.query()?.contains("assigneeUserId=me") == true)
+        #expect(transport.sent.contains { $0.url?.path() == "/api/companies/c1/issues" && $0.url?.query()?.contains("assigneeUserId=me") == true })
     }
 
     @Test func aFailedStatusChangePutsTheOldStatusBack() async throws {

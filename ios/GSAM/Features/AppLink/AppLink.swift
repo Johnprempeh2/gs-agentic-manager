@@ -8,7 +8,7 @@ enum AppLink: Hashable, Identifiable {
     case project(prefix: String?, id: String)
     case goal(prefix: String?, id: String)
     case client(prefix: String?, id: String)
-    /// A pipeline's board, opened on one deal when the link names it.
+    /// A pipeline's board, or one of its deals when the link names it.
     case pipeline(prefix: String?, id: String, dealId: String? = nil)
     case agent(prefix: String?, id: String)
     /// A deliverable (or a task's work product), on the review screen; a
@@ -189,7 +189,8 @@ struct AppLinkView: View {
                 case let .project(link): ProjectView(link: link, session: session, onSessionEnded: onSessionEnded)
                 case let .goal(link): WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
                 case let .client(link): WSClientDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
-                case let .pipeline(link, dealId): WSPipelineBoardView(link: link, session: session, onSessionEnded: onSessionEnded, dealId: dealId)
+                case let .pipeline(link, dealId?): WSDealPage(link: link, dealId: dealId, session: session, onSessionEnded: onSessionEnded)
+                case let .pipeline(link, nil): WSPipelineBoardView(link: link, session: session, onSessionEnded: onSessionEnded)
                 case let .agent(row): AgentDetailView(row: row, model: agents, messages: messages, session: session, onSessionEnded: onSessionEnded)
                 }
             }

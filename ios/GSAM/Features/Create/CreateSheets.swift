@@ -323,7 +323,7 @@ struct NewClientSheet: View {
         guard let link = made else { return }
         if CreateCheck.optional(contact.name) != nil {
             let saved = await attempt($saving, $failure) {
-                try await session.client.createContact(contact, at: link)
+                try await session.client.createContact(contact, at: .client(link))
             }
             guard saved != nil else {
                 failure = "The client was added, but not its contact. \(failure ?? "") Tap Create to try the contact again."
@@ -349,20 +349,22 @@ private struct ContactFields: View {
     }
 }
 
-/// Someone new at a client you already have, or `editing` someone who is there.
+/// Someone new at a client or on a deal, or `editing` someone who is there.
 struct ContactSheet: View {
-    let link: WSLink<WSOrganisation>
+    let home: ContactHome
     let session: Session
     var editing: WSContact?
-    var onArchived: (WSContact) -> Void = { _ in }
+    /// Archived at a client, or removed from a deal.
+    var onGone: (WSContact) -> Void = { _ in }
     let onSaved: () -> Void
     @State private var contact: BusinessCard
+    @State private var asksToRemove = false
     @State private var saving = false
     @State private var failure: String?
 
-    init(link: WSLink<WSOrganisation>, session: Session, editing: WSContact? = nil,
-         onArchived: @escaping (WSContact) -> Void = { _ in }, onSaved: @escaping () -> Void) {
-        (self.link, self.session, self.editing, self.onArchived, self.onSaved) = (link, session, editing, onArchived, onSaved)
+    init(home: ContactHome, session: Session, editing: WSContact? = nil,
+         onGone: @escaping (WSContact) -> Void = { _ in }, onSaved: @escaping () -> Void) {
+        (self.home, self.session, self.editing, self.onGone, self.onSaved) = (home, session, editing, onGone, onSaved)
         _contact = State(initialValue: editing?.draft ?? BusinessCard())
     }
 
@@ -372,9 +374,9 @@ struct ContactSheet: View {
         CreateSheet(title: editing == nil ? "New contact" : "Edit contact", problem: problem, failure: failure, saving: saving,
                     unsaved: contact != (editing?.draft ?? BusinessCard()), action: editing == nil ? "Create" : "Save") {
             let saved = await attempt($saving, $failure) {
-                guard let editing else { _ = try await session.client.createContact(contact, at: link); return }
+                guard let editing else { _ = try await session.client.createContact(contact, at: home); return }
                 let changes = editing.changes(to: contact)
-                if !changes.isEmpty { _ = try await session.client.updateContact(editing.id, at: link, changes) }
+                if !changes.isEmpty { _ = try await session.client.updateContact(editing.id, at: home, changes) }
             }
             if saved != nil { onSaved() }
         } fields: {
@@ -382,11 +384,27 @@ struct ContactSheet: View {
             SettingsSection {
                 ContactFields(contact: $contact)
             } header: {
-                Text(link.item.name)
+                Text(home.title)
             } footer: { MissingHint(problem: problem) }
             if let editing {
-                ArchiveSection(noun: "contact", unsaved: contact != editing.draft, isDisabled: saving) {
-                    if await attempt($saving, $failure, { try await session.client.archiveContact(editing.id, at: link, true) }) != nil { onArchived(editing) }
+                switch home {
+                case let .client(link):
+                    ArchiveSection(noun: "contact", unsaved: contact != editing.draft, isDisabled: saving) {
+                        if await attempt($saving, $failure, { try await session.client.archiveContact(editing.id, at: link, true) }) != nil { onGone(editing) }
+                    }
+                case let .deal(id, _):
+                    SettingsSection {
+                        Button("Remove from this deal", role: .destructive) { asksToRemove = true }
+                            .frame(maxWidth: .infinity, minHeight: GS.Size.control, alignment: .leading)
+                            .disabled(saving)
+                            .confirmationDialog("Remove \(editing.name) from this deal?", isPresented: $asksToRemove, titleVisibility: .visible) {
+                                Button("Remove", role: .destructive) {
+                                    Task {
+                                        if await attempt($saving, $failure, { try await session.client.removeContact(editing.id, fromDeal: id) }) != nil { onGone(editing) }
+                                    }
+                                }
+                            } message: { Text("This cannot be undone. The client\u{2019}s own contacts stay as they are.") }
+                    }
                 }
             }
         }
@@ -629,7 +647,7 @@ struct CheckInSheet: View {
 
 /// What a client's page lets a person change.
 struct ClientDraft: Equatable {
-    var name, website, phone, email, industry, country, status: String
+    var name, website, phone, email, industry, country, status, notes: String
 
     init(_ org: WSOrganisation) {
         name = org.name
@@ -639,6 +657,7 @@ struct ClientDraft: Equatable {
         industry = org.industry ?? ""
         country = org.country ?? ""
         status = org.status ?? ""
+        notes = org.notes ?? ""
     }
 
     func changes(from org: WSOrganisation) -> [String: JSONValue] {
@@ -647,7 +666,7 @@ struct ClientDraft: Equatable {
         let site = org.website.flatMap(CreateCheck.optional) == nil && CreateCheck.optional(website) == nil ? "domain" : "website"
         return CreateCheck.changes([
             ("name", old.name, name), (site, old.website, website), ("phone", old.phone, phone), ("email", old.email, email),
-            ("industry", old.industry, industry), ("country", old.country, country), ("status", old.status, status),
+            ("industry", old.industry, industry), ("country", old.country, country), ("status", old.status, status), ("notes", old.notes, notes),
         ])
     }
 }
@@ -686,6 +705,7 @@ struct EditClientSheet: View {
             SettingsSection("About") {
                 SettingsField(title: "Industry", text: $draft.industry)
                 SettingsField(title: "Country", text: $draft.country).textContentType(.countryName)
+                SettingsField(title: "Notes", text: $draft.notes, prompt: "What to remember about them", lines: 3 ... 10)
             }
             if link.item.archivedAt == nil {
                 ArchiveSection(noun: "client", unsaved: draft != ClientDraft(link.item), isDisabled: saving) {

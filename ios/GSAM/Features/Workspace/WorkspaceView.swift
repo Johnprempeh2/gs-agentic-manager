@@ -585,6 +585,9 @@ struct WSClientDetailView: View {
     let session: Session
     let onSessionEnded: @MainActor () -> Void
     @State private var detail: WSOrganisationDetail?
+    @State private var history: LoadState<WSClientHistory> = .loading
+    @State private var openLink: AppLink?
+    @State private var openFile: ChatAttachment?
     @State private var error: String?
     @State private var addsContact = false
     @State private var editing: WSLink<WSOrganisation>?
@@ -608,6 +611,9 @@ struct WSClientDetailView: View {
                     WSPill(text: org.statusLabel, symbol: org.statusSymbol, color: org.statusColor)
                     if let place = org.place {
                         Text(place).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
+                    }
+                    if case let .loaded(history) = history, let last = history.lastContactAt {
+                        Text("Last activity \(last.formatted(.relative(presentation: .named)))").font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
                     }
                 }
                 .multilineTextAlignment(.center)
@@ -640,21 +646,12 @@ struct WSClientDetailView: View {
                         .foregroundStyle(GS.destructive)
                 }
 
-                if let deals = org.pipelines, !deals.isEmpty {
-                    WSCard(title: "Deals") {
-                        ForEach(Array(deals.enumerated()), id: \.offset) { _, deal in
-                            HStack {
-                                Text(deal.pipelineName ?? "Pipeline")
-                                    .font(GS.font(.subheadline, .semibold))
-                                    .foregroundStyle(GS.foreground)
-                                Spacer()
-                                if let stage = deal.stageName {
-                                    WSPill(text: stage, symbol: deal.terminalKind == nil ? "arrow.right.circle" : "flag.checkered", color: GS.primary)
-                                }
-                            }
-                            .accessibilityElement(children: .combine)
-                        }
-                    }
+                switch history {
+                case .loading: EmptyView()
+                case let .failed(message):
+                    WSCard(title: "Deals") { Text(message).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground) }
+                case let .loaded(history):
+                    if let deals = history.cases, !deals.isEmpty { WSCard(title: "Deals") { ForEach(deals, content: dealRow) } }
                 }
 
                 WSCard(title: "People (\(contacts.count))") {
@@ -686,6 +683,8 @@ struct WSClientDetailView: View {
                     .buttonStyle(.plain)
                 }
 
+                if case let .loaded(history) = history { story(history) }
+
                 if let tags = org.tags, !tags.isEmpty {
                     WSCard(title: "Tags") {
                         Text(tags.joined(separator: " · "))
@@ -702,6 +701,8 @@ struct WSClientDetailView: View {
         .gsTitleAfterScroll(org.name, past: 60)
         .pageLink(org.name, "organisations/\(org.id)", company: link.company)
         .navigationBarTitleDisplayMode(.inline)
+        .appLink($openLink, session: session, onSessionEnded: onSessionEnded, push: true)
+        .filePreview(item: $openFile)
         .refreshable { await load() }
         .task { await load() }
         .toolbar {
@@ -713,7 +714,7 @@ struct WSClientDetailView: View {
             }
         }
         .sheet(isPresented: $addsContact) {
-            ContactSheet(link: link, session: session) {
+            ContactSheet(home: .client(link), session: session) {
                 addsContact = false
                 Task { await load() }
             }
@@ -725,13 +726,56 @@ struct WSClientDetailView: View {
             }
         }
         .sheet(item: $editingContact) { contact in
-            ContactSheet(link: link, session: session, editing: contact, onArchived: { archived in
+            ContactSheet(home: .client(link), session: session, editing: contact, onGone: { archived in
                 editingContact = nil
                 archivedContact = archived
                 Task { await load() }
             }) {
                 editingContact = nil
                 Task { await load() }
+            }
+        }
+    }
+
+    private func dealRow(_ deal: WSClientDeal) -> some View {
+        Button { openLink = .pipeline(prefix: link.company.issuePrefix, id: deal.pipelineId, dealId: deal.id) } label: {
+            SettingsChevron {
+                GSAdaptiveStack(spacing: GS.Space.s) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(deal.title).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
+                        if let pipeline = deal.pipelineName { Text(pipeline).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground) }
+                    }
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if let stage = deal.stageName {
+                        WSPill(text: stage, symbol: deal.terminalKind == nil ? "arrow.right.circle" : "flag.checkered", color: GS.primary)
+                    }
+                }
+            }
+            .frame(minHeight: GS.Size.control)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// The work, what was said, what is on file and what was written down; each only when there is some.
+    @ViewBuilder
+    private func story(_ history: WSClientHistory) -> some View {
+        let work = history.work, contact = history.contact, files = history.files ?? []
+        if !work.isEmpty { WSCard(title: "Work") { WSWorkRows(work: work, prefix: link.company.issuePrefix) { openLink = $0 } } }
+        if !contact.isEmpty { WSCard(title: "Calls, notes and emails") { WSContactRows(name: org.name, entries: contact) } }
+        if let notes = org.notes?.trimmed, !notes.isEmpty {
+            WSCard(title: "Notes") { Text(notes).font(GS.font(.subheadline)).foregroundStyle(GS.foreground).textSelection(.enabled) }
+        }
+        if !files.isEmpty { WSCard(title: "Files") { WSContactFileRows(files: files, opening: $openFile) } }
+        let details = (org.crmFields ?? []).compactMap { field in WSDealDetailView.text(field.value).map { (field.label, $0) } }
+        if !details.isEmpty {
+            WSCard(title: "Details") {
+                ForEach(Array(details.enumerated()), id: \.offset) { _, row in
+                    LabeledContent(row.0) { Text(row.1).foregroundStyle(GS.mutedForeground).multilineTextAlignment(.trailing).textSelection(.enabled) }
+                        .font(GS.font(.subheadline))
+                }
             }
         }
     }
@@ -745,6 +789,7 @@ struct WSClientDetailView: View {
     }
 
     private func load() async {
+        async let found = session.client.wsClientHistory(companyId: link.company.id, id: link.item.id)
         do {
             detail = try await session.client.wsOrganisation(companyId: link.company.id, id: link.item.id)
             error = nil
@@ -753,6 +798,12 @@ struct WSClientDetailView: View {
             onSessionEnded()
         } catch {
             self.error = "Could not load the latest details. \(error.localizedDescription)"
+        }
+        do {
+            history = .loaded(try await found)
+        } catch is CancellationError {
+        } catch {
+            history = .failed(message: "Could not load the deals. \(error.localizedDescription)")
         }
     }
 
@@ -798,7 +849,7 @@ private struct WSActionLink: View {
     }
 }
 
-private struct WSContactRow: View {
+struct WSContactRow: View {
     let contact: WSContact
     let company: String
     let onEdit: () -> Void
