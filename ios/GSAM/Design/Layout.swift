@@ -94,11 +94,13 @@ struct GSTapButtonStyle: PrimitiveButtonStyle {
     var inset: CGFloat = 0
     var minWidth: CGFloat?
     var maxWidth: CGFloat?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     func makeBody(configuration: Configuration) -> some View {
         Button(role: configuration.role, action: configuration.trigger) {
             configuration.label
                 .padding(.horizontal, inset)
+                .padding(.vertical, typeSize.isAccessibilitySize ? GS.Space.s : 0)
                 .frame(minWidth: minWidth, maxWidth: maxWidth, minHeight: GS.Size.control)
                 .contentShape(Rectangle())
         }
