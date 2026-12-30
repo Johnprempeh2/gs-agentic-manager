@@ -88,7 +88,7 @@ enum Spotlight {
 
     /// Replaces one domain's items, off the main thread.
     static func replace(_ domain: Domain, with entries: [Entry]) {
-        guard CSSearchableIndex.isIndexingAvailable(), indexed[domain] != entries else { return }
+        guard !SampleCompany.isOpen, CSSearchableIndex.isIndexingAvailable(), indexed[domain] != entries else { return }
         indexed[domain] = entries
         // ponytail: a send still in flight at sign-out can land after clear(); the next sign-out clears it.
         Task.detached(priority: .utility) {

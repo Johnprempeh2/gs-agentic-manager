@@ -415,8 +415,10 @@ struct GSAMClient: Sendable {
 
     /// A link to open a GSAM page (an `href` from the API) in the browser.
     func webURL(for href: String?) -> URL? {
-        guard let href else { return nil }
-        return URL(string: href, relativeTo: baseURL)?.absoluteURL
+        guard let href, let url = URL(string: href, relativeTo: baseURL)?.absoluteURL,
+              // The sample company has no website, so nothing in it can be shared or opened there.
+              url.host() != SampleCompany.address.host() else { return nil }
+        return url
     }
 
     // MARK: Transport
