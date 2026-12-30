@@ -90,6 +90,7 @@ struct LookAroundView: View {
     let onAsk: (Set<GSAMEnquiry.Area>) -> Void
     @State private var picked: Set<GSAMEnquiry.Area> = []
     @State private var step = LookAround.Step.decide
+    @State private var position = ScrollPosition(edge: .top)
     @State private var approved: Bool?
     @State private var shown = 0
     @State private var asked: [LookAround.Question] = []
@@ -112,7 +113,6 @@ struct LookAroundView: View {
                         Text(step.message).font(GS.font(.body)).foregroundStyle(GS.mutedForeground)
                     }
                     .padding(.horizontal, GS.Space.s)
-                    .id("top")
                     Group {
                         switch step {
                         case .decide: decide
@@ -123,7 +123,8 @@ struct LookAroundView: View {
                     }
                     .transition(.opacity)
                 }
-                .onChange(of: step) { reader.scrollTo("top", anchor: .top) }
+                .scrollPosition($position)
+                .onChange(of: step) { position.scrollTo(edge: .top) }
                 .onChange(of: answered) { withAnimation(motion) { reader.scrollTo("last", anchor: .bottom) } }
             }
             .safeAreaInset(edge: .bottom) { footer }

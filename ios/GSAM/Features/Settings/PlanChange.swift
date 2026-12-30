@@ -162,7 +162,7 @@ struct PlanRequestSheet: View {
             Button { Task { await send() } } label: { Text("Send to Greatstone").frame(maxWidth: .infinity) }
                 .buttonStyle(GSPrimaryButtonStyle())
                 .disabled(runner.busy || (request == .change && change.summary.isEmpty))
-            Text("Your company name goes with it. Nothing changes until you agree it.")
+            Text(request == .change && change.summary.isEmpty ? "Pick a part first, or write what you need." : "Your company name goes with it. Nothing changes until you agree it.")
                 .font(GS.font(.caption)).foregroundStyle(GS.mutedForeground).padding(.horizontal, GS.Space.s)
         }
     }

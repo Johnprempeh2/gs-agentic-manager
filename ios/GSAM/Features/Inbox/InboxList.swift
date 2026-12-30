@@ -139,10 +139,12 @@ struct InboxList: View {
         if let row = model.lastArchived {
             HStack(spacing: 12) {
                 Image(systemName: "archivebox.fill").foregroundStyle(GS.primary)
-                Text("Archived \(row.task.identifier ?? "task")")
-                    .font(GS.font(.subheadline, .semibold))
-                    .foregroundStyle(GS.foreground)
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Archived").font(GS.font(.caption)).foregroundStyle(GS.mutedForeground)
+                    Text(row.task.title).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground).lineLimit(1)
+                }
+                .padding(.vertical, GS.Space.s)
+                .accessibilityElement(children: .combine)
                 Spacer()
                 Button("Undo") {
                     undoTask?.cancel()
