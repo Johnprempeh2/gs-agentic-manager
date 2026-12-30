@@ -61,6 +61,17 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 199...199, date: "2026-12-30", headline: "Change a project or a goal",
+              changes: [
+                  "A project's page has Edit: its name, what it is for, its status, who leads it and when it should be finished.",
+                  "A goal's page has Edit: its title, how you will know it is done, its status and its target date.",
+                  "A goal that is achieved or cancelled no longer says On track or At risk as well.",
+                  "A project opened from a link, a search or the Workspace now opens the same full page as in Projects, with its sessions, deliverables and Task map. Before, it was a shorter, older page.",
+                  "A project's page names the agent who leads that project, or nobody if it has no lead. Before, it always named the company's lead.",
+                  "With the largest text, the date on a form no longer squeezes its label into broken words.",
+                  "A page opened from a link keeps its place when you go back to it. Before, it loaded again and jumped to the top.",
+              ],
+              tags: [.workspace, .tasks, .fixes]),
         Build(builds: 198...198, date: "2026-12-30", headline: "Keep a client up to date",
               changes: [
                   "A client's page has Edit: change its name, phone, email, website, industry and country, or move it from Prospect to Client.",

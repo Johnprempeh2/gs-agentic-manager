@@ -146,13 +146,7 @@ struct TaskEditSheet: View {
                     .pickerStyle(.navigationLink)
                     .buttonStyle(.plain)
                 }
-                Toggle("Due date", isOn: Binding(
-                    get: { !draft.dueDate.isEmpty },
-                    set: { draft.dueDate = $0 ? (draft.dueDate.isEmpty ? Self.day(.now) : draft.dueDate) : "" }
-                ))
-                if !draft.dueDate.isEmpty {
-                    DatePicker("Due", selection: Binding(get: { Self.date(draft.dueDate) ?? .now }, set: { draft.dueDate = Self.day($0) }), displayedComponents: .date)
-                }
+                DayRows(toggle: "Due date", label: "Due", day: $draft.dueDate)
             } footer: {
                 Text("A due date is only kept on a task under a plan goal.")
             }

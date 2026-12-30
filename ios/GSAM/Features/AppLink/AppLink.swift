@@ -186,7 +186,7 @@ struct AppLinkView: View {
             case let .loaded(screen):
                 switch screen {
                 case let .task(row): TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
-                case let .project(link): WSProjectDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+                case let .project(link): ProjectView(link: link, session: session, onSessionEnded: onSessionEnded)
                 case let .goal(link): WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
                 case let .client(link): WSClientDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
                 case let .pipeline(link, dealId): WSPipelineBoardView(link: link, session: session, onSessionEnded: onSessionEnded, dealId: dealId)
@@ -196,8 +196,10 @@ struct AppLinkView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(GS.background)
-        .task { await load() }
-        // What these pages link to: an agent's manager and reports, a goal's sub-goals.
+        // Once: this runs again when a page above closes, and loading again would send the page back to its top.
+        .task { if state == .loading { await load() } }
+        // What these pages link to: a project's tasks and map, an agent's manager and reports, a goal's sub-goals.
+        .projectRoutes(session: session, tasks: tasks, onSessionEnded: onSessionEnded)
         .navigationDestination(for: AgentRow.self) { row in
             AgentDetailView(row: row, model: agents, messages: messages, session: session, onSessionEnded: onSessionEnded)
         }

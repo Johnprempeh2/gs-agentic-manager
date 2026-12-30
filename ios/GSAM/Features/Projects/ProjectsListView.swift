@@ -11,6 +11,18 @@ enum ProjectRoute: Hashable {
     case session(FocusRoute)
 }
 
+extension Notification.Name {
+    /// A project's page saved an edit.
+    static let gsamProjectEdited = Notification.Name("gsam.projectEdited")
+}
+
+extension View {
+    /// Where a project's page goes, for every stack that can open one.
+    func projectRoutes(session: Session, tasks: TasksModel, onSessionEnded: @escaping @MainActor () -> Void) -> some View {
+        modifier(ProjectRoutes(session: session, tasks: tasks, onSessionEnded: onSessionEnded))
+    }
+}
+
 /// What a task map shows: a project's tree or one task's.
 enum TaskMapSource: Hashable {
     case project(WSLink<WSProject>)
@@ -88,6 +100,8 @@ struct ProjectsListView: View {
         }
         .refreshable { await model.load() }
         .task { await model.load() }
+        // Side by side, this list never leaves the screen: an edit has to reach it.
+        .onReceive(NotificationCenter.default.publisher(for: .gsamProjectEdited)) { _ in Task { await model.load() } }
         .alert("Something went wrong", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {

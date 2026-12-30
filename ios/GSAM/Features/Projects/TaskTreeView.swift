@@ -655,7 +655,7 @@ private struct TaskMapCard: View {
                     Image(systemName: "folder.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(GS.primary)
                     Text("Project").font(GS.font(size: 11, .bold, relativeTo: .caption2)).foregroundStyle(GS.mutedForeground)
                 } else {
-                    Image(systemName: TaskItem.statusSymbol(node.status)).font(.system(size: 11, weight: .bold)).foregroundStyle(tint)
+                    Image(systemName: TaskItem.statusSymbol(node.status)).font(.system(size: 11, weight: .bold)).foregroundStyle(tint).accessibilityHidden(true)
                     if let key = node.identifier {
                         Text(key).font(GS.font(size: 11, .semibold, relativeTo: .caption2).monospacedDigit()).foregroundStyle(GS.mutedForeground)
                     }
@@ -801,6 +801,7 @@ private struct TaskMapOutline<Header: View>: View {
                         Image(systemName: isProject ? "folder.fill" : TaskItem.statusSymbol(node.status))
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(isProject ? GS.primary : GS.status(node.status))
+                            .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(node.title).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
                             Text([node.identifier, isProject ? nil : TaskItem.statusLabel(node.status), node.agentId.flatMap { agents[$0]?.name },

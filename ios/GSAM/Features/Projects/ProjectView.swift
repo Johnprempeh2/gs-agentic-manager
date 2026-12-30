@@ -228,6 +228,9 @@ struct ProjectView: View {
     /// A deliverable open on the review screen.
     @State private var reviewing: WSLink<WSDeliverable>?
     @State private var showsAllDeliverables = false
+    /// The project as just edited; the link has it as the list did.
+    @State private var saved: WSProject?
+    @State private var editing: WSLink<WSProject>?
     private let pins = TaskPins.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -239,7 +242,7 @@ struct ProjectView: View {
         _opening = State(initialValue: opening)
     }
 
-    private var project: WSProject { link.item }
+    private var project: WSProject { saved ?? link.item }
     static let backgroundAnchor = "project-background"
     static let deliverablesAnchor = "project-deliverables"
 
@@ -281,6 +284,16 @@ struct ProjectView: View {
         .gsTopGlow(height: 420)
         .gsTitleAfterScroll(project.name, past: 60)
         .pageLink(project.name, "projects/\(project.urlKey ?? project.id)", company: link.company)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { Button("Edit") { editing = WSLink(company: link.company, item: project) } }
+        }
+        .sheet(item: $editing) { link in
+            EditProjectSheet(link: link, session: session) {
+                saved = $0
+                editing = nil
+                NotificationCenter.default.post(name: .gsamProjectEdited, object: nil)
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.load() }
         .task {
@@ -366,7 +379,7 @@ struct ProjectView: View {
     private func caption(_ progress: TaskMap.Progress) -> String {
         var parts = [progress.total == 0 ? "No tasks yet" : "\(progress.done) of \(progress.total) done"]
         if let due = WSDay.label(project.targetDate) { parts.append("due \(due)") }
-        if let lead = model.lead { parts.append("Lead \(lead.name)") }
+        if let lead = model.agents.first(where: { $0.id == project.leadAgentId }) { parts.append("Lead \(lead.name)") }
         return parts.joined(separator: " · ")
     }
 

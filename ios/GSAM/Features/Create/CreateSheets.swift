@@ -358,6 +358,148 @@ extension WSContact {
     }
 }
 
+// MARK: Edit project
+
+struct ProjectDraft: Equatable {
+    var name, details, status, lead, due: String
+
+    init(_ project: WSProject) {
+        name = project.name
+        details = project.description ?? ""
+        status = project.status ?? "backlog"
+        lead = project.leadAgentId ?? ""
+        due = String((project.targetDate ?? "").prefix(10))
+    }
+
+    func changes(from project: WSProject) -> [String: JSONValue] {
+        let old = ProjectDraft(project)
+        return CreateCheck.changes([
+            ("name", old.name, name), ("description", old.details, details), ("status", old.status, status),
+            ("leadAgentId", old.lead, lead), ("targetDate", old.due, due),
+        ])
+    }
+}
+
+struct EditProjectSheet: View {
+    let link: WSLink<WSProject>
+    let session: Session
+    let onSaved: (WSProject) -> Void
+    @State private var draft: ProjectDraft
+    @State private var agents: [Agent] = []
+    @State private var choicesMissing = false
+    @State private var saving = false
+    @State private var failure: String?
+
+    init(link: WSLink<WSProject>, session: Session, onSaved: @escaping (WSProject) -> Void) {
+        (self.link, self.session, self.onSaved) = (link, session, onSaved)
+        _draft = State(initialValue: ProjectDraft(link.item))
+    }
+
+    private var problem: String? { CreateCheck.problem([("a name", draft.name)]) }
+
+    var body: some View {
+        CreateSheet(title: "Edit project", problem: problem, failure: failure, saving: saving,
+                    unsaved: draft != ProjectDraft(link.item), action: "Save", onCreate: save) {
+            SettingsSection {
+                SettingsField(title: "Name", text: $draft.name)
+                SettingsField(title: "What is it for?", text: $draft.details, lines: 2 ... 8)
+            } footer: { MissingHint(problem: problem) }
+            if choicesMissing { ChoicesMissing { await loadAgents() } }
+            SettingsSection {
+                SettingsPicker("Status", selection: $draft.status) {
+                    ForEach(WSProject.statuses, id: \.self) { Text(WSProject.parts(of: $0).label).tag($0) }
+                }
+                SettingsPicker("Lead", selection: $draft.lead) {
+                    Text("Nobody yet").tag("")
+                    // The lead is there before the list is, and if they have left.
+                    if !draft.lead.isEmpty, !agents.contains(where: { $0.id == draft.lead }) { Text("Current lead").tag(draft.lead) }
+                    ForEach(agents) { Text($0.name).tag($0.id) }
+                }
+                DayRows(toggle: "Target date", label: "Finish by", day: $draft.due)
+            }
+        }
+        .task { await loadAgents() }
+    }
+
+    private func loadAgents() async {
+        let agents = await choices { try await session.client.agents(companyId: link.company.id) }
+        guard !Task.isCancelled else { return }
+        if let agents { self.agents = agents.filter { $0.status != "terminated" } }
+        choicesMissing = agents == nil
+    }
+
+    private func save() async {
+        let changes = draft.changes(from: link.item)
+        let saved = await attempt($saving, $failure) {
+            changes.isEmpty ? link.item : try await session.client.updateProject(link.item.id, changes)
+        }
+        if let saved { onSaved(saved) }
+    }
+}
+
+// MARK: Edit goal
+
+struct GoalDraft: Equatable {
+    var title, details, status, due: String
+
+    init(_ goal: WSGoal) {
+        title = goal.title
+        details = goal.description ?? ""
+        status = goal.status ?? "planned"
+        due = String((goal.targetDate ?? "").prefix(10))
+    }
+
+    func changes(from goal: WSGoal) -> [String: JSONValue] {
+        let old = GoalDraft(goal)
+        return CreateCheck.changes([
+            ("title", old.title, title), ("description", old.details, details), ("status", old.status, status), ("targetDate", old.due, due),
+        ])
+    }
+}
+
+struct EditGoalSheet: View {
+    let goal: WSGoal
+    let session: Session
+    let onSaved: () -> Void
+    @State private var draft: GoalDraft
+    @State private var saving = false
+    @State private var failure: String?
+
+    init(goal: WSGoal, session: Session, onSaved: @escaping () -> Void) {
+        (self.goal, self.session, self.onSaved) = (goal, session, onSaved)
+        _draft = State(initialValue: GoalDraft(goal))
+    }
+
+    private var problem: String? { CreateCheck.problem([("a title", draft.title)]) }
+
+    var body: some View {
+        CreateSheet(title: "Edit goal", problem: problem, failure: failure, saving: saving,
+                    unsaved: draft != GoalDraft(goal), action: "Save", onCreate: save) {
+            SettingsSection {
+                SettingsField(title: "Goal", text: $draft.title, lines: 1 ... 3)
+                SettingsField(title: "How you will know it is done", text: $draft.details, lines: 2 ... 8)
+            } footer: { MissingHint(problem: problem) }
+            SettingsSection {
+                SettingsPicker("Status", selection: $draft.status) {
+                    // A draft waits for a person's yes; nothing goes back to it.
+                    ForEach((goal.status == "draft" ? ["draft"] : []) + ["planned", "active", "achieved", "cancelled"], id: \.self) {
+                        Text(WSGoal.parts(of: $0).label).tag($0)
+                    }
+                }
+                DayRows(toggle: "Target date", label: "Reach it by", day: $draft.due)
+            }
+        }
+    }
+
+    private func save() async {
+        let changes = draft.changes(from: goal)
+        let saved = await attempt($saving, $failure) {
+            if !changes.isEmpty { _ = try await session.client.updateGoal(goal.id, changes) }
+        }
+        if saved != nil { onSaved() }
+    }
+}
+
 // MARK: Edit client
 
 /// What a client's page lets a person change.
