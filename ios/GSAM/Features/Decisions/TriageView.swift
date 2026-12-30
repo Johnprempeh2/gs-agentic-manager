@@ -128,7 +128,7 @@ struct TriageDeck {
 }
 
 /// Triage: one decision at a time, big, with the next one peeking behind.
-/// Swipe right for the yes, left for Not now, or use the buttons at the bottom.
+/// Swipe right for the yes, left to skip, or use the buttons at the bottom.
 struct TriageView: View {
     let model: DecisionsModel
     let session: Session
@@ -164,6 +164,8 @@ struct TriageView: View {
     private var current: CompanyDecision? { deck.current }
     /// How far the drag is towards deciding, 0 to 1.
     private var progress: CGFloat { min(abs(offset.width) / TriageVerdict.threshold, 1) }
+    /// What a swipe left does. Pausing a whole task is too much for a swipe: there it only skips.
+    private var swipeAway: DecisionCardAction? { current?.card.notNowAction.flatMap { $0.asksUntilWhen ? nil : $0 } }
     private var leaning: TriageVerdict? { offset.width > 0 ? .yes : offset.width < 0 ? .notNow : nil }
 
     var body: some View {
@@ -324,7 +326,7 @@ struct TriageView: View {
             .accessibilityAction { if answersOnTap { act(.yes) } }
             .accessibilityActions {
                 if let yes = decision.card.primaryAction { Button(yes.label) { act(.yes) } }
-                if let notNow = decision.card.notNowAction { Button(notNow.label) { act(.notNow) } }
+                if let notNow = decision.card.notNowAction { Button(notNow.label) { decide(.notNow, on: decision, send: notNow, value: nil) } }
                 // Not now sends something; Skip only moves on, so it is never a visible second button.
                 Button("Skip") { decide(.notNow, on: decision, send: nil, value: nil, skips: true) }
             }
@@ -340,7 +342,7 @@ struct TriageView: View {
         if let leaning, progress > 0.05 {
             ZStack(alignment: leaning == .yes ? .topLeading : .topTrailing) {
                 (leaning == .yes ? GS.primary : GS.mutedForeground).opacity(0.22 * progress)
-                Label(leaning == .yes ? (current?.card.primaryAction?.label ?? "Skip") : (current?.card.notNowAction?.label ?? "Skip"),
+                Label(leaning == .yes ? (current?.card.primaryAction?.label ?? "Skip") : (swipeAway?.label ?? "Skip"),
                       systemImage: leaning == .yes ? "checkmark" : "clock")
                     .font(GS.font(.headline, .bold))
                     .foregroundStyle(leaning == .yes ? GS.primaryForeground : GS.card)
@@ -382,18 +384,13 @@ struct TriageView: View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
         return layout {
-            Button { act(.notNow) } label: {
-                Label(labels.later, systemImage: "clock")
-                    .font(GS.font(.body, .semibold))
-                    .foregroundStyle(GS.foreground)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, minHeight: 56)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(GS.border, lineWidth: 1.5))
-                    .contentShape(Rectangle())
+            Group {
+                if let current, let notNow = current.card.notNowAction {
+                    NotNowButton(action: notNow, skip: { act(.notNow) }) { decide(.notNow, on: current, send: $0, value: nil) } face: { laterFace(labels.later) }
+                } else {
+                    Button { act(.notNow) } label: { laterFace(labels.later) }.buttonStyle(.plain)
+                }
             }
-            .buttonStyle(.plain)
             .accessibilityHint(card?.notNowAction?.description ?? "Moves on without sending anything")
             if let main = labels.main, let primary = card?.primaryAction {
                 Button { act(.yes) } label: {
@@ -412,6 +409,18 @@ struct TriageView: View {
         .padding(.bottom, 8)
     }
 
+    private func laterFace(_ title: String) -> some View {
+        Label(title, systemImage: "clock")
+            .font(GS.font(.body, .semibold))
+            .foregroundStyle(GS.foreground)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 56)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(GS.border, lineWidth: 1.5))
+            .contentShape(Rectangle())
+    }
+
     private func primarySymbol(_ primary: DecisionCardAction, answersOnTap: Bool) -> String {
         if primary.type == "review" { return "doc.text.magnifyingglass" }
         return answersOnTap || primary.input != nil ? "square.and.pencil" : "checkmark"
@@ -421,7 +430,7 @@ struct TriageView: View {
 
     private func act(_ verdict: TriageVerdict) {
         guard let decision = current, leaving != decision.id else { return }
-        switch TriageStep.for(verdict == .yes ? decision.card.primaryAction : decision.card.notNowAction) {
+        switch TriageStep.for(verdict == .yes ? decision.card.primaryAction : swipeAway) {
         case let .run(action) where decision.card.needsConfirmation(action):
             withAnimation(.spring(duration: 0.3)) { offset = .zero }
             // The card from when Face ID began, not whatever is on top when it answers.
@@ -508,7 +517,7 @@ struct TriageView: View {
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
             Text(waiting.isEmpty ? (deck.paused.isEmpty ? "You went through every card. Your agents can carry on."
-                    : "You went through every card. What you put off stays paused until you bring it back.")
+                    : "You went through every card. What you put off is paused: your Desk keeps it under Put off.")
                 : "Nothing was sent for \(waiting.count == 1 ? "it" : "them"). Your agents wait until you decide.")
                 .font(GS.font(.body))
                 .foregroundStyle(GS.mutedForeground)

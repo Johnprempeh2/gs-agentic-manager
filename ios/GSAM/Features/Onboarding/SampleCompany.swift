@@ -160,7 +160,11 @@ actor SampleServer: HTTPTransport {
         case "POST approvals/*/request-revision": return decide(String(call.id(1).dropFirst(9)), yes: false, note: call.body["decisionNote"] as? String)
         case "GET issues/*/interactions": return cards.filter { $0["task"] as? String == call.id(1) && $0["kind"] as? String == "question" }.map { _ in questionSet(call.id(1)) }
         case "POST issues/*/interactions/*/respond": return decide(call.id(1), yes: true)
-        case "POST issues/*/interactions/*/reject", "POST issues/*/snooze": return decide(call.id(1), yes: false)
+        case "POST issues/*/interactions/*/reject": return decide(call.id(1), yes: false)
+        case "GET companies/*/tabled-issues": return tasks.filter(isPaused)
+        case "POST issues/*/table": pause(call.id(1), until: call.body["returnAt"] as? String); return full(call.id(1))
+        case "POST issues/*/bring-back":
+            change(call.id(1), ["status": full(call.id(1))?["tabledFromStatus"] ?? "todo"]); return full(call.id(1))
 
         // Chats
         case "GET companies/*/chats": return chats
@@ -246,8 +250,9 @@ actor SampleServer: HTTPTransport {
         return Array(found.sorted { ($0["updatedAt"] as? String ?? "") > ($1["updatedAt"] as? String ?? "") }.prefix(Int(query["limit"] ?? "") ?? 100))
     }
 
+    /// By its id or its number, "HAR-42", as links have it.
     private func full(_ id: String) -> Row? {
-        guard var task = tasks.first(where: { $0["id"] as? String == id }) else { return nil }
+        guard var task = tasks.first(where: { $0["id"] as? String == id || $0["identifier"] as? String == id }) else { return nil }
         task["blockedBy"] = (task["blockedByIds"] as? [String] ?? []).compactMap { id in tasks.first { $0["id"] as? String == id } }
         task["ancestors"] = tasks.filter { $0["id"] as? String == task["parentId"] as? String }
         return task
@@ -260,6 +265,9 @@ actor SampleServer: HTTPTransport {
 
     private func change(_ id: String, _ sent: Row) {
         var fields = sent
+        if let status = sent["status"] as? String {
+            if status == "backlog" { pause(id) } else { fields["tabledAt"] = NSNull(); fields["tabledUntil"] = NSNull() }
+        }
         if let ids = fields.removeValue(forKey: "blockedByIssueIds") { fields["blockedByIds"] = ids }
         fields["updatedAt"] = Self.stamp(now())
         fields["lastActivityAt"] = fields["updatedAt"]
@@ -318,9 +326,24 @@ actor SampleServer: HTTPTransport {
 
     // MARK: Decisions
 
+    private func isPaused(_ task: Row) -> Bool { task["tabledAt"] is String }
+
+    /// Not now, or a move to Backlog: nobody works on it until it comes back.
+    private func pause(_ id: String, until day: String? = nil) {
+        guard let task = tasks.first(where: { $0["id"] as? String == id }) else { return }
+        touch(id, ["tabledAt": Self.stamp(now()), "tabledUntil": day ?? NSNull(), "executionRunId": NSNull(),
+                   "tabledFromStatus": isPaused(task) ? task["tabledFromStatus"] ?? "todo" : task["status"] ?? "todo", "status": "backlog"])
+    }
+
+    /// The cards that wait: those of a paused task do not.
+    private var waiting: [Row] {
+        let paused = Set(tasks.filter(isPaused).compactMap { $0["id"] as? String })
+        return cards.filter { !paused.contains($0["task"] as? String ?? "") }
+    }
+
     private var feed: Row {
         let agents = rows("agents").map { ["id": $0["id"] ?? "", "name": $0["name"] ?? ""] }
-        return ["count": cards.count, "assignableAgents": agents, "cards": cards.map(card)]
+        return ["count": waiting.count, "assignableAgents": agents, "cards": waiting.map(card)]
     }
 
     private func card(_ row: Row) -> Row {
@@ -330,6 +353,8 @@ actor SampleServer: HTTPTransport {
         let approve: Row = ["id": "approve", "label": "Approve", "description": row["next"] ?? "", "recommended": true, "type": "request", "requests": request("/approvals/approval-\(id)/approve")]
         let revise: Row = ["id": "request_changes", "label": "Request changes", "description": "It comes back to you with the changes.", "type": "request", "requests": request("/approvals/approval-\(id)/request-revision"),
                            "input": ["field": "decisionNote", "type": "text", "label": "What should change?", "required": true] as Row]
+        let notNow: Row = ["id": "not_now", "label": "Not now", "description": "Pauses the task until it comes back.", "type": "request",
+                           "requests": [["method": "POST", "path": "/issues/\(id)/table", "body": ["returnAt": NSNull()] as Row] as Row]]
         let subject: Row = isQuestion ? ["id": "ask-\(id)", "metadata": ["kind": "ask_user_questions", "issueId": id]] : ["id": "approval-\(id)", "metadata": NSNull()]
         let project = self.row("projects", task["projectId"] as? String ?? "")
         let questions: [Row] = isQuestion ? asked(id).map { question in
@@ -341,7 +366,7 @@ actor SampleServer: HTTPTransport {
                 "why": ["text": row["why"] ?? "", "waitingSince": task["updatedAt"] ?? NSNull()] as Row,
                 "recommendation": (row["recommendation"] as? String).map { ["by": ["id": "ada", "name": name("ada")], "text": $0, "actionId": "approve"] as Row } ?? NSNull(),
                 "waiting": agent, "nextStep": row["next"] ?? "", "severity": "medium", "activityAt": task["updatedAt"] ?? Self.stamp(now()), "atDesk": NSNull(),
-                "actions": isQuestion ? [] : [approve, revise],
+                "actions": (isQuestion ? [] : [approve, revise]) + [notNow],
                 "items": [["sourceKind": isQuestion ? "issue_thread_interaction" : "review", "subject": subject, "relatedIssue": ["id": id],
                            "project": project.map { ["id": $0["id"] ?? "", "name": $0["name"] ?? "", "color": $0["color"] ?? NSNull()] as Row } ?? NSNull()] as Row]]
     }
@@ -490,7 +515,7 @@ actor SampleServer: HTTPTransport {
     private var summary: Row {
         let today = Self.day(now()), start = Self.stamp(Calendar.current.startOfDay(for: now()).addingTimeInterval(-43_200))
         func part(_ rows: [Row]) -> Row { ["count": rows.count, "items": rows.prefix(3).map { ["id": $0["id"] ?? "", "identifier": $0["identifier"] ?? "", "title": $0["title"] ?? "", "dueDate": $0["dueDate"] ?? NSNull()] }] }
-        return ["companyId": "harbour", "generatedAt": Self.stamp(now()), "since": start, "needsYou": ["count": cards.count, "items": []] as Row,
+        return ["companyId": "harbour", "generatedAt": Self.stamp(now()), "since": start, "needsYou": ["count": waiting.count, "items": []] as Row,
                 "dueToday": part(open.filter { $0["dueDate"] as? String == today }), "finished": part(tasks.filter { ($0["completedAt"] as? String ?? "") >= start }),
                 "stuck": part(open.filter { $0["status"] as? String == "blocked" }), "deals": ["won": 0, "lost": 0, "items": []] as Row, "dealNextSteps": ["count": 0, "items": []] as Row]
     }

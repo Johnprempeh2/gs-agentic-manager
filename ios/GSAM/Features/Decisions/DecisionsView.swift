@@ -27,6 +27,7 @@ struct DecisionsView: View {
     @State private var link: AppLink?
     @State private var decidedCount = 0
     @State private var showsDesk = false
+    @State private var showsPutOff = false
     /// One tile open at a time, so the list stays a summary.
     @State private var expandedId: String?
     @State private var showsTriage = false
@@ -76,6 +77,8 @@ struct DecisionsView: View {
             }
             .reviewToast($toast)
             .task { await desk.loadProjects() }
+            // Again after each send: it may have been a Not now.
+            .task(id: model.working.isEmpty) { if model.working.isEmpty { await model.loadPutOff() } }
             .task(id: segment == .deliverables ? selection : nil) {
                 guard segment == .deliverables else { return }
                 // In turn: the first load says whether the scan is needed.
@@ -142,6 +145,11 @@ struct DecisionsView: View {
             }
         }
         .appLink($link, session: session, onSessionEnded: model.onSessionEnded)
+        // The page may have answered it, paused it or brought it back.
+        .onChange(of: link == nil) { _, closed in
+            guard closed else { return }
+            Task { await model.load(); await model.loadPutOff() }
+        }
         .alert("Not done", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -174,6 +182,7 @@ struct DecisionsView: View {
             async let projects: Void = desk.loadProjects(force: true)
             if segment == .decisions {
                 await model.load()
+                await model.loadPutOff()
             } else {
                 await desk.showDeliverables(selection, force: true)
                 await desk.loadUnlinked(force: true)
@@ -289,14 +298,36 @@ struct DecisionsView: View {
                     .padding(.top, 10)
                 } label: {
                     Text("Needs your computer (\(deskCards.count))")
-                            .font(GS.font(.subheadline, .bold))
-                            .foregroundStyle(GS.mutedForeground)
-                    }
-                    .tint(GS.mutedForeground)
-                .padding(.top, 8)
+                        .font(GS.font(.subheadline, .bold))
+                        .foregroundStyle(GS.mutedForeground)
+                        .frame(minHeight: GS.Size.control)
+                }
+                .tint(GS.mutedForeground)
             }
+            if selection == DeskFilter.all, !model.putOff.isEmpty { putOffList }
         }
         .padding(.horizontal, GS.Space.margin)
+    }
+
+    /// What Not now paused, folded away until asked for.
+    private var putOffList: some View {
+        DisclosureGroup(isExpanded: $showsPutOff) {
+            GSGroupedCard {
+                ForEach(model.putOff) { row in
+                    PutOffRow(row: row, company: session.companies.count > 1 ? row.company.name : nil,
+                              isWorking: model.working.contains(row.id),
+                              onOpen: { open("/\(row.company.issuePrefix ?? row.company.id)/issues/\(row.task.identifier ?? row.id)") }) {
+                        Task { if await model.bringBack(row) { toast = "\(row.task.title) is back" } }
+                    }
+                }
+            }
+        } label: {
+            Text("Put off (\(model.putOff.count))")
+                .font(GS.font(.subheadline, .bold))
+                .foregroundStyle(GS.mutedForeground)
+                .frame(minHeight: GS.Size.control)
+        }
+        .tint(GS.mutedForeground)
     }
 
     private var deliverablesList: some View {
@@ -406,7 +437,7 @@ struct DecisionsView: View {
                     .buttonStyle(GSPrimaryButtonStyle())
             }
         case .loaded:
-            if model.phoneCards.isEmpty, model.deskCards.isEmpty {
+            if model.phoneCards.isEmpty, model.deskCards.isEmpty, !showsPutOff || model.putOff.isEmpty {
                 GSEmptyState(
                     title: "Nothing needs you",
                     symbol: "checkmark.circle",
@@ -589,7 +620,9 @@ struct DecisionCardView: View {
     private var quickActions: some View {
         row {
             if let primary = card.primaryAction { compactPrimaryButton(primary) }
-            if let notNow = card.notNowAction { plainButton(notNow) }
+            if let notNow = card.notNowAction {
+                NotNowButton(action: notNow, run: onAction) { plainFace(notNow) }.disabled(isWorking).accessibilityHint(notNow.description)
+            }
             if !isLarge { Spacer(minLength: 0) }
             Button(action: onToggle) {
                 Image(systemName: "chevron.down")
@@ -686,7 +719,7 @@ struct DecisionCardView: View {
                 primaryButton(primary)
             }
             if let notNow = card.notNowAction {
-                secondaryButton(notNow)
+                NotNowButton(action: notNow, run: onAction) { secondaryFace(notNow) }.disabled(isWorking).accessibilityHint(notNow.description)
             }
             if !isLarge { Spacer(minLength: 0) }
             if !card.otherActions.isEmpty {
@@ -741,20 +774,13 @@ struct DecisionCardView: View {
     }
 
     /// The collapsed card's Not now: words only.
-    private func plainButton(_ action: DecisionCardAction) -> some View {
-        Button {
-            onAction(action)
-        } label: {
-            Text(action.label)
-                .font(GS.font(.subheadline, .semibold))
-                .foregroundStyle(GS.mutedForeground)
-                .padding(.horizontal, GS.Space.s)
-                .frame(minHeight: GS.Size.control)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(isWorking)
-        .accessibilityHint(action.description)
+    private func plainFace(_ action: DecisionCardAction) -> some View {
+        Text(action.label)
+            .font(GS.font(.subheadline, .semibold))
+            .foregroundStyle(GS.mutedForeground)
+            .padding(.horizontal, GS.Space.s)
+            .frame(minHeight: GS.Size.control)
+            .contentShape(Rectangle())
     }
 
     private func primaryButton(_ primary: DecisionCardAction) -> some View {
@@ -773,24 +799,17 @@ struct DecisionCardView: View {
     }
 
     /// Not now, outlined beside the yes, as on Today.
-    private func secondaryButton(_ action: DecisionCardAction) -> some View {
-        Button {
-            onAction(action)
-        } label: {
-            Text(action.label)
-                .font(GS.font(.subheadline, .semibold))
-                .foregroundStyle(GS.foreground)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: !isLarge, vertical: false)
-                .padding(.horizontal, 14)
-                .padding(.vertical, isLarge ? 8 : 0)
-                .frame(maxWidth: isLarge ? .infinity : nil, minHeight: 44)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(isWorking)
-        .accessibilityHint(action.description)
+    private func secondaryFace(_ action: DecisionCardAction) -> some View {
+        Text(action.label)
+            .font(GS.font(.subheadline, .semibold))
+            .foregroundStyle(GS.foreground)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: !isLarge, vertical: false)
+            .padding(.horizontal, 14)
+            .padding(.vertical, isLarge ? 8 : 0)
+            .frame(maxWidth: isLarge ? .infinity : nil, minHeight: 44)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border))
+            .contentShape(Rectangle())
     }
 
     private func fact(_ label: String, _ text: String) -> some View {
