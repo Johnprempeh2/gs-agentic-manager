@@ -225,7 +225,7 @@ extension GSAMClient {
 extension GSAMClient {
     /// Every task under `id`, all the way down.
     func tasksUnder(_ id: String, companyId: String) async throws -> [TaskItem] {
-        let found: [TaskItem] = try await send("GET", "/api/companies/\(companyId)/issues", query: ["view": "compact", "descendantOf": id, "limit": "100"])
+        let found: [TaskItem] = try await send("GET", "/api/companies/\(companyId)/issues", query: ["view": "compact", "descendantOf": id, "sortField": "updated", "sortDir": "desc", "limit": "500"])
         // An older server answers with every task.
         return ProjectFocus.descendants(of: id, in: found)
     }

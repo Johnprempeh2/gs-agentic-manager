@@ -66,7 +66,6 @@ struct AttentionItem: Decodable, Equatable, Identifiable, Sendable {
     let whyNow: String
     let severity: Severity
     let activityAt: Date
-    let decideBy: Date?
 }
 
 struct AttentionFeed: Decodable, Equatable, Sendable {
@@ -434,4 +433,14 @@ struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
 
     var activityAt: Date { lastActivityAt ?? updatedAt }
     var finishedAt: Date { completedAt ?? updatedAt }
+}
+
+extension [TaskItem] {
+    func marked(unread: Set<String>) -> [TaskItem] {
+        map { task in
+            var task = task
+            if unread.contains(task.id) { task.isUnreadForMe = true }
+            return task
+        }
+    }
 }

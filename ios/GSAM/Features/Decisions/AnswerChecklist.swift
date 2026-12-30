@@ -24,6 +24,7 @@ struct ItemVerdict: Equatable, Sendable {
     let id: String
     /// `approve`, `reject` or `defer`.
     let verdict: String
+    var reason: String? = nil
 }
 
 extension GSAMClient {
@@ -53,7 +54,11 @@ extension GSAMClient {
             if let reason, !reason.isEmpty { body["reason"] = .string(reason) }
         case let .verdicts(verdicts):
             path = base + "/verdicts"
-            body["verdicts"] = .array(verdicts.map { .object(["id": .string($0.id), "verdict": .string($0.verdict)]) })
+            body["verdicts"] = .array(verdicts.map { verdict in
+                var row: [String: JSONValue] = ["id": .string(verdict.id), "verdict": .string(verdict.verdict)]
+                if let reason = verdict.reason { row["reason"] = .string(reason) }
+                return .object(row)
+            })
         }
         let _: GSAMClient.Ignored = try await send("POST", path, rawBody: try JSONEncoder().encode(body))
     }
@@ -741,13 +746,18 @@ private struct SuggestedTasksPage: View {
 private struct VerdictsPage: View {
     let context: AnswerPageContext
     @State private var verdicts: [String: String] = [:]
+    @State private var reasons: [String: String] = [:]
 
     private static let choices = [("approve", "Approve"), ("reject", "Reject"), ("defer", "Later")]
 
     var body: some View {
-        let items = context.payload.items ?? []
-        let chosen = items.compactMap { item in verdicts[item.id].map { ItemVerdict(id: item.id, verdict: $0) } }
-        AnswerPage(context: context, instruction: "Approve, reject or leave each for later") {
+        let payload = context.payload
+        let items = payload.items ?? []
+        let offered = payload.verdicts ?? ["approve", "reject"]
+        let chosen = items.compactMap { item in
+            verdicts[item.id].map { ItemVerdict(id: item.id, verdict: $0, reason: payload.needsReason($0) ? (reasons[item.id] ?? "").trimmed : nil) }
+        }
+        AnswerPage(context: context, instruction: payload.needsReason("reject") ? "Say why when you reject one" : "") {
             VStack(spacing: 10) {
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: 10) {
@@ -755,8 +765,15 @@ private struct VerdictsPage: View {
                         if let description = item.description, !description.isEmpty {
                             Text(description).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
                         }
+                        if let preview = item.previewMarkdown, !preview.trimmed.isEmpty {
+                            DisclosureGroup("Read it first") {
+                                RichTextView(blocks: RichText.blocks(preview), isDocument: true).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+                            }
+                            .font(GS.font(.subheadline, .semibold))
+                            .tint(GS.primary)
+                        }
                         HStack(spacing: 8) {
-                            ForEach(Self.choices, id: \.0) { value, label in
+                            ForEach(Self.choices.filter { offered.contains($0.0) }, id: \.0) { value, label in
                                 let on = verdicts[item.id] == value
                                 Button { verdicts[item.id] = on ? nil : value } label: {
                                     Text(label)
@@ -771,6 +788,9 @@ private struct VerdictsPage: View {
                                 .accessibilityAddTraits(on ? .isSelected : [])
                             }
                         }
+                        if payload.needsReason(verdicts[item.id]) {
+                            AnswerNoteField(title: payload.reasonLabel ?? "Why", placeholder: "Type or dictate", text: Binding(get: { reasons[item.id] ?? "" }, set: { reasons[item.id] = $0 }))
+                        }
                     }
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -779,9 +799,9 @@ private struct VerdictsPage: View {
                 }
             }
         } footer: {
-            let title = chosen.count == 1 ? "Send 1 answer" : "Send \(chosen.count) answers"
+            let title = chosen.isEmpty ? "Send answers" : chosen.count == 1 ? "Send 1 answer" : "Send \(chosen.count) answers"
             AnswerSendButton(title: title, sending: context.sending) { context.send(.verdicts(chosen), label: title) }
-                .disabled(chosen.isEmpty || context.sending)
+                .disabled(chosen.isEmpty || context.sending || chosen.contains { $0.reason?.isEmpty == true })
         }
     }
 }

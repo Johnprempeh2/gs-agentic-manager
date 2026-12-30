@@ -216,11 +216,12 @@ final class TasksModel: FreshLoading {
                             : client.tasks(companyId: company.id, statuses: filter.statuses, mine: filter == .mine)
                         // The board's Done column: only the recent ones.
                         async let done = board ? client.tasks(companyId: company.id, statuses: ["done"], limit: TaskBoard.recentDone) : []
+                        async let unread = client.unreadTaskIds(companyId: company.id)
                         let live = try await agents.filter { $0.status != "terminated" }
                         // A task finished between the two calls comes once.
                         let active = try await tasks
                         let recent = try await done.filter { task in !active.contains { $0.id == task.id } }
-                        return (index, CompanyAgents(company: company, agents: live), active + recent)
+                        return (index, CompanyAgents(company: company, agents: live), (active + recent).marked(unread: await unread))
                     }
                 }
                 var results: [(Int, CompanyAgents, [TaskItem])] = []

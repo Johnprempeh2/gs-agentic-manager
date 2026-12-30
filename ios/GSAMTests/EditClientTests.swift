@@ -59,7 +59,7 @@ import Testing
         #expect(detail.organisation.name == link.item.name)
 
         let person = try #require(detail.contacts.first)
-        _ = try await sample.updateContact(person.id, at: link, ["phone": .string("07700 900123")])
+        _ = try await sample.updateContact(person.id, at: .client(link), ["phone": .string("07700 900123")])
         detail = try await sample.wsOrganisation(companyId: company.id, id: link.item.id)
         #expect(detail.contacts.first?.phone == "07700 900123" && detail.contacts.first?.name == person.name)
         #expect(try await sample.wsOrganisationPage(companyId: company.id, status: "client", search: "", limit: 50).items.contains { $0.id == link.item.id })
