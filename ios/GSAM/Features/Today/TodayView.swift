@@ -238,7 +238,9 @@ struct TodayView: View {
             // At accessibility sizes the tiles say it all; the sentence would fill the screen.
             if !typeSize.isAccessibilitySize { header }
         case .firstRun:
-            if let firstRun, firstRun.phase != .hidden {
+            if SampleCompany.isOpen {
+                SampleGuideCard(guide: .shared)
+            } else if let firstRun, firstRun.phase != .hidden {
                 FirstRunCard(model: firstRun) { perform($0) }
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
             }

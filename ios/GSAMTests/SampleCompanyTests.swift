@@ -99,6 +99,34 @@ struct SampleCompanyTests {
         #expect(try await client.wsMoveDeal(id: "d4", toStageKey: "meeting", expectedVersion: 1)?.stageId == "meeting")
     }
 
+    @Test func eachThingToTryTicksItselfOff() async throws {
+        let guide = SampleGuide(), (steps, tell) = AsyncStream<SampleGuide.Step>.makeStream()
+        let client = GSAMClient(baseURL: SampleCompany.address, token: "sample", transport: SampleServer(did: { tell.yield($0) }))
+        var told = steps.makeAsyncIterator()
+        #expect(guide.next == .decide)
+        // Out of order is fine; a task without anyone to do it is no job given.
+        _ = try await client.createTask(companyId: id, title: "Later", description: nil, assigneeAgentId: nil)
+        _ = try await client.createTask(companyId: id, title: "Order the flowers", description: nil, assigneeAgentId: "iris")
+        guide.did(try #require(await told.next()))
+        #expect(guide.done == [.give] && guide.next == .decide)
+        let ask = try #require(try await client.interactions(issueId: "t42").first)
+        try await client.answerQuestions(QuestionRef(issueId: "t42", interactionId: ask.id), answers: [])
+        guide.did(try #require(await told.next()))
+        #expect(guide.next == .ask)
+        // A note on a task is not a question to the lead.
+        _ = try await client.postComment(issueId: "t41", body: "Thanks", clientRequestId: "a")
+        _ = try await client.postComment(issueId: "chat-ada", body: "Who is free?", clientRequestId: "b")
+        guide.did(try #require(await told.next()))
+        #expect(guide.next == nil)
+        guide.reset()
+        #expect(guide.next == .decide && !guide.asksForOwn)
+    }
+
+    @Test func theLeadCanBeChanged() async throws {
+        try await client.makeLead("noah", companyId: id)
+        #expect(try await client.companies().first?.defaultChatAgentId == "noah")
+    }
+
     @Test func whatItDoesNotHaveIsSaidPlainly() async {
         await #expect(throws: GSAMError.server(status: 404, message: "This part is not in the sample company. It works in your own GSAM.")) {
             let _: JSONValue = try await client.send("GET", "/api/companies/harbour/secrets")

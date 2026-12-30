@@ -32,7 +32,7 @@ All paths are under `/api`. The "Who" column names the check the server runs. Th
 | Company · Logo | Logo upload/remove | POST `/companies/:id/logo` (multipart), then PATCH `{logoAssetId}` | owner/admin | **Native** (Company) | |
 | Company · Hiring | Board approves new hires | PATCH `/companies/:id {requireBoardApprovalForNewAgents}` | owner/admin | **Native** (toggle) | |
 | Company · Agent hours | Hourly wage | PATCH `{minimumWageHourlyCents}` | owner/admin | **Native** (Company) | |
-| Company · Default lead | Default chat agent | PATCH `/companies/:id {defaultChatAgentId}` | owner/admin | **Native** (the app's existing lead picker, via `gsam://settings/lead`) | |
+| Company · Default lead | Default chat agent | PATCH `/companies/:id {defaultChatAgentId}` | owner/admin | **Native** (Default lead) | |
 | Company · Pause / resume | Reason, operator | POST `/companies/:id/pause`, `/resume` | `assertCompanyOwnerOrAdmin` | **Native** (Pause or archive) | |
 | Company · Archive | — | POST `/companies/:id/archive` | owner/admin | **Native** (Pause or archive) | |
 | Company · Delete | The company's name, typed | DELETE `/companies/:id` | owner or instance admin, and only when `GET /health` → `features.companyDeletionEnabled` | **Native** (Delete the company) + typed name + Face ID | On the website it is on the Companies page. |

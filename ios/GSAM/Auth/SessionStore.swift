@@ -8,10 +8,18 @@ import UserNotifications
 struct Session: Equatable, Sendable {
     let client: GSAMClient
     let account: Account
-    let companies: [Company]
+    private let signedInTo: [Company]
+    /// With any lead chosen since sign-in, wherever it was chosen.
+    var companies: [Company] { signedInTo.map(client.leads.applied) }
+
+    init(client: GSAMClient, account: Account, companies: [Company]) {
+        self.client = client
+        self.account = account
+        signedInTo = companies
+    }
 
     /// Home starts again when this changes: another person, or a company that joined, left or was renamed.
-    var homeID: String { ([account.userId] + companies.map { "\($0)" }).joined(separator: "\n") }
+    var homeID: String { ([account.userId] + signedInTo.map { "\($0)" }).joined(separator: "\n") }
 
     static func == (lhs: Session, rhs: Session) -> Bool {
         lhs.client.baseURL == rhs.client.baseURL && lhs.account == rhs.account && lhs.companies == rhs.companies
@@ -65,7 +73,7 @@ final class SessionStore {
         outbox: Outbox? = nil,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         protectedDataAvailable: @escaping @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable },
-        sampleOpened: @escaping @MainActor (Bool) -> Void = { SampleCompany.isOpen = $0 }
+        sampleOpened: @escaping @MainActor (Bool) -> Void = { SampleCompany.isOpen = $0; SampleGuide.shared.reset() }
     ) {
         self.sampleOpened = sampleOpened
         self.protectedDataAvailable = protectedDataAvailable
@@ -300,7 +308,7 @@ final class SessionStore {
     /// The whole app on a made-up company: no address, no token, nothing saved. Leaving it is `signOut`.
     func openSample() async {
         cancelPolling()
-        let client = GSAMClient(baseURL: SampleCompany.address, token: "sample", transport: SampleServer())
+        let client = GSAMClient(baseURL: SampleCompany.address, token: "sample", transport: SampleServer(did: { step in Task { @MainActor in SampleGuide.shared.did(step) } }))
         guard let account = try? await client.account(), let companies = try? await client.companies() else { return }
         sampleOpened(true)
         state = .signedIn(Session(client: client, account: account, companies: companies))

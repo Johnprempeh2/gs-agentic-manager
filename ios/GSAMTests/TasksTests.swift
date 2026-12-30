@@ -28,6 +28,19 @@ import Testing
         """
     }
 
+    @Test func aFormSaysWhenItsChoicesDidNotArrive() async throws {
+        let model = await TasksModel(session: session)
+        transport.on("GET /api/companies/c1/agents", .init(error: URLError(.notConnectedToInternet)), .init(body: Self.agents))
+        #expect(await !model.loadAgents(for: session.companies[0]))
+        #expect(await model.loadAgents(for: session.companies[0]))
+        #expect(await model.agents.first?.agents.map(\.id) == ["ag1", "ag2"])
+        // Not theirs to see, or a server without it: nothing to choose, and nothing to try again.
+        for error in [GSAMError.forbidden, .server(status: 404, message: nil)] {
+            #expect(await choices { () -> [Int] in throw error } == [])
+        }
+        #expect(await choices { () -> [Int] in throw GSAMError.server(status: 500, message: nil) } == nil)
+    }
+
     @Test func listsActiveTasksNewestFirstWithTheirAgent() async throws {
         transport.on("GET /api/companies/c1/agents", json: Self.agents)
         transport.on("GET /api/companies/c1/issues", json: "[" + [

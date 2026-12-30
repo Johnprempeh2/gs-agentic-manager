@@ -16,8 +16,6 @@ enum AppLink: Hashable, Identifiable {
     case deliverable(prefix: String?, id: String, taskId: String? = nil)
     /// One approval's decision card, or "Already decided" when it left the feed.
     case approval(String)
-    /// The Agents tab's lead picker (the company's default chat agent).
-    case lead
     /// The app's Settings, on one section (`notifications`) or the main screen.
     case settings(String?)
     /// A tab, opened with the app's own `gsam://` link.
@@ -92,11 +90,11 @@ enum AppLink: Hashable, Identifiable {
         }
     }
 
-    /// `gsam://settings/<section>`. The default lead opens the org chart's lead picker.
+    /// `gsam://settings/<section>`.
     private static func settings(_ href: String) -> AppLink? {
         guard let url = URL(string: href), url.scheme == "gsam", url.host() == "settings" else { return nil }
         let section = url.pathComponents.first { $0 != "/" }
-        return section == "lead" || section == "default-lead" ? .lead : .settings(section)
+        return .settings(section == "default-lead" ? "lead" : section)
     }
 
     /// A link tapped in a message: GSAM paths (relative, or on `server`) and
@@ -165,7 +163,6 @@ struct AppLinkView: View {
         case client(WSLink<WSOrganisation>)
         case pipeline(WSLink<WSPipeline>, dealId: String?)
         case agent(AgentRow)
-        case lead
     }
 
     init(link: AppLink, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
@@ -194,7 +191,6 @@ struct AppLinkView: View {
                 case let .client(link): WSClientDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
                 case let .pipeline(link, dealId): WSPipelineBoardView(link: link, session: session, onSessionEnded: onSessionEnded, dealId: dealId)
                 case let .agent(row): AgentDetailView(row: row, model: agents, messages: messages, session: session, onSessionEnded: onSessionEnded)
-                case .lead: leadPicker
                 }
             }
         }
@@ -207,17 +203,6 @@ struct AppLinkView: View {
         }
         .navigationDestination(for: WSLink<WSGoal>.self) { link in
             WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
-        }
-    }
-
-    /// The org chart, whose first row picks the lead; it follows the model as the lead changes.
-    @ViewBuilder private var leadPicker: some View {
-        if case let .loaded(rows) = agents.state {
-            OrgChartView(rows: rows, model: agents, messages: messages, showsCompany: session.companies.count > 1)
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .navigationTitle("Lead agent")
-                .task { if case .loading = messages.state { await messages.loadIfStale() } }
         }
     }
 
@@ -272,10 +257,6 @@ struct AppLinkView: View {
                 if case let .failed(message) = agents.state { state = .failed(message: message); return }
                 guard let row = agents.row(id: id) else { throw NotFound() }
                 state = .loaded(.agent(row))
-            case .lead:
-                await agents.load()
-                if case let .failed(message) = agents.state { state = .failed(message: message); return }
-                state = .loaded(.lead)
             case .tab, .web, .deliverable, .settings, .approval:
                 throw NotFound()
             }

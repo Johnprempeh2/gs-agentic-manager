@@ -165,6 +165,21 @@ final class AgentsStore: @unchecked Sendable {
 
 /// Talks to the GSAM API. Holds no state except the address, the token,
 /// the GETs on their way and the session's agents.
+/// The leads chosen since sign-in, by company. The session's list of companies was read before that.
+final class ChosenLeads: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ids: [String: String] = [:]
+
+    func choose(_ agentId: String, companyId: String) { lock.withLock { ids[companyId] = agentId } }
+
+    func applied(to company: Company) -> Company {
+        guard let id = lock.withLock({ ids[company.id] }) else { return company }
+        var company = company
+        company.defaultChatAgentId = id
+        return company
+    }
+}
+
 struct GSAMClient: Sendable {
     let baseURL: URL
     let token: String?
@@ -173,6 +188,7 @@ struct GSAMClient: Sendable {
     let cache: ResponseCache?
     let inFlight = InFlightGETs()
     let agentsStore: AgentsStore
+    let leads = ChosenLeads()
     /// Task titles for chats and link cards that name a task.
     let taskTitles: TaskTitles
     /// The clock screens judge freshness by (`Freshness`); tests stop it.
@@ -355,14 +371,16 @@ struct GSAMClient: Sendable {
         try await send("POST", "/api/agents/\(id)/resume")
     }
 
-    /// Who new chats open with. Servers without the setting answer 404.
-    func defaultChatAgent(companyId: String) async throws {
-        let _: Ignored = try await send("GET", "/api/companies/\(companyId)/default-chat-agent")
-    }
-
-    /// Makes an agent the company's lead (its default chat agent).
-    func setDefaultChatAgent(companyId: String, agentId: String) async throws {
-        let _: Ignored = try await send("PATCH", "/api/companies/\(companyId)", body: ["defaultChatAgentId": agentId])
+    /// Makes an agent the company's lead (its default chat agent), on every screen from here on.
+    func makeLead(_ agentId: String, companyId: String) async throws {
+        do {
+            // Servers before the setting (PR 1524) have no such route.
+            let _: Ignored = try await send("GET", "/api/companies/\(companyId)/default-chat-agent")
+            let _: Ignored = try await send("PATCH", "/api/companies/\(companyId)", body: ["defaultChatAgentId": agentId])
+        } catch GSAMError.server(status: 404, _) {
+            throw LeadChangeError.serverTooOld
+        }
+        leads.choose(agentId, companyId: companyId)
     }
 
     // MARK: Tasks

@@ -722,6 +722,7 @@ struct NewTaskSheet: View {
     @State private var priority = "medium"
     @State private var projectId = ""
     @State private var projects: [WSProject] = []
+    @State private var choicesMissing = false
     @State private var saving = false
     @FocusState private var titleFocused: Bool
 
@@ -773,6 +774,7 @@ struct NewTaskSheet: View {
                             .foregroundStyle(GS.destructive)
                     }
                 }
+                if choicesMissing { ChoicesMissing { await loadChoices() } }
                 SettingsSection {
                     SettingsPicker("Give to", selection: $agentId) {
                         Text("Nobody yet").tag("")
@@ -809,15 +811,21 @@ struct NewTaskSheet: View {
                 }
             }
             .onAppear { titleFocused = true }
-            .onChange(of: companyId) { agentId = ""; projectId = "" }
-            .task(id: companyId) {
-                guard let company else { return }
-                await model.loadAgents(for: company)
-                projects = ((try? await session.client.wsProjects(companyId: company.id)) ?? []).filter { $0.archivedAt == nil }
-            }
+            .onChange(of: companyId) { agentId = ""; projectId = ""; projects = [] }
+            .task(id: companyId) { await loadChoices() }
         }
         .presentationDetents([.large])
         .interactiveDismissDisabled(unsaved || saving)
+    }
+
+    private func loadChoices() async {
+        guard let company else { return }
+        async let team = model.loadAgents(for: company)
+        let projects = await choices { try await session.client.wsProjects(companyId: company.id) }
+        let arrived = await team && projects != nil
+        guard !Task.isCancelled else { return }
+        if let projects { self.projects = projects.filter { $0.archivedAt == nil } }
+        choicesMissing = !arrived
     }
 
     private func create() async {

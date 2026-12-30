@@ -69,14 +69,13 @@ struct AppLinkTests {
 @Suite struct LeadLinkTests {
     let server = URL(string: "https://gsam.example.ts.net:3100")!
 
-    @Test func defaultLeadOpensTheNativeLeadPicker() {
+    @Test func defaultLeadOpensItsSettingsPage() {
         for text in ["gsam://settings/lead", "gsam://settings/default-lead"] {
-            #expect(AppLink(href: text) == .lead, "\(text)")
-            #expect(AppLink(opening: URL(string: text)!, server: server) == .lead, "\(text)")
+            #expect(AppLink(href: text) == .settings("lead"), "\(text)")
+            #expect(AppLink(opening: URL(string: text)!, server: server) == .settings("lead"), "\(text)")
             // From outside the app it arrives as `open`, through the same routing.
             #expect(DeepLink(url: URL(string: text)!) == .open(text))
         }
-        #expect(AppLink.lead.isScreen)
         #expect(AppLink(href: "gsam://settings/notifications") == .settings("notifications"))
     }
 }
