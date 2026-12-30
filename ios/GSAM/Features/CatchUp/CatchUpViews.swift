@@ -55,16 +55,11 @@ struct ChatCatchUpCard: View {
 
     var body: some View {
         ZStack {
-            switch phase {
-            case let .working(summary):
-                card(summary, done: false)
-            case let .ready(summary):
-                card(summary, done: true)
-            case let .failed(message):
+            if let shown = phase.card {
+                card(shown.summary, done: shown.done)
+            } else if case let .failed(message) = phase {
                 CatchUpQuietFailure(message: message, onDone: onDismiss)
                     .padding(.top, 6)
-            case .idle, .dismissed:
-                EmptyView()
             }
         }
         .animation(reduceMotion ? nil : .snappy, value: phase)
@@ -96,6 +91,7 @@ struct ChatCatchUpCard: View {
                         .font(GS.font(.subheadline))
                         .foregroundStyle(GS.mutedForeground)
                 }
+                .transition(.identity)
             }
             ForEach(Array(bullets.enumerated()), id: \.offset) { _, bullet in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -111,7 +107,7 @@ struct ChatCatchUpCard: View {
                         .contentTransition(reduceMotion ? .identity : .opacity)
                 }
                 .accessibilityElement(children: .combine)
-                .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .top)))
+                .transition(reduceMotion ? .identity : .opacity)
             }
             Text(done ? "Summarised on your \(UIDevice.current.model)" : "Summarising on your \(UIDevice.current.model)…")
                 .font(GS.font(.caption2))
@@ -172,8 +168,9 @@ struct InboxCatchUp: View {
 
     @ViewBuilder
     private var content: some View {
-        switch catchUp.phase {
-        case .idle, .dismissed, .failed:
+        if let shown = catchUp.phase.card {
+            summaryRows(shown.summary, done: shown.done)
+        } else {
             Button { runs += 1 } label: {
                 Label("Catch me up", systemImage: "sparkles")
                     .font(GS.font(.subheadline, .semibold))
@@ -187,10 +184,6 @@ struct InboxCatchUp: View {
             if case let .failed(message) = catchUp.phase {
                 CatchUpQuietFailure(message: message, onDone: catchUp.dismiss)
             }
-        case let .working(summary):
-            summaryRows(summary, done: false)
-        case let .ready(summary):
-            summaryRows(summary, done: true)
         }
     }
 

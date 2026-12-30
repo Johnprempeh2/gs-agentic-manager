@@ -61,6 +61,13 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 188...188, date: "2026-12-30", headline: "Summaries that fill in smoothly",
+              changes: [
+                  "Catch me up and Explain fill in line by line. The finished summary used to slide down over the one being written.",
+                  "A task's status, deliverables and owner sit closer together, so more of the task shows. They are as easy to tap as before.",
+                  "At the largest text sizes, What's new gives its words the full width.",
+              ],
+              tags: [.chat, .tasks, .accessibility, .fixes]),
         Build(builds: 187...187, date: "2026-12-30", headline: "What's new is up to date again",
               changes: [
                   "What's new had stopped at build 96, so nobody was told about anything after it. It now has the best of every build since, and shows you what you missed, once.",

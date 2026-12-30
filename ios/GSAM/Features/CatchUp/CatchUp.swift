@@ -204,6 +204,16 @@ final class CatchUpModel<Summary: Equatable & Sendable> {
         case ready(Summary)
         case failed(String)
         case dismissed
+
+        /// What to show while it writes and once it is done. One value for both,
+        /// so the card fills in; two cases drawn apart slid over each other.
+        var card: (summary: Summary?, done: Bool)? {
+            switch self {
+            case let .working(summary): (summary, false)
+            case let .ready(summary): (summary, true)
+            case .idle, .failed, .dismissed: nil
+            }
+        }
     }
 
     private(set) var phase: Phase = .idle
