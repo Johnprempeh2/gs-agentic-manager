@@ -766,7 +766,6 @@ struct DecisionCardView: View {
                 if isWorking { ProgressView().tint(GS.primaryForeground) }
                 Text(primary.label).multilineTextAlignment(.center)
             }
-            .padding(.vertical, isLarge ? 8 : 0)
             .frame(maxWidth: isLarge ? .infinity : nil)
         }
         .buttonStyle(GSPrimaryButtonStyle())

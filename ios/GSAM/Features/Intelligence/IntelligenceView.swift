@@ -387,7 +387,7 @@ struct IntelligenceView: View {
                 if let effort = idea.effortText { Text(effort).font(GS.font(.caption, .semibold)).foregroundStyle(GS.primary) }
                 Text(idea.title).font(GS.font(.headline, .semibold)).foregroundStyle(GS.foreground)
                 if let why = idea.why { Text(why).intelBody() }
-                HStack(spacing: GS.Space.s) {
+                GSAdaptiveStack(spacing: GS.Space.s) {
                     Button("Make it a task") {
                         Task {
                             if let made = await model.makeTask(idea), let task = made.issueIdentifier ?? made.issueId {
@@ -669,9 +669,9 @@ struct IntelStoryView: View {
             if let action = story.action { part("Do this", tint: GS.limeWash) { Text(action).intelBody() } }
             if let analysis = story.analysis { part("Full analysis") { Text(analysis).intelBody() } }
             if let lens = story.lens { part("What it means for us") { Text(lens).intelBody() } }
-            HStack(spacing: GS.Space.s) {
+            GSAdaptiveStack(spacing: GS.Space.s) {
                 if let url = story.url {
-                    Button("Read the source") { page = WebPage(url: url) }.buttonStyle(GSPrimaryButtonStyle())
+                    Button(story.isTool ? "Visit its website" : "Read the source") { page = WebPage(url: url) }.buttonStyle(GSPrimaryButtonStyle())
                 }
                 IntelAskButton(item: .init(companyId: companyId, draft: "About \"\(story.title)\"\(story.url.map { " (\($0.absoluteString))" } ?? ""): "))
             }

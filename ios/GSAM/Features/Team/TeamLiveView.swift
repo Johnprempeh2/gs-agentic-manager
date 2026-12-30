@@ -68,6 +68,10 @@ struct TeamLiveView: View {
                         .padding(.top, 96)
                 } else {
                     TeamLiveMap(nodes: nodes, links: links, leadId: rows.first(where: \.isLead)?.id, selected: $selected)
+                        // Its names stop growing here, so the space between agents does too.
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        // The whole team fits below the fade and above the mask's lower edge.
+                        .padding(.vertical, 24)
                         // Zoomed in, the map stays below the header and fades
                         // out at its top edge instead of running under the title.
                         .mask {
@@ -77,7 +81,7 @@ struct TeamLiveView: View {
                             }
                         }
                         .padding(.top, 96)
-                        .padding(.bottom, selected == nil || cardBeside ? 24 : 220)
+                        .padding(.bottom, selected == nil || cardBeside ? 0 : 196)
                         .padding(.trailing, selected != nil && cardBeside ? Self.panelWidth + 24 : 0)
                 }
             }
@@ -162,8 +166,10 @@ struct TeamLiveView: View {
                     .foregroundStyle(GS.mutedForeground)
                     .contentTransition(.numericText())
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(0.6)
             }
+            // A bar of a fixed height, so its words stop growing where the system's own bars do.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .frame(maxWidth: .infinity)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)

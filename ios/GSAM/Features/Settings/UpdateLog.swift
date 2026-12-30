@@ -61,6 +61,14 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 184...184, date: "2026-12-30", headline: "The largest text sizes read better",
+              changes: [
+                  "With very large text, a project's name is no longer cut short, and a focus session's title no longer breaks inside a word.",
+                  "Buttons keep some room around their words at those sizes, and \"2 hrs\" stays on one line.",
+                  "Team view shows every agent's initials with very large text, and its top crew name is no longer faded.",
+                  "A tool in Intelligence says \"Visit its website\" instead of \"Read the source\".",
+              ],
+              tags: [.accessibility, .fixes]),
         Build(builds: 183...183, date: "2026-12-30", headline: "Buttons are easier to hit",
               changes: [
                   "About thirty small buttons across the app answer anywhere in the space around them, not only on their words or icon: Not now on Today, Undo, Skip, Desk, Explain, Open the task and the small crosses.",

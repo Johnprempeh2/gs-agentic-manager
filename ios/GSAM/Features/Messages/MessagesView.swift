@@ -435,6 +435,7 @@ struct GSPrimaryButtonStyle: ButtonStyle {
     enum Kind { case rounded, capsule }
     var shape: Kind = .rounded
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     static func colors(enabled: Bool) -> (fill: Color, text: Color) {
         enabled ? (GS.primary, GS.primaryForeground) : (GS.muted, GS.mutedForeground)
@@ -446,6 +447,8 @@ struct GSPrimaryButtonStyle: ButtonStyle {
             .font(GS.font(.body, .semibold))
             .foregroundStyle(colors.text)
             .padding(.horizontal, shape == .rounded ? 16 : 0)
+            // The largest text fills 44 points on its own.
+            .padding(.vertical, shape == .rounded && typeSize.isAccessibilitySize ? GS.Space.s : 0)
             .frame(minHeight: shape == .rounded ? 44 : nil)
             .background {
                 if shape == .capsule {

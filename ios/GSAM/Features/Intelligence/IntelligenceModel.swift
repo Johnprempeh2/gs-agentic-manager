@@ -190,6 +190,9 @@ struct IntelStory: Identifiable, Hashable, Codable, Sendable {
         domain = tool.domain ?? url?.host()
     }
 
+    /// Told by its id, so tools saved before this read right too.
+    var isTool: Bool { id.hasPrefix("tool-") }
+
     /// The story to read after this one, and its place in the list from 1.
     static func next(after story: IntelStory, in list: [IntelStory]) -> (story: IntelStory, place: Int)? {
         guard let index = list.firstIndex(of: story), index + 1 < list.count else { return nil }
