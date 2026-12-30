@@ -86,6 +86,7 @@ struct WSDealDetailView: View {
     @State private var history: LoadState<WSClientHistory> = .loading
     @State private var openLink: AppLink?
     @State private var openFile: ChatAttachment?
+    @State private var log: ContactLog?
 
     private var deal: WSCaseRow? { model.deal(dealId) }
     private var client: WSLink<WSOrganisation>? { deal.flatMap { model.client(for: $0) } }
@@ -139,6 +140,7 @@ struct WSDealDetailView: View {
         .task(id: deal == nil) { if deal == nil { await find() } }
         .appLink($openLink, session: model.session, onSessionEnded: model.onSessionEnded, push: true)
         .filePreview(item: $openFile)
+        .logsContact($log, client: client, dealId: dealId, people: atClient, session: model.session) { Task { await loadStory() } }
         .task(id: client?.item.id) { await loadClientPeople() }
         .refreshable { await model.load(); await loadEvents(); await loadPeople(); await loadClientPeople(); await loadStory() }
     }
@@ -275,7 +277,17 @@ struct WSDealDetailView: View {
         case let .failed(message): SettingsSection("Calls, notes and emails") { Text(message).foregroundStyle(GS.mutedForeground) }
         case let .loaded(history):
             let contact = history.contact, files = history.files ?? []
-            if !contact.isEmpty { SettingsSection("Calls, notes and emails") { WSContactRows(name: deal?.case.title ?? "Deal", entries: contact) } }
+            if !contact.isEmpty || client != nil {
+                SettingsSection("Calls, notes and emails") {
+                    WSContactRows(name: deal?.case.title ?? "Deal", entries: contact, remove: client.map { client in
+                        { entry in
+                            try await model.session.client.removeContactLog(entry.id, companyId: client.company.id, clientId: client.item.id)
+                            await loadStory()
+                        }
+                    })
+                    if client != nil { LogContactRow(log: $log) }
+                }
+            }
             if !files.isEmpty { SettingsSection("Files") { WSContactFileRows(files: files, opening: $openFile) } }
         }
     }

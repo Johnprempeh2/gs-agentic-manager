@@ -588,6 +588,7 @@ struct WSClientDetailView: View {
     @State private var history: LoadState<WSClientHistory> = .loading
     @State private var openLink: AppLink?
     @State private var openFile: ChatAttachment?
+    @State private var log: ContactLog?
     @State private var error: String?
     @State private var addsContact = false
     @State private var editing: WSLink<WSOrganisation>?
@@ -703,6 +704,7 @@ struct WSClientDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .appLink($openLink, session: session, onSessionEnded: onSessionEnded, push: true)
         .filePreview(item: $openFile)
+        .logsContact($log, client: WSLink(company: link.company, item: org), people: contacts, session: session) { Task { await load() } }
         .refreshable { await load() }
         .task { await load() }
         .toolbar {
@@ -764,7 +766,13 @@ struct WSClientDetailView: View {
     private func story(_ history: WSClientHistory) -> some View {
         let work = history.work, contact = history.contact, files = history.files ?? []
         if !work.isEmpty { WSCard(title: "Work") { WSWorkRows(work: work, prefix: link.company.issuePrefix) { openLink = $0 } } }
-        if !contact.isEmpty { WSCard(title: "Calls, notes and emails") { WSContactRows(name: org.name, entries: contact) } }
+        WSCard(title: "Calls, notes and emails") {
+            WSContactRows(name: org.name, entries: contact) { entry in
+                try await session.client.removeContactLog(entry.id, companyId: link.company.id, clientId: org.id)
+                await load()
+            }
+            LogContactRow(log: $log)
+        }
         if let notes = org.notes?.trimmed, !notes.isEmpty {
             WSCard(title: "Notes") { Text(notes).font(GS.font(.subheadline)).foregroundStyle(GS.foreground).textSelection(.enabled) }
         }

@@ -8,6 +8,7 @@ enum DemoWorkspace {
         if method == "POST" {
             if path.hasPrefix("/api/cases/"), path.hasSuffix("/transition") { return "{}" }
             if path.contains("/deliverables/"), path.hasSuffix("/opened") { return "{}" }
+            if path.contains("/organisations/"), path.hasSuffix("/timeline") { return "{}" }
             return nil
         }
         switch path {
