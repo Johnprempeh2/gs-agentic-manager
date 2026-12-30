@@ -305,7 +305,7 @@ struct TaskEmailSection: View {
                     delivery(written)
                     if let task = written.issueId {
                         Button("Open its task") { if let url = URL(string: "/issues/\(task)") { openURL(url) } }
-                            .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary).frame(minHeight: 44)
+                            .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary).buttonStyle(.gsTap)
                     }
                 }
                 Button { replying = true } label: {
@@ -335,7 +335,7 @@ struct TaskEmailSection: View {
             if message.text.count > 220 {
                 Button(expanded ? "Show less" : "Show more") { expanded.toggle() }
                     .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary)
-                    .frame(minHeight: 44)
+                    .buttonStyle(.gsTap)
             }
         }
     }
@@ -355,8 +355,8 @@ struct TaskEmailSection: View {
             // Only what is still in the task's own thread can be settled.
             if delivery.outcome == "uncertain", model.thread != nil {
                 GSAdaptiveStack(spacing: 16) {
-                    Button("It was not sent") { Task { await model.settle(delivery) } }.frame(minHeight: 44)
-                    Button("It was sent") { messageId = ""; settling = delivery }.frame(minHeight: 44)
+                    Button("It was not sent") { Task { await model.settle(delivery) } }.buttonStyle(.gsTap)
+                    Button("It was sent") { messageId = ""; settling = delivery }.buttonStyle(.gsTap)
                 }
                 .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary)
                 .disabled(model.sending)
@@ -405,7 +405,7 @@ private struct TaskEmailCompose: View {
                     if let agentWords, model.text.isEmpty {
                         Button { model.text = TaskEmailModel.plain(agentWords) } label: {
                             Label("Start from \(agentName)'s last message", systemImage: "text.insert")
-                                .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary).frame(minHeight: 44)
+                                .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary).frame(minHeight: 44).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }

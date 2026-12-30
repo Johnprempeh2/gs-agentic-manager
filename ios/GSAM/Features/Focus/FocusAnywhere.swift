@@ -168,7 +168,7 @@ struct PickUpCard: View {
                         FocusSessionRow(session: row.session, leadName: leadName(row.session.workingTask ?? row.session.task), project: row.project.item)
                             .padding(.horizontal, GS.Space.l)
                             .padding(.vertical, GS.Space.s)
-                            .frame(minHeight: GS.Size.row)
+                            .frame(minHeight: GS.Size.row).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     if row.id != shown.last?.id { Divider().overlay(GS.border).padding(.leading, 66) }

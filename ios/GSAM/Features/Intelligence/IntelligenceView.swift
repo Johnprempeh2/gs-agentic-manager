@@ -374,7 +374,7 @@ struct IntelligenceView: View {
                 Text("Put away").font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
                 Spacer()
                 Button("Undo") { Task { await model.restore(dismissed); self.dismissed = nil } }
-                    .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary).frame(minHeight: GS.Size.control)
+                    .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary).buttonStyle(.gsTap)
             }
             .padding(.horizontal, GS.Space.l)
             .gsGlass(cornerRadius: GS.Radius.card)
@@ -400,7 +400,7 @@ struct IntelligenceView: View {
                         Task { await model.dismiss(idea); if !model.openIdeas.contains(where: { $0.id == idea.id }) { dismissed = idea } }
                     }
                     .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary)
-                    .padding(.horizontal, GS.Space.s).frame(minHeight: GS.Size.control)
+                    .buttonStyle(.gsTap(inset: GS.Space.s))
                 }
                 .disabled(model.busy.contains(idea.id))
             }

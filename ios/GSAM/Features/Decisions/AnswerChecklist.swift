@@ -828,7 +828,7 @@ private struct DraftReviewPage: View {
                     Button("Undo my edits") { context.model.drafts[context.item.id] = nil }
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.primary)
-                        .frame(minHeight: 44)
+                        .buttonStyle(.gsTap)
                 }
             }
             .disabled(context.sending)

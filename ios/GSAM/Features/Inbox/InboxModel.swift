@@ -149,9 +149,13 @@ final class InboxModel: FreshLoading {
         let threads = threads
         return threads.rows.compactMap { row -> UpdateStack? in
             let tasks = [row] + (threads.folded[row.id] ?? [])
-            let events = tasks.flatMap { task in
-                (updates?[task.id] ?? []).filter { group == nil || $0.kind.group == group }.map { UpdateStack.Event(update: $0, row: task) }
-            }.sorted { $0.update.createdAt > $1.update.createdAt }
+            var events: [UpdateStack.Event] = []
+            for task in tasks {
+                for update in updates?[task.id] ?? [] where group == nil || update.kind.group == group {
+                    events.append(.init(update: update, row: task))
+                }
+            }
+            events.sort { $0.update.createdAt > $1.update.createdAt }
             let unread = row.task.isUnreadForMe == true
             guard !events.isEmpty || (group == nil && (updates == nil || unread || filter == .recent)) else { return nil }
             return UpdateStack(row: row, events: events, subtasks: tasks.count - 1)

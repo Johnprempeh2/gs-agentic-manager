@@ -294,7 +294,7 @@ struct ChatFindBar: View {
         case let .failed(reason):
             Button { Task { await find.searchOlder() } } label: {
                 Label("Older messages did not load. Try again.", systemImage: "exclamationmark.circle")
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
             }
             .font(GS.font(.footnote, .semibold))
             .foregroundStyle(GS.destructive)

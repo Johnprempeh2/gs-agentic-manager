@@ -265,7 +265,7 @@ struct NewToGSAMView: View {
                 Text("This opens an email for you to check and send. Greatstone uses it to reply to you.")
                     .font(GS.font(.caption)).foregroundStyle(GS.mutedForeground)
                 Button("Privacy policy") { web = WebPage(url: GSAMEnquiry.privacy) }
-                    .font(GS.font(.caption, .semibold)).foregroundStyle(GS.primary).frame(minHeight: GS.Size.control)
+                    .font(GS.font(.caption, .semibold)).foregroundStyle(GS.primary).buttonStyle(.gsTap)
             }
             .padding(.horizontal, GS.Space.s)
         }
