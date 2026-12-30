@@ -80,6 +80,12 @@ struct WSDealDetailView: View {
     @State private var addsPerson = false
     @State private var isAdding = false
     @State private var addFailure: String?
+    /// Why the deal is not here, once looked for.
+    @State private var missing: String?
+    @State private var work = WSLinkedWork()
+    @State private var history: LoadState<WSClientHistory> = .loading
+    @State private var openLink: AppLink?
+    @State private var openFile: ChatAttachment?
 
     private var deal: WSCaseRow? { model.deal(dealId) }
     private var client: WSLink<WSOrganisation>? { deal.flatMap { model.client(for: $0) } }
@@ -88,8 +94,12 @@ struct WSDealDetailView: View {
         Group {
             if let deal {
                 content(deal)
+            } else if let missing {
+                GSEmptyState(title: "Could not open this deal", symbol: "briefcase", message: missing) {
+                    Button("Try again") { Task { await find() } }.buttonStyle(GSPrimaryButtonStyle())
+                }
             } else {
-                GSEmptyState(title: "Deal closed or moved", symbol: "briefcase", message: "It is no longer open on this board.") { EmptyView() }
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .gsTopGlow(height: 420)
@@ -124,8 +134,13 @@ struct WSDealDetailView: View {
         // Again after each move, so the history has it.
         .task(id: model.moves) { await loadEvents() }
         .task { await loadPeople() }
+        .task { await loadStory() }
+        // Not on the board (it is finished, or the board is not here yet): ask for this one.
+        .task(id: deal == nil) { if deal == nil { await find() } }
+        .appLink($openLink, session: model.session, onSessionEnded: model.onSessionEnded, push: true)
+        .filePreview(item: $openFile)
         .task(id: client?.item.id) { await loadClientPeople() }
-        .refreshable { await model.load(); await loadEvents(); await loadPeople(); await loadClientPeople() }
+        .refreshable { await model.load(); await loadEvents(); await loadPeople(); await loadClientPeople(); await loadStory() }
     }
 
     private func content(_ deal: WSCaseRow) -> some View {
@@ -138,7 +153,7 @@ struct WSDealDetailView: View {
                         .foregroundStyle(GS.foreground)
                     GSAdaptiveStack(spacing: 8) {
                         if let stage = deal.stage?.name ?? model.stages[safe: stageIndex]?.name {
-                            WSPill(text: stage, symbol: "flag", color: GS.primary)
+                            WSPill(text: stage, symbol: deal.case.terminalKind == nil ? "flag" : "flag.checkered", color: GS.primary)
                         }
                         if let amount = deal.amountText { WSPill(text: amount, symbol: "banknote", color: GS.primary) }
                     }
@@ -183,7 +198,7 @@ struct WSDealDetailView: View {
 
             peopleSection(company: client?.item.name ?? "")
 
-            SettingsSection("Move to") {
+            if !model.stages.isEmpty { SettingsSection("Move to") {
                 ForEach(Array(model.stages.enumerated()), id: \.element.id) { index, stage in
                     // The current stage is a plain row, so the plain button style does not dim it.
                     if index == stageIndex {
@@ -208,7 +223,7 @@ struct WSDealDetailView: View {
                         .accessibilityLabel("Move to \(stage.name)")
                     }
                 }
-            }
+            } }
 
             let fields = Self.fieldRows(deal.case.fields, model.pipeline.fieldDefinitions ?? [])
             if !fields.isEmpty {
@@ -221,6 +236,12 @@ struct WSDealDetailView: View {
                     }
                 }
             }
+
+            if !work.isEmpty {
+                SettingsSection("Work") { WSWorkRows(work: work, prefix: model.company?.issuePrefix) { openLink = $0 } }
+            }
+
+            storySections
 
             SettingsSection("History") {
                 switch events {
@@ -245,6 +266,18 @@ struct WSDealDetailView: View {
             }
         }
         .sensoryFeedback(.success, trigger: model.moves)
+    }
+
+    @ViewBuilder
+    private var storySections: some View {
+        switch history {
+        case .loading: EmptyView()
+        case let .failed(message): SettingsSection("Calls, notes and emails") { Text(message).foregroundStyle(GS.mutedForeground) }
+        case let .loaded(history):
+            let contact = history.contact, files = history.files ?? []
+            if !contact.isEmpty { SettingsSection("Calls, notes and emails") { WSContactRows(name: deal?.case.title ?? "Deal", entries: contact) } }
+            if !files.isEmpty { SettingsSection("Files") { WSContactFileRows(files: files, opening: $openFile) } }
+        }
     }
 
     private var home: ContactHome { .deal(id: dealId, title: deal?.case.title ?? "Deal") }
@@ -302,16 +335,19 @@ struct WSDealDetailView: View {
         var rows: [(place: Int, label: String, text: String)] = []
         for (key, value) in fields ?? [:] where !skip.contains(key) {
             let place = definitions.firstIndex { $0.key == key }
-            let text: String? = switch value {
-            case let .string(s): s.isEmpty ? nil : place.map { definitions[$0].type } == "date" ? WSDay.label(s) ?? s : s
-            case let .number(n): n.formatted()
-            case let .bool(b): b ? "Yes" : "No"
-            case let .array(items): items.isEmpty ? nil : choices(items) ?? "\(items.count) items"
-            case .object, .null: nil
-            }
-            if let text { rows.append((place ?? definitions.count, place.map { definitions[$0].label } ?? humanize(key), text)) }
+            if let text = text(value, isDate: place.map { definitions[$0].type } == "date") { rows.append((place ?? definitions.count, place.map { definitions[$0].label } ?? humanize(key), text)) }
         }
         return rows.sorted { ($0.place, $0.label) < ($1.place, $1.label) }.map { ($0.label, $0.text) }
+    }
+
+    static func text(_ value: JSONValue, isDate: Bool = false) -> String? {
+        switch value {
+        case let .string(s): s.isEmpty ? nil : isDate ? WSDay.label(s) ?? s : s
+        case let .number(n): n.formatted()
+        case let .bool(b): b ? "Yes" : "No"
+        case let .array(items): items.isEmpty ? nil : choices(items) ?? "\(items.count) items"
+        case .object, .null: nil
+        }
     }
 
     /// "Photos, Film"; nil when the list holds anything but words.
@@ -333,6 +369,25 @@ struct WSDealDetailView: View {
 
     private func loadEvents() async { await load($events) { try await $0.wsDealEvents(id: dealId) } }
     private func loadPeople() async { await load($people) { try await $0.dealContacts(dealId) } }
+
+    /// The work is an extra: a server that cannot say leaves it out.
+    private func loadStory() async {
+        async let linked = try? model.session.client.wsDealWork(id: dealId)
+        await load($history) { try await $0.wsDealHistory(id: dealId) }
+        if let linked = await linked { work = linked }
+    }
+
+    private func find() async {
+        missing = nil
+        do {
+            try await model.find(dealId)
+        } catch is CancellationError {
+        } catch GSAMError.signedOut {
+            model.onSessionEnded()
+        } catch {
+            missing = error.localizedDescription
+        }
+    }
 
     private func load<Value>(_ state: Binding<LoadState<Value>>, _ read: (GSAMClient) async throws -> Value) async {
         do {

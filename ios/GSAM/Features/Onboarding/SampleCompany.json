@@ -90,6 +90,13 @@
     {"type": "user", "id": "sam", "name": "Sam"}, {"type": "user", "id": "priya", "name": "Priya Shah"}, {"type": "agent", "id": "noah", "name": "Noah"}, {"type": "agent", "id": "ada", "name": "Ada"}]},
   "clients": [
     {"id": "lumen", "name": "Lumen Events", "status": "prospect", "industry": "Events", "country": "United Kingdom", "tags": ["Spring launch"], "at": "@-42m",
+     "notes": "Dana decides, Marco plans the day. They like short emails and quick calls.",
+     "timeline": [
+       {"id": "tl1", "kind": "activity", "activityType": "meeting", "subject": "Walk round the venue", "body": null, "occurredAt": "@+4320m", "durationMinutes": 45, "done": false, "ownerName": "Sam", "contactName": "Marco Bell", "deal": "d1"},
+       {"id": "tl2", "kind": "call", "activityType": null, "subject": null, "body": "Happy with the date. Wants the price for 120 guests in writing before she asks her director.", "occurredAt": "@-2880m", "durationMinutes": 12, "done": null, "ownerName": "Noah", "contactName": "Dana Ellis", "deal": "d1"},
+       {"id": "tl3", "kind": "note", "activityType": null, "subject": "What went wrong last year", "body": "The photos came two weeks late and nobody told them.\nThe band was too loud for the speeches.\nThe caterer ran out of the vegetarian option by eight.\nDana wants one person to ring on the day, not three.", "occurredAt": "@-8640m", "durationMinutes": null, "done": null, "ownerName": "Noah", "contactName": null, "deal": null},
+       {"id": "tl4", "kind": "email", "activityType": null, "subject": "Your spring launch", "body": "Thank you for the call. Here are three evenings that work for us.", "occurredAt": "@-14400m", "durationMinutes": null, "done": null, "ownerName": "Noah", "contactName": "Dana Ellis", "deal": "d1"},
+       {"id": "tl5", "kind": "stage_change", "activityType": null, "subject": "Meeting to Proposal", "body": null, "occurredAt": "@-2880m", "durationMinutes": null, "done": null, "ownerName": null, "contactName": null, "deal": "d1"}],
      "contacts": [{"id": "c1", "name": "Dana Ellis", "role": "Head of Events", "email": null, "phone": null}, {"id": "c2", "name": "Marco Bell", "role": "Producer", "email": null, "phone": null}]},
     {"id": "brook", "name": "Brook & Co", "status": "client", "industry": "Retail", "country": "United Kingdom", "tags": ["Contract ends soon"], "at": "@-90m", "contacts": [{"id": "c3", "name": "Ellen Brook", "role": "Owner", "email": null, "phone": null}]},
     {"id": "fern", "name": "Fern & Field", "status": "prospect", "industry": "Food", "country": "United Kingdom", "tags": [], "at": "@-6400m", "contacts": [{"id": "c4", "name": "Joe Hart", "role": "Marketing", "email": null, "phone": null}]},
@@ -98,10 +105,11 @@
   ],
   "stages": [["lead", "First contact"], ["meeting", "Meeting"], ["proposal", "Proposal"], ["agreed", "Agreed"]],
   "deals": [
-    {"id": "d1", "title": "Lumen spring launch", "summary": "Launch day for 120 people, with photos and a short film.", "stage": "proposal", "client": "lumen", "value": 8400, "days": 2, "fields": {"eventDay": "2027-04-16", "guests": 120, "extras": ["Photos", "Film"], "source": "A friend"}},
+    {"id": "d1", "title": "Lumen spring launch", "summary": "Launch day for 120 people, with photos and a short film.", "stage": "proposal", "client": "lumen", "project": "launch", "value": 8400, "days": 2, "fields": {"eventDay": "2027-04-16", "guests": 120, "extras": ["Photos", "Film"], "source": "A friend"}},
     {"id": "d2", "title": "Brook & Co, second year", "summary": "Renew the contract before it ends in three weeks.", "stage": "meeting", "client": "brook", "value": 12000, "days": 16, "fields": {"source": "Worked with us before"}},
     {"id": "d3", "title": "Fern & Field tasting evening", "summary": "One evening in early summer.", "stage": "meeting", "client": "fern", "value": 3200, "days": 4},
-    {"id": "d4", "title": "Copper Lane opening night", "summary": "They like the studio's work. No date yet.", "stage": "lead", "client": "copper", "value": null, "days": 6}
+    {"id": "d4", "title": "Copper Lane opening night", "summary": "They like the studio's work. No date yet.", "stage": "lead", "client": "copper", "value": null, "days": 6},
+    {"id": "d5", "title": "Brook & Co, first year", "summary": "Twelve monthly photo days. Finished on time.", "stage": "agreed", "terminal": "done", "client": "brook", "value": 9600, "days": 330}
   ],
   "dealFields": [
     {"id": "f1", "key": "eventDay", "label": "Event day", "type": "date"},

@@ -647,7 +647,7 @@ struct CheckInSheet: View {
 
 /// What a client's page lets a person change.
 struct ClientDraft: Equatable {
-    var name, website, phone, email, industry, country, status: String
+    var name, website, phone, email, industry, country, status, notes: String
 
     init(_ org: WSOrganisation) {
         name = org.name
@@ -657,6 +657,7 @@ struct ClientDraft: Equatable {
         industry = org.industry ?? ""
         country = org.country ?? ""
         status = org.status ?? ""
+        notes = org.notes ?? ""
     }
 
     func changes(from org: WSOrganisation) -> [String: JSONValue] {
@@ -665,7 +666,7 @@ struct ClientDraft: Equatable {
         let site = org.website.flatMap(CreateCheck.optional) == nil && CreateCheck.optional(website) == nil ? "domain" : "website"
         return CreateCheck.changes([
             ("name", old.name, name), (site, old.website, website), ("phone", old.phone, phone), ("email", old.email, email),
-            ("industry", old.industry, industry), ("country", old.country, country), ("status", old.status, status),
+            ("industry", old.industry, industry), ("country", old.country, country), ("status", old.status, status), ("notes", old.notes, notes),
         ])
     }
 }
@@ -704,6 +705,7 @@ struct EditClientSheet: View {
             SettingsSection("About") {
                 SettingsField(title: "Industry", text: $draft.industry)
                 SettingsField(title: "Country", text: $draft.country).textContentType(.countryName)
+                SettingsField(title: "Notes", text: $draft.notes, prompt: "What to remember about them", lines: 3 ... 10)
             }
             if link.item.archivedAt == nil {
                 ArchiveSection(noun: "client", unsaved: draft != ClientDraft(link.item), isDisabled: saving) {
