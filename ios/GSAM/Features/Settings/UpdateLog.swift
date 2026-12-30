@@ -61,6 +61,17 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 197...197, date: "2026-12-30", headline: "Put it off, and bring it back",
+              changes: [
+                  "Not now asks until when: until tomorrow, for a week, or until you bring it back.",
+                  "In One at a time, a swipe left only skips the card, and Not now has Skip as well. Before, a swipe paused the whole task.",
+                  "Your Desk keeps what you put off under Put off, with the day it comes back and a Bring back button. Before, only the website had the way back.",
+                  "A paused task says so on its page, with Bring back beside it. That goes for a task you moved to Backlog too.",
+                  "When a change on a task page does not go through, the page says why, wherever you opened it from.",
+                  "Your Desk refreshes when you close a page you opened from it.",
+                  "The sample company has Not now as well.",
+              ],
+              tags: [.decisions, .tasks, .fixes]),
         Build(builds: 196...196, date: "2026-12-30", headline: "One at a time tells you what you skipped",
               changes: [
                   "When you go through your decisions one at a time and skip some, the end says how many still wait and lets you look at them again. Before, it said All clear.",

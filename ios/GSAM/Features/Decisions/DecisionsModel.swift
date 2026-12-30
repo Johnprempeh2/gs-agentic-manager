@@ -77,6 +77,44 @@ final class DecisionsModel: FreshLoading {
         if case .loaded = state { count } else { nil }
     }
 
+    /// Tasks put off with Not now: they left the cards, and no agent works on them.
+    private(set) var putOff: [TaskRow] = []
+
+    /// For the Desk only. A company that does not answer keeps what it showed.
+    func loadPutOff() async {
+        var rows: [TaskRow] = []
+        for company in session.companies {
+            if let tasks = try? await session.client.putOffTasks(companyId: company.id) {
+                rows += tasks.map { TaskRow(company: company, task: $0, agent: nil, names: [:]) }
+            } else {
+                rows += putOff.filter { $0.company.id == company.id }
+            }
+        }
+        if !Task.isCancelled { putOff = rows }
+    }
+
+    /// Back where it was before Not now; its card returns if it still needs a person.
+    @discardableResult
+    func bringBack(_ row: TaskRow) async -> Bool {
+        guard !working.contains(row.id) else { return false }
+        working.insert(row.id)
+        defer { working.remove(row.id) }
+        do {
+            _ = try await session.client.bringBack(taskId: row.id)
+        } catch GSAMError.server(status: 409, _) {
+            // It is back already: its day came, or someone else was quicker.
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+            return false
+        } catch {
+            actionError = "\(row.task.title) did not come back. \(error.localizedDescription)"
+            return false
+        }
+        putOff.removeAll { $0.id == row.id }
+        await load()
+        return true
+    }
+
     func load() async {
         if case .failed = state { state = .loading }
         let client = session.client
