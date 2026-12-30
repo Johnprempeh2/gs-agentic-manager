@@ -589,6 +589,7 @@ struct WSClientDetailView: View {
     @State private var openLink: AppLink?
     @State private var openFile: ChatAttachment?
     @State private var log: ContactLog?
+    @State private var taskFrom: WSContactEntry?
     @State private var error: String?
     @State private var addsContact = false
     @State private var editing: WSLink<WSOrganisation>?
@@ -600,6 +601,7 @@ struct WSClientDetailView: View {
 
     private var org: WSOrganisation { detail?.organisation ?? link.item }
     private var contacts: [WSContact] { detail?.contacts ?? org.keyContacts ?? [] }
+    private var place: WSContactPlace { WSContactPlace(client: WSLink(company: link.company, item: org), session: session, onSessionEnded: onSessionEnded, reload: load) }
 
     var body: some View {
         ScrollView {
@@ -702,9 +704,10 @@ struct WSClientDetailView: View {
         .gsTitleAfterScroll(org.name, past: 60)
         .pageLink(org.name, "organisations/\(org.id)", company: link.company)
         .navigationBarTitleDisplayMode(.inline)
+        .makesTask(from: $taskFrom, place: place, openLink: $openLink)
         .appLink($openLink, session: session, onSessionEnded: onSessionEnded, push: true)
         .filePreview(item: $openFile)
-        .logsContact($log, client: WSLink(company: link.company, item: org), people: contacts, session: session) { Task { await load() } }
+        .logsContact($log, place: place, people: contacts, taskFrom: $taskFrom)
         .refreshable { await load() }
         .task { await load() }
         .toolbar {
@@ -767,10 +770,7 @@ struct WSClientDetailView: View {
         let work = history.work, contact = history.contact, files = history.files ?? []
         if !work.isEmpty { WSCard(title: "Work") { WSWorkRows(work: work, prefix: link.company.issuePrefix) { openLink = $0 } } }
         WSCard(title: "Calls, notes and emails") {
-            WSContactRows(name: org.name, entries: contact) { entry in
-                try await session.client.removeContactLog(entry.id, companyId: link.company.id, clientId: org.id)
-                await load()
-            }
+            WSContactRows(name: org.name, entries: contact, place: place, taskFrom: $taskFrom)
             LogContactRow(log: $log)
         }
         if let notes = org.notes?.trimmed, !notes.isEmpty {

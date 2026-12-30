@@ -87,6 +87,7 @@ struct WSDealDetailView: View {
     @State private var openLink: AppLink?
     @State private var openFile: ChatAttachment?
     @State private var log: ContactLog?
+    @State private var taskFrom: WSContactEntry?
 
     private var deal: WSCaseRow? { model.deal(dealId) }
     private var client: WSLink<WSOrganisation>? { deal.flatMap { model.client(for: $0) } }
@@ -140,7 +141,8 @@ struct WSDealDetailView: View {
         .task(id: deal == nil) { if deal == nil { await find() } }
         .appLink($openLink, session: model.session, onSessionEnded: model.onSessionEnded, push: true)
         .filePreview(item: $openFile)
-        .logsContact($log, client: client, dealId: dealId, people: atClient, session: model.session) { Task { await loadStory() } }
+        .makesTask(from: $taskFrom, place: place, openLink: $openLink)
+        .logsContact($log, place: place, people: atClient, taskFrom: $taskFrom)
         .task(id: client?.item.id) { await loadClientPeople() }
         .refreshable { await model.load(); await loadEvents(); await loadPeople(); await loadClientPeople(); await loadStory() }
     }
@@ -279,17 +281,16 @@ struct WSDealDetailView: View {
             let contact = history.contact, files = history.files ?? []
             if !contact.isEmpty || client != nil {
                 SettingsSection("Calls, notes and emails") {
-                    WSContactRows(name: deal?.case.title ?? "Deal", entries: contact, remove: client.map { client in
-                        { entry in
-                            try await model.session.client.removeContactLog(entry.id, companyId: client.company.id, clientId: client.item.id)
-                            await loadStory()
-                        }
-                    })
+                    WSContactRows(name: deal?.case.title ?? "Deal", entries: contact, place: place, taskFrom: $taskFrom)
                     if client != nil { LogContactRow(log: $log) }
                 }
             }
             if !files.isEmpty { SettingsSection("Files") { WSContactFileRows(files: files, opening: $openFile) } }
         }
+    }
+
+    private var place: WSContactPlace? {
+        client.map { WSContactPlace(client: $0, dealId: dealId, session: model.session, onSessionEnded: model.onSessionEnded, reload: loadStory) }
     }
 
     private var home: ContactHome { .deal(id: dealId, title: deal?.case.title ?? "Deal") }

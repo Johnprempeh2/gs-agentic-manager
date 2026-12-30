@@ -34,6 +34,7 @@ struct WSContactEntry: Decodable, Equatable, Identifiable, Sendable {
     var done: Bool?
     var ownerName: String?
     var contactName: String?
+    var caseId: String?
 
     /// "call" for a call, and for an activity that was one.
     private var type: String { (kind == "activity" ? activityType.flatMap(CreateCheck.optional) ?? kind : kind).lowercased() }
@@ -60,6 +61,13 @@ struct WSContactEntry: Decodable, Equatable, Identifiable, Sendable {
         return [title == typeLabel ? nil : typeLabel, isPlanned ? "Planned" : nil, occurredAt?.formatted(date: .abbreviated, time: isPlanned ? .shortened : .omitted),
                 durationMinutes.flatMap { $0 > 0 ? "\($0) min" : nil }, CreateCheck.optional(people)]
             .compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// What a task made from it starts with: where it comes from, then what was said.
+    func brief(client: String) -> String {
+        let who = contactName.map { type == "note" ? " about \($0)" : " with \($0)" } ?? ""
+        let from = ["From: \(type)\(who)", client, occurredAt?.formatted(date: .abbreviated, time: .omitted)].compactMap { $0 }.joined(separator: ", ")
+        return [from, [subject, body].compactMap { $0.flatMap(CreateCheck.optional) }.joined(separator: "\n")].filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
     func matches(_ words: String) -> Bool {
@@ -169,13 +177,14 @@ struct WSWorkRows: View {
 struct WSContactRows: View {
     let name: String
     let entries: [WSContactEntry]
-    /// Nil where there is no client to take it from.
-    var remove: ((WSContactEntry) async throws -> Void)?
+    /// Nil on a deal with no client: they can only be read.
+    let place: WSContactPlace?
+    @Binding var taskFrom: WSContactEntry?
 
     var body: some View {
-        ForEach(entries.prefix(3)) { WSContactEntryRow(entry: $0, remove: remove) }
+        ForEach(entries.prefix(3)) { WSContactEntryRow(entry: $0, place: place, taskFrom: $taskFrom) }
         if entries.count > 3 {
-            NavigationLink { WSContactPage(name: name, entries: entries, remove: remove) } label: { WSMoreRow.label("See all \(entries.count)") }.buttonStyle(.plain)
+            NavigationLink { WSContactPage(name: name, entries: entries, place: place) } label: { WSMoreRow.label("See all \(entries.count)") }.buttonStyle(.plain)
         }
     }
 }
@@ -204,7 +213,8 @@ struct WSContactFileRows: View {
 /// A long note shows its start; a tap opens the rest.
 struct WSContactEntryRow: View {
     let entry: WSContactEntry
-    var remove: ((WSContactEntry) async throws -> Void)?
+    let place: WSContactPlace?
+    @Binding var taskFrom: WSContactEntry?
     @State private var isOpen = false
     @State private var asks = false
     @State private var isRemoving = false
@@ -223,15 +233,16 @@ struct WSContactEntryRow: View {
                 } else {
                     label
                 }
-                if entry.isOurs, let remove { more(remove) }
+                if let place { more(place) }
             }
             if let failure { Text(failure).font(GS.font(.footnote)).foregroundStyle(GS.destructive) }
         }
     }
 
-    private func more(_ remove: @escaping (WSContactEntry) async throws -> Void) -> some View {
+    private func more(_ place: WSContactPlace) -> some View {
         Menu {
-            Button("Remove", systemImage: "trash", role: .destructive) { asks = true }
+            Button("Make a task", systemImage: "checklist") { taskFrom = entry }
+            if entry.isOurs { Button("Remove", systemImage: "trash", role: .destructive) { asks = true } }
         } label: {
             Image(systemName: "ellipsis").foregroundStyle(GS.mutedForeground)
                 .frame(width: GS.Size.control, height: GS.Size.control)
@@ -242,7 +253,7 @@ struct WSContactEntryRow: View {
         .accessibilityLabel("More for \(entry.title)")
         .confirmationDialog("Remove this \(entry.typeLabel.lowercased())?", isPresented: $asks, titleVisibility: .visible) {
             Button("Remove", role: .destructive) {
-                Task { _ = await attempt($isRemoving, $failure) { try await remove(entry) } }
+                Task { _ = await attempt($isRemoving, $failure) { try await place.remove(entry) } }
             }
         } message: { Text("It goes from the client\u{2019}s page for everyone. This cannot be undone.") }
     }
@@ -309,11 +320,24 @@ private struct WSMoreRow: View {
 private struct WSContactPage: View {
     let name: String
     let entries: [WSContactEntry]
-    let remove: ((WSContactEntry) async throws -> Void)?
+    let place: WSContactPlace?
+    /// Its own, not the page's below: a page that is covered cannot open a sheet.
+    @State private var taskFrom: WSContactEntry?
+    @State private var openLink: AppLink?
     @State private var search = ""
     @FocusState private var searchFocused: Bool
 
     var body: some View {
+        if let place {
+            // Over it, not pushed: this page is not on the stack's own path, so a pushed one would replace it.
+            list.appLink($openLink, session: place.session, onSessionEnded: place.onSessionEnded)
+        } else {
+            list
+        }
+    }
+
+    @ViewBuilder
+    private var list: some View {
         let found = entries.filter { $0.matches(search.trimmed) }
         List {
             SearchField(text: $search, prompt: "Search calls, notes and emails", focused: $searchFocused)
@@ -321,7 +345,7 @@ private struct WSContactPage: View {
                 .wsHeaderRow()
             if found.isEmpty { GSNoMatch(title: "Nothing matches", message: "Try another word.") }
             ForEach(found) { entry in
-                WSContactEntryRow(entry: entry, remove: remove)
+                WSContactEntryRow(entry: entry, place: place, taskFrom: $taskFrom)
                     .padding(16)
                     .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(GS.card))
                     .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(GS.border))
@@ -335,5 +359,6 @@ private struct WSContactPage: View {
         .gsTopGlow(height: 420)
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
+        .makesTask(from: $taskFrom, place: place, openLink: $openLink)
     }
 }

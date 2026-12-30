@@ -230,10 +230,14 @@ actor SampleServer: HTTPTransport {
         case "GET pipelines/*/cases": return openDeals.map(deal)
         case "GET cases/*": return row("deals", call.id(1)).map(deal)
         case "GET cases/*/issue-links": return dealTasks(row("deals", call.id(1)) ?? [:]).map { ["issue": $0] }
+        case "POST cases/*/issue-links":
+            guard let deal = row("deals", call.id(1)), let task = call.body["issueId"] as? String else { return nil }
+            set("deals", call.id(1), ["linked": (deal["linked"] as? [String] ?? []) + [task]])
+            return ["id": "link-\(task)", "issueId": task, "role": call.body["role"] ?? "work"] as Row
         case "GET cases/*/project-links": return dealProjects(row("deals", call.id(1)) ?? [:]).map { ["project": $0] }
         case "GET cases/*/crm-history":
             let all = rows("clients").flatMap { $0["timeline"] as? [Row] ?? [] }
-            return ["caseId": call.id(1), "timeline": all.filter { $0["deal"] as? String == call.id(1) }, "files": [], "truncated": false] as Row
+            return ["caseId": call.id(1), "timeline": all.filter { $0["caseId"] as? String == call.id(1) }, "files": [], "truncated": false] as Row
         case "POST pipelines/*/cases/*":
             guard let item = (call.body["items"] as? [Row])?.first else { return nil }
             let new = add("deals", ["title": item["title"] ?? "", "summary": item["summary"] ?? NSNull(), "client": item["organisationId"] ?? "", "stage": item["stageKey"] ?? "lead", "days": 0, "fields": item["fields"] ?? [:] as Row, "events": [event("ingested")]], [:])
@@ -566,8 +570,10 @@ actor SampleServer: HTTPTransport {
     }
 
     private func dealTasks(_ deal: Row) -> [Row] {
-        guard let project = deal["project"] as? String else { return [] }
-        return tasks.filter { $0["projectId"] as? String == project }.map { task in task.filter { ["id", "identifier", "title", "status", "updatedAt"].contains($0.key) } }
+        let linked = deal["linked"] as? [String] ?? []
+        return tasks.filter { task in
+            linked.contains(task["id"] as? String ?? "") || (deal["project"] as? String).map { $0 == task["projectId"] as? String } == true
+        }.map { task in task.filter { ["id", "identifier", "title", "status", "updatedAt"].contains($0.key) } }
     }
 
     private var pipeline: Row {
@@ -704,7 +710,7 @@ actor SampleServer: HTTPTransport {
         let person = (client["contacts"] as? [Row] ?? []).first { $0["id"] as? String == call.body["contactId"] as? String }
         let entry: Row = ["id": "new\(made)", "source": "gsam", "kind": kind == "note" ? "note" : "activity", "activityType": kind == "note" ? NSNull() as Any : kind,
                           "body": call.body["body"] ?? NSNull(), "occurredAt": call.body["occurredAt"] ?? Self.stamp(now()), "durationMinutes": call.body["durationMinutes"] ?? NSNull(),
-                          "done": kind == "note" ? NSNull() as Any : true, "ownerName": "Sam", "contactName": person?["name"] ?? NSNull(), "deal": call.body["caseId"] ?? NSNull()]
+                          "done": kind == "note" ? NSNull() as Any : true, "ownerName": "Sam", "contactName": person?["name"] ?? NSNull(), "caseId": call.body["caseId"] ?? NSNull()]
         let all = (client["timeline"] as? [Row] ?? []) + [entry]
         set("clients", call.id(3), ["timeline": all.sorted { ($0["occurredAt"] as? String ?? "") > ($1["occurredAt"] as? String ?? "") }, "at": Self.stamp(now())])
         return entry
