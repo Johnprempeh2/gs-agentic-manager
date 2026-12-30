@@ -3,13 +3,17 @@ import express from "express";
 import request from "supertest";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
+  activityLog,
   agents,
+  authUsers,
   companies,
   companyMemberships,
   createDb,
+  crmTimelineEntries,
   heartbeatRuns,
   instanceSettings,
   issues,
+  organisationContacts,
   organisations,
   pipelineCaseEvents,
   pipelineCaseIssueLinks,
@@ -50,6 +54,8 @@ describeEmbeddedPostgres("organisation history route (GRE-1480)", () => {
   });
 
   afterEach(async () => {
+    await db.delete(activityLog);
+    await db.delete(crmTimelineEntries);
     await db.delete(pipelineCaseEvents);
     await db.delete(pipelineCaseIssueLinks);
     await db.delete(pipelineCaseProjectLinks);
@@ -64,6 +70,7 @@ describeEmbeddedPostgres("organisation history route (GRE-1480)", () => {
     await db.delete(agents);
     await db.delete(companies);
     await db.delete(instanceSettings);
+    await db.delete(authUsers);
   });
 
   afterAll(async () => {
@@ -235,6 +242,57 @@ describeEmbeddedPostgres("organisation history route (GRE-1480)", () => {
     expect(crossId.status).toBe(404);
     const badId = await request(app()).get(`/api/companies/${companyA}/organisations/not-a-uuid/history`);
     expect(badId.status).toBe(404);
+  });
+
+  it("keeps a call, meeting or note somebody wrote, and lets it be taken off again", async () => {
+    const companyId = await seedCompany();
+    const acme = await seedOrganisation(companyId, "Acme Mining");
+    const other = await seedOrganisation(companyId, "Other");
+    const { pipeline, lead } = await seedPipeline(companyId);
+    const [person] = await db.insert(organisationContacts).values({ companyId, organisationId: acme.id, name: "Dana Ellis" }).returning();
+    const [deal] = await db.insert(pipelineCases).values({ companyId, pipelineId: pipeline.id, stageId: lead.id, organisationId: acme.id, caseKey: "S-1", title: "Spring" }).returning();
+    const member = await seedMember(companyId);
+    await db.insert(authUsers).values({ id: (member as { userId: string }).userId, name: "Sam Reed", email: "sam@example.com", emailVerified: true, createdAt: new Date(), updatedAt: new Date() });
+    const url = `/api/companies/${companyId}/organisations/${acme.id}`;
+
+    const call = await request(app(member)).post(`${url}/timeline`)
+      .send({ kind: "call", body: " Wants the price in writing. ", occurredAt: "2026-12-01T10:00:00.000Z", durationMinutes: 12, contactId: person!.id, caseId: deal!.id });
+    expect(call.status).toBe(201);
+    expect(call.body).toMatchObject({ source: "gsam", kind: "activity", activityType: "call", done: true, body: "Wants the price in writing.", ownerName: "Sam Reed", contactName: "Dana Ellis", caseTitle: "Spring" });
+    const note = await request(app(member)).post(`${url}/timeline`).send({ kind: "note", body: "Ring on Mondays" });
+    expect(note.body).toMatchObject({ kind: "note", activityType: null, done: null, contactName: null });
+
+    const history = await request(app(member)).get(`${url}/history`);
+    expect(history.body.timeline.map((entry: { id: string }) => entry.id)).toEqual([note.body.id, call.body.id]);
+    expect(history.body.lastContactAt).toBe(note.body.occurredAt);
+
+    // Somebody else's contact or case, an empty note and a day to come are refused.
+    const elsewhere = `/api/companies/${companyId}/organisations/${other.id}/timeline`;
+    expect((await request(app(member)).post(elsewhere).send({ kind: "call", contactId: person!.id })).status).toBe(422);
+    expect((await request(app(member)).post(elsewhere).send({ kind: "call", caseId: deal!.id })).status).toBe(422);
+    expect((await request(app(member)).post(`${url}/timeline`).send({ kind: "note", body: "  " })).status).toBe(400);
+    expect((await request(app(member)).post(`${url}/timeline`).send({ kind: "meeting", occurredAt: new Date(Date.now() + 86_400_000).toISOString() })).status).toBe(400);
+
+    // What a CRM brought in stays.
+    const [imported] = await db.insert(crmTimelineEntries).values({ companyId, organisationId: acme.id, source: "pipedrive", externalId: "1", kind: "note", body: "Old" }).returning();
+    expect((await request(app(member)).delete(`${url}/timeline/${imported!.id}`)).status).toBe(404);
+    expect((await request(app(member)).delete(`${elsewhere}/${call.body.id}`)).status).toBe(404);
+    expect((await request(app(member)).delete(`${url}/timeline/${call.body.id}`)).status).toBe(200);
+    expect((await db.select().from(activityLog)).map((row) => row.action).sort()).toEqual(
+      ["organisation.timeline_entry_removed", "organisation.timeline_logged", "organisation.timeline_logged"]);
+  });
+
+  it("does not let a viewer or another company write on the timeline", async () => {
+    const companyId = await seedCompany("Company A");
+    const acme = await seedOrganisation(companyId, "Acme Mining");
+    const viewer = await seedMember(companyId);
+    await db.update(companyMemberships).set({ membershipRole: "viewer" });
+    const url = `/api/companies/${companyId}/organisations/${acme.id}/timeline`;
+    const asViewer = { ...viewer, memberships: [{ companyId, membershipRole: "viewer", status: "active" }] } as Express.Request["actor"];
+    expect((await request(app(asViewer)).post(url).send({ kind: "note", body: "Hi" })).status).toBe(403);
+    const outsider = await seedMember(await seedCompany("Company B"));
+    expect((await request(app(outsider)).post(url).send({ kind: "note", body: "Hi" })).status).toBe(403);
+    expect(await db.select().from(crmTimelineEntries)).toEqual([]);
   });
 
   it("is off while pipelines are turned off", async () => {
