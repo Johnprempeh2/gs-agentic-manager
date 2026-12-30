@@ -160,6 +160,18 @@ import FoundationModels
         #expect(model.phase == .ready(answer))
     }
 
+    @MainActor @Test func aCardPutAwayWhileItIsWrittenStaysAway() async {
+        let model = CatchUpModel<ChatSummary>()
+        let (stream, words) = AsyncThrowingStream.makeStream(of: ChatSummary.self, throwing: (any Error).self)
+        let run = Task { await model.run(stream) }
+        while model.phase == .idle { await Task.yield() }
+        model.dismiss()
+        words.yield(ChatSummary(doing: ["Notes"]))
+        words.finish()
+        await run.value
+        #expect(model.phase == .dismissed)
+    }
+
     @MainActor @Test func anEmptyAnswerIsAFailure() async {
         let model = CatchUpModel<InboxSummary>()
         await model.run(AsyncThrowingStream { $0.finish() })

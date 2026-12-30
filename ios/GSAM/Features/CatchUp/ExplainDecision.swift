@@ -155,7 +155,7 @@ struct DecisionExplainBox: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .gsGlass(cornerRadius: 12)
-        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+        .transition(.opacity)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Explanation")
     }

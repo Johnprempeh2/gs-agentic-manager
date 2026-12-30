@@ -223,22 +223,34 @@ final class CatchUpModel<Summary: Equatable & Sendable> {
         return false
     }
 
+    /// Goes up with every run and every dismiss: a run that is no longer the
+    /// latest says nothing more, so a card put away while it was being written stays away.
+    private var turn = 0
+
     func run(_ stream: AsyncThrowingStream<Summary, any Error>) async {
+        turn += 1
+        let mine = turn
         phase = .working(nil)
         do {
             var last: Summary?
             for try await summary in stream {
+                guard mine == turn else { return }
                 last = summary
                 phase = .working(summary)
             }
             try Task.checkCancellation()
+            guard mine == turn else { return }
             phase = last.map { .ready($0) } ?? .failed(CatchUp.failure)
         } catch {
+            guard mine == turn else { return }
             phase = CatchUp.failureMessage(for: error).map { .failed($0) } ?? .idle
         }
     }
 
-    func dismiss() { phase = .dismissed }
+    func dismiss() {
+        turn += 1
+        phase = .dismissed
+    }
 }
 
 #if DEBUG
