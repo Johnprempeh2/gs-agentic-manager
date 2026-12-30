@@ -174,7 +174,8 @@ struct WSPill: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
+            // Hidden: iOS reads a tick as "Selected", and the row around it with it.
+            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).accessibilityHidden(true)
             Text(text).font(GS.font(size: 12, .semibold, relativeTo: .caption))
         }
         .foregroundStyle(color)
@@ -507,7 +508,11 @@ struct WSClientsView: View {
             WSClientDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
         }
         .modifier(NewItemButton(label: "New client", isEnabled: !model.isOff, reload: model.load) { created in
-            NewClientSheet(session: session, onCreated: created)
+            NewClientSheet(session: session, status: model.status) { link in
+                // The list shows the group it went in, so it is there on the way back.
+                if !model.status.isEmpty, let status = link.item.status { model.status = status }
+                created(link)
+            }
         } destination: { link in
             WSClientDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
         })
@@ -575,6 +580,8 @@ struct WSClientDetailView: View {
     @State private var detail: WSOrganisationDetail?
     @State private var error: String?
     @State private var addsContact = false
+    @State private var editing: WSLink<WSOrganisation>?
+    @State private var editingContact: WSContact?
     @Environment(AskAboutPresenter.self) private var askAbout: AskAboutPresenter?
 
     private var org: WSOrganisation { detail?.organisation ?? link.item }
@@ -640,7 +647,7 @@ struct WSClientDetailView: View {
                             .foregroundStyle(GS.mutedForeground)
                     }
                     ForEach(contacts) { contact in
-                        WSContactRow(contact: contact, company: org.name)
+                        WSContactRow(contact: contact, company: org.name) { editingContact = contact }
                         Divider().overlay(GS.border)
                     }
                     Button { addsContact = true } label: {
@@ -670,9 +677,29 @@ struct WSClientDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }
+        .toolbar {
+            // Only once it is all here: the list's rows leave some of it out.
+            if detail != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Edit") { editing = WSLink(company: link.company, item: org) }
+                }
+            }
+        }
         .sheet(isPresented: $addsContact) {
-            NewContactSheet(link: link, session: session) {
+            ContactSheet(link: link, session: session) {
                 addsContact = false
+                Task { await load() }
+            }
+        }
+        .sheet(item: $editing) { link in
+            EditClientSheet(link: link, session: session) {
+                editing = nil
+                Task { await load() }
+            }
+        }
+        .sheet(item: $editingContact) { contact in
+            ContactSheet(link: link, session: session, editing: contact) {
+                editingContact = nil
                 Task { await load() }
             }
         }
@@ -730,11 +757,13 @@ private struct WSActionLink: View {
 private struct WSContactRow: View {
     let contact: WSContact
     let company: String
+    let onEdit: () -> Void
     @State private var saves = false
 
     var body: some View {
         HStack(spacing: 10) {
             Menu {
+                Button("Edit", systemImage: "pencil", action: onEdit)
                 Button("Save to your contacts", systemImage: "person.crop.circle.badge.plus") { saves = true }
                 if let url = WSContactLink.text(contact.phone) {
                     Link(destination: url) { Label("Send a text", systemImage: "message") }

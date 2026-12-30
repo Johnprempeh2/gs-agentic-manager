@@ -58,6 +58,8 @@ enum WhatsNew {
     /// The best of each build, in a line; the update log has everything. A test
     /// fails once this falls ten builds behind.
     static let all: [Entry] = [
+        Entry(build: 198, symbol: "building.2", title: "Edit a client or a contact",
+              detail: "Open Clients from Today to fix a phone number, or to turn a prospect into a client.", link: .link(.today)),
         Entry(build: 197, symbol: "clock.arrow.circlepath", title: "Put it off, and bring it back",
               detail: "Not now asks until when. Your Desk keeps those tasks under Put off, with Bring back.", link: .link(.decisions)),
         Entry(build: 193, symbol: "checkmark.circle", title: "Change several tasks at once",
