@@ -23,6 +23,61 @@ struct TaskRow: Equatable, Hashable, Identifiable, Sendable {
     func hash(into hasher: inout Hasher) { hasher.combine(task.id) }
 }
 
+/// One change to a task, which its card, a swipe, the board and Select tasks all make.
+enum TaskChange: Equatable, Sendable {
+    case status(String)
+    case priority(String)
+    /// One holder: an agent, a person or nobody, so the other side is cleared.
+    case assignee(agent: Agent?, userId: String?)
+
+    func applied(to row: TaskRow) -> TaskRow {
+        var row = row
+        switch self {
+        case let .status(status): row.task.status = status
+        case let .priority(priority): row.task.priority = priority
+        case let .assignee(agent, userId): row = row.assigned(agent: agent, userId: userId)
+        }
+        return row
+    }
+
+    /// The change of the same kind that puts back what `row` has.
+    func reversed(by row: TaskRow) -> TaskChange {
+        switch self {
+        case .status: .status(row.task.status)
+        case .priority: .priority(row.task.priority ?? "medium")
+        case .assignee: .assignee(agent: row.agent, userId: row.task.assigneeUserId)
+        }
+    }
+
+    var fields: [String: JSONValue] {
+        switch self {
+        case let .status(status): ["status": .string(status)]
+        case let .priority(priority): ["priority": .string(priority)]
+        case let .assignee(agent, userId): [
+            "assigneeAgentId": agent.map { .string($0.id) } ?? .null,
+            "assigneeUserId": userId.map { .string($0) } ?? .null,
+        ]
+        }
+    }
+
+    var failure: String {
+        switch self {
+        case .status: "Could not change the status."
+        case .priority: "Could not change the priority."
+        case .assignee: "Could not change who has it."
+        }
+    }
+
+    /// What was done, for the Undo bar.
+    var label: String {
+        switch self {
+        case let .status(status): TaskItem.statusLabel(status)
+        case let .priority(priority): "\(priority.capitalized) priority"
+        case let .assignee(agent, userId): agent.map { "Given to \($0.name)" } ?? (userId == nil ? "Given to nobody" : "Given to you")
+        }
+    }
+}
+
 /// The website's Tasks on the phone: one list across companies, filtered by
 /// what John usually looks for, newest activity first.
 @MainActor
@@ -54,11 +109,10 @@ final class TasksModel: FreshLoading {
     /// List or Board; remembered between launches.
     enum Layout: String, Sendable { case list, board }
 
-    /// A status change that can be undone, with the status it had before.
+    /// A change that can be undone, with each task as it was before.
     struct Move: Equatable, Sendable {
-        let row: TaskRow
-        let previous: String
-        let status: String
+        let rows: [TaskRow]
+        let change: TaskChange
     }
 
     /// Hidden sub-tasks under a main task: how many, and how many an agent is on now.
@@ -198,55 +252,72 @@ final class TasksModel: FreshLoading {
         }
     }
 
-    /// Moves a task to another status. The row changes at once; a failure
-    /// puts it back with the reason.
+    /// Makes one change to every task given that does not have it yet, and
+    /// keeps what changed for Undo.
     @discardableResult
-    func setStatus(_ status: String, for row: TaskRow) async -> Bool {
-        let before = row.task.status
-        update(row.id) { $0.task = $0.task.with(status: status) }
-        do {
-            try await session.client.setTaskStatus(id: row.id, status: status)
-            // A task moved out of this filter (say, done from Active) leaves the list.
+    func change(_ change: TaskChange, for rows: [TaskRow]) async -> Bool {
+        let rows = rows.filter { change.applied(to: $0) != $0 }
+        let changed = await send(rows.map { ($0, change) })
+        if !changed.isEmpty { lastMove = Move(rows: changed, change: change) }
+        return !changed.isEmpty && changed.count == rows.count
+    }
+
+    /// Puts the last change back.
+    func undoMove() async {
+        guard let move = lastMove else { return }
+        lastMove = nil
+        let now = move.rows.map(move.change.applied)
+        // A row may have left the list (done from Active); put it back first.
+        if case var .loaded(rows) = state {
+            let shown = Set(rows.map(\.id))
+            rows += now.filter { !shown.contains($0.id) }
+            state = .loaded(rows.sorted { $0.task.activityAt > $1.task.activityAt })
+        }
+        await send(zip(now, move.rows).map { ($0, move.change.reversed(by: $1)) })
+    }
+
+    /// Every row changes at once, then the server is told one task at a time:
+    /// it has no call for several. A row it refuses goes back, with the reason.
+    /// Answers with the rows that changed, as they were given.
+    @discardableResult
+    private func send(_ edits: [(row: TaskRow, change: TaskChange)]) async -> [TaskRow] {
+        for (row, change) in edits { update(row.id) { $0 = change.applied(to: $0) } }
+        var changed: [TaskRow] = []
+        var reason: String?
+        var stops = false
+        for (row, change) in edits {
+            var status = change.applied(to: row).task.status
+            do {
+                if stops { throw CancellationError() }
+                try await session.client.updateTask(id: row.id, fields: change.fields)
+                changed.append(row)
+            } catch {
+                update(row.id) { $0 = change.reversed(by: row).applied(to: $0) }
+                status = row.task.status
+                // With no sign-in or no connection, the rest would fail as well.
+                switch error {
+                case GSAMError.signedOut: stops = true; onSessionEnded()
+                case GSAMError.cannotReach: stops = true; reason = error.localizedDescription
+                case is CancellationError: break
+                default: reason = error.localizedDescription
+                }
+            }
+            // A task outside this filter (say, done from Active) leaves the list.
             if !shownStatuses.contains(status), case var .loaded(rows) = state {
                 rows.removeAll { $0.id == row.id }
                 state = .loaded(rows)
             }
-            return true
-        } catch GSAMError.signedOut {
-            onSessionEnded()
-            return false
-        } catch {
-            update(row.id) { $0.task = $0.task.with(status: before) }
-            actionError = "Could not change the status. \(error.localizedDescription)"
-            return false
         }
+        if let reason, let first = edits.first {
+            actionError = (edits.count == 1 ? first.change.failure : "\(edits.count - changed.count) of \(edits.count) tasks did not change.") + " " + reason
+        }
+        return changed
     }
 
-    /// Moves a task and keeps the move for Undo.
+    /// Moves a task to another status, with no Undo.
     @discardableResult
-    func move(_ row: TaskRow, to status: String) async -> Bool {
-        let previous = row.task.status
-        guard previous != status else { return false }
-        guard await setStatus(status, for: row) else { return false }
-        lastMove = Move(row: row, previous: previous, status: status)
-        return true
-    }
-
-    /// Puts the last move back.
-    func undoMove() async {
-        guard let move = lastMove else { return }
-        lastMove = nil
-        var moved = move.row
-        moved.task.status = move.status
-        // The row may have left the list (done from Active); put it back first.
-        if case var .loaded(rows) = state, !rows.contains(where: { $0.id == moved.id }) {
-            rows.append(moved)
-            state = .loaded(rows.sorted { $0.task.activityAt > $1.task.activityAt })
-        }
-        if await !setStatus(move.previous, for: moved), !shownStatuses.contains(move.status), case var .loaded(rows) = state {
-            rows.removeAll { $0.id == moved.id }
-            state = .loaded(rows)
-        }
+    func setStatus(_ status: String, for row: TaskRow) async -> Bool {
+        await !send([(row, .status(status))]).isEmpty
     }
 
     /// The live agents of a company, loaded once when this model has not
@@ -263,35 +334,12 @@ final class TasksModel: FreshLoading {
 
     @discardableResult
     func setPriority(_ priority: String, for row: TaskRow) async -> Bool {
-        var edited = row
-        edited.task.priority = priority
-        return await edit(row, to: edited, fields: ["priority": .string(priority)], failure: "Could not change the priority.")
+        await !send([(row, .priority(priority))]).isEmpty
     }
 
-    /// Gives a task to an agent, or to a person (`userId`); one assignee, so the other side is cleared.
     @discardableResult
     func assign(_ row: TaskRow, agent: Agent?, userId: String?) async -> Bool {
-        let edited = row.assigned(agent: agent, userId: userId)
-        return await edit(row, to: edited, fields: [
-            "assigneeAgentId": agent.map { .string($0.id) } ?? .null,
-            "assigneeUserId": userId.map { .string($0) } ?? .null,
-        ], failure: "Could not change who has it.")
-    }
-
-    /// The row changes at once; a failure puts it back with the reason.
-    private func edit(_ row: TaskRow, to edited: TaskRow, fields: [String: JSONValue], failure: String) async -> Bool {
-        update(row.id) { $0 = edited }
-        do {
-            try await session.client.updateTask(id: row.id, fields: fields)
-            return true
-        } catch GSAMError.signedOut {
-            onSessionEnded()
-            return false
-        } catch {
-            update(row.id) { $0 = row }
-            actionError = "\(failure) \(error.localizedDescription)"
-            return false
-        }
+        await !send([(row, .assignee(agent: agent, userId: userId))]).isEmpty
     }
 
     /// Creates a task and puts it at the top of the list.

@@ -239,9 +239,14 @@ private struct JoinRequestsSection: View {
     let companyId: String
     let runner: SettingsRunner
     @State private var requests: [JoinRequest] = []
+    @State private var failure: String?
 
     var body: some View {
         SettingsSection {
+            if let failure {
+                Text(failure).foregroundStyle(GS.mutedForeground)
+                Button("Try again") { Task { await load() } }
+            }
             ForEach(requests) { request in
                 VStack(alignment: .leading, spacing: GS.Space.xs) {
                     SettingsFact(title: request.name, detail: request.requestType == "agent" ? "An agent" : request.requesterUser?.email ?? request.requestEmailSnapshot)
@@ -258,7 +263,19 @@ private struct JoinRequestsSection: View {
             Text("Waiting to join")
         }
         // Nobody waiting, or a role that may not see them: the section draws nothing.
-        .task { requests = (try? await client.joinRequests(companyId: companyId)) ?? [] }
+        .task { await load() }
+    }
+
+    private func load() async {
+        do {
+            requests = try await client.joinRequests(companyId: companyId)
+            failure = nil
+        } catch GSAMError.forbidden {
+            requests = []
+        } catch is CancellationError {
+        } catch {
+            failure = error.localizedDescription
+        }
     }
 
     private func answer(_ request: JoinRequest, approve: Bool) async throws {
@@ -279,7 +296,7 @@ struct MemberSettingsView: View {
                 SettingsLoad(denied: "Only an owner can see and change members.") {
                     async let list = client.members(companyId: company, archived: true)
                     async let agents = client.agents(companyId: company)
-                    return (try await list, (try? await agents) ?? [])
+                    return try await (list, agents)
                 } content: { loaded, reload in
                     if let member = loaded.0.members.first(where: { $0.id == memberId }) {
                         MemberForm(client: client, companyId: company, member: member, list: loaded.0, agents: loaded.1, reload: reload)
