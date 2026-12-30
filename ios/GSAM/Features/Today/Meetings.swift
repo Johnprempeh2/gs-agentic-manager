@@ -542,7 +542,7 @@ struct MeetingsSettingsToggle: View {
     @AppStorage(MeetingsModel.showKey) private var shows = true
 
     var body: some View {
-        Toggle(isOn: $shows) { Label("Show meetings on Today", systemImage: "calendar") }
+        Toggle(isOn: $shows) { SettingsLabel(title: "Show meetings on Today", symbol: "calendar") }
         MeetingReminderToggle()
     }
 }

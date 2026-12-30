@@ -61,6 +61,14 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 182...182, date: "2026-12-30", headline: "Share your look with your team",
+              changes: [
+                  "Settings, Theme and background, Share your look: a code and a link that put your theme, colour and background on a colleague's GSAM. They see it at once, and keep it or go back with one tap. Your own photo is never sent. It works from a GSAM chat too.",
+                  "In Settings, a button that has a row to itself answers a tap anywhere in the row, not only on its words.",
+                  "Tools in Intelligence can be saved for later, like stories, and have an Ask button: your lead says what the tool would do for you and what it would cost.",
+                  "At large text sizes, a decision's details never start a line with a stray dot.",
+              ],
+              tags: [.settings, .workspace, .fixes]),
         Build(builds: 181...181, date: "2026-12-30", headline: "Your colours, straight from your logo",
               changes: [
                   "Choose a picture of your company's logo, and GSAM finds the colours in it and puts the main one on. The others are one tap away, and a black and white logo gets Mono. It is in Settings, Theme and background, under \u{201C}Your colour\u{201D}. The picture stays on your device and is not kept.",

@@ -320,17 +320,29 @@ struct IntelligenceView: View {
         let sections = model.pulse?.sections
         ForEach((sections?.tools ?? []).indices, id: \.self) { index in
             let tool = sections!.tools![index]
-            sourceRow(tool.url) {
-                VStack(alignment: .leading, spacing: GS.Space.s) {
-                    HStack(spacing: GS.Space.m) {
-                        IntelLogo(domain: tool.domain, url: tool.url)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(tool.name).font(GS.font(.headline, .semibold)).foregroundStyle(GS.foreground)
-                            if let pricing = tool.pricing { Text(pricing).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground) }
+            VStack(alignment: .leading, spacing: GS.Space.s) {
+                sourceRow(tool.url) {
+                    VStack(alignment: .leading, spacing: GS.Space.s) {
+                        HStack(spacing: GS.Space.m) {
+                            IntelLogo(domain: tool.domain, url: tool.url)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(tool.name).font(GS.font(.headline, .semibold)).foregroundStyle(GS.foreground)
+                                if let pricing = tool.pricing { Text(pricing).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground) }
+                            }
                         }
+                        if let what = tool.what { Text(what).intelBody() }
+                        if let take = tool.quickTake { Text(take).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground) }
                     }
-                    if let what = tool.what { Text(what).intelBody() }
-                    if let take = tool.quickTake { Text(take).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground) }
+                }
+                if let companyId = model.company?.id {
+                    HStack {
+                        IntelAskButton(item: .init(companyId: companyId, draft: "Would \(tool.name)\(tool.url.map { " (\($0))" } ?? "") help us? Say what it would do for us and what it would cost."))
+                            .padding(.leading, -GS.Space.s)
+                        Spacer(minLength: 0)
+                        SaveStoryButton(story: IntelStory(tool), companyId: companyId)
+                            .labelStyle(TapSizedIcon()).foregroundStyle(GS.primary)
+                            .accessibilityHint(tool.name)
+                    }
                 }
             }
             .intelCard()
@@ -605,11 +617,14 @@ struct IntelAskButton: View {
 
     var body: some View {
         if let presenter, let (agent, _) = presenter.lead(companyId: item.companyId) {
-            Button { presenter.ask(item) } label: { Label("Ask \(agent.name)", systemImage: "sparkles") }
-                .font(GS.font(.subheadline, .semibold))
-                .foregroundStyle(GS.primary)
-                .padding(.horizontal, GS.Space.s)
-                .frame(minHeight: GS.Size.control)
+            Button { presenter.ask(item) } label: {
+                Label("Ask \(agent.name)", systemImage: "sparkles")
+                    .padding(.horizontal, GS.Space.s)
+                    .frame(minHeight: GS.Size.control)
+                    .contentShape(Rectangle())
+            }
+            .font(GS.font(.subheadline, .semibold))
+            .foregroundStyle(GS.primary)
         }
     }
 }
@@ -703,6 +718,15 @@ struct IntelStoryView: View {
             content()
         }
         .intelCard(tint: tint)
+    }
+}
+
+/// Only the picture, with room for a finger around it.
+private struct TapSizedIcon: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.icon
+            .frame(minWidth: GS.Size.control, minHeight: GS.Size.control)
+            .contentShape(Rectangle())
     }
 }
 

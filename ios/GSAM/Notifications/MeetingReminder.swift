@@ -84,7 +84,7 @@ struct MeetingReminderToggle: View {
 
     var body: some View {
         Toggle(isOn: Binding(get: { isOn }, set: { set($0) })) {
-            Label("Remind me when a meeting ends", systemImage: "bell")
+            SettingsLabel(title: "Remind me when a meeting ends", symbol: "bell")
         }
         .alert("GSAM needs your calendar and alerts", isPresented: $refused) {
             Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }

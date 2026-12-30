@@ -196,7 +196,7 @@ struct IntelTopicsView: View {
                 HStack(spacing: GS.Space.s) {
                     TextField("Topic name", text: $own, prompt: Text("For example: Wedding venues"))
                         .submitLabel(.done).onSubmit(addOwn)
-                    Button("Add", action: addOwn).fontWeight(.semibold)
+                    Button("Add", action: addOwn).fontWeight(.semibold).buttonStyle(.borderless)
                         .disabled(own.trimmingCharacters(in: .whitespaces).isEmpty || draft.has(own))
                 }
             }

@@ -32,6 +32,26 @@ enum ServerLink {
     }
 }
 
+/// A link as a code for another device's camera.
+struct ScanCode: View {
+    let link: URL
+    let label: String
+
+    var body: some View {
+        if let code = ServerLink.code(for: link) {
+            // Dark on white in every theme, with a margin: cameras need it.
+            Image(uiImage: code)
+                .interpolation(.none).resizable().scaledToFit()
+                .padding(GS.Space.l)
+                .background(.white, in: RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous))
+                .frame(maxWidth: 260)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, GS.Space.m)
+                .accessibilityLabel(label)
+        }
+    }
+}
+
 /// Settings, "Another device": a code the other device's camera reads.
 struct AnotherDeviceView: View {
     let context: SettingsContext
@@ -40,17 +60,7 @@ struct AnotherDeviceView: View {
         SettingsScroll {
             if let server = context.client?.baseURL, let link = ServerLink.url(for: server), let address = ServerLink.address(in: link) {
                 SettingsSection {
-                    if let code = ServerLink.code(for: link) {
-                        // Dark on white in both themes, with a margin: cameras need it.
-                        Image(uiImage: code)
-                            .interpolation(.none).resizable().scaledToFit()
-                            .padding(GS.Space.l)
-                            .background(.white, in: RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous))
-                            .frame(maxWidth: 260)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, GS.Space.m)
-                            .accessibilityLabel("QR code with your GSAM address")
-                    }
+                    ScanCode(link: link, label: "QR code with your GSAM address")
                 } header: {
                     Text("Scan with the other device")
                 } footer: {

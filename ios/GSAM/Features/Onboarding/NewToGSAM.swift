@@ -182,7 +182,7 @@ struct NewToGSAMView: View {
                                     Button("Leave", role: .destructive) { dismiss() }
                                 }
                             } message: {
-                                Text(enquiry.purpose == .newOffice ? "Nothing has been sent. If you keep it, it stays on this phone." : "Nothing has been sent.")
+                                Text(enquiry.purpose == .newOffice ? "Nothing has been sent. If you keep it, it stays on this device." : "Nothing has been sent.")
                             }
                     }
                 }
