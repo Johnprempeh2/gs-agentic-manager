@@ -282,9 +282,11 @@ struct TodayView: View {
 
     /// The agents' side of the day in one line, opened in place on a tap.
     private var teamRow: some View {
-        var known = true
-        if case .loading = agents.state { known = false }
-        let summary = !known ? "Checking who is working" : TeamToday.summary(working: agents.workingCount, moved: TeamToday.movedToday(inbox), blocked: blocked.total)
+        let summary = switch agents.state {
+        case .loading: "Checking who is working"
+        case .failed: "Could not check your team"
+        case .loaded: TeamToday.summary(working: agents.workingCount, moved: TeamToday.movedToday(inbox), blocked: blocked.total)
+        }
         return Button {
             withAnimation(reduceMotion ? nil : .snappy) { teamOpen = TeamToday.toggle(teamOpen) }
         } label: {
@@ -498,9 +500,9 @@ struct TodayView: View {
     private var pulse: some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
         return layout {
-            PulseTile(value: decisions.count, label: "Decide", symbol: "checklist", hot: decisions.count > 0) { go(.needsYou) }
-            PulseTile(value: agents.workingCount, label: "Working", symbol: "sparkles", hot: false, live: agents.workingCount > 0) { path.append(TodayRoute.agents) }
-            PulseTile(value: blocked.total, label: "Blocked", symbol: "hand.raised", hot: blocked.total > 0) {
+            PulseTile(value: decisions.knownCount, label: "Decide", symbol: "checklist", hot: decisions.count > 0) { go(.needsYou) }
+            PulseTile(value: agents.knownWorking, label: "Working", symbol: "sparkles", hot: false, live: agents.workingCount > 0) { path.append(TodayRoute.agents) }
+            PulseTile(value: blocked.knownTotal, label: "Blocked", symbol: "hand.raised", hot: blocked.total > 0) {
                 path.append(TodayRoute.blocked)
             }
         }
@@ -1104,7 +1106,8 @@ struct GlanceTile: View {
 }
 
 struct PulseTile: View {
-    let value: Int
+    /// Nil when it is not known: still loading, or GSAM was not reached. Never a made-up zero.
+    let value: Int?
     let label: String
     let symbol: String
     let hot: Bool
@@ -1118,7 +1121,7 @@ struct PulseTile: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(value) \(label)")
+        .accessibilityLabel(value.map { "\($0) \(label)" } ?? "\(label), not known")
         .accessibilityHint("Opens \(label)")
     }
 
@@ -1129,10 +1132,10 @@ struct PulseTile: View {
                 .foregroundStyle(hot ? GS.primary : GS.foreground.opacity(0.7))
             // Number above the word, so a long word never breaks mid-way.
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(value)")
+                Text(value.map(String.init) ?? "–")
                     .font(GS.font(.title, .bold))
                     .foregroundStyle(GS.foreground)
-                    .contentTransition(.numericText(value: Double(value)))
+                    .contentTransition(.numericText(value: Double(value ?? 0)))
                 Text(label)
                     .font(GS.font(.body, .semibold))
                     .foregroundStyle(GS.mutedForeground)
@@ -1158,10 +1161,10 @@ struct PulseTile: View {
                         Circle().fill(GS.live).frame(width: 7, height: 7)
                     }
                 }
-                Text("\(value)")
+                Text(value.map(String.init) ?? "–")
                     .font(GS.font(size: 32, .bold, relativeTo: .title))
                     .foregroundStyle(GS.foreground)
-                    .contentTransition(.numericText(value: Double(value)))
+                    .contentTransition(.numericText(value: Double(value ?? 0)))
                     .animation(.snappy, value: value)
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)

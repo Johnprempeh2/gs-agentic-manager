@@ -168,7 +168,8 @@ struct Routine: Decodable, Identifiable, Sendable {
         let when = on.isEmpty ? (triggers.contains { $0.kind == "webhook" && $0.enabled } ? "When a webhook calls it" : "Only when you start it")
             : on.count > 1 ? "\(on.count) times set" : RoutineSchedule(cron: on[0].cronExpression ?? "").words
         let next = status == "active" ? on.compactMap(\.nextRunAt).min() : nil
-        return [agent ?? "No agent", when, next.map { "next \($0.formatted(date: .abbreviated, time: .shortened))" }].compactMap { $0 }.joined(separator: " · ")
+        // An agent whose name did not load is left out: "No agent" is a routine with nobody on it.
+        return [agent ?? (assigneeAgentId == nil ? "No agent" : nil), when, next.map { "next \($0.formatted(date: .abbreviated, time: .shortened))" }].compactMap { $0 }.joined(separator: " · ")
     }
 }
 

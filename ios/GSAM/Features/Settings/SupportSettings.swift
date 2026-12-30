@@ -83,6 +83,14 @@ struct SupportSettingsView: View {
                     ForEach(tickets) { TicketCard(client: client, companyId: company, ticket: $0, canEdit: context.canWrite && !$0.closed, reload: reload) }
                 }
             }
+            // Help is needed most when GSAM itself is down, so this row asks nothing of it.
+            SettingsSection {
+                Link(destination: URL(string: "mailto:\(GSAMEnquiry.address)?subject=Help%20with%20GSAM")!) {
+                    SettingsLabel(title: "Email Greatstone", symbol: "envelope", subtitle: GSAMEnquiry.address)
+                }
+            } footer: {
+                Text("For when GSAM is down or this page does not load.")
+            }
         }
         .settingsPage("Get help")
     }

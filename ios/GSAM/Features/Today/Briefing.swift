@@ -20,7 +20,8 @@ struct BriefingFacts: Equatable, Sendable {
 
     var name: String?
     var lead: String?
-    var decisionCount = 0
+    /// Nil when it could not be checked: "Nothing needs you" is only said when it is known.
+    var decisionCount: Int? = 0
     var decisions: [Decision] = []
     var late: [String] = []
     var due: [String] = []
@@ -50,7 +51,7 @@ enum BriefingScript {
         if facts.decisionCount == 0 {
             body.append("Nothing needs you right now.")
         } else {
-            body.append(facts.decisionCount == 1 ? "One thing needs you." : "\(words(facts.decisionCount, capital: true)) things need you.")
+            body.append(facts.decisionCount.map { $0 == 1 ? "One thing needs you." : "\(words($0, capital: true)) things need you." } ?? "I could not check everything that needs you.")
             for decision in decisions {
                 let title = clean(decision.title)
                 guard !title.isEmpty else { continue }
@@ -61,7 +62,7 @@ enum BriefingScript {
                 default: body.append("\(title) is waiting for you.")
                 }
             }
-            let more = facts.decisionCount - decisions.count
+            let more = (facts.decisionCount ?? 0) - decisions.count
             if more > 0 { body.append("And \(words(more)) more in the app.") }
         }
         if let first = facts.late.first.map(clean) {
@@ -149,12 +150,13 @@ struct BriefingSource: Sendable {
         source.facts.name = (try? await client.account())?.user?.name?.split(separator: " ").first.map(String.init)
         let companies = try await client.companies()
         var cards: [CompanyDecision] = []
+        var checkedAll = true
         for company in companies {
             async let feed = try? client.decisionsFeed(companyId: company.id)
             async let summary = try? client.morningSummary(companyId: company.id)
-            async let agents = try? client.agents(companyId: company.id)
+            async let agents = client.agents(companyId: company.id)
             async let news = client.latestHeadline(companyId: company.id)
-            let live = (await agents ?? []).filter { $0.status != "terminated" }
+            let live = try await agents.filter { $0.status != "terminated" }
             if source.lead == nil, let lead = live.lead(preferring: company.defaultChatAgentId) {
                 source.lead = lead
                 source.companyId = company.id
@@ -162,7 +164,11 @@ struct BriefingSource: Sendable {
             let headline = await news
             source.facts.news = source.facts.news ?? headline
             source.facts.working += live.filter(\.isWorking).map(\.name)
-            cards += (await feed)?.cards.filter { $0.atDesk == nil }.map { CompanyDecision(company: company, card: $0, agents: []) } ?? []
+            if let feed = await feed {
+                cards += feed.cards.filter { $0.atDesk == nil }.map { CompanyDecision(company: company, card: $0, agents: []) }
+            } else {
+                checkedAll = false
+            }
             if let summary = await summary {
                 let lines = YourDayModel.lines(for: summary, company: company, today: today)
                 source.facts.late += lines.filter { $0.kind == .late }.map(\.title)
@@ -173,7 +179,7 @@ struct BriefingSource: Sendable {
             }
         }
         let ordered = DecisionsModel.ordered(cards)
-        source.facts.decisionCount = ordered.count
+        source.facts.decisionCount = checkedAll ? ordered.count : nil
         source.facts.decisions = ordered.prefix(3).map { .init(title: $0.card.title, waiting: $0.card.waiting?.name, kind: $0.card.kind) }
         source.facts.lead = source.lead?.name
         source.companyId = source.companyId ?? companies.first?.id
