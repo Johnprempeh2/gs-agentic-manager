@@ -28,10 +28,18 @@ describe("apns", () => {
 
   it("puts the alert, badge and link in the payload", () => {
     expect(apnsPayload(message)).toEqual({
-      aps: { alert: { title: message.title, body: message.body }, sound: "default", "thread-id": "card-1", badge: 2 },
+      aps: { alert: { title: message.title, body: message.body }, sound: "default", "thread-id": "card-1", "filter-criteria": "update", badge: 2 },
       url: "/GRE/decisions",
       companyId: "c1",
     });
+  });
+
+  it("says what each push is about, for the phone's Focus filter", () => {
+    const kind = (changes: Partial<typeof message> & { cardId?: string }) => apnsPayload({ ...message, ...changes }).aps;
+    expect(kind({ tag: "chat:i1" })).toMatchObject({ "filter-criteria": "message" });
+    expect(kind({ tag: "task:b", cardId: "task:b" })).toMatchObject({ "filter-criteria": "decision" });
+    expect(kind({ tag: "decisions" })).toMatchObject({ "filter-criteria": "decision" });
+    expect(kind({ tag: "finished-tasks" })).toMatchObject({ "filter-criteria": "update" });
   });
 
   it("gives a chat message the reply category and its chat issue id", () => {

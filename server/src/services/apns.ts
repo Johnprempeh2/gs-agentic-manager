@@ -116,6 +116,8 @@ export function apnsPayload(message: ApnsMessage) {
       alert: { title: message.title, body: message.body },
       sound: "default",
       "thread-id": message.tag,
+      // What a Focus filter in the iPhone app sorts by (`AlertKind`).
+      "filter-criteria": issueId ? "message" : message.cardId || message.tag === "decisions" ? "decision" : "update",
       ...(message.badge === undefined ? {} : { badge: message.badge }),
       ...(category ? { category } : {}),
       ...(category === APNS_CATEGORY_AGENT_MESSAGE ? { "mutable-content": 1 } : {}),
