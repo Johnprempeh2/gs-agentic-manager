@@ -2,10 +2,10 @@
 // Fixtures in upstream-pending.fixture.mjs.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { SCRIPT, git, fixture, run, runEnv, stubCurl } from "./upstream-pending.fixture.mjs";
+import { BASE_ENV, SCRIPT, git, fixture, run, runEnv, stubCurl } from "./upstream-pending.fixture.mjs";
 
 test("--adapt-only reports rows whose task is done or cancelled, nothing when all are open", () => {
   const { dir, base, up } = fixture();
@@ -71,6 +71,41 @@ test("marks decided-adapt commits and counts them; --adapt-only skips the walk",
     // Once a sync merge brings them into main, nothing is carried.
     git(dir, "merge", "--quiet", "--no-edit", up.plain);
     assert.equal(run(dir, "--base", base, "--main", "main", "--adapt-only"), "Carried adapt: 0.\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--adapt-only runs no git log or git cherry and still drops taken and skipped rows", () => {
+  const { dir, base, up } = fixture();
+  try {
+    // up.partial (#2) is taken by an Upstream-PR line, up.security (#6) by a "#6 taken" row.
+    git(dir, "commit", "--quiet", "--allow-empty", "-m", "fix: port pr 2\n\nUpstream-PR: #2 taken");
+    writeFileSync(join(dir, "doc/upstream-taken.txt"), "#6 taken abc1234 PR #6\n", { flag: "a" });
+    writeFileSync(
+      join(dir, "doc/upstream-adapt.txt"),
+      [up.plain, up.taken, up.skipped, up.backfilled, up.picked, up.partial, up.security]
+        .map((sha, i) => `${sha.slice(0, 9)} 2026-11-1${i} GRE-${i} n\n`)
+        .join(""),
+    );
+    const args = ["--base", base, "--main", "main", "--today", "2026-12-03", "--adapt-only"];
+    const before = run(dir, ...args);
+    // up.picked has a new sha on main, so only git cherry knows it: it stays carried.
+    assert.match(before, /^Carried adapt: 2, oldest 23 days\.$/m);
+    const bin = join(dir, ".git-stub");
+    mkdirSync(bin);
+    // Any other command goes to the git after the stub on PATH.
+    writeFileSync(
+      join(bin, "git"),
+      `#!/usr/bin/env bash\ncase "$1" in log|cherry) echo "stub: git $1" >&2; exit 97 ;; esac\nPATH="\${PATH#${bin}:}" exec git "$@"\n`,
+    );
+    chmodSync(join(bin, "git"), 0o755);
+    // BASH_ENV can put another git first on PATH (the agent runtime does).
+    const { BASH_ENV: _, ...env } = BASE_ENV;
+    const r = spawnSync("bash", [SCRIPT, ...args], { cwd: dir, encoding: "utf8", env: { ...env, PATH: `${bin}:${process.env.PATH}` } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(r.stderr, /stub: git/);
+    assert.equal(r.stdout, before);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

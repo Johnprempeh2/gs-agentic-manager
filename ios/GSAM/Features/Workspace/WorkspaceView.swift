@@ -262,7 +262,7 @@ struct WSListOverlay: View {
         case .loaded: .loaded
         }
         (isOff, retry) = (model.isOff, { await model.load() })
-        isFiltered = !model.search.isEmpty || !model.status.isEmpty
+        isFiltered = false
         (self.noun, self.isEmpty, self.emptySymbol, self.emptyMessage) = (noun, isEmpty, emptySymbol, emptyMessage)
     }
 
@@ -374,6 +374,10 @@ struct WSCard<Content: View>: View {
 
 // MARK: Clients
 
+extension WSPill {
+    static var archived: WSPill { WSPill(text: "Archived", symbol: "archivebox", color: GS.mutedForeground) }
+}
+
 extension WSOrganisation {
     var statusLabel: String {
         switch status {
@@ -459,6 +463,7 @@ struct WSClientsView: View {
                 }
                 .wsHeaderRow()
             }
+            if model.noMatch { GSNoMatch(title: "No clients match") }
             ForEach(model.sections) { section in
                 Section {
                     ForEach(section.items) { org in
@@ -494,7 +499,7 @@ struct WSClientsView: View {
         .refreshable { await model.load() }
         .overlay {
             WSListOverlay(
-                model: model, noun: "clients", isEmpty: model.sections.isEmpty,
+                model: model, noun: "clients", isEmpty: model.sections.isEmpty && !model.noMatch,
                 emptySymbol: "building.2", emptyMessage: "Add a company you work with. Its people, tasks and deals stay together here."
             )
         }
@@ -542,7 +547,9 @@ struct WSClientRow: View {
                         .lineLimit(big ? nil : 2)
                         .fixedSize(horizontal: false, vertical: big)
                     if !big { Spacer(minLength: 0) }
-                    if showsStatus { WSPill(text: org.statusLabel, symbol: org.statusSymbol, color: org.statusColor) }
+                    if org.archivedAt != nil {
+                        WSPill.archived
+                    } else if showsStatus { WSPill(text: org.statusLabel, symbol: org.statusSymbol, color: org.statusColor) }
                 }
                 if let place = org.place {
                     Text(place)
@@ -582,6 +589,9 @@ struct WSClientDetailView: View {
     @State private var addsContact = false
     @State private var editing: WSLink<WSOrganisation>?
     @State private var editingContact: WSContact?
+    /// The contact just archived, to bring back from here.
+    @State private var archivedContact: WSContact?
+    @State private var bringingBack = false
     @Environment(AskAboutPresenter.self) private var askAbout: AskAboutPresenter?
 
     private var org: WSOrganisation { detail?.organisation ?? link.item }
@@ -602,6 +612,13 @@ struct WSClientDetailView: View {
                 }
                 .multilineTextAlignment(.center)
                 .padding(.top, 8)
+
+                if org.archivedAt != nil {
+                    ArchivedCard(title: org.name) {
+                        _ = try await session.client.archive(link, false)
+                        await load()
+                    }
+                }
 
                 actions
 
@@ -648,6 +665,16 @@ struct WSClientDetailView: View {
                     }
                     ForEach(contacts) { contact in
                         WSContactRow(contact: contact, company: org.name) { editingContact = contact }
+                        Divider().overlay(GS.border)
+                    }
+                    if let contact = archivedContact {
+                        GSAdaptiveStack(spacing: GS.Space.s) {
+                            Text("\(contact.name) is archived.").font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            BringBackButton(title: contact.name, isWorking: bringingBack, hint: "Puts them back in this list") {
+                                Task { await bringBack(contact) }
+                            }
+                        }
                         Divider().overlay(GS.border)
                     }
                     Button { addsContact = true } label: {
@@ -698,7 +725,11 @@ struct WSClientDetailView: View {
             }
         }
         .sheet(item: $editingContact) { contact in
-            ContactSheet(link: link, session: session, editing: contact) {
+            ContactSheet(link: link, session: session, editing: contact, onArchived: { archived in
+                editingContact = nil
+                archivedContact = archived
+                Task { await load() }
+            }) {
                 editingContact = nil
                 Task { await load() }
             }
@@ -706,7 +737,7 @@ struct WSClientDetailView: View {
     }
 
     private var actions: some View {
-        HStack(spacing: 10) {
+        GSAdaptiveStack(spacing: 10) {
             WSActionLink(title: "Call", symbol: "phone.fill", url: WSContactLink.phone(org.phone ?? contacts.first?.phone))
             WSActionLink(title: "Email", symbol: "envelope.fill", url: WSContactLink.email(org.email ?? contacts.first?.email))
             WSActionLink(title: "Website", symbol: "safari.fill", url: org.websiteURL)
@@ -724,6 +755,18 @@ struct WSClientDetailView: View {
             self.error = "Could not load the latest details. \(error.localizedDescription)"
         }
     }
+
+    private func bringBack(_ contact: WSContact) async {
+        bringingBack = true
+        defer { bringingBack = false }
+        do {
+            _ = try await session.client.archiveContact(contact.id, at: link, false)
+            archivedContact = nil
+            await load()
+        } catch {
+            self.error = "Could not bring \(contact.name) back. \(error.localizedDescription)"
+        }
+    }
 }
 
 /// A big tappable action that opens the phone, Mail or Safari; dimmed when
@@ -738,6 +781,7 @@ private struct WSActionLink: View {
             Image(systemName: symbol).font(.system(size: 18, weight: .semibold))
             Text(title).font(GS.font(.footnote, .semibold))
         }
+        .padding(.vertical, GS.Space.s)
         .frame(maxWidth: .infinity, minHeight: 64)
         .foregroundStyle(url == nil ? GS.mutedForeground : GS.primary)
         .gsGlass(cornerRadius: 16, interactive: url != nil)
@@ -873,7 +917,7 @@ struct WSProjectsView: View {
         .refreshable { await model.load() }
         .overlay {
             WSListOverlay(
-                model: model, noun: "projects", isEmpty: visible.isEmpty, isFiltered: !query.isEmpty,
+                model: model, noun: "projects", isEmpty: visible.isEmpty && (query.isEmpty || layout == .timeline), isFiltered: !query.isEmpty,
                 emptySymbol: "folder", emptyMessage: "A project gives your agents a goal. Your lead plans the tasks and keeps them moving."
             )
         }
@@ -895,6 +939,7 @@ struct WSProjectsView: View {
             SearchField(text: $search, prompt: "Search projects", focused: $searchFocused)
                 .padding(.horizontal, 16)
                 .wsHeaderRow()
+            if case .loaded = model.state, visible.isEmpty, !query.isEmpty { GSNoMatch(title: "No projects match", message: "Try another word.") }
             ForEach(visible) { section in
                 Section {
                     ForEach(section.items) { project in
@@ -1042,7 +1087,7 @@ struct WSGoalsView: View {
         .refreshable { await model.load() }
         .overlay {
             WSListOverlay(
-                model: model, noun: "goals", isEmpty: visible.isEmpty, isFiltered: !query.isEmpty,
+                model: model, noun: "goals", isEmpty: visible.isEmpty && (query.isEmpty || layout == .timeline), isFiltered: !query.isEmpty,
                 emptySymbol: "target", emptyMessage: "A goal tells your agents what to aim for. Projects and tasks can sit under it."
             )
         }
@@ -1063,6 +1108,7 @@ struct WSGoalsView: View {
             SearchField(text: $search, prompt: "Search goals", focused: $searchFocused)
                 .padding(.horizontal, 16)
                 .wsHeaderRow()
+            if case .loaded = model.state, visible.isEmpty, !query.isEmpty { GSNoMatch(title: "No goals match", message: "Try another word.") }
             ForEach(visible) { section in
                 Section {
                     ForEach(section.items) { goal in

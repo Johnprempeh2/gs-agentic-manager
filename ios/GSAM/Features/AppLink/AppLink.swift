@@ -241,7 +241,7 @@ struct AppLinkView: View {
                 state = .loaded(screen)
             case let .project(prefix, id):
                 let company = try self.company(for: prefix)
-                guard let project = try await client.wsProjects(companyId: company.id).first(where: { $0.id == id || $0.urlKey == id })
+                guard let project = try await client.wsProjects(companyId: company.id, archived: true).first(where: { $0.id == id || $0.urlKey == id })
                 else { throw NotFound() }
                 state = .loaded(.project(WSLink(company: company, item: project)))
             case let .goal(prefix, id):

@@ -61,6 +61,16 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 201...201, date: "2026-12-30", headline: "Archive what you have finished with",
+              changes: [
+                  "Edit on a client, a contact or a project now ends with Archive. It leaves your lists and nothing is deleted.",
+                  "Bring it back with one tap from the same page. Search finds archived clients and projects later, marked Archived.",
+                  "A link to an archived project opens it. Before, it said the page could not be found.",
+                  "Searching clients or projects looks through all of them, not only the filter you had on. Clear the search and your filter is back.",
+                  "When nothing matches a search, the message no longer covers the filters. The projects list also updates at once after a change.",
+                  "At the largest text, Call, Email and Website sit one under the other instead of breaking a word.",
+              ],
+              tags: [.workspace, .accessibility, .fixes]),
         Build(builds: 200...200, date: "2026-12-30", headline: "Check in on a goal",
               changes: [
                   "A goal's page has Check in: change its number, say how it is going, and list what is in the way.",

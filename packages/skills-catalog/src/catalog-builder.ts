@@ -409,6 +409,14 @@ async function buildReferencedCatalogSkill(
     }
     return null;
   }
+  // SKILL.md came through but other pinned files still failed transiently
+  // (e.g. a GitHub 503 on references/**): keep the committed entry rather
+  // than failing the build with a partial inventory.
+  const remainingErrors = errors.slice(errorStart);
+  if (fallbackSkill && canFallbackToExistingReferencedSkill(remainingErrors)) {
+    errors.splice(errorStart, remainingErrors.length);
+    return fallbackSkill;
+  }
 
   return {
     id,
@@ -472,8 +480,29 @@ function isRecoverableReferencedFetchError(error: string) {
   if (!isReferencedFetchError(error)) return false;
   const statusMatch = /HTTP (\d+)/.exec(error);
   if (!statusMatch) return true;
-  const status = Number(statusMatch[1]);
+  return isTransientFetchStatus(Number(statusMatch[1]));
+}
+
+function isTransientFetchStatus(status: number) {
   return status === 403 || status === 408 || status === 409 || status === 425 || status === 429 || status >= 500;
+}
+
+const REFERENCED_FETCH_RETRY_DELAYS_MS = [250, 1000];
+
+// Retries transient statuses and network errors with a short backoff. The last
+// response (or error) is returned/thrown so callers report it as before.
+async function fetchWithRetry(url: string, init?: RequestInit): Promise<Response> {
+  for (let attempt = 0; ; attempt += 1) {
+    const delayMs = REFERENCED_FETCH_RETRY_DELAYS_MS[attempt];
+    try {
+      const response = await fetch(url, init);
+      if (response.ok || delayMs === undefined || !isTransientFetchStatus(response.status)) return response;
+      await response.body?.cancel();
+    } catch (error) {
+      if (delayMs === undefined) throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
 }
 
 async function readReferencedSkillDescriptor(
@@ -615,7 +644,7 @@ async function fetchGitHubTree(
 ): Promise<GitHubTreeEntry[]> {
   const url = `${githubApiBase(source.hostname)}/repos/${source.owner}/${source.repo}/git/trees/${source.commit}?recursive=1`;
   try {
-    const response = await fetch(url, { headers: { accept: "application/vnd.github+json" } });
+    const response = await fetchWithRetry(url, { headers: { accept: "application/vnd.github+json" } });
     if (!response.ok) {
       errors.push(`${prefix} failed to fetch GitHub tree: HTTP ${response.status}.`);
       return [];
@@ -652,7 +681,7 @@ async function fetchReferencedFileBytes(
   }
   const url = rawGitHubUrl(source, normalizedPath);
   try {
-    const response = await fetch(url);
+    const response = await fetchWithRetry(url);
     if (!response.ok) {
       errors.push(`${prefix}/${normalizedPath} failed to fetch pinned GitHub file: HTTP ${response.status}.`);
       return null;

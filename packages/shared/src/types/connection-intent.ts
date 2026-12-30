@@ -74,6 +74,8 @@ export interface ConnectionIntentSetupOptions {
   service: ConnectionSearchResultItem;
   existingConnections: ConnectionIntentSetupConnection[];
   requestedAgentId: string;
+  /** True when the requesting agent or task runs under a low-trust policy and needs a dedicated per-agent connection. */
+  requestedAgentLowTrust?: boolean;
 }
 
 export interface CompleteConnectionIntentInput {

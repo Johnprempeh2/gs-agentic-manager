@@ -182,6 +182,9 @@ struct TasksView: View {
         }
         .wsHeaderRow()
 
+        if case .loaded = model.state, model.visible.isEmpty, !model.search.isEmpty {
+            GSNoMatch(title: "No tasks match", message: "Try a task number, a word from the title or an agent, or another filter.")
+        }
         ForEach(threads.rows) { row in
             let label = TaskRowView(row: row, showsCompany: session.companies.count > 1, subtasks: threads.subtasks[row.id].map(TaskRowView.summary))
             Group {
@@ -289,12 +292,8 @@ struct TasksView: View {
                     .buttonStyle(GSPrimaryButtonStyle())
             }
         case .loaded:
-            if model.visible.isEmpty {
-                GSEmptyState(
-                    title: model.search.isEmpty ? emptyTitle : "No tasks match",
-                    symbol: model.search.isEmpty ? "checklist" : "magnifyingglass",
-                    message: model.search.isEmpty ? emptyMessage : "Try a task number, a word from the title or an agent."
-                )
+            if model.visible.isEmpty, model.search.isEmpty {
+                GSEmptyState(title: emptyTitle, symbol: "checklist", message: emptyMessage)
             }
         }
     }

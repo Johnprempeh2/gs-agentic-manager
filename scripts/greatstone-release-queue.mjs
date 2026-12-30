@@ -7,6 +7,9 @@
 //   gate       Fork CI's full test matrix green on GitHub for the exact commit,
 //              or for the pull request run that tested the same files
 //              (scripts/greatstone-github-gate.mjs); it waits while CI runs.
+//              When only test jobs failed, the failed jobs are rerun once at the
+//              same commit and the request goes on only if the rerun is green;
+//              the failed tests go on the flaky-test register either way (GRE-9909).
 //              The PC test gate (scripts/greatstone-test-gate.sh) runs instead
 //              only for a request made with --pc-gate (never on its own: 18 Oct crash).
 //   candidate  an rc-* tag with a title and changelog (scripts/greatstone-candidate.mjs)
@@ -66,6 +69,7 @@ import { userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { takeLock, titleProblem } from "./greatstone-candidate.mjs";
+import { testOnlyFailure } from "./greatstone-github-gate.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const env = process.env;
@@ -92,6 +96,7 @@ export function config() {
     stepWaitMs: num("GSAM_RELEASE_QUEUE_STEP_WAIT_SECONDS", 3600) * 1000,
     githubWaitMs: num("GSAM_GITHUB_GATE_WAIT_SECONDS", 5400) * 1000,
     nice: num("GSAM_RELEASE_QUEUE_NICE", 15),
+    flakyIssue: env.GSAM_RELEASE_QUEUE_FLAKY_ISSUE || "GRE-483",
   };
 }
 
@@ -590,22 +595,105 @@ function createWorker(cfg) {
     }
   };
 
+  /** One run of the GitHub gate script: { code, verdict } (verdict: its --json line, or { message }). */
+  const githubGate = async (item, commit, extra) => {
+    const result = await runCancellable(cfg, process.execPath, [join(cfg.scripts, "greatstone-github-gate.mjs"), commit, ...extra, "--json"], {
+      log: item.log,
+      cancelAsked: () => cancelAsked(item.id),
+      onPoll: () => heartbeat(cfg),
+    });
+    if (result.cancelled) checkCancel(item);
+    let verdict = null;
+    try { verdict = JSON.parse(lastLine(result.out, "{")); } catch {}
+    return { code: result.code, verdict: verdict ?? { message: lastLine(result.out) } };
+  };
+  const waitArgs = () => ["--wait", String(Math.round(cfg.githubWaitMs / 1000))];
+
+  /**
+   * Fork CI failed on `commit` with only test jobs red: rerun the failed jobs
+   * once, at the same commit (GRE-9909). Records the rerun on the request
+   * (item.rerun) and in its log; returns it, or null when GitHub did not take it.
+   */
+  const startRerun = async (item, commit, verdict) => {
+    step(item, "gate", `only test jobs failed on ${commit.slice(0, 9)} (${verdict.names.join(", ")}); rerunning them once at the same commit (run ${verdict.run.url ?? verdict.run.id})`);
+    const asked = await githubGate(item, commit, ["--rerun-failed", String(verdict.run.id)]);
+    const v = asked.verdict;
+    const rerun = {
+      commit,
+      runId: verdict.run.id,
+      url: verdict.run.url ?? null,
+      failedAttempt: verdict.run.attempt ?? 1,
+      attempt: asked.code === 0 ? v.attempt : null,
+      jobs: verdict.names,
+      tests: Array.isArray(v.tests) ? v.tests : [],
+      at: nowIso(),
+      result: asked.code === 0 ? null : "not started",
+      note: asked.code === 0 ? null : oneLine(v.message),
+      register: null,
+    };
+    mutate(cfg, (s) => { const it = s.items.find((i) => i.id === item.id); if (it) it.rerun = rerun; });
+    logLine(item.log, asked.code === 0
+      ? `gate: rerun of run ${rerun.runId} started (attempt ${rerun.attempt}): ${oneLine(v.message)}`
+      : `gate: rerun of run ${rerun.runId} not started: ${rerun.note}`);
+    return asked.code === 0 ? rerun : null;
+  };
+
+  /** The flaky-test register row for a rerun: a comment on cfg.flakyIssue (GRE-483), with no wake. */
+  const registerRow = (item, rerun) => {
+    const tests = rerun.tests.flatMap((t) => (t.tests.length ? t.tests.map((name) => `\`${name}\` (${t.job})`) : [`${t.job} (no test name in its log)`]));
+    const named = tests.length ? tests : rerun.jobs;
+    const outcome = {
+      passed: `The rerun (attempt ${rerun.attempt}) passed, so request ${item.id} went on: this is a flaky test.`,
+      failed: `The rerun (attempt ${rerun.attempt}) failed again, so request ${item.id} failed.`,
+      "not started": `GitHub did not start the rerun (${rerun.note}), so request ${item.id} failed.`,
+    }[rerun.result] ?? `The rerun (attempt ${rerun.attempt}) ended as: ${rerun.result}; request ${item.id} did not release on it.`;
+    return [
+      `Flaky-test register row (release queue, request ${item.id}).`,
+      `Failed test: ${named.join("; ")}`,
+      `Run: ${rerun.url ?? rerun.runId} (run id ${rerun.runId}, attempt ${rerun.failedAttempt})`,
+      `Commit: ${rerun.commit}`,
+      outcome,
+    ].join("\n\n");
+  };
+
+  /** Records how the rerun ended and files the failed tests on the flaky-test register. Never changes the outcome. */
+  const finishRerun = async (item, rerun, result) => {
+    rerun.result ??= result;
+    const posted = await liveJson(cfg, "POST", `/api/issues/${encodeURIComponent(cfg.flakyIssue)}/comments`, { body: registerRow(item, rerun) });
+    rerun.register = posted.ok ? `filed on ${cfg.flakyIssue}` : `the register comment on ${cfg.flakyIssue} failed (${posted.status} ${oneLine(posted.text).slice(0, 200)})`;
+    mutate(cfg, (s) => { const it = s.items.find((i) => i.id === item.id); if (it) it.rerun = rerun; });
+    logLine(item.log, `gate: rerun of run ${rerun.runId} (attempt ${rerun.attempt ?? "none"}) ${rerun.result}; flaky-test register: ${rerun.register}`);
+  };
+
   /**
    * The release gate: Fork CI's full test matrix green on GitHub for `commit`
    * (or for the pull request run that tested the same files), waiting while it
-   * runs (at most githubWaitMs). The PC gate runs only with an explicit --pc-gate;
-   * if GitHub cannot be asked the request fails. Returns "github" or "pc".
+   * runs (at most githubWaitMs). When only test jobs failed, the failed jobs are
+   * rerun once at the same commit and the gate waits for that rerun; never more
+   * than once per request, also when a stopped worker starts the request again.
+   * The PC gate runs only with an explicit --pc-gate; if GitHub cannot be asked
+   * the request fails. Returns "github" or "pc".
    */
   const runGate = async (item, commit) => {
     if (!item.pcGate) {
       step(item, "gate", `GitHub: checking Fork CI's full test matrix on ${commit.slice(0, 9)}`);
-      const result = await runCancellable(cfg, process.execPath, [join(cfg.scripts, "greatstone-github-gate.mjs"), commit, "--wait", String(Math.round(cfg.githubWaitMs / 1000))], {
-        log: item.log,
-        cancelAsked: () => cancelAsked(item.id),
-        onPoll: () => heartbeat(cfg),
-      });
-      if (result.cancelled) checkCancel(item);
-      const message = lastLine(result.out);
+      // A rerun this request already started (a stopped worker): wait for it, never start another.
+      const before = load(cfg).items.find((i) => i.id === item.id)?.rerun ?? null;
+      let rerun = before?.commit === commit && before.attempt && !before.result ? before : null;
+      let result = await githubGate(item, commit, [...waitArgs(), ...(rerun ? ["--min-attempt", `${rerun.runId}:${rerun.attempt}`] : [])]);
+      if (result.code === 1 && !before && result.verdict.run && testOnlyFailure(result.verdict.failed)) {
+        rerun = await startRerun(item, commit, result.verdict);
+        if (!rerun) {
+          await finishRerun(item, load(cfg).items.find((i) => i.id === item.id).rerun, "not started");
+          throw new Stop("failed", `${result.verdict.message}; the rerun of the failed test jobs did not start`);
+        }
+        step(item, "gate", `GitHub: waiting for the rerun of run ${rerun.url ?? rerun.runId} (attempt ${rerun.attempt}) on ${commit.slice(0, 9)}`);
+        result = await githubGate(item, commit, [...waitArgs(), "--min-attempt", `${rerun.runId}:${rerun.attempt}`]);
+      } else if (result.code === 1 && result.verdict.run) {
+        logLine(item.log, before ? `gate: no rerun: request ${item.id} already reran once (run ${before.runId})` : `gate: no rerun: not only test jobs failed (${(result.verdict.names ?? []).join(", ")})`);
+      }
+      if (rerun) await finishRerun(item, rerun, { 0: "passed", 1: "failed", 2: "still running at the cap" }[result.code] ?? "not known (GitHub could not be asked)");
+      const message = rerun && result.code === 1 ? `${result.verdict.message} (after one rerun of the failed test jobs, run ${rerun.runId} attempt ${rerun.attempt})` : oneLine(result.verdict.message);
       if (result.code === 0) {
         step(item, "gate", message);
         return "github";

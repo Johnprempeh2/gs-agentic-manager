@@ -63,6 +63,33 @@ export function bindManagedNativeCredentialTurn(
   return session;
 }
 
+const launchCredentialSessions = new WeakSet<NativeSession>();
+
+/**
+ * Remove launch credentials written for a session without a managed home once
+ * the provider has stopped. A controller that detaches for a restart hands the
+ * live provider to the next owner, so the file stays for it.
+ */
+export function removeLaunchCredentialsOnClose(session: NativeSession, remove: () => Promise<void>) {
+  if (launchCredentialSessions.has(session)) return;
+  launchCredentialSessions.add(session);
+  let detached = false, removed = false;
+  const close = session.close.bind(session);
+  const detach = session.detachControllerForRestart?.bind(session);
+  if (detach) {
+    session.detachControllerForRestart = async () => {
+      detached = true;
+      await detach();
+    };
+  }
+  session.close = async (input) => {
+    await close(input);
+    if (detached || removed) return;
+    removed = true;
+    await remove();
+  };
+}
+
 async function completeCredentialTurn(turn: CredentialTurn) {
   if (turn.detached || turn.completed) return;
   turn.completion ??= turn.copyBack().finally(() => { turn.completed = true; });

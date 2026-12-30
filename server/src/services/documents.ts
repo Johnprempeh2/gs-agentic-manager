@@ -12,6 +12,29 @@ import {
   resolveDocumentWriteSourceTrust,
 } from "./document-source-trust.js";
 
+/**
+ * Locks a document row and returns its current revision head.
+ *
+ * Writers first read the document with no row lock, so that snapshot can be
+ * stale by the time they insert a revision. Re-reading the
+ * head under `FOR UPDATE` serializes writers on the document: a second writer
+ * sees the first writer's committed revision instead of reusing its number.
+ */
+async function lockDocumentRevisionHead(tx: Pick<Db, "select">, documentId: string) {
+  return tx
+    .select({
+      latestRevisionId: documents.latestRevisionId,
+      latestRevisionNumber: documents.latestRevisionNumber,
+      lockedAt: documents.lockedAt,
+      lockedByAgentId: documents.lockedByAgentId,
+      lockedByUserId: documents.lockedByUserId,
+    })
+    .from(documents)
+    .where(eq(documents.id, documentId))
+    .for("update")
+    .then((rows) => rows[0] ?? null);
+}
+
 function normalizeDocumentKey(key: string) {
   const normalized = key.trim().toLowerCase();
   const parsed = issueDocumentKeySchema.safeParse(normalized);
@@ -261,7 +284,7 @@ export function documentService(db: Db) {
         try {
           return await db.transaction(async (tx) => {
           const now = new Date();
-          const existing = await tx
+          const snapshot = await tx
             .select({
               id: documents.id,
               companyId: documents.companyId,
@@ -293,6 +316,15 @@ export function documentService(db: Db) {
             .innerJoin(documents, eq(issueDocuments.documentId, documents.id))
             .where(and(eq(issueDocuments.issueId, issue.id), eq(issueDocuments.key, key)))
             .then((rows) => rows[0] ?? null);
+
+          let existing = snapshot;
+          if (snapshot) {
+            const head = await lockDocumentRevisionHead(tx, snapshot.id);
+            if (!head) {
+              throw conflict("Document was updated by someone else", { currentRevisionId: null });
+            }
+            existing = { ...snapshot, ...head };
+          }
 
           const { createdByRunId, sourceTrust: resolvedSourceTrust } = await resolveDocumentWriteSourceTrust({
             db: tx as unknown as Db,
@@ -702,6 +734,16 @@ export function documentService(db: Db) {
           .then((rows) => rows[0] ?? null);
 
         if (!revision) throw notFound("Document revision not found");
+        const head = await lockDocumentRevisionHead(tx, existing.id);
+        if (!head) throw notFound("Document not found");
+        Object.assign(existing, head);
+        if (existing.lockedAt) {
+          throw conflict("Document is locked", {
+            key: existing.key,
+            documentId: existing.id,
+            lockedAt: existing.lockedAt,
+          });
+        }
         if (existing.latestRevisionId === revision.id) {
           throw conflict("Selected revision is already the latest revision", {
             currentRevisionId: existing.latestRevisionId,

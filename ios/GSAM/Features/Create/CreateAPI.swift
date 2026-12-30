@@ -72,6 +72,21 @@ extension GSAMClient {
         try await change("PATCH", "/api/companies/\(link.company.id)/organisations/\(link.item.id)", changes)
     }
 
+    /// Archived things leave the lists; nothing is deleted. `false` brings one back.
+    func archive(_ link: WSLink<WSOrganisation>, _ archived: Bool) async throws -> WSOrganisation {
+        guard archived else { return try await updateOrganisation(link, ["archived": .bool(false)]) }
+        return try await change("POST", "/api/companies/\(link.company.id)/organisations/\(link.item.id)/archive")
+    }
+
+    func archiveContact(_ id: String, at link: WSLink<WSOrganisation>, _ archived: Bool) async throws -> WSContact {
+        guard archived else { return try await updateContact(id, at: link, ["archived": .bool(false)]) }
+        return try await change("POST", "/api/companies/\(link.company.id)/organisations/\(link.item.id)/contacts/\(id)/archive")
+    }
+
+    func archiveProject(_ id: String, _ archived: Bool) async throws -> WSProject {
+        try await updateProject(id, ["archivedAt": archived ? .string(Date.now.formatted(.iso8601)) : .null])
+    }
+
     func updateProject(_ id: String, _ changes: [String: JSONValue]) async throws -> WSProject {
         try await change("PATCH", "/api/projects/\(id)", changes)
     }

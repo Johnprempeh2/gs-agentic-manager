@@ -137,12 +137,24 @@ const noRows = () => ({
   }),
 });
 
-async function createApp(actor?: Express.Request["actor"]) {
-  const [{ issueRoutes }, { errorHandler }, { actorMiddleware }] = await Promise.all([
+type AppModules = [
+  typeof import("../routes/issues.js"),
+  typeof import("../middleware/index.js"),
+  typeof import("../middleware/auth.js"),
+];
+let appModules: AppModules | null = null;
+
+async function loadAppModules() {
+  appModules = await Promise.all([
     vi.importActual<typeof import("../routes/issues.js")>("../routes/issues.js"),
     vi.importActual<typeof import("../middleware/index.js")>("../middleware/index.js"),
     vi.importActual<typeof import("../middleware/auth.js")>("../middleware/auth.js"),
   ]);
+}
+
+async function createApp(actor?: Express.Request["actor"]) {
+  if (!appModules) await loadAppModules();
+  const [{ issueRoutes }, { errorHandler }, { actorMiddleware }] = appModules!;
   const db = { select: noRows };
   const app = express();
   app.use(express.json());
@@ -160,8 +172,9 @@ async function createApp(actor?: Express.Request["actor"]) {
 }
 
 describe("issue routes with no credential (GRE-9589)", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.resetModules();
+    appModules = null;
     vi.doUnmock("../services/access.js");
     vi.doUnmock("../services/activity-log.js");
     vi.doUnmock("../services/agents.js");
@@ -188,7 +201,10 @@ describe("issue routes with no credential (GRE-9589)", () => {
     mockIssueService.getByIdentifier.mockResolvedValue(issue);
     mockDocumentsService.getIssueDocumentByKey.mockResolvedValue({ id: "document-1", issueId, key: "register", body: "x" });
     mockDocumentsService.getIssueDocumentById.mockResolvedValue(null);
-  });
+    // Pay the cold import of the large issue routes here, under the hook
+    // timeout: the first test ran past its 15s in Fork CI (GRE-10355).
+    await loadAppModules();
+  }, 60_000);
 
   it("answers 401 before any lookup when there is no header and no session", async () => {
     const app = await createApp();

@@ -12,7 +12,7 @@ enum ProjectRoute: Hashable {
 }
 
 extension Notification.Name {
-    /// A project's page saved an edit.
+    /// A project's page saved a change: an edit, archived or brought back.
     static let gsamProjectEdited = Notification.Name("gsam.projectEdited")
 }
 
@@ -100,7 +100,7 @@ struct ProjectsListView: View {
         }
         .refreshable { await model.load() }
         .task { await model.load() }
-        // Side by side, this list never leaves the screen: an edit has to reach it.
+        // Side by side, this list never leaves the screen: a change has to reach it.
         .onReceive(NotificationCenter.default.publisher(for: .gsamProjectEdited)) { _ in Task { await model.load() } }
         .alert("Something went wrong", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
             Button("OK", role: .cancel) {}
@@ -136,6 +136,7 @@ struct ProjectsListView: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Loading projects")
         }
+        if !model.cards.isEmpty, model.visible.isEmpty { GSNoMatch(title: "No projects match") }
         if !model.pinned.isEmpty {
             Section { rows(model.pinned) } header: { WSSectionHeader(title: "Pinned") }
         }
@@ -187,7 +188,7 @@ struct ProjectsListView: View {
                 Button("Try again") { Task { await model.load() } }.buttonStyle(GSPrimaryButtonStyle())
             }
         case .loaded:
-            if model.cards.isEmpty {
+            if model.cards.isEmpty, model.visible.isEmpty {
                 GSEmptyState(
                     title: "Start your first project", symbol: "folder.badge.plus",
                     message: "A project gives your agents a goal. Your lead plans the tasks and keeps them moving."
@@ -195,8 +196,6 @@ struct ProjectsListView: View {
                     Button("New project") { showsNewProject = true }
                         .buttonStyle(GSPrimaryButtonStyle())
                 }
-            } else if model.visible.isEmpty {
-                GSEmptyState(title: "No projects match", symbol: "magnifyingglass", message: "Try another word or filter.")
             }
         }
     }
@@ -310,7 +309,7 @@ struct ProjectRowView: View {
                     }
                 }
                 GSAdaptiveStack(spacing: 6) {
-                    if let health = card.health() { health.pill }
+                    if project.archivedAt != nil { WSPill.archived } else if let health = card.health() { health.pill }
                     if card.blocked > 0 {
                         WSPill(text: "\(card.blocked) blocked", symbol: "hand.raised.fill", color: GS.status("blocked"))
                     }

@@ -113,6 +113,13 @@ const companyActivityQuerySchema = z.object({
   agentId: z.preprocess((value) => (value === "" ? undefined : value), z.string().guid().optional()),
 });
 
+const MY_UPDATES_DEFAULT_DAYS = 14;
+
+const myActivityQuerySchema = z.object({
+  since: z.coerce.date().optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(100),
+});
+
 const agentActionAuditActorScopeSchema = z.enum(["agents", "all"]);
 
 const agentActionAuditQuerySchema = z.object({
@@ -259,6 +266,21 @@ export function activityRoutes(db: Db) {
     };
     const result = await svc.list(filters);
     res.json(result);
+  });
+
+  // What others did on the signed-in person's own tasks. The company list above is
+  // every row by everyone: too much, and mostly not theirs, for a phone.
+  router.get("/companies/:companyId/activity/mine", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertBoard(req);
+    assertCompanyAccess(req, companyId);
+    if (!(await assertCompanyScopeReadAllowed(req, res, companyId))) return;
+    const userId = req.actor.userId;
+    if (!userId) throw forbidden("Board user required");
+    const query = myActivityQuerySchema.safeParse(req.query);
+    if (!query.success) throw badRequest("Invalid activity query", query.error.issues);
+    const since = query.data.since ?? new Date(Date.now() - MY_UPDATES_DEFAULT_DAYS * 86_400_000);
+    res.json(await svc.forUser({ companyId, userId, since, limit: query.data.limit }));
   });
 
   router.get("/companies/:companyId/audit/agent-actions", async (req, res) => {

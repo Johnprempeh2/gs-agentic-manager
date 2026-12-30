@@ -333,6 +333,7 @@ import {
   hasCompanyAccess,
   hasCompanyBoardRole,
   privateChatViewerUserId,
+  resolveBoardFormalApprovalAuthority,
 } from "./authz.js";
 import {
   assertNoAgentHostWorkspaceCommandMutation,
@@ -415,10 +416,12 @@ import {
 } from "../services/company-search-rate-limit.js";
 import {
   applyIssueExecutionPolicyTransition,
+  describeDefaultMonitorBound,
   normalizeIssueExecutionPolicy,
   parseIssueExecutionState,
   redactIssueMonitorExternalRef,
   setIssueExecutionPolicyMonitorScheduledBy,
+  stagesNewlyNamingAgent,
 } from "../services/issue-execution-policy.js";
 import type { PermissionKey } from "@greatstone/shared";
 import { isActiveCompanyOwner, userMatchesPrincipal, viewerPrincipalUserIds } from "../services/board-identity.js";
@@ -550,11 +553,16 @@ const queuedCommentMutationTargetSchema = z.object({
 });
 const queuedCommentSteeringTargetSchema =
   queuedCommentMutationTargetSchema.extend({
-    targetRunId: z.string().min(1),
+    targetRunId: z.string().uuid(),
   });
 const queuedCommentInterruptTargetSchema = queuedCommentMutationTargetSchema.extend({
-  targetRunId: z.string().min(1).nullable(),
+  targetRunId: z.string().uuid().nullable(),
 });
+function requireQueuedCommentIdParam(req: Request): string {
+  const commentId = z.string().uuid().safeParse(req.params.commentId);
+  if (!commentId.success) throw badRequest("Invalid queued message reference");
+  return commentId.data;
+}
 const editQueuedCommentSchema = queuedCommentMutationTargetSchema.extend({
   body: z
     .string()
@@ -4240,7 +4248,7 @@ export function issueRoutes(
       interactionId?: string;
       actionRequestId: string;
       reason?: string;
-      actor: { agentId?: string | null; userId?: string | null };
+      actor: { agentId?: string | null; userId?: string | null; canApproveFormalApproval?: boolean };
     }) => Promise<unknown>;
     approveToolActionRequest?: (input: {
       rememberAction?: boolean;
@@ -4248,7 +4256,7 @@ export function issueRoutes(
       issueId: string;
       interactionId: string;
       actionRequestId: string;
-      actor: { agentId?: string | null; userId?: string | null };
+      actor: { agentId?: string | null; userId?: string | null; canApproveFormalApproval?: boolean };
     }) => Promise<unknown>;
     approveSecretProposal?: (input: {
       companyId: string;
@@ -15506,6 +15514,19 @@ export function issueRoutes(
         updateFields.executionPolicy !== undefined
           ? (updateFields.executionPolicy as NormalizedExecutionPolicy | null)
           : previousExecutionPolicy;
+      if (
+        req.body.executionPolicy !== undefined &&
+        req.actor.type === "agent" &&
+        actor.agentId &&
+        existing.createdByAgentId !== actor.agentId &&
+        stagesNewlyNamingAgent(previousExecutionPolicy, nextExecutionPolicy, actor.agentId).length > 0
+      ) {
+        res.status(403).json({
+          error: "An agent cannot name itself as a reviewer or approver. Name a different participant, or ask the board.",
+          code: "execution_stage_self_participation",
+        });
+        return;
+      }
       if (normalizedAssigneeAgentId !== undefined) {
         updateFields.assigneeAgentId = normalizedAssigneeAgentId;
       }
@@ -15585,6 +15606,7 @@ export function issueRoutes(
         reviewRequest: reviewRequest === undefined ? undefined : reviewRequest,
         monitorExplicitlyUpdated:
           req.body.executionPolicy !== undefined && monitorChanged,
+        forbidActorStageReselection: req.actor.type === "agent",
       }));
       if (reviewOverride) {
         if (!transition.decision) {
@@ -17791,7 +17813,14 @@ export function issueRoutes(
           logger.warn({ err, issueId: issue.id }, "failed to list open subtasks after closing a parent");
         }
       }
-      const warning = openChildren.length > 0 ? { openChildren } : {};
+      // GRE-9910: a monitor set without a bound gets the default; say so.
+      const monitorNotice = req.body.executionPolicy !== undefined
+        ? describeDefaultMonitorBound(normalizeIssueExecutionPolicy(issue.executionPolicy ?? null)?.monitor)
+        : null;
+      const warning = {
+        ...(openChildren.length > 0 ? { openChildren } : {}),
+        ...(monitorNotice ? { monitorNotice } : {}),
+      };
       if (prefersMinimalIssueUpdateResponse(req)) {
         res.setHeader("Preference-Applied", "return=minimal");
         res.json({
@@ -18220,7 +18249,7 @@ export function issueRoutes(
       assertBoard(req);
       if (!req.actor.userId) throw forbidden("Board user context required");
       const id = req.params.id as string;
-      const commentId = req.params.commentId as string;
+      const commentId = requireQueuedCommentIdParam(req);
       const issue = await getAccessibleResource(
         req,
         res,
@@ -18352,7 +18381,7 @@ export function issueRoutes(
       assertBoard(req);
       if (!req.actor.userId) throw forbidden("Board user context required");
       const id = req.params.id as string;
-      const commentId = req.params.commentId as string;
+      const commentId = requireQueuedCommentIdParam(req);
       const issue = await getAccessibleResource(
         req,
         res,
@@ -18660,7 +18689,7 @@ export function issueRoutes(
       assertBoard(req);
       if (!req.actor.userId) throw forbidden("Board user context required");
       const id = req.params.id as string;
-      const commentId = req.params.commentId as string;
+      const commentId = requireQueuedCommentIdParam(req);
       const issue = await getAccessibleResource(
         req,
         res,
@@ -19151,6 +19180,7 @@ export function issueRoutes(
           actor: {
             agentId: actor.agentId,
             userId: actor.actorType === "user" ? actor.actorId : null,
+            canApproveFormalApproval: resolveBoardFormalApprovalAuthority(req, issue.companyId),
           },
         });
         await markIssueReadByAnsweringUser(req, issue);
@@ -19280,6 +19310,7 @@ export function issueRoutes(
           actor: {
             agentId: actor.agentId,
             userId: actor.actorType === "user" ? actor.actorId : null,
+            canApproveFormalApproval: resolveBoardFormalApprovalAuthority(req, issue.companyId),
           },
         });
         const approval = readObject(approvalResult);
@@ -19575,6 +19606,7 @@ export function issueRoutes(
           actor: {
             agentId: actor.agentId,
             userId: actor.actorType === "user" ? actor.actorId : null,
+            canApproveFormalApproval: resolveBoardFormalApprovalAuthority(req, issue.companyId),
           },
         });
         await markIssueReadByAnsweringUser(req, issue);

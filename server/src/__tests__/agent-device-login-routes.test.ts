@@ -380,6 +380,14 @@ async function createApp() {
 const loginPath = (companyId: string, type = "codex_local") =>
   `/api/companies/${companyId}/adapters/${type}/login-sessions`;
 
+// The Codex promotion takes two real directory locks under the instance root
+// and writes the lock owner files, so on a loaded CI runner a login can take
+// more than `vi.waitFor`'s 1s default to reach its terminal state (GRE-10203).
+// Wait well inside the 15s test timeout instead.
+const SESSION_SETTLE_TIMEOUT_MS = 10_000;
+const waitForSession = (callback: () => Promise<void>) =>
+  vi.waitFor(callback, { timeout: SESSION_SETTLE_TIMEOUT_MS });
+
 describe("adapter device-login routes", () => {
   // Real temp directories a test plants as an account home, cleaned up in
   // `afterEach` whether or not the route removed them itself.
@@ -429,6 +437,17 @@ describe("adapter device-login routes", () => {
   afterEach(async () => {
     // Release the gate, so every in-flight login run ends and clears its timer.
     harness.releaseGate();
+    // Wait for every login this test started to reach a terminal state. A run
+    // still promoting after its test ends would read the next test's mocks
+    // (its queued promotion result and secret-create failure) and leave that
+    // test's own run on the defaults (GRE-10203).
+    const store = harness.store as ReturnType<typeof createMemoryStore>;
+    await waitForSession(async () => {
+      const active = [...store.rows.values()].filter((row) =>
+        ["starting", "waiting_for_user", "promoting"].includes(row.status),
+      );
+      expect(active.map((row) => row.status)).toEqual([]);
+    });
     while (accountHomeTestDirs.length > 0) {
       const dir = accountHomeTestDirs.pop();
       if (!dir) continue;
@@ -691,7 +710,7 @@ describe("adapter device-login routes", () => {
 
     // Once the login reaches a terminal state, the prompt is gone.
     harness.releaseGate();
-    await vi.waitFor(async () => {
+    await waitForSession(async () => {
       const afterTerminal = await request(app).get(`${loginPath(COMPANY_1)}/${sessionId}`);
       expect(["authenticated", "failed"]).toContain(afterTerminal.body.status);
       expect(afterTerminal.body.prompt).toBeNull();
@@ -870,12 +889,12 @@ describe("adapter device-login routes", () => {
     // a later test's own mocked promotion result. A status read is owner
     // scoped, so read each session back as the owner that started it.
     harness.releaseGate();
-    await vi.waitFor(async () => {
+    await waitForSession(async () => {
       currentActor = boardActor(OWNER_A);
       const firstStatus = await request(app).get(`${loginPath(COMPANY_1)}/${first.body.sessionId}`);
       expect(firstStatus.body.status).toBe("authenticated");
     });
-    await vi.waitFor(async () => {
+    await waitForSession(async () => {
       currentActor = boardActor(OWNER_B);
       const secondStatus = await request(app).get(`${loginPath(COMPANY_1)}/${second.body.sessionId}`);
       expect(secondStatus.body.status).toBe("authenticated");
@@ -907,7 +926,7 @@ describe("adapter device-login routes", () => {
     // undrained session keeps running after this test returns and can consume
     // a later test's own mocked promotion result.
     harness.releaseGate();
-    await vi.waitFor(async () => {
+    await waitForSession(async () => {
       const status = await request(app).get(`${loginPath(COMPANY_1)}/${first.body.sessionId}`);
       expect(status.body.status).toBe("authenticated");
     });
@@ -938,7 +957,7 @@ describe("adapter device-login routes", () => {
       const started = await request(app).post(loginPath(COMPANY_1)).send({ environmentId: SANDBOX_ENV_1 });
       expect(started.status, JSON.stringify(started.body)).toBe(201);
       harness.releaseGate();
-      await vi.waitFor(async () => {
+      await waitForSession(async () => {
         const status = await request(app).get(`${loginPath(COMPANY_1)}/${started.body.sessionId}`);
         expect(status.body.status).toBe("authenticated");
         expect(status.body.codexAccountBinding).toEqual({
@@ -988,7 +1007,7 @@ describe("adapter device-login routes", () => {
       const started = await request(app).post(loginPath(COMPANY_1)).send({ environmentId: SANDBOX_ENV_1 });
       expect(started.status, JSON.stringify(started.body)).toBe(201);
       harness.releaseGate();
-      await vi.waitFor(async () => {
+      await waitForSession(async () => {
         const status = await request(app).get(`${loginPath(COMPANY_1)}/${started.body.sessionId}`);
         expect(status.body.status).toBe("authenticated");
         expect(status.body.codexAccountBinding).toEqual({
@@ -1019,7 +1038,7 @@ describe("adapter device-login routes", () => {
     const sessionId = start.body.sessionId as string;
 
     harness.releaseGate();
-    await vi.waitFor(async () => {
+    await waitForSession(async () => {
       const status = await request(app).get(`${loginPath(COMPANY_1)}/${sessionId}`);
       expect(status.body.status).toBe("failed");
       expect(status.body.failure?.reason).toBe("promotion_failed");
@@ -1053,7 +1072,7 @@ describe("adapter device-login routes", () => {
     const sessionId = start.body.sessionId as string;
 
     harness.releaseGate();
-    await vi.waitFor(async () => {
+    await waitForSession(async () => {
       const status = await request(app).get(`${loginPath(COMPANY_1)}/${sessionId}`);
       expect(status.body.status).toBe("authenticated");
     });
@@ -1090,7 +1109,7 @@ describe("adapter device-login routes", () => {
     const sessionId = start.body.sessionId as string;
 
     harness.releaseGate();
-    await vi.waitFor(async () => {
+    await waitForSession(async () => {
       const status = await request(app).get(`${loginPath(COMPANY_1)}/${sessionId}`);
       expect(status.body.status).toBe("authenticated");
     });
@@ -1144,7 +1163,7 @@ describe("adapter device-login routes", () => {
 
     releaseHeldLock();
     await lockHolder;
-    await vi.waitFor(async () => {
+    await waitForSession(async () => {
       const status = await request(app).get(`${loginPath(COMPANY_1)}/${sessionId}`);
       expect(status.body.status).toBe("authenticated");
     });
@@ -1175,7 +1194,7 @@ describe("adapter device-login routes", () => {
     const sessionId = start.body.sessionId as string;
 
     harness.releaseGate();
-    await vi.waitFor(async () => {
+    await waitForSession(async () => {
       const status = await request(app).get(`${loginPath(COMPANY_1)}/${sessionId}`);
       expect(status.body.status).toBe("authenticated");
     });
@@ -1212,7 +1231,7 @@ describe("adapter device-login routes", () => {
     const sessionId = start.body.sessionId as string;
 
     harness.releaseGate();
-    await vi.waitFor(async () => {
+    await waitForSession(async () => {
       const status = await request(app).get(`${loginPath(COMPANY_1)}/${sessionId}`);
       expect(status.body.status).toBe("failed");
       expect(status.body.failure?.reason).toBe("promotion_failed");
@@ -1242,7 +1261,7 @@ describe("adapter device-login routes", () => {
     const sessionId = start.body.sessionId as string;
 
     harness.releaseGate();
-    await vi.waitFor(async () => {
+    await waitForSession(async () => {
       const status = await request(app).get(`${loginPath(COMPANY_1)}/${sessionId}`);
       expect(status.body.status).toBe("failed");
       expect(status.body.failure?.reason).toBe("promotion_failed");
@@ -1273,7 +1292,7 @@ describe("adapter device-login routes", () => {
     const sessionId = start.body.sessionId as string;
 
     harness.releaseGate();
-    await vi.waitFor(async () => {
+    await waitForSession(async () => {
       const status = await request(app).get(`${loginPath(COMPANY_1)}/${sessionId}`);
       expect(status.body.status).toBe("failed");
       expect(status.body.failure?.reason).toBe("promotion_failed");
@@ -1305,7 +1324,7 @@ describe("adapter device-login routes", () => {
     const sessionId = start.body.sessionId as string;
 
     harness.releaseGate();
-    await vi.waitFor(async () => {
+    await waitForSession(async () => {
       const status = await request(app).get(`${loginPath(COMPANY_1)}/${sessionId}`);
       expect(status.body.status).toBe("failed");
       expect(status.body.failure?.reason).toBe("promotion_failed");
@@ -1352,7 +1371,7 @@ describe("adapter device-login routes", () => {
     const sessionId = start.body.sessionId as string;
 
     harness.releaseGate();
-    await vi.waitFor(async () => {
+    await waitForSession(async () => {
       const status = await request(app).get(`${loginPath(COMPANY_1)}/${sessionId}`);
       expect(status.body.status).toBe("authenticated");
     });
@@ -1393,7 +1412,7 @@ describe("adapter device-login routes", () => {
     const sessionId = start.body.sessionId as string;
 
     harness.releaseGate();
-    await vi.waitFor(async () => {
+    await waitForSession(async () => {
       const status = await request(app).get(`${loginPath(COMPANY_1)}/${sessionId}`);
       expect(status.body.status).toBe("failed");
       expect(status.body.failure?.reason).toBe("promotion_failed");
@@ -1437,7 +1456,7 @@ describe("adapter device-login routes", () => {
     const sessionId = start.body.sessionId as string;
 
     harness.releaseGate();
-    await vi.waitFor(async () => {
+    await waitForSession(async () => {
       const status = await request(app).get(`${loginPath(COMPANY_1)}/${sessionId}`);
       expect(status.body.status).toBe("failed");
       expect(status.body.failure?.reason).toBe("promotion_failed");
@@ -1481,7 +1500,7 @@ describe("adapter device-login routes", () => {
     const sessionId = start.body.sessionId as string;
 
     harness.releaseGate();
-    await vi.waitFor(async () => {
+    await waitForSession(async () => {
       const status = await request(app).get(`${loginPath(COMPANY_1)}/${sessionId}`);
       expect(status.body.status).toBe("failed");
       expect(status.body.failure?.reason).toBe("promotion_failed");
@@ -1518,7 +1537,7 @@ describe("adapter device-login routes", () => {
     const sessionId = start.body.sessionId as string;
 
     harness.releaseGate();
-    await vi.waitFor(async () => {
+    await waitForSession(async () => {
       const status = await request(app).get(`${loginPath(COMPANY_1)}/${sessionId}`);
       expect(status.body.status).toBe("failed");
       expect(status.body.failure?.reason).toBe("promotion_failed");
@@ -1559,7 +1578,7 @@ describe("adapter device-login routes", () => {
     const sessionId = start.body.sessionId as string;
 
     harness.releaseGate();
-    await vi.waitFor(async () => {
+    await waitForSession(async () => {
       const status = await request(app).get(`${loginPath(COMPANY_1)}/${sessionId}`);
       expect(status.body.status).toBe("failed");
       expect(status.body.failure?.reason).toBe("promotion_failed");
@@ -1603,7 +1622,7 @@ describe("adapter device-login routes", () => {
     const sessionId = start.body.sessionId as string;
 
     harness.releaseGate();
-    await vi.waitFor(async () => {
+    await waitForSession(async () => {
       const status = await request(app).get(`${loginPath(COMPANY_1)}/${sessionId}`);
       expect(status.body.status).toBe("failed");
       expect(status.body.failure?.reason).toBe("promotion_failed");
@@ -1649,7 +1668,7 @@ describe("adapter device-login routes", () => {
     const sessionId = start.body.sessionId as string;
 
     harness.releaseGate();
-    await vi.waitFor(async () => {
+    await waitForSession(async () => {
       const status = await request(app).get(`${loginPath(COMPANY_1)}/${sessionId}`);
       expect(status.body.status).toBe("failed");
       expect(status.body.failure?.reason).toBe("promotion_failed");
@@ -1676,7 +1695,7 @@ describe("adapter device-login routes", () => {
     const sessionId = start.body.sessionId as string;
 
     harness.releaseGate();
-    await vi.waitFor(async () => {
+    await waitForSession(async () => {
       const status = await request(app).get(`${loginPath(COMPANY_1)}/${sessionId}`);
       expect(status.body.status).toBe("failed");
       expect(status.body.failure?.reason).toBe("promotion_failed");

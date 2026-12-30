@@ -78,6 +78,8 @@ test("the committed R2 budgets judge the platform rate, not login refusals, and 
   assert.deepEqual(failing({}), []);
   assert.deepEqual(failing({ failureRate: 0.2, loginRefusals: 30 }), [], "a login outage alone does not break R2");
   assert.deepEqual(failing({ platformFailureRate: 0.02 }), ["r2-platform-failure-rate"], "a 2% week passed the old 8% limit and fails the 1.5% one (GRE-7661)");
+  assert.deepEqual(failing({ platformFailureRate: 0.012 }), ["r2-platform-failure-rate"], "a 1.2% week passed the old 1.5% limit and fails the 1.0% one (GRE-10181)");
+  assert.deepEqual(failing({ platformFailureRate: 0.006 }), [], "the worst week in the baseline window (0.60%) still passes (GRE-10181)");
   assert.deepEqual(failing({ unattendedRecoveryShare: 0.3 }), ["r2-unattended-recovery-share"]);
 });
 
@@ -330,6 +332,42 @@ test("the CLI exits 1 on an old or undated report and 0 on a fresh one (GRE-837)
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the CLI marks an absent report MISSING, exits 1 and still judges the reports that exist (GRE-9917)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "metric-budgets-"));
+  try {
+    writeFileSync(join(dir, "s2.json"), JSON.stringify({ measuredAt: new Date().toISOString(), v: 1 }));
+    writeFileSync(join(dir, "budgets.json"), JSON.stringify({
+      reportMaxAgeHours: { ci: 6 },
+      inputs: { s2: join(dir, "s2.json"), skillPrep: join(dir, "skill-prep.json") },
+      budgets: [
+        { id: "s2", number: "S2", group: "ci", input: "s2", path: "v", baseline: 1, max: 5 },
+        { id: "skill-prep", number: "S1", group: "ci", input: "skillPrep", path: "v", baseline: 1, max: 5 },
+      ],
+    }));
+    let code = 0;
+    let out;
+    try {
+      out = execFileSync(process.execPath, [resolve(import.meta.dirname, "check.mjs"), "--group", "ci", "--budgets", join(dir, "budgets.json")], { encoding: "utf8", stdio: "pipe" });
+    } catch (error) {
+      code = error.status;
+      out = error.stdout;
+    }
+    assert.equal(code, 1, "an absent report fails the job");
+    assert.match(out, /^\| s2 \| S2 \| 1 \|.*\| PASS: within budget \|/m, "the report that exists is still judged");
+    assert.match(out, /^\| skill-prep \| S1 \| n\/a \|.*\| MISSING: missing input .*skill-prep\.json \|/m);
+    assert.match(out, /^MISSING: skill-prep has no report/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the weekly workflow runs the CI budget check even after a measuring step fails (GRE-9917)", () => {
+  const workflow = readFileSync(resolve(import.meta.dirname, "../../.github/workflows/metric-budgets.yml"), "utf8");
+  const step = workflow.split(/\n(?=      - )/).find((block) => block.includes("name: Enforce CI budgets"));
+  assert.ok(step, "Enforce CI budgets step exists");
+  assert.match(step, /^\s+if: always\(\)$/m);
 });
 
 test("the S2 summary fails an old S2 report and names its age (GRE-837)", () => {

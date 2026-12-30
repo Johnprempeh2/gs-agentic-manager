@@ -436,6 +436,22 @@ export function hasCompanyAccess(req: Request, companyId: string): boolean {
 }
 
 /**
+ * Upstream #26770, adapted: the request part of who may decide a destructive
+ * tool's formal approval from its chat card. `true` for the local board and
+ * instance admins, `false` for agents and other companies; `undefined` leaves
+ * the routed-approver and owner/admin check to the tool gateway service.
+ */
+export function resolveBoardFormalApprovalAuthority(
+  req: Request,
+  companyId: string,
+): boolean | undefined {
+  if (req.actor.type !== "board") return false;
+  if (req.actor.source === "local_implicit" || req.actor.isInstanceAdmin) return true;
+  if (!hasCompanyAccess(req, companyId)) return false;
+  return undefined;
+}
+
+/**
  * Preferred way to fetch a company-scoped resource by id inside a route
  * handler. Wraps the two-step pattern described on `hasCompanyAccess` so
  * new routes cannot accidentally reintroduce the existence oracle:

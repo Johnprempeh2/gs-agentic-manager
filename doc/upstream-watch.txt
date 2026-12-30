@@ -16,22 +16,12 @@
 #23271 2026-12-01 new agents get unscoped tool-management grants
 #23284 2026-12-01 local agent processes inherit the full server env
 #23407 2026-12-02 Compose Postgres port published beyond loopback
-#23451 2026-12-02 hardening set: GitHub tokens in streamed agent output
-#23452 2026-12-02 hardening set: managed checkout subprocess env isolation
-#23454 2026-12-02 hardening set: host helper subprocesses inherit env
-#23455 2026-12-02 hardening set: private identity keys on historical run reads
 #23456 2026-12-02 hardening set: smoke and workspace subprocess env isolation
-#23457 2026-12-02 hardening set: local Claude workers read server-private sources
-#23459 2026-12-02 hardening set: ssh detached run children not contained
 #23460 2026-12-02 hardening set: ssh remote run cleanup not verified
-#23461 2026-12-02 hardening set: backup credentials and archive validation
 #23462 2026-12-02 hardening set: managed Codex MCP tokens in home config
-#23463 2026-12-02 hardening set: human-approved scoped secret staff operations
 #23464 2026-12-02 hardening set: auth request content in HTTP logs
-#23465 2026-12-02 hardening set: submitted secrets in connector diagnostics
 #23466 2026-12-02 hardening set: concurrent approval decisions lost on revision
 #23467 2026-12-02 hardening set: Slack provider prose in activity diagnostics
-#23468 2026-12-02 hardening set: runner API secret and lifecycle channels
 #23722 2026-12-05 local_trusted board access: refuse when netstat fails (agent-run boundary)
 #23727 2026-12-05 dependency CVE floors: cross-spawn, ws, tar, react-router
 #23931 2026-12-06 credential submission failure logs
@@ -40,6 +30,8 @@
 #25854 2026-12-18 SSRF guard misses expanded IPv4-mapped IPv6 (our guard matches only ::ffff: forms)
 #26277 2026-12-20 agent canAssignTasks=false not enforced (our simple_default still allows assign; tasks:assign_scope and skills:create grants stay)
 #26277 2026-12-20 agent canAssignTasks=false not enforced; skills:create kept on permission update
+#27116 2026-12-25 agent host commands in workspace metadata.runtimeConfig bypass the command check
+#27536 2026-12-28 agent can name itself reviewer or approver
 decided #22580 2026-12-08 port GRE-7784 decodeDuplexLine parses with no size check
 decided #23271 2026-12-08 not-ours GRE-7784 no tool-management grant in our tree
 decided #23284 2026-12-16 not-ours GRE-7784 gap already closed: GRE-7175 (merged 2026-12-06, before this wait) put every local adapter spawn through the agent-host-env.ts allowlist; GRE-8794/8795/8800 (merged 2026-12-16) extended it to strip provider keys on SSH/sandbox targets too. adapter-host-env-spread-guard.test.ts passes: no adapter spreads raw process.env into a child env. Nothing left here to port.
@@ -67,3 +59,4 @@ decided #25049 2026-12-14 port GRE-8577 ported in PR #1499 (merged 14 Dec as 394
 decided #25854 2026-12-18 port GRE-9163 remote-http-endpoint-guard.ts matched only the compressed ::ffff: form; ported in this PR
 decided #24300 2026-12-18 not-ours GRE-9164 no Langfuse observability code in server/ or packages/ (grep -ril langfuse finds nothing)
 decided #26277 2026-12-20 port GRE-9336 ported in this PR
+decided #27536 2026-12-28 port GRE-10190 our PATCH /api/issues/:id only logs reviewer/approver changes; an agent can name itself and approve its own work

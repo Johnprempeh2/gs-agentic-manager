@@ -107,6 +107,7 @@ struct PutOffRow: View {
 struct BringBackButton: View {
     let title: String
     let isWorking: Bool
+    var hint = "The agents can work on it again"
     let action: () -> Void
 
     var body: some View {
@@ -122,7 +123,7 @@ struct BringBackButton: View {
         .disabled(isWorking)
         .accessibilityLabel("Bring back \(title)")
         .accessibilityInputLabels(["Bring back"])
-        .accessibilityHint("The agents can work on it again")
+        .accessibilityHint(hint)
     }
 }
 

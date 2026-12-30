@@ -174,7 +174,14 @@ enum ProjectFilter: String, CaseIterable, Identifiable, Sendable {
 final class ProjectsListModel {
     private(set) var state: LoadState<[ProjectCard]> = .loading
     var filter: ProjectFilter = .active
-    var search = ""
+    /// Typing looks through every project; without words it is the list as it was.
+    var search = "" {
+        didSet {
+            guard oldValue.isEmpty != search.isEmpty else { return }
+            if search.isEmpty { filter = listed } else { (listed, filter) = (filter, .all) }
+        }
+    }
+    @ObservationIgnored private var listed: ProjectFilter = .active
     var actionError: String?
 
     @ObservationIgnored let session: Session
@@ -196,11 +203,14 @@ final class ProjectsListModel {
         return cards
     }
 
+    /// Archived projects, shown only to a search: that is how one is found again.
+    private(set) var archived: [ProjectCard] = []
+
     var visible: [ProjectCard] {
         let query = search.trimmingCharacters(in: .whitespaces)
-        return cards.filter { card in
-            filter.keeps(card) && (query.isEmpty || card.project.name.localizedCaseInsensitiveContains(query)
-                || (card.project.description ?? "").localizedCaseInsensitiveContains(query))
+        guard !query.isEmpty else { return cards.filter(filter.keeps) }
+        return (cards.filter(filter.keeps) + archived).filter {
+            $0.project.name.localizedCaseInsensitiveContains(query) || ($0.project.description ?? "").localizedCaseInsensitiveContains(query)
         }
     }
 
@@ -216,7 +226,7 @@ final class ProjectsListModel {
             let perCompany = try await withThrowingTaskGroup(of: (Int, [ProjectCard], [Agent]).self) { group in
                 for (index, company) in session.companies.enumerated() {
                     group.addTask {
-                        async let projects = client.wsProjects(companyId: company.id)
+                        async let projects = client.wsProjects(companyId: company.id, archived: true)
                         // ponytail: one page of open tasks per company; counts on a project past 200 open tasks read low.
                         async let tasks = client.tasks(companyId: company.id, statuses: TaskItem.openStatuses, limit: 200)
                         async let agents = client.agents(companyId: company.id)
@@ -227,7 +237,7 @@ final class ProjectsListModel {
                         let marks = await memberships
                         let starred = Set(marks?.starredProjectIds ?? [])
                         let byProject = Dictionary(grouping: open.filter { $0.projectId != nil }, by: { $0.projectId! })
-                        let cards = list.filter { $0.archivedAt == nil }.map { project in
+                        let cards = list.map { project in
                             ProjectCard.make(
                                 company: company, project: project, tasks: byProject[project.id] ?? [], agents: team, me: me,
                                 starred: starred.contains(project.id), joined: marks?.projectMemberships?[project.id] == "joined"
@@ -241,7 +251,9 @@ final class ProjectsListModel {
                 return results.sorted { $0.0 < $1.0 }
             }
             agentNames = Dictionary(perCompany.flatMap(\.2).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
-            state = .loaded(Self.ordered(perCompany.flatMap(\.1)))
+            let all = Self.ordered(perCompany.flatMap(\.1))
+            archived = all.filter { $0.project.archivedAt != nil }
+            state = .loaded(all.filter { $0.project.archivedAt == nil })
             if !SavedAnswers.only { updateWidget() }
         } catch is CancellationError {
             return
