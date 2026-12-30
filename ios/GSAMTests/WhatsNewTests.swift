@@ -57,16 +57,28 @@ import Testing
         #expect(shown.map(\.title) == ["first", "second", "B48", "B45", "B44", "B43"])
     }
 
-    @Test func theRealListCoversFortyToSixtyNewestFirstWithShortCopy() {
+    /// The list once stood still for 90 builds, and nobody was told a thing.
+    @Test func theRealListKeepsUpWithTheApp() {
+        #expect(UpdateLog.all[0].id - WhatsNew.all[0].build <= 10, "Add the best of the latest builds to What's new")
+        let defaults = UserDefaults.fresh
+        defaults.set(186, forKey: WhatsNew.lastSeenKey)
+        #expect(WhatsNew.toShow(current: 187, defaults: defaults).map(\.build) == [182, 176, 175, 170, 165, 159])
+        #expect(WhatsNew.toShow(current: 188, defaults: defaults).isEmpty)
+    }
+
+    @Test func theRealListIsNewestFirstWithShortCopy() {
         let builds = WhatsNew.all.map(\.build)
         #expect(builds == builds.sorted(by: >))
-        #expect(builds.allSatisfy { (40...96).contains($0) })
+        #expect(builds.allSatisfy { (40...UpdateLog.all[0].id).contains($0) })
         #expect(Set(WhatsNew.all.map(\.id)).count == WhatsNew.all.count)
         for entry in WhatsNew.all {
             #expect(entry.title.count <= 40, "\(entry.title)")
             #expect(entry.detail.count <= 100, "\(entry.detail)")
+            if case let .link(.open(href)) = entry.link {
+                #expect(SettingsCatalog.all.contains { "gsam://settings/\($0.id)" == href }, "\(entry.title) opens no page: \(href)")
+            }
         }
-        let groups = WhatsNew.byBuild(upTo: 96)
+        let groups = WhatsNew.byBuild(upTo: UpdateLog.all[0].id)
         #expect(groups.map(\.build) == groups.map(\.build).sorted(by: >))
         #expect(groups.flatMap(\.entries).count == WhatsNew.all.count)
     }
