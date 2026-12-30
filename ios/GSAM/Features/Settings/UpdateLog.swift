@@ -61,6 +61,17 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 190...190, date: "2026-12-30", headline: "Blocked shows what to move first",
+              changes: [
+                  "The Blocked page starts with the task that holds up the most others, its next step, and the tasks waiting behind it.",
+                  "The rest are sorted by who can move them: you, a person, an agent by name, or nobody yet.",
+                  "Tasks that can move again, because what they waited for is done, have a place of their own.",
+                  "When blocked tasks cannot load, the page says so and offers to try again. Before, it said that nothing was blocked.",
+                  "Task and deal numbers are in the same lettering as the words beside them.",
+                  "On an agent's page, its instructions read as text instead of code, and its budget has room at the largest text sizes.",
+                  "At the largest text sizes, the rows on Today show all their words.",
+              ],
+              tags: [.today, .tasks, .team, .accessibility, .fixes]),
         Build(builds: 189...189, date: "2026-12-30", headline: "Clearer first steps, and choices that match",
               changes: [
                   "Every choice in Settings and in the task forms is in GSAM's own lettering, lines up with the edge of its card and is easier to tap.",

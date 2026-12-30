@@ -220,7 +220,7 @@ private struct BoardCard: View {
             HStack(spacing: 6) {
                 if let identifier = row.task.identifier {
                     Text(identifier)
-                        .font(.caption.monospaced().weight(.medium))
+                        .font(GS.font(.caption, .medium).monospacedDigit())
                         .foregroundStyle(GS.mutedForeground)
                 }
                 if showsCompany {

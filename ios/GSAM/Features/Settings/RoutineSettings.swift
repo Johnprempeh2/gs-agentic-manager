@@ -511,7 +511,8 @@ private struct RoutineForm: View {
     }
 
     private func start(_ saved: Routine) -> some View {
-        SettingsSection {
+        let missing = saved.variables.first { $0.required && (values[$0.name] ?? "").isEmpty }
+        return SettingsSection {
             ForEach(saved.variables) { variable in
                 let text = Binding(get: { values[variable.name] ?? "" }, set: { values[variable.name] = $0 })
                 if variable.choices.isEmpty {
@@ -529,10 +530,10 @@ private struct RoutineForm: View {
                 started = run.status == "failed" || run.status == "skipped" || run.status == "coalesced" ? run.words : "Started"
                 await reload()
             }
-            .disabled(saved.assigneeAgentId == nil || saved.variables.contains { $0.required && (values[$0.name] ?? "").isEmpty })
+            .disabled(saved.assigneeAgentId == nil || missing != nil)
             if let started { Label(started, systemImage: "checkmark.circle.fill").foregroundStyle(GS.mutedForeground) }
         } footer: {
-            Text(saved.assigneeAgentId == nil ? "Choose who does it first, then save." : editor.dirty ? "This runs it as last saved." : "Starts once, as well as its set times.")
+            Text(saved.assigneeAgentId == nil ? "Choose who does it first, then save." : missing.map { "Fill in \($0.label ?? $0.name) first." } ?? (editor.dirty ? "This runs it as last saved." : "Starts once, as well as its set times."))
         }
     }
 

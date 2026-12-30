@@ -58,6 +58,8 @@ enum WhatsNew {
     /// The best of each build, in a line; the update log has everything. A test
     /// fails once this falls ten builds behind.
     static let all: [Entry] = [
+        Entry(build: 190, symbol: "flag", title: "See what to move first",
+              detail: "On Today, Blocked starts with the task that holds up the most others, and its next step.", link: .link(.today)),
         Entry(build: 182, symbol: "qrcode", title: "Share your look with your team",
               detail: "A code or a link puts your theme, colour and background on a colleague's GSAM.", link: .link(.open("gsam://settings/appearance"))),
         Entry(build: 176, symbol: "bell.badge", title: "Updates that say what happened",
