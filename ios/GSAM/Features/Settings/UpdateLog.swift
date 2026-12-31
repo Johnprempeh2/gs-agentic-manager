@@ -64,6 +64,12 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 219...219, date: "2026-12-31", headline: "Your sales on your Home Screen",
+              changes: [
+                  "A new Sales widget shows what you won in the last 30 days and what is still open. The wider one adds what was lost. It comes for the Lock Screen too.",
+                  "Tap the widget to open Your sales. On the Lock Screen, your phone's own setting for widgets decides whether the amounts show while it is locked.",
+              ],
+              tags: [.widgets, .workspace]),
         Build(builds: 218...218, date: "2026-12-31", headline: "Clients in your phone's own search",
               changes: [
                   "Swipe down on your Home Screen and type the name of a client or of a main contact there. Tap it and their page opens. The names stay on your device, and signing out removes them.",

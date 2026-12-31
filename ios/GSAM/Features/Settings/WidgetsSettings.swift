@@ -20,6 +20,7 @@ struct WidgetsSettingsView: View {
         Item(id: "Approvals", title: "Approvals", symbol: "checkmark.seal", detail: "Only the approvals"),
         Item(id: "Pulse", title: "Today", symbol: "sun.max", detail: "Decisions, agents working, tasks blocked"),
         Item(id: "Projects", title: "Projects", symbol: "folder", detail: "Your pinned projects and what holds them up"),
+        Item(id: "Sales", title: "Sales", symbol: "chart.bar", detail: "What you won, and what is still open"),
         Item(id: "Agent", title: "Agent", symbol: "person.crop.circle", detail: "One agent: its work and its last message"),
         Item(id: "Team", title: "Team", symbol: "person.2", detail: "Who is working now, and on what"),
         Item(id: "News", title: "News", symbol: "newspaper", detail: "The day's headline from Intelligence"),
