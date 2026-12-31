@@ -150,25 +150,13 @@ final class DealWatchModel: FreshLoading {
 
     func load() async {
         if case .failed = state { state = .loading }
-        let client = session.client
         do {
-            let answers = try await withThrowingTaskGroup(of: (Int, ClosingDeals, QuietDeals)?.self) { group in
-                for (index, company) in session.companies.enumerated() {
-                    group.addTask {
-                        do {
-                            async let closing = client.closingDeals(companyId: company.id)
-                            async let quiet = client.quietDeals(companyId: company.id)
-                            return try await (index, closing, quiet)
-                        } catch let error as GSAMError where error.isFeatureOff {
-                            return nil
-                        }
-                    }
-                }
-                var all: [(Int, ClosingDeals, QuietDeals)] = []
-                for try await one in group { if let one { all.append(one) } }
-                return all.sorted { $0.0 < $1.0 }
+            let answers = try await session.eachCompany { client, company in
+                async let closing = client.closingDeals(companyId: company.id)
+                async let quiet = client.quietDeals(companyId: company.id)
+                return try await (closing, quiet)
             }
-            state = .loaded(DealWatch(answers.map { (session.companies[$0.0], $0.1, $0.2) }))
+            state = .loaded(DealWatch(answers.map { ($0.company, $0.answer.0, $0.answer.1) }))
             freshness.mark()
         } catch is CancellationError {
             return

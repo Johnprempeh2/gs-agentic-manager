@@ -60,7 +60,18 @@ enum UpdateLog {
         builds.filter { (tag == nil || $0.tags.contains(tag!)) && $0.matches(query.trimmingCharacters(in: .whitespaces)) }
     }
 
-    static let all: [Build] = [
+    // In parts: one list of every build takes the compiler half a second.
+    static let all: [Build] = newest + middle + first
+
+    private static let newest: [Build] = [
+        Build(builds: 215...215, date: "2026-12-31", headline: "Recent contact with every client",
+              changes: [
+                  "Clients has a new row, Recent contact: every call, meeting, email and note from the last 7, 30 or 90 days, day by day.",
+                  "Show only calls or only emails with one tap. Tap a line to open the client or the deal.",
+                  "Ask your lead agent who to follow up with. The chat opens with the words written, and nothing is sent until you send it.",
+                  "An agent's setup, its times and hiring now say so when a list of choices could not load, with Try again.",
+              ],
+              tags: [.workspace, .settings, .fixes]),
         Build(builds: 214...214, date: "2026-12-31", headline: "Fill in deal details, one by one",
               changes: [
                   "Your sales has Fill them in: each deal in turn, asking only for the value, closing date or client it lacks.",
@@ -554,6 +565,9 @@ enum UpdateLog {
                   "For three hours after a meeting with other people, Today offers to write it up. Type or dictate what was agreed, and ask your lead agent to make the follow-up tasks.",
                   "Open a finished meeting in Calendar to write it up later.",
               ], tags: [.today], tryIt: .today),
+    ]
+
+    private static let middle: [Build] = [
         Build(builds: 149...149, date: "2026-12-25", headline: "Know who is calling",
               changes: [
                   "On a client\u{2019}s page, tap a person\u{2019}s name to save them to your own contacts, so their name shows when they ring.",
@@ -1004,6 +1018,9 @@ enum UpdateLog {
                   "Approve and Not now stack at large text on Today.",
                   "What's new no longer scrolls under its button.",
               ], tags: [.team, .fixes, .accessibility]),
+    ]
+
+    private static let first: [Build] = [
         Build(builds: 74...74, date: "2026-12-18", headline: "Approval links open their card",
               changes: [
                   "An approval link in a chat opens its card, or shows it was already decided.",
