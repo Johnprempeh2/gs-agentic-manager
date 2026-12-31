@@ -262,7 +262,7 @@ struct EnvironmentView: View {
                 SettingsLoad(denied: "Only the server's operators can see this.") {
                     async let all = client.environments(companyId: company)
                     async let providers = client.sandboxProviders(companyId: company)
-                    let secrets = (try? await client.secrets(companyId: company)) ?? []
+                    let secrets = try await client.secretsToPick(companyId: company)
                     let found = try await all
                     return Loaded(saved: found.first { $0.id == environmentId }, others: found.filter { $0.id != environmentId && $0.driver != "local" },
                                   providers: (try? await providers) ?? [:], secrets: secrets)

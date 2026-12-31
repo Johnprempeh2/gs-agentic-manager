@@ -315,8 +315,8 @@ struct RoutinesView: View {
             if let client = context.client, let company = context.companyId {
                 SettingsLoad {
                     async let routines = client.routines(companyId: company)
-                    let agents = (try? await client.agents(companyId: company)) ?? []
-                    return (try await routines, Dictionary(agents.map { ($0.id, $0.name) }, uniquingKeysWith: { $1 }))
+                    async let agents = client.agents(companyId: company)
+                    return (try await routines, Dictionary(try await agents.map { ($0.id, $0.name) }, uniquingKeysWith: { $1 }))
                 } content: { loaded, _ in
                     let (routines, names) = loaded
                     SettingsSection {
