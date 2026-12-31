@@ -388,6 +388,7 @@ struct SettingsView: View {
         case .appearance: AppearanceSettingsView()
         case .shareLook: ShareLookView()
         case .widgets: WidgetsSettingsView()
+        case .siri: SiriSettingsView()
         case .anotherDevice: AnotherDeviceView(context: context)
         case .problems: ProblemsSettingsView()
         case .whatsNew: WhatsNewList { dismiss() }

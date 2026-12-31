@@ -302,7 +302,7 @@ struct SiriCommands: Sendable {
 
     /// Runs `fetch` for every company John can see, in parallel, and keeps
     /// the companies' order. One failure fails the command so nothing is hidden.
-    private func forEachCompany<Value: Sendable>(
+    func forEachCompany<Value: Sendable>(
         _ fetch: @escaping @Sendable (Company) async throws -> Value
     ) async throws -> [(company: Company, result: Value)] {
         let companies = try await client.companies()
@@ -353,7 +353,7 @@ struct SiriCommands: Sendable {
     }
 
     /// Ends the text with a full stop so Siri pauses before the next item.
-    private static func sentence(_ text: String) -> String {
+    static func sentence(_ text: String) -> String {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let last = text.last else { return text }
         return ".!?".contains(last) ? text : text + "."

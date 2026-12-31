@@ -2,7 +2,7 @@ import Foundation
 
 /// Where a settings row goes inside the app.
 enum SettingsRoute: Hashable {
-    case profile, personalKeys, notifications, appearance, shareLook, widgets, anotherDevice, problems, whatsNew
+    case profile, personalKeys, notifications, appearance, shareLook, widgets, siri, anotherDevice, problems, whatsNew
     case company, lead, stopCompany, exportCompany, importCompany, deleteCompany, members, member(String), invites, secrets, integrations
     case skills, skill(String), skillText(String, String, editable: Bool)
     case agents, agentSetup(String), agentInstructions(String), agentFile(String, String, editable: Bool), hire
@@ -126,6 +126,9 @@ enum SettingsCatalog {
         SettingsItem(id: "widgets", group: .you, title: "Widgets", symbol: "square.grid.2x2",
                      subtitle: "For your Home Screen, Lock Screen and Control Centre",
                      keywords: ["home screen", "lock screen", "control center", "control centre", "add", "customise", "customize"], destination: .page(.widgets)),
+        SettingsItem(id: "siri", group: .you, title: "Siri", symbol: "waveform.circle",
+                     subtitle: "What you can say to GSAM",
+                     keywords: ["hey siri", "shortcuts", "hands-free", "action button", "phrases", "speak", "car", "headphones"], destination: .page(.siri)),
         SettingsItem(id: "anotherDevice", group: .you, title: "Another device", symbol: "qrcode",
                      subtitle: "A code that fills in your GSAM address",
                      keywords: ["qr", "scan", "new phone", "second phone", "colleague", "server address", "share", "device"], destination: .page(.anotherDevice)),

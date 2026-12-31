@@ -58,6 +58,8 @@ enum WhatsNew {
     /// The best of each build, in a line; the update log has everything. A test
     /// fails once this falls ten builds behind.
     static let all: [Entry] = [
+        Entry(build: 213, symbol: "waveform.circle", title: "Look up a client with Siri",
+              detail: "Hear their open deals, your last contact and who to ask for. See all you can say.", link: .link(.open("gsam://settings/siri"))),
         Entry(build: 212, symbol: "party.popper", title: "Your year with your agents",
               detail: "What they finished, your biggest month, the deals you won. On Today through January.", link: .link(.today)),
         Entry(build: 211, symbol: "chart.bar", title: "Your sales in one place",

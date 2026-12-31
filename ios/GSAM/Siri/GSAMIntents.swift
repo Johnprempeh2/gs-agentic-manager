@@ -341,5 +341,16 @@ struct GSAMShortcuts: AppShortcutsProvider {
             shortTitle: "Add a task",
             systemImageName: "plus.circle"
         )
+        // The tenth: Apple allows no more.
+        AppShortcut(
+            intent: LookUpClientIntent(),
+            phrases: [
+                "Look up a client in \(.applicationName)",
+                "Tell me about a client in \(.applicationName)",
+                "\(.applicationName) client",
+            ],
+            shortTitle: "Look up a client",
+            systemImageName: "building.2"
+        )
     }
 }
