@@ -115,7 +115,7 @@ extension AppPage: AppEnum {
     /// Apple reads these from the source, so they cannot come from `title`; a test keeps the two the same.
     static let caseDisplayRepresentations: [AppPage: DisplayRepresentation] = [
         .clients: "Clients", .recentContact: "Recent contact", .pipelines: "Pipelines", .sales: "Your sales",
-        .dealWatch: "Deals to look after", .goals: "Goals", .deliverables: "Deliverables", .agents: "Agents", .quickStarts: "Quick starts",
+        .dealWatch: "Deals to look after", .goals: "Goals", .goalWatch: "Goals to look after", .deliverables: "Deliverables", .agents: "Agents", .quickStarts: "Quick starts",
     ]
 }
 

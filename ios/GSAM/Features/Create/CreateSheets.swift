@@ -616,6 +616,7 @@ struct CheckInSheet: View {
     var body: some View {
         CreateSheet(title: "Check in", problem: problem, failure: failure, saving: saving,
                     unsaved: draft != CheckInDraft(goal), action: "Save", onCreate: save) {
+            Text(goal.title).font(GS.font(.headline, .semibold)).padding(.horizontal, GS.Space.l).accessibilityAddTraits(.isHeader)
             if goal.takesNumber {
                 SettingsSection {
                     SettingsField(title: goal.unit.map { "\($0.prefix(1).uppercased() + $0.dropFirst()) now" } ?? "The number now", text: $draft.number)

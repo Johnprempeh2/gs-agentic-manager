@@ -3,7 +3,7 @@ import SwiftUI
 /// The app's pages that have no tab of their own: what a link to a whole list
 /// opens, and what Search finds by name.
 enum AppPage: String, CaseIterable, Hashable, Sendable {
-    case clients, recentContact, pipelines, sales, dealWatch, goals, deliverables, agents, quickStarts
+    case clients, recentContact, pipelines, sales, dealWatch, goals, goalWatch, deliverables, agents, quickStarts
 
     /// The website's address for the same list.
     init?(web path: String) {
@@ -24,6 +24,7 @@ enum AppPage: String, CaseIterable, Hashable, Sendable {
         case .recentContact: RecentContactView.title
         case .sales: SalesView.title
         case .dealWatch: DealWatchView.title
+        case .goalWatch: GoalWatchView.title
         case .agents: "Agents"
         default: workspace?.title ?? ""
         }
@@ -34,6 +35,7 @@ enum AppPage: String, CaseIterable, Hashable, Sendable {
         case .recentContact: "bubble.left.and.bubble.right"
         case .sales: "chart.bar"
         case .dealWatch: "briefcase"
+        case .goalWatch: "target"
         case .agents: "person.2"
         default: workspace?.symbol ?? ""
         }
@@ -44,6 +46,7 @@ enum AppPage: String, CaseIterable, Hashable, Sendable {
         case .recentContact: "Calls, meetings, emails and notes"
         case .sales: "Open, won and lost deals"
         case .dealWatch: "Late, closing soon or gone quiet"
+        case .goalWatch: "Late, behind plan or due soon"
         case .agents: "Who is doing what"
         default: workspace?.blurb ?? ""
         }
@@ -58,6 +61,7 @@ enum AppPage: String, CaseIterable, Hashable, Sendable {
         case .sales: ["revenue", "forecast", "pipeline", "money"]
         case .dealWatch: ["overdue", "follow up", "sales", "pipeline"]
         case .goals: ["okr", "objectives"]
+        case .goalWatch: ["overdue", "at risk", "kpi", "check in"]
         case .deliverables: ["documents", "files"]
         case .agents: ["team", "staff", "org chart"]
         case .quickStarts: ["templates", "ideas", "examples"]
@@ -79,6 +83,7 @@ struct AppPageView: View {
         case .recentContact: Kept(model: RecentContactModel(session: session, onSessionEnded: onSessionEnded)) { RecentContactView(model: $0) }
         case .sales: Kept(model: SalesModel(session: session, onSessionEnded: onSessionEnded)) { SalesView(model: $0) }
         case .dealWatch: Kept(model: DealWatchModel(session: session, onSessionEnded: onSessionEnded)) { DealWatchView(model: $0) }
+        case .goalWatch: Kept(model: GoalWatchModel(session: session, onSessionEnded: onSessionEnded)) { GoalWatchView(model: $0) }
         default:
             if let destination = page.workspace {
                 WorkspaceDestinationView(destination: destination, session: session, onSessionEnded: onSessionEnded)
