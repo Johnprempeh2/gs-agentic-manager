@@ -93,6 +93,32 @@ struct PlayBriefingIntent: AppIntent {
     }
 }
 
+/// One page of the app, for the Action button, a shortcut or an automation.
+struct OpenPageIntent: AppIntent {
+    static let title: LocalizedStringResource = "Open a page"
+    static let description = IntentDescription("Opens one page of GSAM, such as your clients or your sales.")
+    static let openAppWhenRun = true
+
+    @Parameter(title: "Page") var page: AppPage
+
+    static var parameterSummary: some ParameterSummary { Summary("Open \(\.$page)") }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        NotificationRouter.shared.openFromOutside(.open("gsam://page/\(page.rawValue)"))
+        return .result()
+    }
+}
+
+extension AppPage: AppEnum {
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Page"
+    /// Apple reads these from the source, so they cannot come from `title`; a test keeps the two the same.
+    static let caseDisplayRepresentations: [AppPage: DisplayRepresentation] = [
+        .clients: "Clients", .recentContact: "Recent contact", .pipelines: "Pipelines", .sales: "Your sales",
+        .dealWatch: "Deals to look after", .goals: "Goals", .deliverables: "Deliverables", .agents: "Agents", .quickStarts: "Quick starts",
+    ]
+}
+
 struct ApproveTopIntent: AppIntent {
     static let title: LocalizedStringResource = "Approve the top decision"
     /// It changes data: never from a locked iPhone.

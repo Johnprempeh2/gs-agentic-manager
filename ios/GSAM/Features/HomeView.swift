@@ -140,7 +140,11 @@ struct HomeView: View {
             }
         }
         .task { WidgetBridge.publish(server: session.client.baseURL, token: session.isSample ? nil : session.client.token) }
-        .task { await Spotlight.indexProjects(session) }
+        .task {
+            Spotlight.replace(.pages, with: Spotlight.pages)
+            await Spotlight.indexProjects(session)
+            await Spotlight.indexClients(session)
+        }
         // A link or quick action, including one that came in while signing in (RootView takes the URLs).
         // Held while locked, and opened after Unlock.
         .onChange(of: NotificationRouter.shared.pendingLink, initial: true) { openPendingLink() }

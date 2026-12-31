@@ -52,6 +52,33 @@ import Testing
         #expect(item.attributeSet.keywords?.contains("Everest") == true)
     }
 
+    @Test func clientsAreFoundByNameAndByTheirPeopleAndPagesByTheirOwnLinks() throws {
+        let client = try GSAMClient.decoder.decode(WSOrganisation.self, from: Data(#"{"id":"o1","name":"Lumen Events","status":"prospect","keyContacts":[{"id":"k1","name":"Dana Ellis","role":"Head of Events"},{"id":"k2","name":"Marc Webb"}]}"#.utf8))
+        let all = Spotlight.clients([(gre, client)]), entry = all[0]
+        #expect(entry.id == "gsam://open?href=/GRE/clients/o1")
+        #expect(entry.title == "Lumen Events" && entry.detail == "Prospect · Dana Ellis")
+        #expect(entry.keywords == ["Dana Ellis", "Marc Webb", "Greatstone International"])
+        // Their people are found by their own name, and open the client.
+        #expect(all.map(\.title) == ["Lumen Events", "Dana Ellis", "Marc Webb"])
+        #expect(all.map(\.detail) == ["Prospect · Dana Ellis", "Head of Events · Lumen Events", "Lumen Events"])
+        #expect(Set(all.map(\.id)).count == 3)
+        for entry in all { #expect(URL(string: entry.id).map(DeepLink.init(url:)) == .open("/GRE/clients/o1")) }
+
+        for (entry, page) in zip(Spotlight.pages, AppPage.allCases) {
+            let link = DeepLink(url: try #require(URL(string: entry.id)))
+            #expect(link == entry.link)
+            guard case let .open(href) = link else { Issue.record("\(entry.id)"); continue }
+            #expect(AppLink(href: href) == .page(page))
+            #expect(String(localized: try #require(AppPage.caseDisplayRepresentations[page]).title) == page.title)
+        }
+    }
+
+    @Test func onlyWhatHasGoneIsTakenOut() {
+        #expect(Spotlight.gone(was: ["a", "b", "c"], now: ["b", "d"]) == ["a", "c"])
+        #expect(Spotlight.gone(was: nil, now: ["b"]).isEmpty)
+        #expect(Spotlight.gone(was: ["a"], now: []) == ["a"])
+    }
+
     @Test func aTappedResultOpensTheSameScreenItsLinkWould() throws {
         func activity(_ id: String?, type: String = CSSearchableItemActionType) -> NSUserActivity {
             let activity = NSUserActivity(activityType: type)
