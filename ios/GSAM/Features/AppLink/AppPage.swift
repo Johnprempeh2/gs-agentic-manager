@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The app's pages that have no tab of their own: what a link to a whole list
 /// opens, and what Search finds by name.
-enum AppPage: String, CaseIterable, Hashable {
+enum AppPage: String, CaseIterable, Hashable, Sendable {
     case clients, recentContact, pipelines, sales, dealWatch, goals, deliverables, agents, quickStarts
 
     /// The website's address for the same list.

@@ -58,6 +58,8 @@ enum WhatsNew {
     /// The best of each build, in a line; the update log has everything. A test
     /// fails once this falls ten builds behind.
     static let all: [Entry] = [
+        Entry(build: 218, symbol: "iphone", title: "Find a client from your Home Screen",
+              detail: "Swipe down and type their name, or a main contact\u{2019}s. Tap it and their page opens.", link: .link(.open("gsam://page/clients"))),
         Entry(build: 217, symbol: "magnifyingglass", title: "Search finds pages and settings",
               detail: "Type clients, sales, theme or notifications and that page comes first.", link: .link(.search)),
         Entry(build: 216, symbol: "translate", title: "Translate a chat message",
