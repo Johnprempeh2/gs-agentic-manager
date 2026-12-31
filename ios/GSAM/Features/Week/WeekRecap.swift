@@ -66,7 +66,11 @@ struct WeekStats: Equatable, Sendable {
     var spentWeekCents: Int?
     var dueNextWeek: [Due]
     var waitingOnYou: Int?
+    /// Set when these are a year's numbers (`YearRecap.stats`); `spentWeekCents` is then the year's spend.
+    var year: RecapYear?
 
+    var title: String { year.map { "Your \($0.year)" } ?? "Your week" }
+    var planMessage: String { year.map { "Let's plan \($0.year + 1)" } ?? WeekRecap.planMessage }
     var busiest: AgentWork? { team.first }
     var hasPipelines: Bool { deals != nil }
     var isQuiet: Bool { shipped == 0 && decisions == 0 }
@@ -74,9 +78,11 @@ struct WeekStats: Equatable, Sendable {
     var budgetShare: Double? { budgetMonthCents > 0 ? Double(spentMonthCents) / Double(budgetMonthCents) : nil }
 }
 
+extension WeekStats: Identifiable { var id: Date { start } }
+
 /// The recap's cards, in order.
 enum RecapCard: String, CaseIterable, Identifiable, Sendable {
-    case intro, shipped, team, decisions, deals, spend, next
+    case intro, shipped, months, team, decisions, deals, spend, next
     var id: String { rawValue }
 }
 
@@ -176,8 +182,10 @@ enum WeekRecap {
             case .shipped: stats.shipped > 0
             case .team: stats.busiest != nil
             case .decisions: stats.decisions > 0
-            case .deals: stats.hasPipelines
-            case .intro, .spend, .next: true
+            case .months: stats.year != nil
+            case .deals: stats.year == nil ? stats.hasPipelines : (stats.deals.map { $0.won + $0.lost } ?? 0) > 0
+            case .spend: stats.year == nil || (stats.spentWeekCents ?? 0) >= 100
+            case .intro, .next: true
             }
         }
     }
@@ -224,7 +232,9 @@ enum WeekRecap {
 
     /// What VoiceOver reads for a card: the whole card in one go.
     static func spoken(_ card: RecapCard, _ stats: WeekStats, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        if let year = stats.year, let words = YearRecap.spoken(card, stats, year, calendar: calendar) { return words }
         switch card {
+        case .months: return "" // A year's card only.
         case .intro:
             return "Your week at \(stats.company), \(range(stats, calendar: calendar, locale: locale, wide: true)).\(stats.isQuiet ? " \(quiet)" : "")"
         case .shipped:

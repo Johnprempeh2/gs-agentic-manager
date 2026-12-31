@@ -7,6 +7,8 @@ import Observation
 final class WeekRecapLauncher {
     static let shared = WeekRecapLauncher()
     var isPresented = false
+    /// A year's numbers to play instead of the week (Today's "Your 2026").
+    var year: WeekStats?
 }
 
 /// An approval, as much as the recap needs (packages/shared/src/types/approval.ts).
@@ -56,12 +58,18 @@ final class WeekRecapModel {
     @ObservationIgnored private let session: Session
     @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
 
-    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
+    /// `ready`: numbers already worked out (a year's), so nothing is asked for.
+    init(session: Session, ready: WeekStats? = nil, onSessionEnded: @escaping @MainActor () -> Void) {
         self.session = session
         self.onSessionEnded = onSessionEnded
+        if let ready { state = .loaded(ready) }
+        isReady = ready != nil
     }
 
+    @ObservationIgnored private let isReady: Bool
+
     func load(now: Date = .now, calendar: Calendar = .current) async {
+        guard !isReady else { return }
         if case .failed = state { state = .loading }
         do {
             let input = try await Self.fetch(session: session, now: now, calendar: calendar)

@@ -34,6 +34,8 @@ enum DemoWorkspace {
             return pipeline(withStages: true, ago)
         case let p where p.hasPrefix("/api/cases/") && p.hasSuffix("/crm-history"): return clientHistory(ago)
         case let p where p.hasPrefix("/api/cases/") && p.hasSuffix("-links"): return "[]"
+        case let p where p.hasSuffix("/year-report"):
+            return empty ? #"{"year":2026,"finished":0,"finishedByMonth":[0,0,0,0,0,0,0,0,0,0,0,0],"busiestDay":null,"agents":[],"decisions":{"count":0,"medianSeconds":null,"fastestSeconds":null},"deals":null,"spentCents":0}"# : yearReport
         case let p where p.hasSuffix("/agent-work-digest"):
             return empty ? #"{"since":"\#(ago(60_000))","sinceSource":"last_visit","agents":[]}"# : digest(ago)
         case let p where p.hasSuffix("/search/closing-deals"):
@@ -183,6 +185,14 @@ enum DemoWorkspace {
           {"agentId":"ag2","agentName":"Mica","items":[\#(mica.joined(separator: ","))]}]}
         """#
     }
+
+    private static let yearReport = """
+    {"year":2026,"finished":3184,"finishedByMonth":[62,88,121,164,190,233,248,276,341,498,452,511],"busiestDay":{"date":"2026-10-14","finished":47},
+     "agents":[{"agentId":"ag1","name":"Everest","finished":1130},{"agentId":"ag2","name":"Mica","finished":874},{"agentId":"ag3","name":"Ridge","finished":602},
+       {"agentId":"ag4","name":"Summit","finished":341},{"agentId":"ag5","name":"Quill","finished":237}],
+     "decisions":{"count":418,"medianSeconds":2460,"fastestSeconds":8},
+     "deals":{"won":14,"lost":9,"wonValueByCurrency":[{"currency":"GBP","value":186400},{"currency":"EUR","value":22000}]},"spentCents":684250}
+    """
 
     /// With several companies (`-GSAMTwoCompanies YES`) each has the same deals under its own ids.
     private static func ownDeals(_ body: String, _ path: String) -> String {
