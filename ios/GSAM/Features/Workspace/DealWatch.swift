@@ -60,8 +60,11 @@ struct DealWatch: Equatable {
     }
 
     var late = Group(), soon = Group(), quiet = Group()
+    /// Nobody could say: no company has this.
+    let isOff: Bool
 
     init(_ answers: [(company: Company, closing: ClosingDeals, quiet: QuietDeals)]) {
+        isOff = answers.isEmpty
         for (company, closing, silent) in answers {
             let quietDays = Dictionary(silent.clients.map { ($0.caseId, $0.quietDays) }) { first, _ in first }
             let dated = closing.deals.map { deal in
@@ -198,7 +201,9 @@ struct DealWatchView: View {
                     Button("Try again") { Task { await model.load() } }.buttonStyle(GSPrimaryButtonStyle())
                 }
             case let .loaded(watch):
-                if watch.summary == nil {
+                if watch.isOff {
+                    NotOfferedHere()
+                } else if watch.summary == nil {
                     GSEmptyState(title: "Nothing to chase", symbol: "checkmark.circle",
                                  message: "No open deal is past its date, closing soon or without contact for \(DealWatch.days) days.") { EmptyView() }
                 }

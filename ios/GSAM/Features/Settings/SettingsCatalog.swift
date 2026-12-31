@@ -122,7 +122,7 @@ enum SettingsCatalog {
                      keywords: ["alerts", "push", "quiet hours", "focus", "do not disturb", "filter", "pause", "summary", "morning", "evening", "briefing", "lock screen", "live activity", "badge", "decision alerts"],
                      destination: .page(.notifications)),
         SettingsItem(id: "appearance", group: .you, title: "Theme and background", symbol: "paintpalette",
-                     keywords: ["appearance", "colour", "color", "black", "off-white", "dark", "light", "system", "wallpaper", "waves", "tide", "motion", "app icon", "logo", "brand", "share", "team", "meetings", "today", "calendar"], destination: .page(.appearance)),
+                     keywords: ["appearance", "colour", "color", "black", "off-white", "dark mode", "light mode", "system", "wallpaper", "waves", "tide", "motion", "app icon", "logo", "brand", "share", "team", "meetings", "today", "calendar"], destination: .page(.appearance)),
         SettingsItem(id: "widgets", group: .you, title: "Widgets", symbol: "square.grid.2x2",
                      subtitle: "For your Home Screen, Lock Screen and Control Centre",
                      keywords: ["home screen", "lock screen", "control center", "control centre", "add", "customise", "customize"], destination: .page(.widgets)),

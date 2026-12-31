@@ -135,7 +135,11 @@ struct RecentContactView: View {
     /// Writing one down: whose client, then which. The form opens once the list of clients has closed.
     @State private var choosing: Company?
     @State private var chosen: WSLink<WSOrganisation>?
-    @State private var writing: WSLink<WSOrganisation>?
+    /// Who it is about, kept for the task that may come of it.
+    @State private var client: WSLink<WSOrganisation>?
+    @State private var people: [WSContact] = []
+    @State private var log: ContactLog?
+    @State private var taskFrom: WSContactEntry?
 
     var body: some View {
         ScrollView {
@@ -185,6 +189,7 @@ struct RecentContactView: View {
                 GSEmptyState(title: "Could not load your recent contact", symbol: "exclamationmark.triangle", message: message) {
                     Button("Try again") { Task { await model.load() } }.buttonStyle(GSPrimaryButtonStyle())
                 }
+            case .loaded(nil): NotOfferedHere()
             case .loaded: EmptyView()
             }
         }
@@ -198,17 +203,11 @@ struct RecentContactView: View {
                 }
             }
         }
-        .sheet(item: $choosing, onDismiss: { (writing, chosen) = (chosen, nil) }) { company in
+        .sheet(item: $choosing, onDismiss: write) { company in
             ClientPickerSheet(session: model.session, company: company) { chosen = WSLink(company: company, item: $0) }
         }
-        .sheet(item: $writing) { client in
-            LogContactForClient(place: .init(client: client, session: model.session, onSessionEnded: model.onSessionEnded, reload: { await model.load() })) {
-                writing = nil
-                // Or a filter for emails would hide the call just written down.
-                kind = ""
-                AccessibilityNotification.Announcement("Saved on \(client.item.name)\u{2019}s page").post()
-            }
-        }
+        .logsContact($log, place: place, people: people, taskFrom: $taskFrom)
+        .makesTask(from: $taskFrom, place: place, openLink: $openLink)
         .appLink($openLink, session: model.session, onSessionEnded: model.onSessionEnded, push: true)
         .task { await model.loadIfStale() }
         // Back from a client: a call written down there belongs on this list.
@@ -216,6 +215,27 @@ struct RecentContactView: View {
     }
 
     private static let write = "Write down a call or note"
+
+    private var place: WSContactPlace? {
+        client.map { client in
+            .init(client: client, session: model.session, onSessionEnded: model.onSessionEnded) {
+                // Or a filter for emails would hide the call just written down.
+                kind = ""
+                await model.load()
+            }
+        }
+    }
+
+    /// The form for the client just chosen. The list names their main contacts; the rest follow.
+    private func write() {
+        guard let picked = chosen else { return }
+        (client, chosen, people, log) = (picked, nil, picked.item.keyContacts ?? [], ContactLog())
+        Task {
+            guard let all = try? await model.session.client.wsOrganisation(companyId: picked.company.id, id: picked.item.id).contacts,
+                  client?.item.id == picked.item.id else { return }
+            people = all
+        }
+    }
 
     @ViewBuilder
     private func writeButton(@ViewBuilder label: () -> some View) -> some View {

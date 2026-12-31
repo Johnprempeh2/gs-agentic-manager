@@ -141,19 +141,17 @@ private struct AskAboutHost: ViewModifier {
     let onSessionEnded: @MainActor () -> Void
     @State private var presenter: AskAboutPresenter
 
-    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
+    init(session: Session, messages: ConversationsModel?, onSessionEnded: @escaping @MainActor () -> Void) {
         self.session = session
         self.onSessionEnded = onSessionEnded
-        _presenter = State(initialValue: AskAboutPresenter(messages: ConversationsModel(session: session, onSessionEnded: onSessionEnded)))
+        _presenter = State(initialValue: AskAboutPresenter(messages: messages ?? ConversationsModel(session: session, onSessionEnded: onSessionEnded)))
     }
 
     func body(content: Content) -> some View {
         @Bindable var presenter = presenter
         content
             .environment(presenter)
-            // ponytail: its own chats load (one more Messages load at start); share HomeView's model if that ever shows.
-            .task { await presenter.messages.load() }
-            // ponytail: shown from the root, so a row inside another sheet cannot open it; host it per sheet if needed.
+            .task { await presenter.messages.loadIfStale() }
             .sheet(item: $presenter.request) { request in
                 AskLeadSheet(conversation: request.conversation, session: session, onSessionEnded: onSessionEnded,
                              draft: request.draft, focused: true)
@@ -163,8 +161,10 @@ private struct AskAboutHost: ViewModifier {
 }
 
 extension View {
-    /// Lets rows below offer "Ask <lead> about this".
-    func askAboutHost(session: Session, onSessionEnded: @escaping @MainActor () -> Void) -> some View {
-        modifier(AskAboutHost(session: session, onSessionEnded: onSessionEnded))
+    /// Lets rows below offer "Ask <lead> about this". Home has one; a sheet or
+    /// cover with such rows needs its own, as nothing opens from under it.
+    /// `messages` saves loading the chats again.
+    func askAboutHost(session: Session, messages: ConversationsModel? = nil, onSessionEnded: @escaping @MainActor () -> Void) -> some View {
+        modifier(AskAboutHost(session: session, messages: messages, onSessionEnded: onSessionEnded))
     }
 }
