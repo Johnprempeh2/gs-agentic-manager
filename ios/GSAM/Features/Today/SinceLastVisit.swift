@@ -219,6 +219,7 @@ struct SinceLastVisitView: View {
             .padding(.top, GS.Space.s)
             .padding(.bottom, GS.Space.xl)
         }
+        .gsReadableWidth()
         .gsScrollEdgeFade()
         .overlay {
             if shown == nil {
