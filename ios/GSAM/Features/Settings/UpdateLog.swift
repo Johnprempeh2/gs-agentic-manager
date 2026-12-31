@@ -61,6 +61,14 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 214...214, date: "2026-12-31", headline: "Fill in deal details, one by one",
+              changes: [
+                  "Your sales has Fill them in: each deal in turn, asking only for the value, closing date or client it lacks.",
+                  "Month ends are one tap away, and you can skip a deal you are not sure about.",
+                  "Or ask your lead agent to look the details up. It tells you what it finds before it changes anything.",
+                  "Settings pages that use saved secrets now say so when the list could not be read, instead of showing it as empty.",
+              ],
+              tags: [.workspace, .settings, .fixes]),
         Build(builds: 213...213, date: "2026-12-31", headline: "Look up a client with Siri",
               changes: [
                   "Say \u{201C}Look up a client in GSAM\u{201D}, then the name. Siri tells you their open deals, your last contact and who to ask for.",

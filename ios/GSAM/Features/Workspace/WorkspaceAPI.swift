@@ -444,6 +444,18 @@ extension GSAMClient {
         try await change("PATCH", "/api/cases/\(id)", changes)
     }
 
+    /// The same over the version the person saw, with a refusal in words they can act on.
+    func editDeal(_ deal: WSCase, _ changes: [String: JSONValue]) async throws -> WSCase {
+        do {
+            return try await updateDeal(deal.id, changes.merging(["expectedVersion": .number(Double(deal.version))]) { $1 })
+        } catch let GSAMError.server(status, message) where status == 409 {
+            let isHeld = message?.localizedCaseInsensitiveContains("lease") == true
+            throw GSAMError.server(status: status, message: isHeld
+                ? "An agent is working on this deal right now. Try again in a few minutes."
+                : "Somebody else changed this deal just now. Save again to add your changes to theirs.")
+        }
+    }
+
     func wsProjects(companyId: String, archived: Bool = false) async throws -> [WSProject] {
         try await send("GET", "/api/companies/\(companyId)/projects", query: archived ? ["includeArchived": "true"] : [:])
     }

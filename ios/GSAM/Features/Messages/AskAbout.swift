@@ -93,11 +93,14 @@ struct AskAboutButton: View {
     let item: AskAbout.Item
     @Environment(AskAboutPresenter.self) private var presenter: AskAboutPresenter?
 
-    init(_ item: AskAbout.Item) { self.item = item }
+    /// From the lead's name.
+    let title: (String) -> String
+
+    init(_ item: AskAbout.Item, title: @escaping (String) -> String = { "Ask \($0) about this" }) { (self.item, self.title) = (item, title) }
 
     var body: some View {
         if let presenter, let (agent, _) = presenter.lead(companyId: item.companyId) {
-            Button("Ask \(agent.name) about this", systemImage: "sparkles") { presenter.ask(item) }
+            Button(title(agent.name), systemImage: "sparkles") { presenter.ask(item) }
         }
     }
 }

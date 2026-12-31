@@ -246,17 +246,13 @@ final class PipelineBoardModel {
     /// Saves an edit. `changes` gets the newest deal, so saving again after somebody else's change keeps both.
     func edit(_ id: String, client: WSOrganisation?, _ changes: (WSCase) -> [String: JSONValue]) async throws -> WSCase {
         guard var deal = deal(id) else { throw GSAMError.server(status: 404, message: "This deal is no longer open on the board.") }
-        var body = changes(deal.case)
+        let body = changes(deal.case)
         guard !body.isEmpty else { return deal.case }
-        body["expectedVersion"] = .number(Double(deal.case.version))
         do {
-            deal.case = try await session.client.updateDeal(id, body)
-        } catch let GSAMError.server(status, message) where status == 409 {
-            await load()
-            let isHeld = message?.localizedCaseInsensitiveContains("lease") == true
-            throw GSAMError.server(status: status, message: isHeld
-                ? "An agent is working on this deal right now. Try again in a few minutes."
-                : "Somebody else changed this deal just now. Save again to add your changes to theirs.")
+            deal.case = try await session.client.editDeal(deal.case, body)
+        } catch let error as GSAMError {
+            if case .server(409, _) = error { await load() }
+            throw error
         }
         if let client { organisations[client.id] = client }
         apply(deal)
