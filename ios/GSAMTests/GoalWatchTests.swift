@@ -81,4 +81,34 @@ struct GoalWatchTests {
         try await client.checkIn(on: "g2", "All answered this week.", blockers: [])
         #expect(try await quiet().isEmpty)
     }
+
+    /// Settled from the list, each with a way back.
+    @Test func aLateGoalIsAchievedOrGetsANewDate() async throws {
+        let transport = FakeTransport()
+        func goals(_ body: String) -> FakeTransport.Reply { .init(body: "[\(body)]") }
+        let active = #"{"id":"g","title":"Renew","status":"active","targetDate":"2026-01-10","progress":{"percent":100}}"#
+        let over = active.replacing("active", with: "achieved"), moved = active.replacing("2026-01-10", with: "2099-01-10")
+        transport.on("GET /api/companies/c1/goals", goals(active), goals(over), goals(active), goals(moved))
+        transport.on("PATCH /api/goals/g", .init(body: over), .init(body: active), .init(body: moved), .init(status: 403, body: #"{"error":"Viewers cannot change goals"}"#))
+        let model = GoalWatchModel(session: TaskThreadsTests.session(transport), onSessionEnded: {})
+        func rows() -> [GoalWatch.Row] { if case let .loaded(watch) = model.state { watch.rows } else { [] } }
+        await model.load()
+        let row = try #require(rows().first)
+        #expect(row.isReached)
+
+        await model.markAchieved(row.goal)
+        #expect(rows().isEmpty)
+        #expect(model.lastChange == .init(goalId: "g", said: "Achieved: Renew", undo: ["status": .string("active")]))
+        await model.undo()
+        #expect(rows().count == 1 && model.lastChange == nil)
+
+        await model.move(row.goal, to: "2099-01-10")
+        #expect(rows().isEmpty)
+        #expect(model.lastChange?.undo == ["targetDate": .string("2026-01-10")])
+
+        // Refused: the way back stays, and the page says why.
+        await model.undo()
+        #expect(model.lastChange != nil)
+        #expect(model.actionError != nil)
+    }
 }

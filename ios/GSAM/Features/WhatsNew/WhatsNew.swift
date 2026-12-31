@@ -58,6 +58,8 @@ enum WhatsNew {
     /// The best of each build, in a line; the update log has everything. A test
     /// fails once this falls ten builds behind.
     static let all: [Entry] = [
+        Entry(build: 222, symbol: "checkmark.circle", title: "Settle a late goal in one tap",
+              detail: "Mark it as achieved or give it a new date from the list. Undo if you change your mind.", link: .link(.open("gsam://page/goalWatch"))),
         Entry(build: 221, symbol: "target", title: "Goals to look after",
               detail: "Which goals are late, behind plan or due soon, and what to do about each one.", link: .link(.open("gsam://page/goalWatch"))),
         Entry(build: 220, symbol: "checklist", title: "Turn a story into a task",

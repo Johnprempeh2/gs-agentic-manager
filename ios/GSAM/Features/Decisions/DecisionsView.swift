@@ -922,25 +922,7 @@ struct DecisionUndoBar: View {
 
     var body: some View {
         if let held = model.held {
-            HStack(spacing: 12) {
-                Image(systemName: "clock.arrow.circlepath").foregroundStyle(GS.primary)
-                Text("\(held.action.label): \(held.decision.card.title)")
-                    .font(GS.font(.subheadline, .semibold))
-                    .foregroundStyle(GS.foreground)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Button("Undo", action: undo)
-                    .font(GS.font(.subheadline, .bold))
-                    .foregroundStyle(GS.primary)
-                    .buttonStyle(.gsTap(minWidth: GS.Size.control))
-            }
-            .padding(.horizontal, 16)
-            .gsGlass(cornerRadius: 24)
-            .padding(.horizontal, 16)
-            .padding(.bottom, bottomPadding)
-            .gsTransition(.move(edge: .bottom).combined(with: .opacity))
-            .accessibilityElement(children: .combine)
-            .accessibilityAction(named: "Undo", undo)
+            GSUndoBar(symbol: "clock.arrow.circlepath", text: "\(held.action.label): \(held.decision.card.title)", bottomPadding: bottomPadding, undo: undo)
         }
     }
 

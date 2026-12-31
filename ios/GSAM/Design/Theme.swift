@@ -128,8 +128,9 @@ enum GS {
         // Scaled, so bar titles grow with the person's text size like the content.
         let titleFont = UIFontMetrics(forTextStyle: .headline)
             .scaledFont(for: UIFont(name: Weight.bold.rawValue, size: 17) ?? .boldSystemFont(ofSize: 17), maximumPointSize: 28)
+        // A page title neither wraps nor shrinks: 36 points is the most that fits "Goals to look after" on the narrowest iPhone.
         let largeFont = UIFontMetrics(forTextStyle: .largeTitle)
-            .scaledFont(for: UIFont(name: Weight.bold.rawValue, size: 30) ?? .boldSystemFont(ofSize: 30), maximumPointSize: 52)
+            .scaledFont(for: UIFont(name: Weight.bold.rawValue, size: 30) ?? .boldSystemFont(ofSize: 30), maximumPointSize: 36)
         let nav = UINavigationBarAppearance()
         nav.configureWithDefaultBackground()
         let foregroundUI = themedUI(\.ink)
