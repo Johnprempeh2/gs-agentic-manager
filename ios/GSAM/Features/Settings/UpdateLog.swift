@@ -64,6 +64,12 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 216...216, date: "2026-12-31", headline: "Write down a call in two taps",
+              changes: [
+                  "Recent contact has a plus: choose the client, then write down the call, meeting or note. It shows at the top at once.",
+                  "Hold a message in any chat to translate it. Apple does the translating and asks first, as the words may be sent to Apple.",
+              ],
+              tags: [.workspace, .chat]),
         Build(builds: 215...215, date: "2026-12-31", headline: "Recent contact with every client",
               changes: [
                   "Clients has a new row, Recent contact: every call, meeting, email and note from the last 7, 30 or 90 days, day by day.",
