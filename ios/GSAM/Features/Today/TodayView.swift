@@ -42,6 +42,8 @@ struct TodayView: View {
     @State private var away: AwayModel?
     /// Open deals past their date, due soon or gone quiet.
     @State private var deals: DealWatchModel?
+    @State private var lookBack: YearRecapModel?
+    @AppStorage("yearRecapPlayed") private var playedYear = 0
     @State private var showsTeamLive = false
     @Bindable private var week = WeekRecapLauncher.shared
     /// Search, open with what is typed in it first (the demo's "deck").
@@ -127,6 +129,10 @@ struct TodayView: View {
             .fullScreenCover(isPresented: $week.isPresented) {
                 WeekRecapView(session: session, messages: messages, onSessionEnded: onSessionEnded)
                     .navigationTransition(.zoom(sourceID: "week", in: zoom))
+            }
+            .fullScreenCover(item: $week.year, onDismiss: { playedYear = lookBack?.stats?.year?.year ?? playedYear }) { stats in
+                WeekRecapView(session: session, messages: messages, year: stats, onSessionEnded: onSessionEnded)
+                    .navigationTransition(.zoom(sourceID: "year", in: zoom))
             }
             .fullScreenCover(item: $search) { request in
                 SearchView(agents: agents, decisions: decisions, messages: messages, tasks: tasks, session: session, onSessionEnded: onSessionEnded,
@@ -266,7 +272,11 @@ struct TodayView: View {
         case .meetings: MeetingsCard(session: session, agents: agents) { go(.calendar) }
         case .deals: if let deals { DealWatchEntry(model: deals, route: TodayRoute.deals) }
         case .intelligence: if let intelligence { IntelligenceRow(model: intelligence) }
-        case .week: WeekEntryCard { week.isPresented = true }.matchedTransitionSource(id: "week", in: zoom)
+        // Near the top until it has been played, then a row by the week's.
+        case .year: if playedYear != lookBack?.stats?.year?.year { yearCard(prominent: true) }
+        case .week:
+            if playedYear == lookBack?.stats?.year?.year { yearCard(prominent: false) }
+            WeekEntryCard { week.isPresented = true }.matchedTransitionSource(id: "week", in: zoom)
         // The Get started card asks for alerts itself.
         case .alerts: if askAlerts, firstRun?.phase != .steps { alertsPrompt }
         case .unread: unread
@@ -291,6 +301,14 @@ struct TodayView: View {
                 yourDay
             }
             .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder
+    private func yearCard(prominent: Bool) -> some View {
+        if let stats = lookBack?.stats {
+            WeekEntryCard(title: stats.title, detail: "Your year with your agents", prominent: prominent) { week.year = stats }
+                .matchedTransitionSource(id: "year", in: zoom)
         }
     }
 
@@ -363,7 +381,10 @@ struct TodayView: View {
         let away = away ?? AwayModel(session: session, onSessionEnded: onSessionEnded)
         self.away = away
         async let l: Void = load(away)
-        _ = await (a, b, c, d, e, f, g, h, i, j, k, l)
+        let lookBack = lookBack ?? YearRecapModel(session: session)
+        self.lookBack = lookBack
+        async let m: Void = lookBack.load(force: force)
+        _ = await (a, b, c, d, e, f, g, h, i, j, k, l, m)
         updating = false
         if case let .loaded(rows) = agents.state {
             LiveActivityController.sync(rows: rows, decisions: decisions.count)
@@ -962,7 +983,7 @@ enum TodayRoute: Hashable {
 /// Today's sections, top to bottom: John's own work first, then the
 /// agents folded into one card, then the rest.
 enum TodaySection: CaseIterable {
-    case header, firstRun, hero, decideNext, plan, pickUp, briefing, away, team, tasks, meetings, deals, intelligence, week, alerts, unread, workspace, spend
+    case header, firstRun, hero, decideNext, plan, pickUp, year, briefing, away, team, tasks, meetings, deals, intelligence, week, alerts, unread, workspace, spend
     static let order = allCases
 
     /// Compact rows that share one card when they sit next to each other.
