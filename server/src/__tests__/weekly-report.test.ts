@@ -3,8 +3,10 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { eq } from "drizzle-orm";
 import {
   agents,
+  approvals,
   companies,
   costEvents,
   createDb,
@@ -156,6 +158,48 @@ describe("weekly report service", () => {
         { agentId: ada, name: "Ada", cents: 400 },
       ],
     });
+  });
+
+  it("sums up a calendar year, and leaves out other years, other people's decisions and other companies", async () => {
+    const other = randomUUID();
+    const cleo = randomUUID();
+    await db.insert(companies).values({ id: other, name: "Elsewhere", issuePrefix: "ELS" });
+    await db.insert(agents).values({ id: cleo, companyId: other, name: "Cleo" });
+    const at = (text: string) => new Date(text);
+    await db.insert(issues).values([
+      { companyId, title: "New Year's Eve", status: "done", assigneeAgentId: ada, completedAt: at("2025-12-31T23:59:59Z") },
+      { companyId, title: "First of the year", status: "done", assigneeAgentId: ada, completedAt: at("2026-01-01T00:00:00Z") },
+      { companyId, title: "Housekeeping", status: "done", assigneeAgentId: ada, completedAt: at("2026-01-02T00:00:00Z"), originKind: "stranded_issue_recovery" },
+      { companyId: other, title: "Not ours", status: "done", assigneeAgentId: cleo, completedAt: at("2026-05-01T00:00:00Z") },
+    ]);
+    const asked = { companyId, type: "hire_agent", status: "approved", payload: {}, createdAt: at("2026-03-01T10:00:00Z") };
+    await db.insert(approvals).values([
+      { ...asked, decidedByUserId: "john", decidedAt: at("2026-03-01T10:01:00Z") },
+      { ...asked, decidedByUserId: "john", decidedAt: at("2026-03-01T10:03:00Z") },
+      { ...asked, decidedByUserId: "ben", decidedAt: at("2026-03-01T10:00:01Z") },
+      { ...asked, decidedByUserId: "john", createdAt: at("2025-03-01T10:00:00Z"), decidedAt: at("2025-03-01T10:00:01Z") },
+    ]);
+    await db
+      .update(pipelineCases)
+      .set({ fields: { wonOn: "2026-01-01", dealValue: 1200, dealCurrency: "GBP" } })
+      .where(eq(pipelineCases.title, "Acme"));
+
+    const service = weeklyReportService(db, { buildNeedsMe: async () => needsMe() });
+    const year = await service.buildYear(companyId, "john", 2026, now);
+    expect(year).toMatchObject({
+      companyId,
+      year: 2026,
+      finished: 5,
+      finishedByMonth: [1, 0, 0, 0, 0, 0, 0, 0, 1, 3, 0, 0],
+      busiestDay: { date: "2026-01-01", finished: 1 },
+      decisions: { count: 2, medianSeconds: 120, fastestSeconds: 60 },
+      deals: { won: 1, lost: 0, wonValueByCurrency: [{ currency: "GBP", value: 1200 }] },
+      spentCents: 6300,
+    });
+    expect(year.agents.map((agent) => [agent.name, agent.finished])).toEqual([["Ada", 3], ["Ben", 2]]);
+
+    expect(await service.buildYear(companyId, "john", 2025, now)).toMatchObject({ finished: 1, decisions: { count: 1 }, deals: { won: 0 }, spentCents: 0 });
+    expect(await service.buildYear(other, "john", 2026, now)).toMatchObject({ finished: 1, decisions: { count: 0, medianSeconds: null }, deals: null });
   });
 
   it("sends on Monday morning only to people who chose it", async () => {

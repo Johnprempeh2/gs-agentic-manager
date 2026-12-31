@@ -83,3 +83,22 @@ export interface WeeklyReport {
   /** The nightly digests stored for the week, oldest day first. Empty until the first night has run. */
   daily: WeeklyReportDay[];
 }
+
+/** One calendar year (UTC) in totals, for the yearly recap. `decisions` are the reader's; the rest is the company's. */
+export interface YearReport {
+  companyId: string;
+  year: number;
+  /** Tasks the agents finished, housekeeping left out. */
+  finished: number;
+  /** The same tasks by month, January first: always twelve numbers. */
+  finishedByMonth: number[];
+  /** The day with the most finished tasks (YYYY-MM-DD). */
+  busiestDay: { date: string; finished: number } | null;
+  /** Every agent that finished something, most first. */
+  agents: { agentId: string; name: string; finished: number }[];
+  /** Approvals the reader answered, and how long they took. */
+  decisions: { count: number; medianSeconds: number | null; fastestSeconds: number | null };
+  /** Null when the company has no pipeline. */
+  deals: { won: number; lost: number; wonValueByCurrency: { currency: string | null; value: number }[] } | null;
+  spentCents: number;
+}

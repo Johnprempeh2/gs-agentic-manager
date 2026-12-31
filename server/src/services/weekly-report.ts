@@ -1,8 +1,8 @@
-import { and, desc, eq, gte, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Db } from "@greatstone/db";
-import { agents, companies, costEvents, issues, pipelineCaseEvents, pipelineCases, pipelineStages, pipelines, pushSubscriptions } from "@greatstone/db";
-import type { NeedsMe, NotificationPreferences, WeeklyReport, WeeklyReportAgentWork } from "@greatstone/shared";
+import { agents, approvals, companies, costEvents, issues, pipelineCaseEvents, pipelineCases, pipelineStages, pipelines, pushSubscriptions } from "@greatstone/db";
+import type { NeedsMe, NotificationPreferences, WeeklyReport, WeeklyReportAgentWork, YearReport } from "@greatstone/shared";
 import { logger } from "../middleware/logger.js";
 import { agentDailyDigestService } from "./agent-daily-digest.js";
 import { HOUSEKEEPING_ISSUE_ORIGIN_KINDS } from "./agent-work-digest.js";
@@ -11,6 +11,7 @@ import { needsYouItems } from "./morning-summary.js";
 import { needsMeService } from "./needs-me.js";
 import { isHeld, localClock, notificationPreferencesService } from "./notification-preferences.js";
 import type { DecisionPushMessage } from "./push-notifications.js";
+import { quietClientsService } from "./quiet-clients.js";
 import { notTestClient } from "./test-client.js";
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -226,10 +227,66 @@ export function weeklyReportService(db: Db, options: { buildNeedsMe?: (companyId
     };
   }
 
+  /** One calendar year (UTC) in totals. The database counts, so a year of thousands of tasks stays a small answer. */
+  async function buildYear(companyId: string, userId: string, year: number, now = new Date()): Promise<YearReport> {
+    const from = new Date(Date.UTC(year, 0, 1));
+    const to = new Date(Date.UTC(year + 1, 0, 1));
+    // The last moment of the year that has happened: what "now" is to the won and lost sums.
+    const end = new Date(Math.min(now.getTime(), to.getTime() - 1));
+    const day = sql<string>`to_char(${issues.completedAt} at time zone 'UTC', 'YYYY-MM-DD')`;
+    const wait = sql`extract(epoch from ${approvals.decidedAt} - ${approvals.createdAt})`;
+    const [work, answered, boards, closed, spent] = await Promise.all([
+      db
+        .select({ agentId: agents.id, name: agents.name, day, finished: sql<number>`count(*)::int` })
+        .from(issues)
+        .innerJoin(agents, eq(agents.id, issues.assigneeAgentId))
+        .where(and(eq(issues.companyId, companyId), eq(issues.status, "done"), gte(issues.completedAt, from), lt(issues.completedAt, to), userWork()))
+        .groupBy(agents.id, agents.name, day),
+      db
+        .select({
+          count: sql<number>`count(*)::int`,
+          median: sql<number | null>`(percentile_cont(0.5) within group (order by ${wait}))::float8`,
+          fastest: sql<number | null>`min(${wait})::float8`,
+        })
+        .from(approvals)
+        .where(and(eq(approvals.companyId, companyId), eq(approvals.decidedByUserId, userId), gte(approvals.decidedAt, from), lt(approvals.decidedAt, to))),
+      db.select({ count: sql<number>`count(*)::int` }).from(pipelines).where(and(eq(pipelines.companyId, companyId), isNull(pipelines.archivedAt))),
+      quietClientsService(db).wonLost(companyId, { days: Math.floor((end.getTime() - from.getTime()) / (WEEK_MS / 7)), limit: 1, now: end }),
+      db
+        .select({ cents: sql<number>`coalesce(sum(${costEvents.costCents}), 0)::float8` })
+        .from(costEvents)
+        .where(and(eq(costEvents.companyId, companyId), gte(costEvents.occurredAt, from), lt(costEvents.occurredAt, to))),
+    ]);
+
+    const finishedByMonth = Array.from({ length: 12 }, () => 0);
+    const byDay = new Map<string, number>();
+    const byAgent = new Map<string, YearReport["agents"][number]>();
+    for (const row of work) {
+      finishedByMonth[Number(row.day.slice(5, 7)) - 1]! += row.finished;
+      byDay.set(row.day, (byDay.get(row.day) ?? 0) + row.finished);
+      const agent = byAgent.get(row.agentId) ?? { agentId: row.agentId, name: row.name, finished: 0 };
+      agent.finished += row.finished;
+      byAgent.set(row.agentId, agent);
+    }
+    const [busiest] = [...byDay].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    return {
+      companyId,
+      year,
+      finished: finishedByMonth.reduce((sum, count) => sum + count, 0),
+      finishedByMonth,
+      busiestDay: busiest ? { date: busiest[0], finished: busiest[1] } : null,
+      agents: [...byAgent.values()].sort((a, b) => b.finished - a.finished || a.name.localeCompare(b.name)),
+      decisions: { count: answered[0]?.count ?? 0, medianSeconds: answered[0]?.median ?? null, fastestSeconds: answered[0]?.fastest ?? null },
+      deals: boards[0]?.count ? { won: closed.won.count, lost: closed.lost.count, wonValueByCurrency: closed.won.valueByCurrency } : null,
+      spentCents: spent[0]?.cents ?? 0,
+    };
+  }
+
   const preferences = notificationPreferencesService(db);
 
   return {
     build,
+    buildYear,
 
     /** One round: send this week's report to each person who chose it, with a phone registered, on Monday morning. */
     async sendDue(deliver: Deliver, now = new Date()): Promise<number> {
