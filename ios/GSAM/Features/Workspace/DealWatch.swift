@@ -222,7 +222,7 @@ struct DealWatchView: View {
         .appLink($openLink, session: model.session, onSessionEnded: model.onSessionEnded, push: true)
         .task { await model.loadIfStale() }
         // Back from a deal: a call written down or a new date takes it off the list.
-        .onChange(of: openLink == nil) { _, closed in if closed { Task { await model.load() } } }
+        .onChange(of: openLink) { _, link in if link != nil { model.expire() } }
     }
 
     @ViewBuilder

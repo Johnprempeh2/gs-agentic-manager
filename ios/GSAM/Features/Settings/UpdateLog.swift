@@ -61,6 +61,15 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 211...211, date: "2026-12-31", headline: "Your sales in one place",
+              changes: [
+                  "Pipelines has a new row, Your sales. It says how many deals are open and how many you won lately.",
+                  "Tap it for what you won and lost in the last 30 days, 90 days or year, with the reasons deals were lost.",
+                  "Open deals are added up by stage, with their value. Pounds and euros are never added together.",
+                  "Details to fill in lists the open deals without a value, a closing date or a client. Tap one to add it.",
+                  "Every deal now asks for a closing date, so it can warn you before the day.",
+              ],
+              tags: [.workspace]),
         Build(builds: 210...210, date: "2026-12-31", headline: "Since you were last here",
               changes: [
                   "After an hour or more away, Today has a row that says what your agents did: tasks finished, questions for you, and anything that stopped with an error.",

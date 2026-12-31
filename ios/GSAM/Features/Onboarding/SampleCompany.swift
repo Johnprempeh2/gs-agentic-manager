@@ -220,8 +220,14 @@ actor SampleServer: HTTPTransport {
             return ["deleted": true] as Row
         case "GET companies/*/organisations": return clients(call.query)
         case "GET companies/*/search/*":
-            if call.id(3) == "closing-deals" { return closing(days: Double(call.query["days"] ?? "") ?? 30) }
-            return call.id(3) == "quiet-clients" ? quiet(days: Double(call.query["days"] ?? "") ?? 30) : nil
+            let days = Double(call.query["days"] ?? "") ?? 30
+            switch call.id(3) {
+            case "closing-deals": return closing(days: days)
+            case "quiet-clients": return quiet(days: days)
+            case "pipeline-summary": return openSales
+            case "won-lost": return closedSales(days: days)
+            default: return nil
+            }
         case "POST companies/*/organisations": return add("clients", call.body, ["at": Self.stamp(now()), "contacts": []]).map(client)
         case "POST companies/*/organisations/*/archive":
             set("clients", call.id(3), ["archivedAt": Self.stamp(now())])
@@ -588,8 +594,7 @@ actor SampleServer: HTTPTransport {
         let found = openDeals.filter { !due($0).isEmpty && due($0) <= until }.sorted { due($0) < due($1) }
         return ["days": days, "total": found.count, "overdueCount": found.count { due($0) < today },
                 "deals": found.map { deal -> Row in
-                    let fields = (self.deal(deal)["case"] as? Row)?["fields"] as? Row
-                    return watched(deal, ["expectedCloseDate": due(deal), "overdue": due(deal) < today, "value": fields?["value"] ?? NSNull(), "currency": fields?["currency"] ?? NSNull()])
+                    watched(deal, ["expectedCloseDate": due(deal), "overdue": due(deal) < today, "value": worth(deal) ?? NSNull() as Any, "currency": "GBP"])
                 }]
     }
 
@@ -605,6 +610,42 @@ actor SampleServer: HTTPTransport {
                                   "lastTouchLabel": kind.map { [$0.capitalized, last?["subject"] as? String].compactMap { $0 }.joined(separator: ": ") } ?? NSNull() as Any])
         }
         return ["days": days, "clients": found, "total": found.count]
+    }
+
+    /// A deal's value as it stands: the one it began with, or what an edit wrote.
+    private func worth(_ deal: Row) -> Double? {
+        let fields = (self.deal(deal)["case"] as? Row)?["fields"] as? Row
+        return WSCase.valueKeys.lazy.compactMap { (fields?[$0] as? NSNumber)?.doubleValue }.first
+    }
+
+    private func worth(_ deals: [Row]) -> [Row] {
+        let sum = deals.compactMap(worth).reduce(0, +)
+        return sum > 0 ? [["currency": "GBP", "value": sum, "count": deals.count]] : []
+    }
+
+    private var openSales: Row {
+        let stages = (data["stages"] as? [[String]] ?? []).compactMap { stage -> Row? in
+            let deals = openDeals.filter { $0["stage"] as? String == stage[0] }
+            return deals.isEmpty ? nil : ["pipelineId": "work", "pipelineName": "New work", "stageName": stage[1], "count": deals.count, "valueByCurrency": worth(deals)]
+        }
+        let gaps = openDeals.compactMap { deal -> Row? in
+            let missing = [(deal["fields"] as? Row)?["expectedCloseDate"] is String ? nil : "closeDate", worth(deal) == nil ? "value" : nil].compactMap { $0 }
+            return missing.isEmpty ? nil : watched(deal, ["missing": missing])
+        }
+        func count(_ field: String) -> Int { gaps.count { ($0["missing"] as? [String] ?? []).contains(field) } }
+        return ["total": openDeals.count, "valueByCurrency": worth(openDeals), "stages": stages, "topDeals": [], "owners": [],
+                "missing": ["closeDate": count("closeDate"), "value": count("value"), "owner": 0, "organisation": 0, "deals": gaps] as Row]
+    }
+
+    private func closedSales(days: Double) -> Row {
+        func group(_ kind: String) -> Row {
+            let deals = rows("deals").filter { $0["terminal"] as? String == kind && Double($0["days"] as? Int ?? 0) <= days }.sorted { ($0["days"] as? Int ?? 0) < ($1["days"] as? Int ?? 0) }
+            return ["count": deals.count, "valueByCurrency": worth(deals), "deals": deals.map { deal -> Row in
+                watched(deal, ["closedOn": Self.day(now().addingTimeInterval(-86_400 * Double(deal["days"] as? Int ?? 0))), "value": worth(deal) ?? NSNull() as Any, "currency": "GBP",
+                               "lostReason": deal["lostReason"] ?? NSNull()])
+            }, "reasons": deals.compactMap { $0["lostReason"] as? String }.map { ["reason": $0, "count": 1] as Row }]
+        }
+        return ["days": days, "won": group("done"), "lost": group("cancelled")]
     }
 
     private func dealProjects(_ deal: Row) -> [Row] {

@@ -229,7 +229,7 @@ struct WSDealDetailView: View {
                 }
             } }
 
-            let fields = Self.fieldRows(deal.case.fields, model.pipeline.fieldDefinitions ?? [])
+            let fields = Self.fieldRows(deal.case.fields, model.pipeline.dealFields)
             if !fields.isEmpty {
                 SettingsSection("Details") {
                     ForEach(fields, id: \.0) { key, value in

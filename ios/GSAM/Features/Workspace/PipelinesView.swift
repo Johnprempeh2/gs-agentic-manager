@@ -8,7 +8,9 @@ struct WSPipelinesView: View {
     @State private var model: WorkspaceListModel<WSPipeline>
     @State private var needsYou: [WSNeedsYou] = []
     @State private var watch: DealWatchModel
+    @State private var sales: SalesModel
     private struct WatchRoute: Hashable {}
+    private struct SalesRoute: Hashable {}
     #if DEBUG
     private struct DemoBoard: Hashable { let link: WSLink<WSPipeline>, deal: String }
     @State private var demoBoard: DemoBoard?
@@ -19,13 +21,25 @@ struct WSPipelinesView: View {
         self.onSessionEnded = onSessionEnded
         _model = State(initialValue: .pipelines(session: session, onSessionEnded: onSessionEnded))
         _watch = State(initialValue: DealWatchModel(session: session, onSessionEnded: onSessionEnded))
+        _sales = State(initialValue: SalesModel(session: session, onSessionEnded: onSessionEnded))
     }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                if watch.summary != nil, !model.sections.isEmpty {
-                    DealWatchEntry(model: watch, route: WatchRoute()).padding(14).gsClearCard()
+                if watch.summary ?? sales.summary != nil, !model.sections.isEmpty {
+                    GSGroupedCard {
+                        if let summary = sales.summary {
+                            NavigationLink(value: SalesRoute()) {
+                                TodayRow(symbol: "chart.bar", title: SalesView.title, detail: summary) {
+                                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(GS.mutedForeground).accessibilityHidden(true)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityElement(children: .combine)
+                        }
+                        DealWatchEntry(model: watch, route: WatchRoute())
+                    }
                 }
                 ForEach(model.sections) { section in
                     if session.companies.count > 1 {
@@ -78,6 +92,7 @@ struct WSPipelinesView: View {
             WSPipelineBoardView(link: link, session: session, onSessionEnded: onSessionEnded)
         }
         .navigationDestination(for: WatchRoute.self) { _ in DealWatchView(model: watch) }
+        .navigationDestination(for: SalesRoute.self) { _ in SalesView(model: sales) }
         #if DEBUG
         .opens($demoBoard) {
             WSPipelineBoardView(link: $0.link, session: session, onSessionEnded: onSessionEnded, dealId: $0.deal)
@@ -87,9 +102,10 @@ struct WSPipelinesView: View {
 
     private func load() async {
         async let watched: Void = watch.load()
+        async let added: Void = sales.load()
         await model.load()
         needsYou = await WSNeedsYou.load(model.all, client: session.client)
-        await watched
+        _ = await (watched, added)
     }
 }
 
