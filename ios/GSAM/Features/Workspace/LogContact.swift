@@ -184,21 +184,6 @@ struct LogContactSheet: View {
     }
 }
 
-/// The same form for a client chosen from a list, which names only their main contacts.
-struct LogContactForClient: View {
-    let place: WSContactPlace
-    let onSaved: () -> Void
-    @State private var people: [WSContact]?
-
-    var body: some View {
-        LogContactSheet(log: ContactLog(), place: place, people: people ?? place.client.item.keyContacts ?? []) { _ in
-            onSaved()
-            Task { await place.reload() }
-        }
-        .task { people = try? await place.session.client.wsOrganisation(companyId: place.client.company.id, id: place.client.item.id).contacts }
-    }
-}
-
 // MARK: On a page
 
 /// The way in, at the end of the calls and notes.
@@ -242,8 +227,10 @@ private struct LogsContact: ViewModifier {
                         taskFrom = saved
                         self.saved = nil
                     }
-                    // Its row has the same in its menu, so this need not stay.
+                    // Its row on the client's page has the same in its menu, so this need not stay;
+                    // with VoiceOver it does, as getting to it takes longer.
                     .task(id: saved.id) {
+                        guard !UIAccessibility.isVoiceOverRunning else { return }
                         try? await Task.sleep(for: .seconds(12))
                         if !Task.isCancelled { withAnimation(.snappy) { self.saved = nil } }
                     }
@@ -254,6 +241,7 @@ private struct LogsContact: ViewModifier {
                     LogContactSheet(log: log, place: place, people: people) { entry in
                         self.log = nil
                         withAnimation(.snappy) { (call, saved) = (nil, entry) }
+                        AccessibilityNotification.Announcement("Saved on \(place.client.item.name)\u{2019}s page").post()
                         Task { await place.reload() }
                     }
                 }

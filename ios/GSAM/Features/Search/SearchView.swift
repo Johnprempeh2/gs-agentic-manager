@@ -21,6 +21,8 @@ struct SearchView: View {
     @State private var showsTeamLive = false
     @State private var showsNewSession = false
     @State private var intelligence: IntelligenceModel
+    /// What everybody may open, until the server says who this is.
+    @State private var settings = SettingsCatalog.visible(access: .none, companyId: nil)
     @AppStorage(SavedStory.key) private var savedStories = Data()
     @FocusState private var focused: Bool
     @Environment(\.dismiss) private var dismiss
@@ -52,7 +54,7 @@ struct SearchView: View {
         let rows: [AgentRow] = if case let .loaded(rows) = agents.state { rows } else { [] }
         let cards: [CompanyDecision] = if case let .loaded(cards) = decisions.state { cards } else { [] }
         let chats: [Conversation] = if case let .loaded(chats) = messages.state { chats } else { [] }
-        return SearchHit.local(trimmed, agents: rows, decisions: cards, chats: chats, sessions: sessions)
+        return SearchHit.pages(trimmed, settings: settings) + SearchHit.local(trimmed, agents: rows, decisions: cards, chats: chats, sessions: sessions)
             + intelligence.find(trimmed, saved: SavedStory.stories(savedStories, companyId: intelligence.company?.id))
     }
 
@@ -115,6 +117,14 @@ struct SearchView: View {
             // Read once, when the first word is typed. One that fails leaves the other results up.
             if !trimmed.isEmpty, intelligence.company == nil, intelligence.state == .loading { await intelligence.open() }
         }
+        .task(id: trimmed.isEmpty) {
+            guard !trimmed.isEmpty else { return }
+            async let hidden = session.client.hiddenSettings()
+            guard let access = try? await session.client.settingsAccess() else { return }
+            let hide = await hidden
+            let allowed = Set(session.companies.flatMap { SettingsCatalog.visible(access: access, companyId: $0.id, hidden: hide) })
+            settings = SettingsCatalog.all.filter(allowed.contains)
+        }
         .task {
             // Opened with words already in (a demo, a shortcut): results first, no keyboard.
             guard trimmed.isEmpty else { return }
@@ -131,7 +141,7 @@ struct SearchView: View {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(GS.mutedForeground)
                     .accessibilityHidden(true)
-                TextField("Tasks, agents, chats, clients", text: $query)
+                TextField("Tasks, chats, clients, settings", text: $query)
                     .font(GS.font(size: 17, .medium, relativeTo: .body))
                     .foregroundStyle(GS.foreground)
                     .focused($focused)
@@ -414,7 +424,7 @@ struct SearchHitRow: View {
         .frame(minHeight: 56)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel([hit.kind == .other ? nil : hit.kind == .intelligence ? hit.kind.title : String(hit.kind.title.dropLast()), hit.title, hit.project.map { "in \($0.name)" }, detail]
+        .accessibilityLabel([hit.kind == .other || hit.kind == .page ? nil : hit.kind == .intelligence ? hit.kind.title : String(hit.kind.title.dropLast()), hit.title, hit.project.map { "in \($0.name)" }, detail]
             .compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
     }
@@ -431,7 +441,7 @@ struct SearchHitRow: View {
         } else if hit.kind == .chat {
             Avatar(name: hit.title, size: icon)
         } else {
-            let symbol = hit.kind == .task ? TaskItem.statusSymbol(hit.status ?? "todo") : hit.kind.symbol
+            let symbol = hit.kind == .task ? TaskItem.statusSymbol(hit.status ?? "todo") : hit.symbol ?? hit.kind.symbol
             let tint = hit.kind == .task ? GS.status(hit.status ?? "todo") : GS.primary
             Image(systemName: symbol)
                 .font(.system(size: icon * 0.42, weight: .semibold))
