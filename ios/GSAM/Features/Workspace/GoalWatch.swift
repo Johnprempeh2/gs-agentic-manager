@@ -156,6 +156,7 @@ struct GoalWatchView: View {
             .padding(.top, GS.Space.s)
             .padding(.bottom, GS.Space.xl)
         }
+        .gsReadableWidth()
         .gsScrollEdgeFade()
         .refreshable { await model.load() }
         .overlay {
@@ -176,7 +177,7 @@ struct GoalWatchView: View {
         }
         .gsTopGlow(height: 420)
         .navigationTitle(Self.title)
-        .navigationBarTitleDisplayMode(.large)
+        .gsColumnTitle()
         .appLink($openLink, session: model.session, onSessionEnded: model.onSessionEnded, push: true)
         // However it closes: the number may be in even when the note was not sent.
         .sheet(item: $checkingIn, onDismiss: { Task { await model.load() } }) { goal in
