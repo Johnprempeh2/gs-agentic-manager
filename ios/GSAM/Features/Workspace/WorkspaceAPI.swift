@@ -278,6 +278,11 @@ struct WSCheckIn: Decodable, Equatable, Identifiable, Sendable {
     let createdAt: Date?
 }
 
+/// A number recorded on a KPI goal.
+struct WSReading: Decodable, Equatable, Sendable {
+    let createdAt: Date?
+}
+
 struct WSGoal: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let id: String
     let title: String
@@ -305,6 +310,11 @@ struct WSGoal: Decodable, Equatable, Hashable, Identifiable, Sendable {
     /// "down" when lower is better; anything else means up.
     var kpiDirection: String? = nil
     var baselineValue: JSONValue? = nil
+    /// The newest word on it, and the newest number; lists carry both.
+    var latestCheckIn: WSCheckIn? = nil
+    var latestReading: WSReading? = nil
+    var kpiStatus: WSKpiStatus? = nil
+    var updatedAt: Date? = nil
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 

@@ -54,6 +54,8 @@ enum DemoWorkspace {
             return empty ? "[]" : DemoMode.timelineDemo ? timelineProjects : projects
         case "/api/companies/c1/goals":
             return empty ? "[]" : "[\(goals.joined(separator: ","))]"
+        case let p where p.hasPrefix("/api/companies/") && p.hasSuffix("/goals"):
+            return "[]"
         case let p where p.hasPrefix("/api/goals/") && p.hasSuffix("/check-ins"):
             return #"[{"id":"k1","authorUserId":"u1","body":"Three signed. Two more calls this week.","progressPercent":60,"blockers":[],"createdAt":"\#(ago(90_000))"}]"#
         case let p where p.hasPrefix("/api/goals/"):
@@ -279,13 +281,14 @@ enum DemoWorkspace {
 
     /// Dates around today, so the statuses hold whenever the demo runs:
     /// on track, at risk, late, done and ongoing.
+    private static func day(_ offset: Int) -> String {
+        let date = Calendar.current.date(byAdding: .day, value: offset, to: Date()) ?? Date()
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
     private static var timelineProjects: String {
         let ago = DemoExtra.ago
-        func day(_ offset: Int) -> String {
-            let date = Calendar.current.date(byAdding: .day, value: offset, to: Date()) ?? Date()
-            let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
-            return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
-        }
         func project(_ id: String, _ name: String, status: String, started: Int, due: Int?, done: Int, of total: Int, lead: String, color: String) -> String {
             let target = due.map { #""targetDate":"\#(day($0))","# } ?? ""
             return """
@@ -306,13 +309,18 @@ enum DemoWorkspace {
         ].joined(separator: ",") + "]"
     }
 
-    private static let goals = [
-        #"{"id":"g1","title":"Win 5 new clients this quarter","level":"company","status":"active","targetDate":"2027-03-31","targetValue":"5","currentValue":"3","unit":"clients","ragRollup":{"status":"green","red":0,"amber":0,"green":1},"progress":{"percent":60,"done":6,"open":4,"blocked":0,"total":10}}"#,
-        #"{"id":"g2","title":"Ship the GSAM iPhone app","level":"team","status":"active","targetDate":"2027-02-14","ragRollup":{"status":"amber","red":0,"amber":1,"green":0},"progress":{"percent":55,"done":22,"open":16,"blocked":2,"total":40}}"#,
-        #"{"id":"g3","title":"Deliver Innovation Day","level":"team","status":"active","ragRollup":{"status":"red","red":1,"amber":0,"green":0},"progress":{"percent":71,"done":17,"open":7,"blocked":1,"total":24}}"#,
-        #"{"id":"g4","title":"Book 20 discovery calls","parentId":"g1","status":"active","targetValue":20,"currentValue":14,"unit":"calls","progress":{"percent":70,"done":7,"open":3,"blocked":0,"total":10}}"#,
-        #"{"id":"g5","title":"Publish the Greatstone method","status":"achieved","progress":{"percent":100,"done":5,"open":0,"blocked":0,"total":5}}"#,
-    ]
+    /// One late, one behind plan (which turns the goal above it red), one due soon and one nobody has touched.
+    private static var goals: [String] {
+        let ago = DemoExtra.ago
+        return [
+            #"{"id":"g1","title":"Win 5 new clients this quarter","level":"company","status":"active","targetDate":"\#(day(90))","targetValue":"5","currentValue":"3","unit":"clients","updatedAt":"\#(ago(90_000))","ragRollup":{"status":"red","red":1,"amber":0,"green":0},"progress":{"percent":60,"done":6,"open":4,"blocked":0,"total":10}}"#,
+            #"{"id":"g2","title":"Ship the GSAM iPhone app","level":"team","status":"active","targetDate":"\#(day(45))","updatedAt":"\#(ago(41 * 86_400))","progress":{"percent":55,"done":22,"open":16,"blocked":2,"total":40}}"#,
+            #"{"id":"g3","title":"Deliver Innovation Day","level":"team","status":"active","targetDate":"\#(day(6))","progress":{"percent":71,"done":17,"open":7,"blocked":1,"total":24}}"#,
+            #"{"id":"g4","title":"Book 20 discovery calls","parentId":"g1","status":"active","kind":"kpi","targetValue":20,"currentValue":11,"unit":"calls","targetDate":"\#(day(30))","kpiStatus":{"status":"red","reason":"behind_plan","gapPercent":24.5,"plannedValue":14,"latestDate":"\#(day(-3))"},"progress":{"percent":55,"done":7,"open":3,"blocked":0,"total":10}}"#,
+            #"{"id":"g5","title":"Publish the Greatstone method","status":"achieved","progress":{"percent":100,"done":5,"open":0,"blocked":0,"total":5}}"#,
+            #"{"id":"g6","title":"Renew the Meridian agreement","level":"team","status":"active","targetDate":"\#(day(-5))","progress":{"percent":100,"done":4,"open":0,"blocked":0,"total":4}}"#,
+        ]
+    }
 
     private static var goalDetail: String {
         let detail = goals[0].dropLast()

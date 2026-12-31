@@ -326,6 +326,19 @@ enum WSDay {
         guard parts.count == 3 else { return nil }
         return Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
     }
+
+    /// Whole days from `now` to a day; negative once it has passed.
+    static func days(to text: String, from now: Date, calendar: Calendar) -> Int? {
+        date(text).flatMap { calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: $0)).day }
+    }
+
+    /// "Was due 18 Dec, 12 days ago", "Due 8 Jan, in 9 days".
+    static func due(_ text: String, late: Bool, now: Date, calendar: Calendar) -> String {
+        let away = RelativeDateTimeFormatter()
+        away.dateTimeStyle = .named
+        let days = days(to: text, from: now, calendar: calendar) ?? 0
+        return "\(late ? "Was due" : "Due") \(label(text) ?? text), \(away.localizedString(from: DateComponents(day: days)))"
+    }
 }
 
 /// A list row's standard look.
@@ -1137,6 +1150,9 @@ struct WSGoalsView: View {
     let onSessionEnded: @MainActor () -> Void
     @State private var model: WorkspaceListModel<WSGoal>
     @State private var search = ""
+    /// Its page asks for itself; the line above the list is counted from the list.
+    @State private var watch: GoalWatchModel
+    private struct WatchRoute: Hashable {}
     @AppStorage(WSLayout.goalsKey) private var layout = WSLayout.list
     @FocusState private var searchFocused: Bool
 
@@ -1144,13 +1160,14 @@ struct WSGoalsView: View {
         self.session = session
         self.onSessionEnded = onSessionEnded
         _model = State(initialValue: .goals(session: session, onSessionEnded: onSessionEnded))
+        _watch = State(initialValue: GoalWatchModel(session: session, onSessionEnded: onSessionEnded))
     }
 
     private var query: String { search.trimmingCharacters(in: .whitespaces) }
 
     private var visible: [CompanySection<WSGoal>] {
         model.sections.compactMap { section in
-            let items = section.items.filter { $0.matches(query) }
+            let items = WSGoalTree.roots(section.items).filter { $0.matches(query) }
             return items.isEmpty ? nil : CompanySection(company: section.company, items: items)
         }
     }
@@ -1172,6 +1189,7 @@ struct WSGoalsView: View {
         }
         .task { await model.load() }
         .toolbar { ToolbarItem(placement: .topBarTrailing) { WSLayoutMenu(layout: $layout) } }
+        .navigationDestination(for: WatchRoute.self) { _ in GoalWatchView(model: watch) }
         .navigationDestination(for: WSLink<WSGoal>.self) { link in
             WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
         }
@@ -1187,6 +1205,12 @@ struct WSGoalsView: View {
             SearchField(text: $search, prompt: "Search goals", focused: $searchFocused)
                 .padding(.horizontal, 16)
                 .wsHeaderRow()
+            if query.isEmpty, let summary = GoalWatch(model.sections.map { ($0.company, $0.items) }).summary(quiet: true) {
+                GSGroupedCard { WatchEntry(symbol: "target", title: GoalWatchView.title, summary: summary, route: WatchRoute()) }
+                    .padding(.horizontal, GS.Space.margin)
+                    .gsHidesDisclosure()
+                    .wsHeaderRow()
+            }
             if case .loaded = model.state, visible.isEmpty, !query.isEmpty { GSNoMatch(title: "No goals match", message: "Try another word.") }
             ForEach(visible) { section in
                 Section {

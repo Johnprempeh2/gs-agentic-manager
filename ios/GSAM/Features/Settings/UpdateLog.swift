@@ -64,6 +64,14 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 221...221, date: "2026-12-31", headline: "Goals to look after",
+              changes: [
+                  "Today says when goals are past their date, behind plan or due within two weeks. Tap it to see which ones and why.",
+                  "Ask your lead what to do about a goal, with the question already written.",
+                  "The Goals page has the same list, and adds goals nobody has updated for a month. Check in on one without opening it.",
+                  "Search finds the page too, and a shortcut can open it.",
+              ],
+              tags: [.today, .workspace]),
         Build(builds: 220...220, date: "2026-12-31", headline: "Turn a story into a task",
               changes: [
                   "Every story, quick win and opportunity in Intelligence has Make it a task. New task opens with the title, the source and the link filled in and your lead chosen. Change what you like, then tap Create.",

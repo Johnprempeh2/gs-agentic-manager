@@ -134,10 +134,10 @@ extension WorkspaceListModel where Item == WSProject {
 }
 
 extension WorkspaceListModel where Item == WSGoal {
-    /// Top-level goals (their sub-goals open from the goal), live ones first.
+    /// Every goal: the list shows the top ones (sub-goals open from theirs), "Goals to look after" counts them all.
     static func goals(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) -> WorkspaceListModel {
         WorkspaceListModel(session: session, onSessionEnded: onSessionEnded) { client, company, _ in
-            try await WSGoalTree.roots(client.wsGoals(companyId: company.id))
+            try await client.wsGoals(companyId: company.id)
         }
     }
 }
