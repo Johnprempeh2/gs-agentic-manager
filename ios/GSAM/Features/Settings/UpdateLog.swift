@@ -61,6 +61,16 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 209...209, date: "2026-12-31", headline: "Deals to look after",
+              changes: [
+                  "Today has a new row, Deals to look after. It says how many open deals are past their closing date, due soon or gone quiet, and is only there when there are some.",
+                  "Tap it for the list: deals past their date first, then those closing in the next 30 days, then those without a call, meeting, note or email for 30 days.",
+                  "Each deal says why it is there, what it is worth and what the last contact was. Tap it to open the deal.",
+                  "Under each deal, ask your lead agent for a follow-up. The chat opens with the words written, and nothing is sent until you send it.",
+                  "Write down a call or change the closing date, and the deal leaves the list by itself.",
+                  "The same row sits above your pipelines.",
+              ],
+              tags: [.today, .workspace]),
         Build(builds: 208...208, date: "2026-12-30", headline: "Know who you are meeting",
               changes: [
                   "A meeting on Today or in Calendar now names the client it is with, and the stage of their open deal. Tap it for their page.",

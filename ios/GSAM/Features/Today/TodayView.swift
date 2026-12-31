@@ -38,6 +38,8 @@ struct TodayView: View {
     /// Today's headline from Intelligence, for a company that has it.
     @State private var intelligence: IntelligenceModel?
     @State private var plan: PlanNoticeModel?
+    /// Open deals past their date, due soon or gone quiet.
+    @State private var deals: DealWatchModel?
     @State private var showsTeamLive = false
     @Bindable private var week = WeekRecapLauncher.shared
     /// Search, open with what is typed in it first (the demo's "deck").
@@ -142,6 +144,8 @@ struct TodayView: View {
                     AgentsView(model: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: onSessionEnded, embedded: true)
                 case .blocked:
                     BlockedListView(model: blocked, session: session)
+                case .deals:
+                    if let deals { DealWatchView(model: deals) }
                 case let .workspace(destination):
                     WorkspaceDestinationView(destination: destination, session: session, onSessionEnded: onSessionEnded)
                 }
@@ -253,6 +257,7 @@ struct TodayView: View {
         case .team: teamRow
         case .tasks: yourTasks
         case .meetings: MeetingsCard(session: session, agents: agents) { go(.calendar) }
+        case .deals: if let deals { DealWatchEntry(model: deals, route: TodayRoute.deals) }
         case .intelligence: if let intelligence { IntelligenceRow(model: intelligence) }
         case .week: WeekEntryCard { week.isPresented = true }.matchedTransitionSource(id: "week", in: zoom)
         // The Get started card asks for alerts itself.
@@ -331,7 +336,10 @@ struct TodayView: View {
         let plan = plan ?? PlanNoticeModel(session: session)
         self.plan = plan
         async let j: Void = load(plan)
-        _ = await (a, b, c, d, e, f, g, h, i, j)
+        let deals = deals ?? DealWatchModel(session: session, onSessionEnded: onSessionEnded)
+        self.deals = deals
+        async let k: Void = load(deals)
+        _ = await (a, b, c, d, e, f, g, h, i, j, k)
         updating = false
         if case let .loaded(rows) = agents.state {
             LiveActivityController.sync(rows: rows, decisions: decisions.count)
@@ -922,17 +930,18 @@ struct TypedRequest: Identifiable {
 enum TodayRoute: Hashable {
     case agents
     case blocked
+    case deals
     case workspace(WorkspaceDestination)
 }
 
 /// Today's sections, top to bottom: John's own work first, then the
 /// agents folded into one card, then the rest.
 enum TodaySection: CaseIterable {
-    case header, firstRun, hero, decideNext, plan, pickUp, briefing, team, tasks, meetings, intelligence, week, alerts, unread, workspace, spend
+    case header, firstRun, hero, decideNext, plan, pickUp, briefing, team, tasks, meetings, deals, intelligence, week, alerts, unread, workspace, spend
     static let order = allCases
 
     /// Compact rows that share one card when they sit next to each other.
-    static let grouped: Set<TodaySection> = [.team, .tasks, .meetings, .intelligence]
+    static let grouped: Set<TodaySection> = [.team, .tasks, .meetings, .deals, .intelligence]
 
     /// `order` as Today draws it: each grouped run one block (one card), every other section its own.
     static func blocks(_ order: [TodaySection]) -> [[TodaySection]] {

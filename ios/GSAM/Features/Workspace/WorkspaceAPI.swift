@@ -200,10 +200,11 @@ struct WSCaseRow: Decodable, Equatable, Hashable, Identifiable, Sendable {
     }
 
     /// "£8,400", or the bare number when the deal names no currency.
-    var amountText: String? {
-        amount.map { value, currency in
-            currency.map { value.formatted(.currency(code: $0).precision(.fractionLength(0))) } ?? value.formatted(.number.precision(.fractionLength(0 ... 2)))
-        }
+    var amountText: String? { amount.map { Self.money($0.value, $0.currency) } }
+
+    static func money(_ value: Double, _ currency: String?) -> String {
+        guard let code = currency?.uppercased(), code.count == 3 else { return value.formatted(.number.precision(.fractionLength(0 ... 2))) }
+        return value.formatted(.currency(code: code).precision(.fractionLength(0)))
     }
 }
 

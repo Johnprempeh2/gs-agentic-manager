@@ -31,6 +31,10 @@ enum DemoWorkspace {
             return pipeline(withStages: true, ago)
         case let p where p.hasPrefix("/api/cases/") && p.hasSuffix("/crm-history"): return clientHistory(ago)
         case let p where p.hasPrefix("/api/cases/") && p.hasSuffix("-links"): return "[]"
+        case let p where p.hasSuffix("/search/closing-deals"):
+            return empty ? #"{"days":30,"deals":[],"total":0,"overdueCount":0}"# : ownDeals(closingDeals, p)
+        case let p where p.hasSuffix("/search/quiet-clients"):
+            return empty ? #"{"days":30,"clients":[],"total":0}"# : ownDeals(quietDeals(ago), p)
         case "/api/pipelines/p1/cases":
             return empty ? "[]" : deals(ago)
         case "/api/companies/c1/projects":
@@ -150,6 +154,37 @@ enum DemoWorkspace {
             deal("d4", "NB-05", "Harbour Innovation Day 2027", "Terms agreed; legal reviewing.", "s4", 3 * 86_400, org: "o1",
                  extra: #","fields":{"value":48000,"currency":"GBP"}"#),
         ].joined(separator: ",") + "]"
+    }
+
+    /// With several companies (`-GSAMTwoCompanies YES`) each has the same deals under its own ids.
+    private static func ownDeals(_ body: String, _ path: String) -> String {
+        path.contains("/c1/") ? body : body.replacingOccurrences(of: #""caseId":""#, with: #""caseId":"\#(path.split(separator: "/")[2])-"#)
+    }
+
+    /// One past its date, one due soon that also went quiet.
+    private static var closingDeals: String {
+        func day(_ offset: Double) -> String { YourDayModel.isoDay(Date().addingTimeInterval(offset * 86_400)) }
+        return """
+        {"days":30,"total":2,"overdueCount":1,"valueByCurrency":[{"currency":"GBP","value":60500,"count":2}],"deals":[
+          {"caseId":"d2","title":"Lumen Events event operations","pipelineName":"New business","stageName":"Proposal","organisationName":"Lumen Events",
+           "expectedCloseDate":"\(day(-12))","overdue":true,"value":12500,"currency":"GBP","href":"/GRE/pipelines/p1/items/d2"},
+          {"caseId":"d4","title":"Harbour Innovation Day 2027","pipelineName":"New business","stageName":"Negotiation","organisationName":"Harbour Business School",
+           "expectedCloseDate":"\(day(9))","overdue":false,"value":48000,"currency":"GBP","href":"/GRE/pipelines/p1/items/d4"}]}
+        """
+    }
+
+    private static func quietDeals(_ ago: (TimeInterval) -> String) -> String {
+        func deal(_ id: String, _ title: String, _ stage: String, _ client: String, days: Int, last: String?) -> String {
+            """
+            {"caseId":"\(id)","title":"\(title)","pipelineId":"p1","pipelineName":"New business","stageName":"\(stage)","organisationName":"\(client)",
+             "lastTouchAt":\(last == nil ? "null" : "\"\(ago(Double(days) * 86_400))\""),"lastTouchLabel":\(last.map { "\"\($0)\"" } ?? "null"),"quietDays":\(days),"href":"/GRE/pipelines/p1/items/\(id)"}
+            """
+        }
+        return #"{"days":30,"total":3,"clients":["# + [
+            deal("d6", "Ashford Capital re-engagement", "Lead", "Ashford Capital", days: 63, last: "Email: Hello from the new CFO"),
+            deal("d2", "Lumen Events event operations", "Proposal", "Lumen Events", days: 45, last: "Call: Budget sign-off"),
+            deal("d1", "Northwind AI readiness review", "Lead", "Northwind Logistics", days: 41, last: nil),
+        ].joined(separator: ",") + "]}"
     }
 
     private static let projects = """

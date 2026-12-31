@@ -212,6 +212,9 @@ actor SampleServer: HTTPTransport {
             set("clients", call.id(3), ["timeline": left])
             return ["deleted": true] as Row
         case "GET companies/*/organisations": return clients(call.query)
+        case "GET companies/*/search/*":
+            if call.id(3) == "closing-deals" { return closing(days: Double(call.query["days"] ?? "") ?? 30) }
+            return call.id(3) == "quiet-clients" ? quiet(days: Double(call.query["days"] ?? "") ?? 30) : nil
         case "POST companies/*/organisations": return add("clients", call.body, ["at": Self.stamp(now()), "contacts": []]).map(client)
         case "POST companies/*/organisations/*/archive":
             set("clients", call.id(3), ["archivedAt": Self.stamp(now())])
@@ -565,6 +568,38 @@ actor SampleServer: HTTPTransport {
     /// A board has no finished ones.
     private var openDeals: [Row] { rows("deals").filter { $0["terminal"] as? String == nil } }
 
+    /// A deal as the server's two watch lists name it.
+    private func watched(_ row: Row, _ more: Row) -> Row {
+        ["caseId": row["id"] ?? "", "title": row["title"] ?? "", "pipelineName": "New work", "stageName": stage(row["stage"] as? String ?? "lead"),
+         "organisationName": self.row("clients", row["client"] as? String ?? "")?["name"] ?? NSNull(), "href": "/HAR/pipelines/work/items/\(row["id"] ?? "")"].merging(more) { $1 }
+    }
+
+    /// Open deals due within `days`, or past their date, soonest first.
+    private func closing(days: Double) -> Row {
+        let today = Self.day(now()), until = Self.day(now().addingTimeInterval(86_400 * days))
+        func due(_ deal: Row) -> String { (deal["fields"] as? Row)?["expectedCloseDate"] as? String ?? "" }
+        let found = openDeals.filter { !due($0).isEmpty && due($0) <= until }.sorted { due($0) < due($1) }
+        return ["days": days, "total": found.count, "overdueCount": found.count { due($0) < today },
+                "deals": found.map { deal -> Row in
+                    let fields = (self.deal(deal)["case"] as? Row)?["fields"] as? Row
+                    return watched(deal, ["expectedCloseDate": due(deal), "overdue": due(deal) < today, "value": fields?["value"] ?? NSNull(), "currency": fields?["currency"] ?? NSNull()])
+                }]
+    }
+
+    /// Open deals whose client nobody has been in touch with for `days`.
+    private func quiet(days: Double) -> Row {
+        let found = openDeals.compactMap { deal -> Row? in
+            guard let client = row("clients", deal["client"] as? String ?? ""), let text = client["at"] as? String, let at = ISO8601.parse(text) else { return nil }
+            let gone = now().timeIntervalSince(at) / 86_400
+            guard gone > days else { return nil }
+            let last = (client["timeline"] as? [Row] ?? []).first { $0["kind"] as? String != "stage_change" }
+            let kind = (last?["activityType"] ?? last?["kind"]) as? String
+            return watched(deal, ["lastTouchAt": text, "quietDays": Int(gone),
+                                  "lastTouchLabel": kind.map { [$0.capitalized, last?["subject"] as? String].compactMap { $0 }.joined(separator: ": ") } ?? NSNull() as Any])
+        }
+        return ["days": days, "clients": found, "total": found.count]
+    }
+
     private func dealProjects(_ deal: Row) -> [Row] {
         (deal["project"] as? String).flatMap { row("projects", $0) }.map { [["id": $0["id"] ?? "", "name": $0["name"] ?? "", "status": $0["status"] ?? NSNull()]] } ?? []
     }
@@ -587,7 +622,7 @@ actor SampleServer: HTTPTransport {
     private func events(_ id: String, adding type: String? = nil, to stage: String? = nil) -> [Row] {
         let deal = row("deals", id), start = deal?["stage"] as? String ?? "lead"
         let known = deal?["events"] as? [Row]
-            ?? [event("ingested", days: 20, by: "Noah")] + (start == "lead" ? [] : [event("transitioned", to: start, days: deal?["days"] as? Int ?? 0, by: "Noah")])
+            ?? [event("ingested", days: max(20, (deal?["days"] as? Int ?? 0) + 1), by: "Noah")] + (start == "lead" ? [] : [event("transitioned", to: start, days: deal?["days"] as? Int ?? 0, by: "Noah")])
         return known + (type.map { [event($0, to: stage)] } ?? [])
     }
 
