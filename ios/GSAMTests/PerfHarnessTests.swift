@@ -110,10 +110,14 @@ final class RecordingTransport: HTTPTransport, @unchecked Sendable {
 
     static let tour: [(String, DeepLink)] = [("Messages", .messages), ("Decisions", .decisions), ("Inbox", .inbox), ("Tasks", .tasks), ("Back to Today", .today)]
 
-    /// `before` runs ahead of each step (a stall, the clock moved).
+    /// `before` runs ahead of each step (a stall, the clock moved). `awaiting`
+    /// holds before a step settles: what the step is known to ask for, however
+    /// slow the runner is to start it (run 52704001927: Today asked only after
+    /// `settle`'s quiet 1.2 s, and Back to Today counted 0 requests).
     func run(
         companies: Int, clock: TestClock = TestClock(), tour: [(String, DeepLink)] = Self.tour,
-        before: (String) async -> Void = { _ in }
+        before: (String) async -> Void = { _ in },
+        awaiting: (String, ArraySlice<RecordingTransport.Entry>) -> Bool = { _, _ in true }
     ) async throws -> (phases: [Phase], peak: Int, log: [RecordingTransport.Entry]) {
         let transport = RecordingTransport(DemoTransport(screen: .today), latency: Self.roundTrip)
         let session = session(transport, companies: companies, clock: clock)
@@ -138,6 +142,7 @@ final class RecordingTransport: HTTPTransport, @unchecked Sendable {
             let mark = transport.entries.count
             let at = transport.now
             NotificationRouter.shared.pendingLink = link
+            await waitFor { awaiting(name, transport.entries[mark...]) }
             await settle(transport)
             measure(name, from: mark, startedAt: at)
         }
@@ -174,13 +179,15 @@ final class RecordingTransport: HTTPTransport, @unchecked Sendable {
     }
 
     /// And the budget still bites: once the clock passes the window, Today
-    /// asks again, so a broken Freshness would fail the tour above.
-    @Test func pastTheWindowTodayLoadsAgain() async throws {
+    /// asks again, so a broken Freshness would fail the tour above. The step
+    /// waits for those requests with no deadline: a Today that never asks
+    /// again fails on the time limit.
+    @Test(.timeLimit(.minutes(5))) func pastTheWindowTodayLoadsAgain() async throws {
         let short = [("Messages", DeepLink.messages), ("Back to Today", .today)]
         let clock = TestClock()
-        let (phases, _, _) = try await run(companies: 1, clock: clock, tour: short) { name in
+        let (phases, _, _) = try await run(companies: 1, clock: clock, tour: short, before: { name in
             if name == "Back to Today" { clock.advance(.seconds(Freshness.window + 1)) }
-        }
+        }, awaiting: { name, step in name != "Back to Today" || step.count > 2 })
         print("PERF clock moved past the window: Back to Today \(phases.last?.requests ?? -1) requests")
         #expect(try #require(phases.last).requests > 2)
     }

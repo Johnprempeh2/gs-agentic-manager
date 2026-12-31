@@ -115,16 +115,22 @@ import Testing
         #expect(model.status == "" && model.sections[0].items.count == 1)
     }
 
-    @Test func clientSearchGoesToTheServerAndAnOldAnswerIsDropped() async {
+    /// The old answer is held until the search has landed, and the search waits
+    /// for the old request however long that takes: with a 60 s deadline and a
+    /// 300 ms delay, a stalled runner sent both loads after the search was set,
+    /// they shared one request and the "old" answer won (runs 52743336683, 52823256550).
+    @Test(.timeLimit(.minutes(5))) func clientSearchGoesToTheServerAndAnOldAnswerIsDropped() async {
+        let (old, answerOld) = AsyncStream<Void>.makeStream()
         transport.on("GET /api/companies/c1/organisations/counts", json: #"{"all":1}"#)
         transport.on("GET /api/companies/c1/organisations",
-                     .init(body: #"{"items":[{"id":"slow","name":"Old"}]}"#, delay: .milliseconds(300)),
+                     .init(body: #"{"items":[{"id":"slow","name":"Old"}]}"#, hold: old),
                      .init(body: #"{"items":[{"id":"new","name":"A&B + Co"}]}"#))
         let model = ClientsModel(session: session)
         let first = Task { await model.load() }
-        await eventually { !transport.sent.isEmpty }
+        await waitFor { !transport.sent.isEmpty }
         model.search = "A&B + Co "
         await model.load()
+        answerOld.finish()
         await first.value
         #expect(asked(1)["q"] == "A&B + Co")
         #expect(transport.sent[1].url?.query()?.contains("q=A%26B%20%2B%20Co") == true)
