@@ -86,7 +86,7 @@ struct DealGapDraft: Equatable {
     }
 }
 
-private extension DealDraft {
+extension DealDraft {
     var closingDay: String {
         get { fields[WSPipelineField.closingDate.key] ?? "" }
         set { fields[WSPipelineField.closingDate.key] = newValue }

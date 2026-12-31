@@ -98,7 +98,7 @@ struct GoalWatchTests {
 
         await model.markAchieved(row.goal)
         #expect(rows().isEmpty)
-        #expect(model.lastChange == .init(goalId: "g", said: "Achieved: Renew", undo: ["status": .string("active")]))
+        #expect(model.lastChange == .init(id: "g", said: "Achieved: Renew", undo: ["status": .string("active")]))
         await model.undo()
         #expect(rows().count == 1 && model.lastChange == nil)
 
