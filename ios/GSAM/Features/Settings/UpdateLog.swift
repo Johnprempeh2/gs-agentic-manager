@@ -64,6 +64,14 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 218...218, date: "2026-12-31", headline: "Clients in your phone's own search",
+              changes: [
+                  "Swipe down on your Home Screen and type the name of a client or of a main contact there. Tap it and their page opens. The names stay on your device, and signing out removes them.",
+                  "Your clients, sales, goals and other pages are there by name too.",
+                  "Leaving GSAM just after opening it could empty its results in your phone's search. That is fixed.",
+                  "In the Shortcuts app, Open a page takes you to any of them. Put it on the Action button to have your sales or your clients one press away.",
+              ],
+              tags: [.workspace, .siri]),
         Build(builds: 217...217, date: "2026-12-31", headline: "Search finds every page and setting",
               changes: [
                   "Type clients, sales, theme or notifications in Search and the page itself comes first, above what it finds in your work.",
