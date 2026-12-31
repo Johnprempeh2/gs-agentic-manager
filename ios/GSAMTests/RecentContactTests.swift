@@ -50,6 +50,9 @@ struct RecentContactTests {
         let client = GSAMClient(baseURL: SampleCompany.address, token: "sample", transport: SampleServer(now: { .now }))
         let before = try await client.recentContact(companyId: "harbour", days: 7)
         #expect(before.activity.map(\.kindLabel) == ["Email", "Call", "Meeting", "Note"])
+        // Lumen and its deal count as two, as on the server.
+        #expect(Set(before.activity.compactMap(\.clientName)) == ["Brook & Co, second year", "Lumen spring launch", "Tidewater Rooms", "Lumen Events"])
+        #expect(before.clientCount == 4)
         // The meeting planned for next week has not happened yet.
         #expect(!before.activity.contains { $0.title == "Walk round the venue" })
 

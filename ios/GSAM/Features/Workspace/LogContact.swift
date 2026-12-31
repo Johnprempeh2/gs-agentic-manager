@@ -131,11 +131,12 @@ struct LogContactSheet: View {
     @State private var log: ContactLog
     @State private var saving = false
     @State private var failure: String?
-    private let start: ContactLog
+    /// State, as a page that draws this again hands over another blank one.
+    @State private var start: ContactLog
 
     init(log: ContactLog, place: WSContactPlace, people: [WSContact], onSaved: @escaping (WSContactEntry) -> Void) {
-        (self.place, self.people, self.onSaved, start) = (place, people, onSaved, log)
-        _log = State(initialValue: log)
+        (self.place, self.people, self.onSaved) = (place, people, onSaved)
+        (_log, _start) = (State(initialValue: log), State(initialValue: log))
     }
 
     private var lengths: [Int] { Set([5, 10, 15, 20, 30, 45, 60, 90, 120, log.minutes, start.minutes]).subtracting([0]).sorted() }
@@ -180,6 +181,21 @@ struct LogContactSheet: View {
                 }
             }
         }
+    }
+}
+
+/// The same form for a client chosen from a list, which names only their main contacts.
+struct LogContactForClient: View {
+    let place: WSContactPlace
+    let onSaved: () -> Void
+    @State private var people: [WSContact]?
+
+    var body: some View {
+        LogContactSheet(log: ContactLog(), place: place, people: people ?? place.client.item.keyContacts ?? []) { _ in
+            onSaved()
+            Task { await place.reload() }
+        }
+        .task { people = try? await place.session.client.wsOrganisation(companyId: place.client.company.id, id: place.client.item.id).contacts }
     }
 }
 

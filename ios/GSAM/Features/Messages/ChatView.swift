@@ -1,4 +1,5 @@
 import SwiftUI
+import Translation
 import TipKit
 
 /// One chat, laid out like Messages on iPhone: newest at the bottom, the
@@ -793,6 +794,8 @@ struct MessageBubble: View {
     @State var voice = VoiceNotePlayer()
     @Environment(\.gsamClient) private var client
     @State private var pulses = false
+    /// Apple's own sheet, with the person's own Translate settings.
+    @State private var translating = false
     /// A reply's full height, so a long one folds (ChatLayout.folds).
     @State private var fullHeight: CGFloat = 0
     @State private var expanded = false
@@ -837,6 +840,7 @@ struct MessageBubble: View {
                 label
             }
             .accessibilityAction(named: "Copy") { copy() }
+            .accessibilityActions { if !message.body.isEmpty { Button("Translate") { translating = true } } }
             if message.status.isInOutbox {
                 OutboxStatusLabel(status: message.status, onDelete: onDelete)
             } else if let steerNote, !message.status.isFailed {
@@ -963,8 +967,10 @@ struct MessageBubble: View {
                 // Copy and Share live here, not under the reply (APP-16).
                 Button("Copy", systemImage: "doc.on.doc", action: copy)
                 ShareLink(item: message.body) { Label("Share", systemImage: "square.and.arrow.up") }
+                if !message.body.isEmpty { Button("Translate", systemImage: "translate") { translating = true } }
             }
         }
+        .translationPresentation(isPresented: $translating, text: translating ? String(Self.render(message.body, issuePrefixes: []).characters) : "")
         .frame(maxWidth: maxWidth, alignment: fromMe ? .trailing : .leading)
     }
 
