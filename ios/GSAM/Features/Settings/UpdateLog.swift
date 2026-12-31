@@ -61,6 +61,14 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 210...210, date: "2026-12-31", headline: "Since you were last here",
+              changes: [
+                  "After an hour or more away, Today has a row that says what your agents did: tasks finished, questions for you, and anything that stopped with an error.",
+                  "Tap it for the list, one card for each agent. Questions for you come first. Tap a line to open its task.",
+                  "Opening the list marks it as read, here and on the website. Next time it starts from then.",
+                  "Share sends the list as a plain update, without task numbers, for a message or an email.",
+              ],
+              tags: [.today, .team]),
         Build(builds: 209...209, date: "2026-12-31", headline: "Deals to look after",
               changes: [
                   "Today has a new row, Deals to look after. It says how many open deals are past their closing date, due soon or gone quiet, and is only there when there are some.",

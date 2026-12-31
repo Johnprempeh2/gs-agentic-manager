@@ -8,6 +8,7 @@ enum DemoWorkspace {
         if method == "POST" {
             if path.hasPrefix("/api/cases/"), path.hasSuffix("/transition") { return "{}" }
             if path.contains("/deliverables/"), path.hasSuffix("/opened") { return "{}" }
+            if path.hasSuffix("/agent-work-digest/visit") { return "{}" }
             if path.contains("/organisations/"), path.hasSuffix("/timeline") {
                 return #"{"id":"e9","source":"gsam","kind":"activity","activityType":"call","body":"They said yes.","done":true,"ownerName":"John","occurredAt":"\#(ago(60))"}"#
             }
@@ -31,6 +32,8 @@ enum DemoWorkspace {
             return pipeline(withStages: true, ago)
         case let p where p.hasPrefix("/api/cases/") && p.hasSuffix("/crm-history"): return clientHistory(ago)
         case let p where p.hasPrefix("/api/cases/") && p.hasSuffix("-links"): return "[]"
+        case let p where p.hasSuffix("/agent-work-digest"):
+            return empty ? #"{"since":"\#(ago(60_000))","sinceSource":"last_visit","agents":[]}"# : digest(ago)
         case let p where p.hasSuffix("/search/closing-deals"):
             return empty ? #"{"days":30,"deals":[],"total":0,"overdueCount":0}"# : ownDeals(closingDeals, p)
         case let p where p.hasSuffix("/search/quiet-clients"):
@@ -154,6 +157,25 @@ enum DemoWorkspace {
             deal("d4", "NB-05", "Harbour Innovation Day 2027", "Terms agreed; legal reviewing.", "s4", 3 * 86_400, org: "o1",
                  extra: #","fields":{"value":48000,"currency":"GBP"}"#),
         ].joined(separator: ",") + "]"
+    }
+
+    /// Everest finished six tasks (more than a card opens with), Mica met one error three times and asked one question.
+    private static func digest(_ ago: (TimeInterval) -> String) -> String {
+        func item(_ kind: String, _ label: String, _ hours: Double, _ task: String?) -> String {
+            let id = task.map { "\"\($0)\"" } ?? "null"
+            return #"{"kind":"\#(kind)","label":"\#(label)","at":"\#(ago(hours * 3_600))","issueId":\#(id),"issueIdentifier":\#(id),"runId":null}"#
+        }
+        let everest = [("GRE-4211", "Run the release checks on staging"), ("GRE-4212", "Write the release notes"), ("GRE-4213", "Check the rollback steps"),
+                       ("GRE-4117", "Send the November invoices"), ("GRE-4122", "Check the Pipedrive export"), ("GRE-4150", "Move the backups to the new disk")]
+            .enumerated().map { item("task_finished", "Finished \($1.0): \($1.1)", Double($0) * 2 + 1, $1.0) }
+            + [item("task_started", "Started GRE-4211: Run the release checks on staging", 3, "GRE-4211"), item("task_started", "Started GRE-4222: Book the venue for Innovation Day", 4, "GRE-4222")]
+        let mica = [item("decision_raised", "Asked you a question on GRE-4101: Pick the new board header and build it in the design system", 2, "GRE-4101")]
+            + [5.0, 6, 7].map { item("run_failed", "Run failed on GRE-4131: Choose the photo for the January newsletter", $0, "GRE-4131") }
+        return #"""
+        {"since":"\#(ago(60_000))","sinceSource":"last_visit","agents":[
+          {"agentId":"ag1","agentName":"Everest","items":[\#(everest.joined(separator: ","))]},
+          {"agentId":"ag2","agentName":"Mica","items":[\#(mica.joined(separator: ","))]}]}
+        """#
     }
 
     /// With several companies (`-GSAMTwoCompanies YES`) each has the same deals under its own ids.
