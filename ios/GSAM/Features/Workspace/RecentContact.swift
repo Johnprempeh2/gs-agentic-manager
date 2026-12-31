@@ -132,6 +132,10 @@ struct RecentContactView: View {
     @State private var openLink: AppLink?
     /// The one kind shown; "" for all.
     @State private var kind = ""
+    /// Writing one down: whose client, then which. The form opens once the list of clients has closed.
+    @State private var choosing: Company?
+    @State private var chosen: WSLink<WSOrganisation>?
+    @State private var writing: WSLink<WSOrganisation>?
 
     var body: some View {
         ScrollView {
@@ -143,7 +147,7 @@ struct RecentContactView: View {
                     .pickerStyle(.segmented)
                     if answer.rows.isEmpty {
                         GSEmptyState(title: "Nothing in the last \(answer.days) days", symbol: "bubble.left.and.bubble.right",
-                                     message: "Calls, meetings, emails and notes show here as soon as somebody writes one down on a client\u{2019}s page, or your CRM brings it in.") { EmptyView() }
+                                     message: "Calls, meetings, emails and notes show here as soon as somebody writes one down on a client\u{2019}s page, or your CRM brings it in.") { writeButton { Text(Self.write) }.buttonStyle(GSPrimaryButtonStyle()) }
                     } else {
                         summary(answer)
                         let kinds = answer.kinds
@@ -187,10 +191,40 @@ struct RecentContactView: View {
         .gsTopGlow(height: 420)
         .navigationTitle(Self.title)
         .gsColumnTitle()
+        .toolbar {
+            if case .loaded(_?) = model.state {
+                ToolbarItem(placement: .topBarTrailing) {
+                    writeButton { Image(systemName: "plus") }.accessibilityLabel(Self.write)
+                }
+            }
+        }
+        .sheet(item: $choosing, onDismiss: { (writing, chosen) = (chosen, nil) }) { company in
+            ClientPickerSheet(session: model.session, company: company) { chosen = WSLink(company: company, item: $0) }
+        }
+        .sheet(item: $writing) { client in
+            LogContactForClient(place: .init(client: client, session: model.session, onSessionEnded: model.onSessionEnded, reload: { await model.load() })) {
+                writing = nil
+                // Or a filter for emails would hide the call just written down.
+                kind = ""
+                AccessibilityNotification.Announcement("Saved on \(client.item.name)\u{2019}s page").post()
+            }
+        }
         .appLink($openLink, session: model.session, onSessionEnded: model.onSessionEnded, push: true)
         .task { await model.loadIfStale() }
         // Back from a client: a call written down there belongs on this list.
         .onChange(of: openLink) { _, link in if link != nil { model.expire() } }
+    }
+
+    private static let write = "Write down a call or note"
+
+    @ViewBuilder
+    private func writeButton(@ViewBuilder label: () -> some View) -> some View {
+        let companies = model.session.companies
+        if companies.count == 1 {
+            Button { choosing = companies[0] } label: { label() }
+        } else {
+            Menu { ForEach(companies) { company in Button(company.name) { choosing = company } } } label: { label() }
+        }
     }
 
     private func summary(_ answer: RecentContactModel.Answer) -> some View {
