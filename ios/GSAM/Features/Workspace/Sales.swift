@@ -202,6 +202,7 @@ struct SalesView: View {
             .padding(.top, GS.Space.s)
             .padding(.bottom, GS.Space.xl)
         }
+        .gsReadableWidth()
         .gsScrollEdgeFade()
         .refreshable { await model.load() }
         .overlay {
