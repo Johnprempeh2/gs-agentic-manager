@@ -236,7 +236,7 @@ struct SinceLastVisitView: View {
         }
         .gsTopGlow(height: 420)
         .navigationTitle(Self.title)
-        .navigationBarTitleDisplayMode(.large)
+        .gsColumnTitle()
         .toolbar {
             if !sections.isEmpty {
                 Button("Share as an update", systemImage: "square.and.arrow.up") { shares = true }

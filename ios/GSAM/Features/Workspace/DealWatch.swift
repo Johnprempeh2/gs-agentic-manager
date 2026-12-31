@@ -218,7 +218,7 @@ struct DealWatchView: View {
         }
         .gsTopGlow(height: 420)
         .navigationTitle(Self.title)
-        .navigationBarTitleDisplayMode(.large)
+        .gsColumnTitle()
         .appLink($openLink, session: model.session, onSessionEnded: model.onSessionEnded, push: true)
         .task { await model.loadIfStale() }
         // Back from a deal: a call written down or a new date takes it off the list.

@@ -24,7 +24,7 @@ struct AgentsView: View {
                 .gsReadableWidth()
                 .gsTopGlow(height: 420)
                 .navigationTitle("Agents")
-                .navigationBarTitleDisplayMode(.large)
+                .gsColumnTitle()
                 .toolbar { chartToggle }
                 .task { await model.loadIfStale() }
         } else {
@@ -38,7 +38,7 @@ struct AgentsView: View {
                 .gsReadableWidth()
                 .gsTopGlow(height: 420)
                 .navigationTitle("Agents")
-                .navigationBarTitleDisplayMode(.large)
+                .gsColumnTitle()
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { AccountMenu() }
                     chartToggle

@@ -217,7 +217,7 @@ struct SalesView: View {
         }
         .gsTopGlow(height: 420)
         .navigationTitle(Self.title)
-        .navigationBarTitleDisplayMode(.large)
+        .gsColumnTitle()
         .appLink($openLink, session: model.session, onSessionEnded: model.onSessionEnded, push: true)
         .task { await model.loadIfStale() }
         // Back from a deal: a value filled in or a deal won changes the numbers.

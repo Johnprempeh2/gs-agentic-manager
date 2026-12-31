@@ -17,6 +17,18 @@ extension View {
     func gsReadableWidth(_ width: CGFloat = Adaptive.readableWidth) -> some View {
         modifier(ReadableWidth(width: width))
     }
+
+    /// The large title of a page in a readable column. On a wide screen it would
+    /// stand at the window's edge, left of the column: there it is centred in the bar.
+    func gsColumnTitle() -> some View { modifier(ColumnTitle()) }
+}
+
+private struct ColumnTitle: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var width
+
+    func body(content: Content) -> some View {
+        content.navigationBarTitleDisplayMode(width == .regular ? .inline : .large)
+    }
 }
 
 private struct ReadableWidth: ViewModifier {

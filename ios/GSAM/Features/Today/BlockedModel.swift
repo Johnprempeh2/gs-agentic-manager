@@ -147,7 +147,7 @@ struct BlockedListView: View {
         }
         .gsTopGlow(height: 420)
         .navigationTitle("Blocked")
-        .navigationBarTitleDisplayMode(.large)
+        .gsColumnTitle()
         .refreshable { await model.load() }
         .overlay {
             if !model.loaded {
