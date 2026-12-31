@@ -47,6 +47,10 @@ extension FreshLoading {
     var freshnessKey: String { "" }
     var opensFromSaved: Bool { false }
 
+    /// A page was opened from this one that can change the answer: coming back asks again, however soon.
+    /// (`appLink(push: true)` clears its link as it opens, so "the link is gone" says nothing about coming back.)
+    func expire() { freshness.loadedAt = .distantPast }
+
     /// `load()`, unless the last one is still fresh or one is on its way
     /// (the Ask bar and Today both load Messages as Today opens).
     func loadIfStale() async {

@@ -118,6 +118,12 @@ struct WSPipeline: Decodable, Equatable, Hashable, Identifiable, Sendable {
     /// The fields its owner set up; only in the pipeline's own answer.
     var fieldDefinitions: [WSPipelineField]?
 
+    /// What a deal's form asks for: its owner's fields, and a closing date when they set none up.
+    var dealFields: [WSPipelineField] {
+        let own = fieldDefinitions ?? []
+        return own.contains { $0.key == WSPipelineField.closingDate.key } ? own : own + [.closingDate]
+    }
+
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
@@ -129,6 +135,9 @@ struct WSPipelineField: Decodable, Equatable, Identifiable, Sendable {
     let type: String
     var required: Bool?
     var options: [String]?
+
+    /// Where every deal keeps the day it should close: the server's lists of late and closing deals read this name.
+    static let closingDate = WSPipelineField(id: "expectedCloseDate", key: "expectedCloseDate", label: "Closing date", type: "date")
 }
 
 /// A deal.
@@ -149,8 +158,8 @@ struct WSCase: Decodable, Equatable, Hashable, Identifiable, Sendable {
     var terminalKind: String?
 
     /// Where a deal keeps its value and currency, in the order the server's totals look.
-    static let valueKeys = ["dealValue", "value", "amount", "deal_value"]
-    static let currencyKeys = ["dealCurrency", "currency"]
+    static let valueKeys = ["dealValue", "leadValue", "value", "amount", "deal_value"]
+    static let currencyKeys = ["dealCurrency", "leadCurrency", "currency"]
 
     /// The key its value is under, when it has one.
     var valueKey: String? { Self.valueKeys.first { fields?[$0]?.wsNumber != nil } }

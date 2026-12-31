@@ -29,7 +29,7 @@ struct DealDraft: Equatable {
         if value != old.value {
             kept[valueKey] = Self.number(value).map(JSONValue.number)
             // Without one the server's totals take it for pounds.
-            if let currency, latest?.currency == nil { kept[valueKey == "dealValue" ? "dealCurrency" : "currency"] = .string(currency) }
+            if let currency, latest?.currency == nil { kept[["dealValue": "dealCurrency", "leadValue": "leadCurrency"][valueKey] ?? "currency"] = .string(currency) }
         }
         for field in definitions where field.key != valueKey {
             let text = fields[field.key] ?? ""
@@ -105,7 +105,7 @@ struct DealSheet: View {
 
     init(model: PipelineBoardModel, editing: WSCaseRow? = nil, onSaved: @escaping (WSCase) -> Void) {
         (self.model, self.editing, self.onSaved) = (model, editing, onSaved)
-        fields = model.pipeline.fieldDefinitions ?? []
+        fields = model.pipeline.dealFields
         opened = DealDraft(editing?.case, fields: fields)
         _draft = State(initialValue: opened)
         _client = State(initialValue: editing.flatMap { model.client(for: $0)?.item })

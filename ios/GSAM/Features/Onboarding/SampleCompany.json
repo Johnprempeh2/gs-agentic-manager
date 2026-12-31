@@ -110,7 +110,9 @@
     {"id": "d2", "title": "Brook & Co, second year", "summary": "Renew the contract before it ends in three weeks.", "stage": "meeting", "client": "brook", "value": 12000, "days": 16, "fields": {"source": "Worked with us before", "expectedCloseDate": "@d+21"}},
     {"id": "d3", "title": "Fern & Field tasting evening", "summary": "One evening in early summer.", "stage": "meeting", "client": "fern", "value": 3200, "days": 4},
     {"id": "d4", "title": "Copper Lane opening night", "summary": "They like the studio's work. No date yet.", "stage": "lead", "client": "copper", "value": null, "days": 36},
-    {"id": "d5", "title": "Brook & Co, first year", "summary": "Twelve monthly photo days. Finished on time.", "stage": "agreed", "terminal": "done", "client": "brook", "value": 9600, "days": 330}
+    {"id": "d5", "title": "Brook & Co, first year", "summary": "Twelve monthly photo days. Finished on time.", "stage": "agreed", "terminal": "done", "client": "brook", "value": 9600, "days": 330},
+    {"id": "d6", "title": "Tidewater Rooms, photos each month", "summary": "Six months, one photo day each.", "stage": "agreed", "terminal": "done", "client": "tidewater", "value": 2400, "days": 12},
+    {"id": "d7", "title": "Fern & Field winter market", "summary": "They wanted a team in the same town.", "stage": "proposal", "terminal": "cancelled", "client": "fern", "value": 1800, "days": 25, "lostReason": "Chose somebody closer"}
   ],
   "dealFields": [
     {"id": "f1", "key": "eventDay", "label": "Event day", "type": "date"},
