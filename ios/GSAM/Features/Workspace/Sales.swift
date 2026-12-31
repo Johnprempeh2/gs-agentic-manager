@@ -175,6 +175,9 @@ struct SalesView: View {
     static let title = "Your sales"
     let model: SalesModel
     @State private var openLink: AppLink?
+    @State private var filling: DealGaps?
+    @State private var filledIn = 0
+    @State private var toast: String?
     /// The lists shown in full; each opens with its first few.
     @State private var opened: Set<String> = []
     private static let first = 5
@@ -219,8 +222,20 @@ struct SalesView: View {
         .navigationBarTitleDisplayMode(.large)
         .appLink($openLink, session: model.session, onSessionEnded: model.onSessionEnded, push: true)
         .task { await model.loadIfStale() }
+        .sheet(item: $filling, onDismiss: filled) { gaps in
+            DealGapsSheet(session: model.session, gaps: gaps) { filledIn += 1 }
+        }
+        .reviewToast($toast)
         // Back from a deal: a value filled in or a deal won changes the numbers.
         .onChange(of: openLink) { _, link in if link != nil { model.expire() } }
+    }
+
+    /// Says how many were changed, and adds the numbers up again.
+    private func filled() {
+        guard filledIn > 0 else { return }
+        toast = filledIn == 1 ? "1 deal updated" : "\(filledIn) deals updated"
+        filledIn = 0
+        Task { await model.load() }
     }
 
     private func figure(_ money: String?, _ detail: String) -> some View {
@@ -274,6 +289,14 @@ struct SalesView: View {
                 Text("Without them the numbers above are too low, or a deal cannot warn you in time.")
                     .font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
                     .fixedSize(horizontal: false, vertical: true)
+                GSAdaptiveStack(spacing: GS.Space.m) {
+                    Button("Fill \(gaps.count == 1 ? "it" : "them") in") {
+                        filling = DealGaps(company: section.company, deals: gaps.map(\.deal), currency: section.open.valueByCurrency.max { $0.value < $1.value }?.currency)
+                    }
+                    .buttonStyle(GSPrimaryButtonStyle())
+                    AskAboutButton(.init(companyId: section.company.id, draft: DealGaps.request(gaps)), title: { "Ask \($0)" })
+                        .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground).buttonStyle(.gsTap)
+                }
                 list(gaps, of: gaps.count, key: "\(section.id) gaps") { row($0.deal.title, [$0.text], $0.deal.href) }
             }
         }

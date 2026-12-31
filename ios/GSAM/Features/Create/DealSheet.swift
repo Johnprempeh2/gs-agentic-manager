@@ -42,8 +42,11 @@ struct DealDraft: Equatable {
     /// What still has to be put right in the first section.
     var problem: String? {
         if let missing = CreateCheck.problem([("a title", title)]) { return missing }
-        if CreateCheck.optional(value) != nil, Self.number(value) == nil { return "Write the value in figures." }
-        return CreateCheck.problem([("a client", clientId)])
+        return valueProblem ?? CreateCheck.problem([("a client", clientId)])
+    }
+
+    var valueProblem: String? {
+        CreateCheck.optional(value) != nil && Self.number(value) == nil ? "Write the value in figures." : nil
     }
 
     /// And in the pipeline's own fields.

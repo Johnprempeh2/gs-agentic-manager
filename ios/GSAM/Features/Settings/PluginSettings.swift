@@ -187,7 +187,7 @@ struct PluginView: View {
                     let plugin = try await client.plugin(id: pluginId)
                     let config = plugin.schema == nil || plugin.drawsOwnSettings ? nil : try await client.pluginConfig(id: pluginId, companyId: company)
                     let folders = plugin.manifestJson?.localFolders?.isEmpty == false ? try await client.pluginFolders(id: pluginId, companyId: company) : []
-                    return Loaded(plugin: plugin, config: config, folders: folders, secrets: (try? await client.secrets(companyId: company)) ?? [])
+                    return Loaded(plugin: plugin, config: config, folders: folders, secrets: try await client.secretsToPick(companyId: company))
                 } content: { loaded, reload in
                     page(client, company, loaded, reload)
                 }
