@@ -157,7 +157,7 @@ import Testing
         #expect(titles("clients").first == "Clients")
         #expect(titles("Theme").first == "Theme and background")
         #expect(titles("notif").first == "Notifications")
-        #expect(titles("crm") == ["Clients"], "a word that is only a keyword")
+        #expect(titles("okr") == ["Goals"], "a word that is only a keyword")
         #expect(titles("dark mode") == ["Theme and background"])
         #expect(titles("dark clients").isEmpty, "every word has to be there")
         #expect(!titles("art").contains("Quick starts"), "only from the start of a word")

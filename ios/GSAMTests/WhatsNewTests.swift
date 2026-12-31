@@ -75,7 +75,8 @@ import Testing
             #expect(entry.title.count <= 40, "\(entry.title)")
             #expect(entry.detail.count <= 100, "\(entry.detail)")
             if case let .link(.open(href)) = entry.link {
-                #expect(SettingsCatalog.all.contains { "gsam://settings/\($0.id)" == href }, "\(entry.title) opens no page: \(href)")
+                let pages = SettingsCatalog.all.map { "gsam://settings/\($0.id)" } + AppPage.allCases.map { "gsam://page/\($0.rawValue)" }
+                #expect(pages.contains(href), "\(entry.title) opens no page: \(href)")
             }
         }
         let groups = WhatsNew.byBuild(upTo: UpdateLog.all[0].id)
