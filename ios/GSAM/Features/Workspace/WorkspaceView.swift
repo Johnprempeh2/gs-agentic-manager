@@ -439,12 +439,14 @@ struct WSClientsView: View {
     let session: Session
     let onSessionEnded: @MainActor () -> Void
     @State private var model: ClientsModel
+    @State private var contact: RecentContactModel
     @FocusState private var searchFocused: Bool
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
         self.session = session
         self.onSessionEnded = onSessionEnded
         _model = State(initialValue: ClientsModel(session: session, onSessionEnded: onSessionEnded))
+        _contact = State(initialValue: RecentContactModel(session: session, onSessionEnded: onSessionEnded))
     }
 
     private var chips: [WSChips.Chip] {
@@ -462,6 +464,18 @@ struct WSClientsView: View {
                     WSChips(chips: chips, selection: $model.status)
                 }
                 .wsHeaderRow()
+            }
+            if model.search.isEmpty, !model.sections.isEmpty, let summary = contact.summary {
+                NavigationLink(value: ContactRoute()) {
+                    GSGroupedCard {
+                        TodayRow(symbol: "bubble.left.and.bubble.right", title: RecentContactView.title, detail: summary) {
+                            Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(GS.mutedForeground).accessibilityHidden(true)
+                        }
+                    }
+                }
+                .gsHidesDisclosure()
+                .wsRow()
+                .listRowSeparator(.hidden)
             }
             if model.noMatch { GSNoMatch(title: "No clients match") }
             ForEach(model.sections) { section in
@@ -496,7 +510,11 @@ struct WSClientsView: View {
         .gsScrollEdgeFade()
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .refreshable { await model.load() }
+        .refreshable {
+            async let recent: Void = contact.load()
+            await model.load()
+            await recent
+        }
         .overlay {
             WSListOverlay(
                 model: model, noun: "clients", isEmpty: model.sections.isEmpty && !model.noMatch,
@@ -509,6 +527,8 @@ struct WSClientsView: View {
             guard !Task.isCancelled else { return }
             await model.load()
         }
+        .task { await contact.loadIfStale() }
+        .navigationDestination(for: ContactRoute.self) { _ in RecentContactView(model: contact) }
         .navigationDestination(for: WSLink<WSOrganisation>.self) { link in
             WSClientDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
         }

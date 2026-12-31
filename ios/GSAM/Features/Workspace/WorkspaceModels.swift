@@ -83,6 +83,24 @@ final class WorkspaceListModel<Item: Equatable & Identifiable & Sendable> where 
     }
 }
 
+extension Session {
+    /// One question to every company at the same time; the answers in the companies' order.
+    /// A company with the feature off is left out. Any other failure is thrown.
+    func eachCompany<Answer: Sendable>(_ ask: @escaping @Sendable (GSAMClient, Company) async throws -> Answer) async throws -> [(company: Company, answer: Answer)] {
+        let client = client, companies = companies
+        return try await withThrowingTaskGroup(of: (Int, Answer)?.self) { group in
+            for (index, company) in companies.enumerated() {
+                group.addTask {
+                    do { return (index, try await ask(client, company)) } catch let error as GSAMError where error.isFeatureOff { return nil }
+                }
+            }
+            var all: [(Int, Answer)] = []
+            for try await one in group { if let one { all.append(one) } }
+            return all.sorted { $0.0 < $1.0 }.map { (companies[$0.0], $0.1) }
+        }
+    }
+}
+
 extension GSAMError {
     /// The server has this feature switched off for the company.
     var isFeatureOff: Bool {

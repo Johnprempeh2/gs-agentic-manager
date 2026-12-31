@@ -44,7 +44,9 @@ struct WSContactEntry: Decodable, Equatable, Identifiable, Sendable {
     var isOurs: Bool { source == "gsam" }
     var isPlanned: Bool { kind == "activity" && done != true }
 
-    var symbol: String {
+    var symbol: String { Self.symbol(type) }
+
+    static func symbol(_ type: String) -> String {
         switch type {
         case "call": "phone"
         case "email": "envelope"

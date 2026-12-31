@@ -44,6 +44,8 @@ enum DemoWorkspace {
             return empty ? #"{"total":0,"valueByCurrency":[],"stages":[],"topDeals":[],"owners":[],"missing":{"closeDate":0,"value":0,"owner":0,"organisation":0,"deals":[]}}"# : ownDeals(openSales, p)
         case let p where p.hasSuffix("/search/won-lost"):
             return empty ? #"{"days":30,"won":{"count":0,"valueByCurrency":[],"deals":[]},"lost":{"count":0,"valueByCurrency":[],"deals":[],"reasons":[]}}"# : ownDeals(closedSales, p).replacing(#""days":30"#, with: #""days":\#(query.firstMatch(of: /days=(\d+)/)?.1 ?? "30")"#)
+        case let p where p.hasSuffix("/search/recent-client-activity"):
+            return empty ? #"{"days":7,"activity":[],"total":0,"clientCount":0,"byKind":[]}"# : recentContact(ago, days: query.firstMatch(of: /days=(\d+)/).flatMap { Double($0.1) } ?? 7)
         case let p where p.hasSuffix("/search/quiet-clients"):
             return empty ? #"{"days":30,"clients":[],"total":0}"# : ownDeals(quietDeals(ago), p)
         case "/api/pipelines/p1/cases", "/api/pipelines/c2-p1/cases":
@@ -236,6 +238,20 @@ enum DemoWorkspace {
           {"caseId":"d4","title":"Harbour Innovation Day 2027","pipelineName":"New business","stageName":"Negotiation","organisationName":"Harbour Business School",
            "expectedCloseDate":"\(day(9))","overdue":false,"value":48000,"currency":"GBP","href":"/GRE/pipelines/p1/items/d4"}]}
         """
+    }
+
+    private static func recentContact(_ ago: (TimeInterval) -> String, days: Double) -> String {
+        let all: [(hours: Double, kind: String, title: String, client: String, owner: String, path: String)] = [
+            (3, "Call", "Pricing for the second site", "Northwind AI readiness review", "Ben", "pipelines/p1/items/d1"),
+            (5, "Email", "Dates for the workshop", "Harbour Business School", "Ada", "organisations/o1"),
+            (27, "Meeting", "Quarterly review", "Harbour Business School", "John", "organisations/o1"),
+            (76, "Note", "Prefers a call to an email", "Harbour Business School", "John", "organisations/o1"),
+            (460, "Call", "First call", "Lumen Events event operations", "Ben", "pipelines/p1/items/d2"),
+        ]
+        let listed = all.filter { $0.hours <= days * 24 }
+        return #"{"days":\#(Int(days)),"total":\#(listed.count),"clientCount":\#(Set(listed.map(\.client)).count),"byKind":[],"activity":["# + listed.enumerated().map { index, one in
+            #"{"id":"rc\#(index)","kindLabel":"\#(one.kind)","title":"\#(one.title)","clientName":"\#(one.client)","ownerName":"\#(one.owner)","occurredAt":"\#(ago(one.hours * 3_600))","href":"/GRE/\#(one.path)"}"#
+        }.joined(separator: ",") + "]}"
     }
 
     private static func quietDeals(_ ago: (TimeInterval) -> String) -> String {

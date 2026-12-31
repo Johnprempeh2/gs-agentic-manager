@@ -137,27 +137,16 @@ final class SalesModel: FreshLoading {
 
     func load() async {
         if case .failed = state { state = .loading }
-        let client = session.client, days = days
+        let days = days
         do {
-            let answers = try await withThrowingTaskGroup(of: (Int, OpenSales, ClosedSales)?.self) { group in
-                for (index, company) in session.companies.enumerated() {
-                    group.addTask {
-                        do {
-                            async let open = client.openSales(companyId: company.id)
-                            async let closed = client.closedSales(companyId: company.id, days: days)
-                            return try await (index, open, closed)
-                        } catch let error as GSAMError where error.isFeatureOff {
-                            return nil
-                        }
-                    }
-                }
-                var all: [(Int, OpenSales, ClosedSales)] = []
-                for try await one in group { if let one { all.append(one) } }
-                return all.sorted { $0.0 < $1.0 }
+            let answers = try await session.eachCompany { client, company in
+                async let open = client.openSales(companyId: company.id)
+                async let closed = client.closedSales(companyId: company.id, days: days)
+                return try await (open, closed)
             }
             // Another period was picked meanwhile: its own answer is on the way.
             guard days == self.days else { return }
-            state = .loaded(answers.map { SalesSection(company: session.companies[$0.0], open: $0.1, closed: $0.2) })
+            state = .loaded(answers.map { SalesSection(company: $0.company, open: $0.answer.0, closed: $0.answer.1) })
             freshness.mark()
         } catch is CancellationError {
             return

@@ -153,19 +153,9 @@ final class AwayModel: FreshLoading {
 
     func load() async {
         if case .failed = state { state = .loading }
-        let client = session.client
         do {
-            let found = try await withThrowingTaskGroup(of: (Int, WorkDigest)?.self) { group in
-                for (index, company) in session.companies.enumerated() {
-                    group.addTask {
-                        do { return (index, try await client.workDigest(companyId: company.id)) } catch let error as GSAMError where error.isFeatureOff { return nil }
-                    }
-                }
-                var all: [(Int, WorkDigest)] = []
-                for try await one in group { if let one { all.append(one) } }
-                return all.sorted { $0.0 < $1.0 }
-            }
-            state = .loaded(found.map { AwaySection(company: session.companies[$0.0], digest: $0.1) })
+            let found = try await session.eachCompany { try await $0.workDigest(companyId: $1.id) }
+            state = .loaded(found.map { AwaySection(company: $0.company, digest: $0.answer) })
             freshness.mark()
         } catch is CancellationError {
             return
