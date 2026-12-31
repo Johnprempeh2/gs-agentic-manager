@@ -177,7 +177,7 @@ struct HomeView: View {
     private var search: some View {
         SearchView(agents: agents, decisions: decisions, messages: messages, tasks: tasks, session: session,
                    onSessionEnded: { store.sessionEnded() })
-            .askAboutHost(session: session, onSessionEnded: { store.sessionEnded() })
+            .askAboutHost(session: session, messages: messages, onSessionEnded: { store.sessionEnded() })
     }
 
     private func openPendingLink() {

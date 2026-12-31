@@ -53,6 +53,23 @@ struct AppLinkTests {
         }
     }
 
+    /// Whole lists, with and without the company's prefix, and the app's own names for its pages.
+    @Test func wholeListsOpenInTheApp() {
+        for (href, page) in ["/GRE/clients": AppPage.clients, "/GRE/organisations": .clients, "/organisations": .clients, "/GRE/pipelines": .pipelines,
+                             "/pipelines?view=board": .pipelines, "/GRE/goals": .goals, "/GRE/deliverables": .deliverables, "/GRE/agents": .agents,
+                             "/GRE/agents/all": .agents, "/agents/paused": .agents] {
+            #expect(AppLink(href: href) == .page(page), "\(href)")
+            #expect(AppLink(href: href).isScreen, "\(href)")
+        }
+        #expect(AppLink(href: "/GRE/agents/new") == .settings("hire"))
+        for page in AppPage.allCases {
+            let text = "gsam://page/\(page.rawValue)"
+            #expect(AppLink(href: text) == .page(page))
+            #expect(DeepLink(url: URL(string: text)!) == .open(text))
+            #expect(!page.title.isEmpty && !page.symbol.isEmpty && !page.detail.isEmpty, "\(page)")
+        }
+    }
+
     @Test func keepsTheRestOnTheWeb() {
         #expect(AppLink(href: "/agents/ag3/runtime") == .web("/agents/ag3/runtime"))
         #expect(AppLink(href: "/GRE/appstore") == .web("/GRE/appstore"))

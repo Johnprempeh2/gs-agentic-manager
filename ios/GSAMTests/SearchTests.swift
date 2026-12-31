@@ -149,6 +149,26 @@ import Testing
         #expect(hits.map(\.id) == ["task:i9", "task:tc1", "agent:ag1"])
     }
 
+    // MARK: The app's own pages
+
+    @Test func findsPagesAndSettingsByNameThenByOtherWords() {
+        let everyone = SettingsCatalog.visible(access: .none, companyId: nil, sample: false)
+        func titles(_ query: String) -> [String] { SearchHit.pages(query, settings: everyone).map(\.title) }
+        #expect(titles("clients").first == "Clients")
+        #expect(titles("Theme").first == "Theme and background")
+        #expect(titles("notif").first == "Notifications")
+        #expect(titles("okr") == ["Goals"], "a word that is only a keyword")
+        #expect(titles("dark mode") == ["Theme and background"])
+        #expect(titles("dark clients").isEmpty, "every word has to be there")
+        #expect(!titles("art").contains("Quick starts"), "only from the start of a word")
+        #expect(titles("c").isEmpty, "one letter is too few")
+        #expect(titles("your").count <= 4)
+        // Rows the person may not see are never offered.
+        #expect(!everyone.contains { $0.id == "secrets" } && !titles("secrets").contains { $0 == "Secrets" })
+        #expect(SearchHit.pages("theme", settings: everyone).first?.target == .screen(.settings("appearance")))
+        #expect(SearchHit.pages("clients", settings: everyone).first?.target == .screen(.page(.clients)))
+    }
+
     @Test func highlightsEveryWordWhateverItsCaseOrAccents() {
         let text = "Café deck: the DECK"
         let ranges = SearchText.ranges(of: "deck cafe", in: text)

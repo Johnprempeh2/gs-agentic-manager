@@ -123,6 +123,7 @@ struct TeamLiveView: View {
                 )
             }
         }
+        .askAboutHost(session: session, messages: messages, onSessionEnded: onSessionEnded)
         .preferredColorScheme(.dark)
         .task {
             // Chat needs the chats to open an agent's existing conversation.

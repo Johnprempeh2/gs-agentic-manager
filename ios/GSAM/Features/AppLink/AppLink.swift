@@ -18,6 +18,8 @@ enum AppLink: Hashable, Identifiable {
     case approval(String)
     /// The app's Settings, on one section (`notifications`) or the main screen.
     case settings(String?)
+    /// A whole list, or another page without a tab of its own.
+    case page(AppPage)
     /// A tab, opened with the app's own `gsam://` link.
     case tab(String)
     /// No native screen: the last resort, in Safari inside the app.
@@ -50,7 +52,7 @@ enum AppLink: Hashable, Identifiable {
 
     /// Reads `href`. A full URL on another server than `server` stays on the web.
     init(href: String, server: URL? = nil) {
-        if let settings = Self.settings(href) { self = settings; return }
+        if let link = Self.inApp(href) { self = link; return }
         guard let components = URLComponents(string: href),
               components.host == nil || components.host == server?.host()
         else { self = .web(href); return }
@@ -75,6 +77,10 @@ enum AppLink: Hashable, Identifiable {
             let deal = parts.count > 3 && ["cases", "items"].contains(parts[2]) ? parts[3] : nil
             self = .pipeline(prefix: prefix, id: id, dealId: deal)
         case let ("organisations", id?), let ("clients", id?): self = .client(prefix: prefix, id: id)
+        case let (list?, nil) where AppPage(web: list) != nil: self = AppPage(web: list).map(AppLink.page) ?? .web(href)
+        // The website's tabs over its list of agents, and its form for a new one.
+        case ("agents", "all"), ("agents", "active"), ("agents", "paused"), ("agents", "error"), ("agents", "builtin"): self = .page(.agents)
+        case ("agents", "new"): self = .settings("hire")
         // An agent or one of its runs; its setup pages stay on the web.
         case let ("agents", id?) where parts.count == 2 || parts[2] == "runs": self = .agent(prefix: prefix, id: id)
         case let ("approvals", id?): self = .approval(id)
@@ -90,17 +96,21 @@ enum AppLink: Hashable, Identifiable {
         }
     }
 
-    /// `gsam://settings/<section>`.
-    private static func settings(_ href: String) -> AppLink? {
-        guard let url = URL(string: href), url.scheme == "gsam", url.host() == "settings" else { return nil }
-        let section = url.pathComponents.first { $0 != "/" }
-        return .settings(section == "default-lead" ? "lead" : section)
+    /// `gsam://settings/<section>` and `gsam://page/<name>`.
+    private static func inApp(_ href: String) -> AppLink? {
+        guard let url = URL(string: href), url.scheme == "gsam" else { return nil }
+        let name = url.pathComponents.first { $0 != "/" }
+        switch url.host() {
+        case "settings": return .settings(name == "default-lead" ? "lead" : name)
+        case "page": return name.flatMap(AppPage.init(rawValue:)).map(AppLink.page)
+        default: return nil
+        }
     }
 
     /// A link tapped in a message: GSAM paths (relative, or on `server`) and
     /// `agent://` mentions open in the app; nil leaves the URL to the system.
     init?(opening url: URL, server: URL?) {
-        if let settings = Self.settings(url.absoluteString) { self = settings; return }
+        if let link = Self.inApp(url.absoluteString) { self = link; return }
         if url.scheme == "agent" {
             guard let id = url.host(), !id.isEmpty else { return nil }
             self = .agent(prefix: nil, id: id)
@@ -163,12 +173,15 @@ struct AppLinkView: View {
         case client(WSLink<WSOrganisation>)
         case pipeline(WSLink<WSPipeline>, dealId: String?)
         case agent(AgentRow)
+        case page(AppPage)
     }
 
     init(link: AppLink, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
         self.link = link
         self.session = session
         self.onSessionEnded = onSessionEnded
+        // A page loads itself.
+        if case let .page(page) = link { _state = State(initialValue: .loaded(.page(page))) }
         _tasks = State(initialValue: TasksModel(session: session, onSessionEnded: onSessionEnded))
         _agents = State(initialValue: AgentsModel(session: session, onSessionEnded: onSessionEnded))
         _messages = State(initialValue: ConversationsModel(session: session, onSessionEnded: onSessionEnded))
@@ -192,6 +205,7 @@ struct AppLinkView: View {
                 case let .pipeline(link, dealId?): WSDealPage(link: link, dealId: dealId, session: session, onSessionEnded: onSessionEnded)
                 case let .pipeline(link, nil): WSPipelineBoardView(link: link, session: session, onSessionEnded: onSessionEnded)
                 case let .agent(row): AgentDetailView(row: row, model: agents, messages: messages, session: session, onSessionEnded: onSessionEnded)
+                case let .page(page): AppPageView(page: page, agents: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: onSessionEnded)
                 }
             }
         }
@@ -260,6 +274,7 @@ struct AppLinkView: View {
                 if case let .failed(message) = agents.state { state = .failed(message: message); return }
                 guard let row = agents.row(id: id) else { throw NotFound() }
                 state = .loaded(.agent(row))
+            case let .page(page): state = .loaded(.page(page))
             case .tab, .web, .deliverable, .settings, .approval:
                 throw NotFound()
             }
@@ -315,6 +330,7 @@ private struct AppLinkSheet: View {
                     )
                 }
         }
+        .askAboutHost(session: session, onSessionEnded: onSessionEnded)
         .environment(\.gsamClient, session.client)
     }
 }

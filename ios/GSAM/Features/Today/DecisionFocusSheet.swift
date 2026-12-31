@@ -105,7 +105,7 @@ struct DecisionFocusSheet: View {
             .sensoryFeedback(.success, trigger: decided)
             .decisionGate(gate)
         }
-        .task { if case .loading = messages.state { await messages.loadIfStale() } }
+        .askAboutHost(session: session, messages: messages, onSessionEnded: onSessionEnded)
     }
 
     private func act(_ action: DecisionCardAction, on decision: CompanyDecision) {

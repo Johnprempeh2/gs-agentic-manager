@@ -64,6 +64,14 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 217...217, date: "2026-12-31", headline: "Search finds every page and setting",
+              changes: [
+                  "Type clients, sales, theme or notifications in Search and the page itself comes first, above what it finds in your work.",
+                  "A link to a whole list, such as your clients, goals, pipelines, deliverables or agents, opens in the app. It used to open the website.",
+                  "On a page opened from a link, the button that asks your lead agent about it did nothing. Now it opens their chat with the question written.",
+                  "A call or note saved from Recent contact asks if there is anything to do next, and makes the task for you.",
+              ],
+              tags: [.today, .workspace, .settings, .chat, .fixes]),
         Build(builds: 216...216, date: "2026-12-31", headline: "Write down a call in two taps",
               changes: [
                   "Recent contact has a plus: choose the client, then write down the call, meeting or note. It shows at the top at once.",

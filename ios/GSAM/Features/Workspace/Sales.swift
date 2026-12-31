@@ -174,7 +174,7 @@ struct SalesView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: GS.Space.l) {
-                if case let .loaded(sections) = model.state {
+                if case let .loaded(sections) = model.state, sections.contains(where: { !$0.isEmpty }) {
                     Picker("Won and lost in the last", selection: Binding { model.days } set: { days in Task { await model.show(days) } }) {
                         ForEach(SalesModel.periods, id: \.self) { Text($0 == 365 ? "Year" : SalesModel.name($0)).tag($0) }
                     }
@@ -203,7 +203,11 @@ struct SalesView: View {
                 GSEmptyState(title: "Could not add up your deals", symbol: "exclamationmark.triangle", message: message) {
                     Button("Try again") { Task { await model.load() } }.buttonStyle(GSPrimaryButtonStyle())
                 }
-            case .loaded: EmptyView()
+            case .loaded([]): NotOfferedHere()
+            case let .loaded(sections):
+                if sections.allSatisfy(\.isEmpty) {
+                    GSEmptyState(title: "No deals yet", symbol: "chart.bar", message: "Deals that are open, won or lost add up here.") { EmptyView() }
+                }
             }
         }
         .gsTopGlow(height: 420)
