@@ -38,6 +38,8 @@ struct TodayView: View {
     /// Today's headline from Intelligence, for a company that has it.
     @State private var intelligence: IntelligenceModel?
     @State private var plan: PlanNoticeModel?
+    /// What the agents did since the person last looked.
+    @State private var away: AwayModel?
     /// Open deals past their date, due soon or gone quiet.
     @State private var deals: DealWatchModel?
     @State private var showsTeamLive = false
@@ -144,6 +146,8 @@ struct TodayView: View {
                     AgentsView(model: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: onSessionEnded, embedded: true)
                 case .blocked:
                     BlockedListView(model: blocked, session: session)
+                case .away:
+                    if let away { SinceLastVisitView(model: away) }
                 case .deals:
                     if let deals { DealWatchView(model: deals) }
                 case let .workspace(destination):
@@ -254,6 +258,7 @@ struct TodayView: View {
         case .pickUp: pickUpCard
         case .briefing: if hero != .briefing, !agents.noneYet { BriefingCard(session: session, agents: agents, compact: true) }
         // In the grouped card; `grouped(_:)` draws them.
+        case .away: awayRow
         case .team: teamRow
         case .tasks: yourTasks
         case .meetings: MeetingsCard(session: session, agents: agents) { go(.calendar) }
@@ -284,6 +289,20 @@ struct TodayView: View {
                 yourDay
             }
             .transition(.opacity)
+        }
+    }
+
+    /// There only when something was finished, asked or went wrong while the person was away.
+    @ViewBuilder
+    private var awayRow: some View {
+        if let away, let summary = away.summary {
+            NavigationLink(value: TodayRoute.away) {
+                TodayRow(symbol: "clock.arrow.circlepath", title: SinceLastVisitView.title, detail: summary) {
+                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(GS.mutedForeground).accessibilityHidden(true)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
         }
     }
 
@@ -339,7 +358,10 @@ struct TodayView: View {
         let deals = deals ?? DealWatchModel(session: session, onSessionEnded: onSessionEnded)
         self.deals = deals
         async let k: Void = load(deals)
-        _ = await (a, b, c, d, e, f, g, h, i, j, k)
+        let away = away ?? AwayModel(session: session, onSessionEnded: onSessionEnded)
+        self.away = away
+        async let l: Void = load(away)
+        _ = await (a, b, c, d, e, f, g, h, i, j, k, l)
         updating = false
         if case let .loaded(rows) = agents.state {
             LiveActivityController.sync(rows: rows, decisions: decisions.count)
@@ -930,6 +952,7 @@ struct TypedRequest: Identifiable {
 enum TodayRoute: Hashable {
     case agents
     case blocked
+    case away
     case deals
     case workspace(WorkspaceDestination)
 }
@@ -937,11 +960,11 @@ enum TodayRoute: Hashable {
 /// Today's sections, top to bottom: John's own work first, then the
 /// agents folded into one card, then the rest.
 enum TodaySection: CaseIterable {
-    case header, firstRun, hero, decideNext, plan, pickUp, briefing, team, tasks, meetings, deals, intelligence, week, alerts, unread, workspace, spend
+    case header, firstRun, hero, decideNext, plan, pickUp, briefing, away, team, tasks, meetings, deals, intelligence, week, alerts, unread, workspace, spend
     static let order = allCases
 
     /// Compact rows that share one card when they sit next to each other.
-    static let grouped: Set<TodaySection> = [.team, .tasks, .meetings, .deals, .intelligence]
+    static let grouped: Set<TodaySection> = [.away, .team, .tasks, .meetings, .deals, .intelligence]
 
     /// `order` as Today draws it: each grouped run one block (one card), every other section its own.
     static func blocks(_ order: [TodaySection]) -> [[TodaySection]] {

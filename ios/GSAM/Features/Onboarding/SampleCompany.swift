@@ -53,6 +53,8 @@ actor SampleServer: HTTPTransport {
     private var read: [String: Date] = [:]
     private var archived: Set<String> = []
     private var layout: Row = [:]
+    /// When the person last read what the agents did: half a day ago when the sample opens.
+    private var visited: Date
     private var made = 100
 
     private static let me = "sam"
@@ -62,6 +64,7 @@ actor SampleServer: HTTPTransport {
         self.now = now
         self.did = did
         let start = now()
+        visited = start.addingTimeInterval(-43_200)
         let file = Bundle.main.url(forResource: "SampleCompany", withExtension: "json").flatMap { try? Data(contentsOf: $0) } ?? Data("{}".utf8)
         data = Self.dated((try? JSONSerialization.jsonObject(with: file)) ?? [:], from: start) as? Row ?? [:]
         cards = data["cards"] as? [Row] ?? []
@@ -122,6 +125,10 @@ actor SampleServer: HTTPTransport {
         case "GET companies/*/voice-calls/*": return ["enabled": false, "detail": Self.missing]
         case "GET companies/*/calendar": return calendar(mine: call.query["scope"] == "mine")
         case "GET companies/*/morning-summary": return summary
+        case "GET companies/*/agent-work-digest": return digest
+        case "POST companies/*/agent-work-digest/*":
+            visited = now()
+            return ["companyId": "harbour", "lastVisitedAt": Self.stamp(visited)] as Row
         case "GET companies/*/blocked-work": return blocked
         case "GET companies/*/activity/*": return updates
         case "GET companies/*/search": return search(call.query["q"] ?? "")
@@ -654,6 +661,27 @@ actor SampleServer: HTTPTransport {
         return ["companyId": "harbour", "generatedAt": Self.stamp(now()), "since": start, "needsYou": ["count": waiting.count, "items": []] as Row,
                 "dueToday": part(open.filter { $0["dueDate"] as? String == today }), "finished": part(tasks.filter { ($0["completedAt"] as? String ?? "") >= start }),
                 "stuck": part(open.filter { $0["status"] as? String == "blocked" }), "deals": ["won": 0, "lost": 0, "items": []] as Row, "dealNextSteps": ["count": 0, "items": []] as Row]
+    }
+
+    /// What each agent finished, started and asked since `visited`, busiest first.
+    private var digest: Row {
+        let since = Self.stamp(visited)
+        func item(_ kind: String, _ opening: String, _ task: Row) -> Row {
+            ["kind": kind, "label": "\(opening)\(task["identifier"] ?? ""): \(task["title"] ?? "")", "at": task[kind == "task_finished" ? "completedAt" : "updatedAt"] ?? "",
+             "issueId": task["id"] ?? "", "issueIdentifier": task["identifier"] ?? ""]
+        }
+        let work: [(agent: Row, items: [Row])] = rows("agents").compactMap { agent -> (agent: Row, items: [Row])? in
+            let mine = tasks.filter { $0["assigneeAgentId"] as? String == agent["id"] as? String }
+            var items = mine.filter { ($0["completedAt"] as? String ?? "") >= since }.map { item("task_finished", "Finished ", $0) }
+            items += mine.filter { $0["status"] as? String == "in_progress" && ($0["updatedAt"] as? String ?? "") >= since }.map { item("task_started", "Started ", $0) }
+            for card in waiting where card["agent"] as? String == agent["id"] as? String {
+                guard let task = tasks.first(where: { $0["id"] as? String == card["task"] as? String }), (task["updatedAt"] as? String ?? "") >= since else { continue }
+                items.append(item("decision_raised", card["kind"] as? String == "question" ? "Asked you a question on " : "Asked you to decide: ", task))
+            }
+            return items.isEmpty ? nil : (agent, items.sorted { ($0["at"] as? String ?? "") > ($1["at"] as? String ?? "") })
+        }.sorted { $0.items.count > $1.items.count }
+        return ["companyId": "harbour", "since": since, "sinceSource": "last_visit", "generatedAt": Self.stamp(now()),
+                "agents": work.map { ["agentId": $0.agent["id"] ?? "", "agentName": $0.agent["name"] ?? "", "items": $0.items] as Row }]
     }
 
     private var blocked: Row {
