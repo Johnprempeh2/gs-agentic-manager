@@ -1,12 +1,7 @@
 import SwiftUI
 
 /// The company's deals as the server adds them up. Shapes as `CompanyPipelineSummaryResponse`
-/// and `CompanyWonLostResponse` in packages/shared/src/types/search.ts.
-struct SalesMoney: Decodable, Equatable, Sendable {
-    let currency: String?
-    let value: Double
-}
-
+/// and `CompanyWonLostResponse` in packages/shared/src/types/search.ts. `SalesMoney` is the Sales widget's.
 struct OpenSales: Decodable, Equatable, Sendable {
     struct Stage: Decodable, Equatable, Sendable {
         let pipelineName: String
@@ -72,14 +67,6 @@ extension GSAMClient {
 
     func closedSales(companyId: String, days: Int) async throws -> ClosedSales {
         try await send("GET", "/api/companies/\(companyId)/search/won-lost", query: ["days": "\(days)", "limit": "50"])
-    }
-}
-
-extension [SalesMoney] {
-    /// "£63,700", "£63,700 + €2,000": never added across currencies. Nil when no deal has a value.
-    var text: String? {
-        let sums = filter { $0.value > 0 }.map { WSCaseRow.money($0.value, $0.currency) }
-        return sums.isEmpty ? nil : sums.joined(separator: " + ")
     }
 }
 
