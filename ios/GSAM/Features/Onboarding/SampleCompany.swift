@@ -225,6 +225,7 @@ actor SampleServer: HTTPTransport {
             switch call.id(3) {
             case "closing-deals": return closing(days: days)
             case "quiet-clients": return quiet(days: days)
+            case "recent-client-activity": return contact(days: days)
             case "pipeline-summary": return openSales
             case "won-lost": return closedSales(days: days)
             default: return nil
@@ -597,6 +598,22 @@ actor SampleServer: HTTPTransport {
                 "deals": found.map { deal -> Row in
                     watched(deal, ["expectedCloseDate": due(deal), "overdue": due(deal) < today, "value": worth(deal) ?? NSNull() as Any, "currency": "GBP"])
                 }]
+    }
+
+    /// What was said and done with every client in the last `days`, newest first.
+    private func contact(days: Double) -> Row {
+        let all = rows("clients").flatMap { client in
+            (client["timeline"] as? [Row] ?? []).compactMap { entry -> (at: Date, client: Any?, row: Row)? in
+                guard entry["kind"] as? String != "stage_change", let text = entry["occurredAt"] as? String, let at = ISO8601.parse(text),
+                      at <= now(), now().timeIntervalSince(at) <= days * 86_400 else { return nil }
+                let deal = row("deals", entry["caseId"] as? String ?? ""), kind = ((entry["activityType"] as? String ?? entry["kind"] as? String) ?? "note").capitalized
+                let words = (entry["subject"] as? String).flatMap(CreateCheck.optional) ?? (entry["body"] as? String).flatMap(CreateCheck.optional) ?? kind
+                return (at, client["id"], ["id": entry["id"] ?? "", "kindLabel": kind, "title": words.count > 80 ? words.prefix(79) + "\u{2026}" : words,
+                                           "clientName": deal?["title"] ?? client["name"] ?? NSNull(), "ownerName": entry["ownerName"] ?? NSNull(), "occurredAt": text,
+                                           "href": deal.map { "/HAR/pipelines/work/items/\($0["id"] ?? "")" } ?? "/HAR/organisations/\(client["id"] ?? "")"])
+            }
+        }.sorted { $0.at > $1.at }
+        return ["days": Int(days), "activity": all.map(\.row), "total": all.count, "clientCount": Set(all.compactMap { $0.client as? String }).count]
     }
 
     /// Open deals whose client nobody has been in touch with for `days`.

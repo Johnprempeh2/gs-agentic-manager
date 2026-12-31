@@ -176,7 +176,8 @@ private struct HireForm: View {
     let context: SettingsContext
     let loaded: HireAgentView.Loaded
     @State private var editor: SettingsEditor<HireDraft>
-    @State private var models: [AIModel] = []
+    /// Nil when they did not arrive.
+    @State private var models: [AIModel]? = []
     @State private var hired: HireResult?
     @State private var starting = false
     @State private var startError: String?
@@ -241,7 +242,7 @@ private struct HireForm: View {
                 }
                 SettingsPicker("Model", selection: $editor.draft.model) {
                     Text("Standard for \(AgentHarness.name(harness))").tag("")
-                    ForEach(models) { Text($0.label ?? $0.id).tag($0.id) }
+                    ForEach(models ?? []) { Text($0.label ?? $0.id).tag($0.id) }
                 }
                 SettingsSaveRow(editor: editor, title: "Hire", valid: editor.draft.ready, needsEdit: false) { draft in
                     guard let company = context.companyId else { return }
@@ -254,9 +255,15 @@ private struct HireForm: View {
             .task(id: harness) {
                 editor.draft.model = ""
                 models = []
-                if let company = context.companyId { models = (try? await client.models(companyId: company, harness: harness, provider: editor.draft.account?.provider)) ?? [] }
+                await loadModels()
             }
+            if models == nil { ChoicesMissing { await loadModels() } }
         }
+    }
+
+    private func loadModels() async {
+        guard let company = context.companyId else { return }
+        models = await choices { try await client.models(companyId: company, harness: harness, provider: editor.draft.account?.provider) }
     }
 
     /// The website's first conversation, or the agent's chat in a company that already has work.
