@@ -8884,6 +8884,18 @@ registry.registerPath({
 
 registry.registerPath({
   method: "get",
+  path: "/api/companies/{companyId}/year-report",
+  tags: ["inbox"],
+  summary: "A calendar year (UTC) in totals: finished work by month and agent, the caller's decisions, deals won and lost, and spend",
+  request: {
+    params: z.object({ companyId: z.string() }),
+    query: z.object({ year: z.coerce.number().int().min(2000).optional() }),
+  },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
   path: "/api/companies/{companyId}/agent-daily-digests",
   tags: ["inbox"],
   summary: "The nightly digests of what each agent did, with spend, for a range of UTC days (default: the last seven)",
