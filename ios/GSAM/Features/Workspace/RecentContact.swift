@@ -171,6 +171,7 @@ struct RecentContactView: View {
             .padding(.top, GS.Space.s)
             .padding(.bottom, GS.Space.xl)
         }
+        .gsReadableWidth()
         .gsScrollEdgeFade()
         .refreshable { await model.load() }
         .overlay {
@@ -185,7 +186,7 @@ struct RecentContactView: View {
         }
         .gsTopGlow(height: 420)
         .navigationTitle(Self.title)
-        .navigationBarTitleDisplayMode(.large)
+        .gsColumnTitle()
         .appLink($openLink, session: model.session, onSessionEnded: model.onSessionEnded, push: true)
         .task { await model.loadIfStale() }
         // Back from a client: a call written down there belongs on this list.
