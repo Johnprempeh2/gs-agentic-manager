@@ -7,6 +7,8 @@ struct WSPipelinesView: View {
     let onSessionEnded: @MainActor () -> Void
     @State private var model: WorkspaceListModel<WSPipeline>
     @State private var needsYou: [WSNeedsYou] = []
+    @State private var watch: DealWatchModel
+    private struct WatchRoute: Hashable {}
     #if DEBUG
     private struct DemoBoard: Hashable { let link: WSLink<WSPipeline>, deal: String }
     @State private var demoBoard: DemoBoard?
@@ -16,11 +18,15 @@ struct WSPipelinesView: View {
         self.session = session
         self.onSessionEnded = onSessionEnded
         _model = State(initialValue: .pipelines(session: session, onSessionEnded: onSessionEnded))
+        _watch = State(initialValue: DealWatchModel(session: session, onSessionEnded: onSessionEnded))
     }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
+                if watch.summary != nil, !model.sections.isEmpty {
+                    DealWatchEntry(model: watch, route: WatchRoute()).padding(14).gsClearCard()
+                }
                 ForEach(model.sections) { section in
                     if session.companies.count > 1 {
                         WSSectionHeader(title: section.company.name).padding(.top, 4)
@@ -71,6 +77,7 @@ struct WSPipelinesView: View {
         .navigationDestination(for: WSLink<WSPipeline>.self) { link in
             WSPipelineBoardView(link: link, session: session, onSessionEnded: onSessionEnded)
         }
+        .navigationDestination(for: WatchRoute.self) { _ in DealWatchView(model: watch) }
         #if DEBUG
         .opens($demoBoard) {
             WSPipelineBoardView(link: $0.link, session: session, onSessionEnded: onSessionEnded, dealId: $0.deal)
@@ -79,8 +86,10 @@ struct WSPipelinesView: View {
     }
 
     private func load() async {
+        async let watched: Void = watch.load()
         await model.load()
         needsYou = await WSNeedsYou.load(model.all, client: session.client)
+        await watched
     }
 }
 

@@ -101,14 +101,15 @@
     {"id": "brook", "name": "Brook & Co", "status": "client", "industry": "Retail", "country": "United Kingdom", "tags": ["Contract ends soon"], "at": "@-90m", "contacts": [{"id": "c3", "name": "Ellen Brook", "role": "Owner", "email": null, "phone": null}]},
     {"id": "fern", "name": "Fern & Field", "status": "prospect", "industry": "Food", "country": "United Kingdom", "tags": [], "at": "@-6400m", "contacts": [{"id": "c4", "name": "Joe Hart", "role": "Marketing", "email": null, "phone": null}]},
     {"id": "tidewater", "name": "Tidewater Rooms", "status": "client", "industry": "Hotels", "country": "Ireland", "tags": ["Monthly"], "at": "@-2900m", "contacts": [{"id": "c5", "name": "Orla Quinn", "role": "General Manager", "email": null, "phone": null}]},
-    {"id": "copper", "name": "Copper Lane Theatre", "status": "target", "industry": "Arts", "country": "United Kingdom", "tags": [], "at": "@-9000m", "contacts": []}
+    {"id": "copper", "name": "Copper Lane Theatre", "status": "target", "industry": "Arts", "country": "United Kingdom", "tags": [], "at": "@-52000m", "contacts": [],
+     "timeline": [{"id": "cl1", "kind": "activity", "activityType": "call", "caseId": "d4", "subject": "First call", "body": "They like the studio's work. The opening has no date yet.", "occurredAt": "@-52000m", "durationMinutes": 15, "done": true, "ownerName": "Sam"}]}
   ],
   "stages": [["lead", "First contact"], ["meeting", "Meeting"], ["proposal", "Proposal"], ["agreed", "Agreed"]],
   "deals": [
     {"id": "d1", "title": "Lumen spring launch", "summary": "Launch day for 120 people, with photos and a short film.", "stage": "proposal", "client": "lumen", "project": "launch", "value": 8400, "days": 2, "fields": {"eventDay": "2027-04-16", "guests": 120, "extras": ["Photos", "Film"], "source": "A friend"}},
-    {"id": "d2", "title": "Brook & Co, second year", "summary": "Renew the contract before it ends in three weeks.", "stage": "meeting", "client": "brook", "value": 12000, "days": 16, "fields": {"source": "Worked with us before"}},
+    {"id": "d2", "title": "Brook & Co, second year", "summary": "Renew the contract before it ends in three weeks.", "stage": "meeting", "client": "brook", "value": 12000, "days": 16, "fields": {"source": "Worked with us before", "expectedCloseDate": "@d+21"}},
     {"id": "d3", "title": "Fern & Field tasting evening", "summary": "One evening in early summer.", "stage": "meeting", "client": "fern", "value": 3200, "days": 4},
-    {"id": "d4", "title": "Copper Lane opening night", "summary": "They like the studio's work. No date yet.", "stage": "lead", "client": "copper", "value": null, "days": 6},
+    {"id": "d4", "title": "Copper Lane opening night", "summary": "They like the studio's work. No date yet.", "stage": "lead", "client": "copper", "value": null, "days": 36},
     {"id": "d5", "title": "Brook & Co, first year", "summary": "Twelve monthly photo days. Finished on time.", "stage": "agreed", "terminal": "done", "client": "brook", "value": 9600, "days": 330}
   ],
   "dealFields": [
@@ -116,7 +117,8 @@
     {"id": "f2", "key": "guests", "label": "Guests", "type": "number"},
     {"id": "f3", "key": "extras", "label": "Extras", "type": "multi_select", "options": ["Photos", "Film", "Catering"]},
     {"id": "f4", "key": "source", "label": "How they found us", "type": "select", "options": ["A friend", "The website", "Worked with us before"], "required": true},
-    {"id": "f5", "key": "venue", "label": "Venue booked", "type": "boolean"}
+    {"id": "f5", "key": "venue", "label": "Venue booked", "type": "boolean"},
+    {"id": "f6", "key": "expectedCloseDate", "label": "Expected to close", "type": "date"}
   ],
   "checkIns": [
     {"id": "k1", "goal": "g1", "authorAgentId": "noah", "body": "Two signed in the first month, and the third this week.", "progressPercent": 60, "blockers": [], "createdAt": "@-8640m"},
