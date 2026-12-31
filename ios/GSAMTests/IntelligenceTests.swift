@@ -289,6 +289,23 @@ import WidgetKit
         }
     }
 
+    @Test func aTaskSaysWhereItCameFrom() {
+        var news = IntelReport.News(headline: "GPT-6 is here", url: "https://example.com/a", verdict: "Half the price.")
+        news.sourceName = "Example News"
+        news.action = "Compare it with what we use."
+        news.rumoured = true
+        let story = IntelTask(IntelStory(news, index: 0))
+        #expect(story.title == "Look into: GPT-6 is here")
+        #expect(story.details == "From: Intelligence, Example News\n\nHalf the price.\n\nReported, not confirmed.\n\nDo this: Compare it with what we use.\n\nhttps://example.com/a")
+        #expect(IntelTask(IntelStory(IntelReport.News(headline: "A"), index: 0)).details == "From: Intelligence", "nothing it does not know")
+        let tool = IntelTask(IntelStory(IntelReport.Tool(name: "Paperlane", what: "Reads invoices.", pricing: "Free plan")))
+        #expect(tool.details == "From: Intelligence, tool\n\nReads invoices.\n\nCost: Free plan", "its price is not where it comes from")
+        let win = IntelTask(IntelReport.QuickWin(title: "Try it", action: "See the page", url: "javascript:alert(1)"))
+        #expect(win.title == "Try it" && win.details == "From: Intelligence, quick win\n\nSee the page", "only a web address goes in")
+        let chance = IntelTask(IntelReport.Opportunity(title: "Offer a check", targetClients: "Schools", nextStep: "Call two"))
+        #expect(chance.details == "From: Intelligence, opportunity\n\nFor: Schools\n\nNext step: Call two")
+    }
+
     @Test func onlyRealHttpsAddressesOpen() {
         #expect(IntelligenceModel.web("https://example.com/x") != nil)
         for bad in ["http://example.com", "javascript:alert(1)", "file:///etc/passwd", "https://", ""] {
