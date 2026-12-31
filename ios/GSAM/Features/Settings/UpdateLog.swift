@@ -61,6 +61,13 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 213...213, date: "2026-12-31", headline: "Look up a client with Siri",
+              changes: [
+                  "Say \u{201C}Look up a client in GSAM\u{201D}, then the name. Siri tells you their open deals, your last contact and who to ask for.",
+                  "It asks you to unlock first, because it reads out client details.",
+                  "Settings has a Siri page with everything you can say to GSAM.",
+              ],
+              tags: [.siri, .workspace, .settings]),
         Build(builds: 212...212, date: "2026-12-31", headline: "Your year with your agents",
               changes: [
                   "From the middle of December through January, Today has a card for your year. Tap it to play it.",
