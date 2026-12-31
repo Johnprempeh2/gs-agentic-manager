@@ -83,6 +83,9 @@ struct GoalWatch: Equatable {
 }
 
 extension GoalWatch.Row {
+    /// Late only on paper: what it was for is done.
+    var isReached: Bool { kind == .late && goal.fraction == 1 }
+
     /// The lead's chat with the question written out. Nothing is sent.
     var question: AskAbout.Item {
         let job = switch kind {
@@ -100,6 +103,14 @@ final class GoalWatchModel: FreshLoading {
     @ObservationIgnored var freshness: Freshness
     private(set) var state: LoadState<GoalWatch> = .loading
     var opensFromSaved: Bool { true }
+    /// The last goal settled from the list, for Undo.
+    struct Change: Equatable {
+        let goalId: String
+        let said: String
+        let undo: [String: JSONValue]
+    }
+    var lastChange: Change?
+    var actionError: String?
     @ObservationIgnored let session: Session
     @ObservationIgnored let onSessionEnded: @MainActor () -> Void
 
@@ -107,6 +118,42 @@ final class GoalWatchModel: FreshLoading {
         self.session = session
         self.onSessionEnded = onSessionEnded
         freshness = Freshness(now: session.client.now)
+    }
+
+    func markAchieved(_ goal: WSGoal) async {
+        await change(goal, ["status": .string("achieved")], saying: "Achieved: \(goal.title)")
+    }
+
+    func move(_ goal: WSGoal, to day: String) async {
+        await change(goal, ["targetDate": .string(day)], saying: "Now due \(WSDay.label(day) ?? day): \(goal.title)")
+    }
+
+    private func change(_ goal: WSGoal, _ changes: [String: JSONValue], saying said: String) async {
+        let before: [String: JSONValue] = ["status": .string(goal.status ?? "active"), "targetDate": goal.targetDate.map { .string(String($0.prefix(10))) } ?? .null]
+        guard await send(goal.id, changes) else { return }
+        lastChange = Change(goalId: goal.id, said: said, undo: before.filter { changes[$0.key] != nil })
+    }
+
+    func undo() async {
+        guard let change = lastChange else { return }
+        lastChange = nil
+        if await !send(change.goalId, change.undo) { lastChange = change }
+    }
+
+    /// Saves, then reads the list again: the goal may belong in another group now.
+    private func send(_ id: String, _ changes: [String: JSONValue]) async -> Bool {
+        do {
+            _ = try await session.client.updateGoal(id, changes)
+            await load()
+            return true
+        } catch is CancellationError {
+            return false
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+        } catch {
+            actionError = error.localizedDescription
+        }
+        return false
     }
 
     /// The line for Today; nil until there is something to say.
@@ -140,6 +187,7 @@ struct GoalWatchView: View {
     let model: GoalWatchModel
     @State private var openLink: AppLink?
     @State private var checkingIn: WSGoal?
+    @State private var editing: WSGoal?
     @Environment(AskAboutPresenter.self) private var askAbout: AskAboutPresenter?
 
     var body: some View {
@@ -182,6 +230,27 @@ struct GoalWatchView: View {
         .sheet(item: $checkingIn, onDismiss: { Task { await model.load() } }) { goal in
             CheckInSheet(goal: goal, session: model.session) { checkingIn = nil }
         }
+        .sheet(item: $editing) { goal in
+            EditGoalSheet(goal: goal, session: model.session) {
+                editing = nil
+                Task { await model.load() }
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let change = model.lastChange { GSUndoBar(symbol: "checkmark.circle.fill", text: change.said) { Task { await model.undo() } } }
+        }
+        .animation(.snappy, value: model.lastChange)
+        .sensoryFeedback(.success, trigger: model.lastChange) { _, new in new != nil }
+        .task(id: model.lastChange) {
+            guard let change = model.lastChange else { return }
+            AccessibilityNotification.Announcement(change.said).post()
+            // Longer for somebody who has to find Undo by ear.
+            try? await Task.sleep(for: .seconds(UIAccessibility.isVoiceOverRunning ? 20 : 6))
+            if !Task.isCancelled { model.lastChange = nil }
+        }
+        .alert("Not saved", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
+            Button("OK") {}
+        } message: { Text(model.actionError ?? "") }
         .task { await model.loadIfStale() }
         // Back from a goal: a new date or a check-in takes it off the list.
         .onChange(of: openLink) { _, link in if link != nil { model.expire() } }
@@ -205,15 +274,39 @@ struct GoalWatchView: View {
         }
     }
 
-    /// What helps most: a word on a quiet goal, the lead's view on one that is in trouble.
-    @ViewBuilder
+    /// What settles it: a word on a quiet goal, the end or a new date for a late one. The lead's view on any that is in trouble.
     private func action(_ row: GoalWatch.Row) -> some View {
-        if row.kind == .quiet {
-            WatchAction(label: "Check in", symbol: "text.bubble", spoken: "Check in on \(row.goal.title)") { checkingIn = row.goal }
-        } else if let askAbout, let (lead, company) = askAbout.lead(companyId: row.company.id), company.id == row.company.id {
-            WatchAction(label: "Ask \(lead.name) what to do", symbol: "sparkles", spoken: "Ask \(lead.name) what to do about \(row.goal.title)") { askAbout.ask(row.question) }
-                .accessibilityHint("Opens the chat with the words written. Nothing is sent.")
+        GSAdaptiveStack(spacing: GS.Space.l) {
+            let goal = row.goal
+            if row.kind == .quiet {
+                WatchAction(label: "Check in", symbol: "text.bubble", spoken: "Check in on \(goal.title)") { checkingIn = goal }
+            } else if row.isReached {
+                WatchAction(label: "Mark as achieved", symbol: "checkmark.circle", spoken: "Mark \(goal.title) as achieved") { Task { await model.markAchieved(goal) } }
+            } else if row.kind == .late {
+                newDate(goal)
+            }
+            if row.kind != .quiet, let askAbout, let (lead, company) = askAbout.lead(companyId: row.company.id), company.id == row.company.id {
+                WatchAction(label: row.kind == .late ? "Ask \(lead.name)" : "Ask \(lead.name) what to do", symbol: "sparkles",
+                            spoken: "Ask \(lead.name) what to do about \(goal.title)") { askAbout.ask(row.question) }
+                    .accessibilityHint("Opens the chat with the words written. Nothing is sent.")
+            }
         }
+    }
+
+    private func newDate(_ goal: WSGoal) -> some View {
+        Menu {
+            ForEach([(7, "In a week"), (14, "In two weeks"), (30, "In 30 days")], id: \.0) { days, label in
+                let day = TaskEditSheet.day(Calendar.current.date(byAdding: .day, value: days, to: model.session.client.now()) ?? .now)
+                Button { Task { await model.move(goal, to: day) } } label: {
+                    Text(label)
+                    Text(WSDay.label(day) ?? day)
+                }
+            }
+            Button("Another day") { editing = goal }
+        } label: {
+            WatchAction.Face(label: "New date", symbol: "calendar")
+        }
+        .accessibilityLabel("Give \(goal.title) a new date")
     }
 }
 
@@ -262,7 +355,17 @@ struct WatchAction: View {
     let act: () -> Void
 
     var body: some View {
-        Button(action: act) {
+        Button(action: act) { Face(label: label, symbol: symbol) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(spoken)
+    }
+
+    /// How it looks, for a menu that sits among the actions.
+    struct Face: View {
+        let label: String
+        let symbol: String
+
+        var body: some View {
             Label(label, systemImage: symbol)
                 .labelStyle(CompactLabelStyle())
                 .font(GS.font(.footnote, .semibold))
@@ -270,8 +373,6 @@ struct WatchAction: View {
                 .frame(minHeight: GS.Size.control)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(spoken)
     }
 }
 

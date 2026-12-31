@@ -160,29 +160,9 @@ struct TasksView: View {
     @ViewBuilder
     private var undoBar: some View {
         if let move = model.lastMove {
-            HStack(spacing: 12) {
-                if case let .status(status) = move.change, status != "done" {
-                    Image(systemName: TaskItem.statusSymbol(status)).foregroundStyle(GS.status(status))
-                } else {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(GS.primary)
-                }
-                Text("\(move.change.label): \(move.rows.count == 1 ? move.rows[0].task.title : "\(move.rows.count) tasks")")
-                    .font(GS.font(.subheadline, .semibold))
-                    .foregroundStyle(GS.foreground)
-                    .lineLimit(1)
-                Spacer()
-                Button("Undo") {
-                    Task { await model.undoMove() }
-                }
-                .font(GS.font(.subheadline, .bold))
-                .foregroundStyle(GS.primary)
-                .buttonStyle(.gsTap(minWidth: GS.Size.control))
-            }
-            .padding(.horizontal, 16)
-            .gsGlass(cornerRadius: 24)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 8)
-            .gsTransition(.move(edge: .bottom).combined(with: .opacity))
+            let status: String? = if case let .status(status) = move.change, status != "done" { status } else { nil }
+            GSUndoBar(symbol: status.map(TaskItem.statusSymbol) ?? "checkmark.circle.fill", tint: status.map(GS.status) ?? GS.primary,
+                      text: "\(move.change.label): \(move.rows.count == 1 ? move.rows[0].task.title : "\(move.rows.count) tasks")") { Task { await model.undoMove() } }
         }
     }
 

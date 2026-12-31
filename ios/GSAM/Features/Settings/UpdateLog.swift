@@ -64,6 +64,12 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 222...222, date: "2026-12-31", headline: "Settle a late goal in one tap",
+              changes: [
+                  "In Goals to look after, mark a late goal as achieved when its tasks are done, or give it a new date. You can undo either one.",
+                  "The titles of Goals to look after and Deals to look after are no longer cut short at the largest text sizes.",
+              ],
+              tags: [.workspace, .accessibility]),
         Build(builds: 221...221, date: "2026-12-31", headline: "Goals to look after",
               changes: [
                   "Today says when goals are past their date, behind plan or due within two weeks. Tap it to see which ones and why.",
