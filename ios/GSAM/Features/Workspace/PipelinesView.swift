@@ -29,16 +29,8 @@ struct WSPipelinesView: View {
             LazyVStack(alignment: .leading, spacing: 12) {
                 if watch.summary ?? sales.summary != nil, !model.sections.isEmpty {
                     GSGroupedCard {
-                        if let summary = sales.summary {
-                            NavigationLink(value: SalesRoute()) {
-                                TodayRow(symbol: "chart.bar", title: SalesView.title, detail: summary) {
-                                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(GS.mutedForeground).accessibilityHidden(true)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityElement(children: .combine)
-                        }
-                        DealWatchEntry(model: watch, route: WatchRoute())
+                        WatchEntry(symbol: "chart.bar", title: SalesView.title, summary: sales.summary, route: SalesRoute())
+                        WatchEntry(symbol: "briefcase", title: DealWatchView.title, summary: watch.summary, route: WatchRoute())
                     }
                 }
                 ForEach(model.sections) { section in

@@ -47,7 +47,9 @@ enum WidgetAPI {
         var request = URLRequest(url: components.url!, timeoutInterval: 15)
         request.setValue("Bearer \(credential.token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        // Not offered: an older server, or a login that may not see it. Anything else is a failure.
+        guard status == 200 else { throw URLError([403, 404].contains(status) ? .resourceUnavailable : .badServerResponse) }
         return try JSONDecoder().decode(T.self, from: data)
     }
 
@@ -151,6 +153,29 @@ enum WidgetAPI {
             return (needsYou, working, blocked)
         } catch {
             return (NeedsYou(count: 0, top: nil, topCompanyId: nil, signedIn: true, failed: true), 0, 0)
+        }
+    }
+
+    /// Every company's deals, added up. A company that does not offer it is left out.
+    static func loadSales() async -> SalesEntry.State {
+        guard let credential = WidgetCredential.read() else { return .signedOut }
+        do {
+            var totals: SalesTotals?
+            for company in try await companies(credential) {
+                do {
+                    async let open: SalesTotals.Open = get("/api/companies/\(company.id)/search/pipeline-summary", credential, query: ["limit": "1"])
+                    async let closed: SalesTotals.Closed = get("/api/companies/\(company.id)/search/won-lost", credential,
+                                                               query: ["days": "\(SalesTotals.days)", "limit": "1"])
+                    let answers = try await (open, closed)
+                    totals = totals ?? SalesTotals()
+                    totals?.add(open: answers.0, closed: answers.1)
+                } catch let error as URLError where error.code == .resourceUnavailable {
+                    continue
+                }
+            }
+            return totals.map(SalesEntry.State.totals) ?? .notOffered
+        } catch {
+            return .failed
         }
     }
 

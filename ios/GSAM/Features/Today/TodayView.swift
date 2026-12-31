@@ -42,6 +42,8 @@ struct TodayView: View {
     @State private var away: AwayModel?
     /// Open deals past their date, due soon or gone quiet.
     @State private var deals: DealWatchModel?
+    /// Goals past their date, behind plan or due soon.
+    @State private var goals: GoalWatchModel?
     @State private var lookBack: YearRecapModel?
     @AppStorage("yearRecapPlayed") private var playedYear = 0
     @State private var showsTeamLive = false
@@ -158,6 +160,8 @@ struct TodayView: View {
                     if let away { SinceLastVisitView(model: away) }
                 case .deals:
                     if let deals { DealWatchView(model: deals) }
+                case .goals:
+                    if let goals { GoalWatchView(model: goals) }
                 case let .workspace(destination):
                     WorkspaceDestinationView(destination: destination, session: session, onSessionEnded: onSessionEnded)
                 }
@@ -270,7 +274,8 @@ struct TodayView: View {
         case .team: teamRow
         case .tasks: yourTasks
         case .meetings: MeetingsCard(session: session, agents: agents) { go(.calendar) }
-        case .deals: if let deals { DealWatchEntry(model: deals, route: TodayRoute.deals) }
+        case .deals: WatchEntry(symbol: "briefcase", title: DealWatchView.title, summary: deals?.summary, route: TodayRoute.deals)
+        case .goals: WatchEntry(symbol: "target", title: GoalWatchView.title, summary: goals?.summary, route: TodayRoute.goals)
         case .intelligence: if let intelligence { IntelligenceRow(model: intelligence) }
         // Near the top until it has been played, then a row by the week's.
         case .year: if playedYear != lookBack?.stats?.year?.year { yearCard(prominent: true) }
@@ -384,7 +389,10 @@ struct TodayView: View {
         let lookBack = lookBack ?? YearRecapModel(session: session)
         self.lookBack = lookBack
         async let m: Void = lookBack.load(force: force)
-        _ = await (a, b, c, d, e, f, g, h, i, j, k, l, m)
+        let goals = goals ?? GoalWatchModel(session: session, onSessionEnded: onSessionEnded)
+        self.goals = goals
+        async let n: Void = load(goals)
+        _ = await (a, b, c, d, e, f, g, h, i, j, k, l, m, n)
         updating = false
         if case let .loaded(rows) = agents.state {
             LiveActivityController.sync(rows: rows, decisions: decisions.count)
@@ -977,17 +985,18 @@ enum TodayRoute: Hashable {
     case blocked
     case away
     case deals
+    case goals
     case workspace(WorkspaceDestination)
 }
 
 /// Today's sections, top to bottom: John's own work first, then the
 /// agents folded into one card, then the rest.
 enum TodaySection: CaseIterable {
-    case header, firstRun, hero, decideNext, plan, pickUp, year, briefing, away, team, tasks, meetings, deals, intelligence, week, alerts, unread, workspace, spend
+    case header, firstRun, hero, decideNext, plan, pickUp, year, briefing, away, team, tasks, meetings, deals, goals, intelligence, week, alerts, unread, workspace, spend
     static let order = allCases
 
     /// Compact rows that share one card when they sit next to each other.
-    static let grouped: Set<TodaySection> = [.away, .team, .tasks, .meetings, .deals, .intelligence]
+    static let grouped: Set<TodaySection> = [.away, .team, .tasks, .meetings, .deals, .goals, .intelligence]
 
     /// `order` as Today draws it: each grouped run one block (one card), every other section its own.
     static func blocks(_ order: [TodaySection]) -> [[TodaySection]] {

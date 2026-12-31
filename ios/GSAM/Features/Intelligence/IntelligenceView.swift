@@ -16,6 +16,7 @@ struct IntelligenceView: View {
     @State private var choosing = false
     /// The last day read before this visit, for Catch up; nil until the first load.
     @State private var since: String?
+    @State private var making: IntelTask?
     /// The idea just put away, for Undo.
     @State private var dismissed: IntelIdea?
     @AppStorage(IntelligenceModel.readKey) private var read = ""
@@ -73,12 +74,13 @@ struct IntelligenceView: View {
             }
         }
         .navigationDestination(for: IntelStory.self) { story in
-            IntelStoryView(story, companyId: model.company?.id ?? "", among: part == Part.saved.rawValue ? saved : model.stories + model.trends)
+            IntelStoryView(story, model: model, companyId: model.company?.id ?? "", among: part == Part.saved.rawValue ? saved : model.stories + model.trends)
                 .navigationTransition(.zoom(sourceID: story, in: zoom))
         }
         .navigationDestination(for: IntelRank.self) { IntelRankView(rank: $0, model: model) }
         .sheet(item: $page) { SafariView(url: $0.url).ignoresSafeArea() }
         .sheet(isPresented: $choosing) { IntelTopicsView(model: model) }
+        .makesTask(from: $making, model: model, companyId: model.company?.id ?? "", openLink: $link)
         .appLink($link, session: model.session, onSessionEnded: {}, push: true)
         .alert("Not done", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
             Button("OK", role: .cancel) {}
@@ -250,12 +252,12 @@ struct IntelligenceView: View {
             Text(win.title).font(GS.font(.headline, .bold)).foregroundStyle(GS.foreground)
             if let action = win.action { Text(action).intelBody() }
             if let outcome = win.outcome { Label(outcome, systemImage: "checkmark.circle").intelBody() }
-            HStack(spacing: GS.Space.s) {
-                if let url = IntelligenceModel.web(win.url) {
-                    Button("Open it") { page = WebPage(url: url) }.buttonStyle(GSPrimaryButtonStyle())
-                }
-                if let companyId = model.company?.id {
-                    IntelAskButton(item: .init(companyId: companyId, draft: "About the quick win \"\(win.title)\"\(model.day.map { " from \(IntelligenceModel.dayLabel($0))" } ?? ""): "))
+            if let url = IntelligenceModel.web(win.url) {
+                Button("Open it") { page = WebPage(url: url) }.buttonStyle(GSPrimaryButtonStyle())
+            }
+            if let companyId = model.company?.id {
+                IntelActions(ask: .init(companyId: companyId, draft: "About the quick win \"\(win.title)\"\(model.day.map { " from \(IntelligenceModel.dayLabel($0))" } ?? ""): ")) {
+                    making = IntelTask(win)
                 }
             }
         }
@@ -268,7 +270,7 @@ struct IntelligenceView: View {
             if let who = item.targetClients { Label(who, systemImage: "person.2").intelBody() }
             if let next = item.nextStep { Label(next, systemImage: "arrow.right.circle").intelBody() }
             if let companyId = model.company?.id {
-                IntelAskButton(item: .init(companyId: companyId, draft: "About the opportunity \"\(item.title)\": "))
+                IntelActions(ask: .init(companyId: companyId, draft: "About the opportunity \"\(item.title)\": ")) { making = IntelTask(item) }
             }
         }
         .intelCard()
@@ -422,6 +424,7 @@ struct IntelligenceView: View {
             .matchedTransitionSource(id: story, in: zoom) { $0.clipShape(.rect(cornerRadius: GS.Radius.card)) }
             .contextMenu {
                 if let companyId = model.company?.id { SaveStoryButton(story: story, companyId: companyId) }
+                Button("Make it a task", systemImage: "checklist") { making = IntelTask(story) }
                 if let url = story.url { ShareLink(item: url, subject: Text(story.title)) }
             }
     }
@@ -634,13 +637,17 @@ struct IntelAskButton: View {
 struct IntelStoryView: View {
     /// Starts as the one tapped; "Next" moves on without going back to the list.
     @State private var story: IntelStory
+    let model: IntelligenceModel
     let companyId: String
     /// As it was when the page opened, so taking a story out of Saved keeps the place.
     @State private var list: [IntelStory]
     @State private var page: WebPage?
+    @State private var making: IntelTask?
+    @State private var link: AppLink?
 
-    init(_ story: IntelStory, companyId: String, among list: [IntelStory] = []) {
+    init(_ story: IntelStory, model: IntelligenceModel, companyId: String, among list: [IntelStory] = []) {
         _story = State(initialValue: story)
+        self.model = model
         self.companyId = companyId
         _list = State(initialValue: list)
     }
@@ -669,11 +676,13 @@ struct IntelStoryView: View {
             if let action = story.action { part("Do this", tint: GS.limeWash) { Text(action).intelBody() } }
             if let analysis = story.analysis { part("Full analysis") { Text(analysis).intelBody() } }
             if let lens = story.lens { part("What it means for us") { Text(lens).intelBody() } }
-            GSAdaptiveStack(spacing: GS.Space.s) {
+            VStack(alignment: .leading, spacing: GS.Space.s) {
                 if let url = story.url {
                     Button(story.isTool ? "Visit its website" : "Read the source") { page = WebPage(url: url) }.buttonStyle(GSPrimaryButtonStyle())
                 }
-                IntelAskButton(item: .init(companyId: companyId, draft: "About \"\(story.title)\"\(story.url.map { " (\($0.absoluteString))" } ?? ""): "))
+                IntelActions(ask: .init(companyId: companyId, draft: "About \"\(story.title)\"\(story.url.map { " (\($0.absoluteString))" } ?? ""): ")) {
+                    making = IntelTask(story)
+                }
             }
             if list.count > 1 { onward }
         }
@@ -685,6 +694,8 @@ struct IntelStoryView: View {
             if let url = story.url { ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url, subject: Text(story.title)) } }
         }
         .sheet(item: $page) { SafariView(url: $0.url).ignoresSafeArea() }
+        .makesTask(from: $making, model: model, companyId: companyId, openLink: $link)
+        .appLink($link, session: model.session, onSessionEnded: model.onSessionEnded, push: true)
     }
 
     @ViewBuilder

@@ -1,5 +1,7 @@
 import Foundation
+import SwiftUI
 import Testing
+import WidgetKit
 @testable import GSAM
 
 /// "Your sales": the server's two answers, added up honestly.
@@ -99,6 +101,61 @@ struct SalesTests {
         var draft = empty
         draft.fields["expectedCloseDate"] = "2027-02-01"
         #expect(draft.changes(from: empty, onto: nil, fields: plain, currency: nil)["fields"] == .object(["expectedCloseDate": .string("2027-02-01")]))
+    }
+
+    // MARK: The widget
+
+    @Test func theWidgetAddsCompaniesUpCurrencyByCurrency() throws {
+        let decoder = JSONDecoder()
+        let first = try decoder.decode(SalesTotals.Open.self, from: Data(open.utf8))
+        let won = try decoder.decode(SalesTotals.Closed.self, from: Data(#"""
+        {"days":30,"won":{"count":2,"valueByCurrency":[{"currency":"GBP","value":31000}],"deals":[]},"lost":{"count":1,"valueByCurrency":[],"deals":[],"reasons":[]}}
+        """#.utf8))
+        var totals = SalesTotals()
+        #expect(totals.isEmpty)
+        totals.add(open: first, closed: won)
+        totals.add(open: first, closed: won)
+        #expect(totals.open.count == 6)
+        #expect(totals.open.headline == "£25,000 + €4,000" && totals.open.detail == "6 deals")
+        #expect(totals.won.headline == "£62,000" && totals.won.detail == "4 deals")
+        #expect(totals.lost.headline == "2" && totals.lost.detail == "deals", "no value: the number of deals instead of a made-up £0")
+        totals.won.add([SalesMoney(currency: "USD", value: 1), SalesMoney(currency: "EUR", value: 1)], count: 1)
+        #expect(totals.won.headline == "5" && totals.won.detail == "deals, 3 currencies", "never an amount cut short")
+    }
+
+    /// Every size, light and dark; saved as PNGs when GSAM_WIDGET_RENDER_DIR is set.
+    @Test func theWidgetRendersEverySize() throws {
+        let folder = ProcessInfo.processInfo.environment["GSAM_WIDGET_RENDER_DIR"].map { URL(fileURLWithPath: $0) }
+        let two = SalesEntry.State.totals(SalesTotals(
+            won: .init(count: 12, valueByCurrency: [.init(currency: "GBP", value: 1_231_000), .init(currency: "EUR", value: 84_200)]),
+            lost: .init(count: 3), open: .init(count: 41, valueByCurrency: [.init(currency: "GBP", value: 2_460_500)])))
+        let shots: [(String, WidgetFamily, CGSize, SalesEntry.State)] = [
+            ("small", .systemSmall, CGSize(width: 158, height: 158), SalesEntry.sample.state),
+            ("small-two", .systemSmall, CGSize(width: 158, height: 158), two),
+            ("small-three", .systemSmall, CGSize(width: 158, height: 158), .totals(SalesTotals(
+                won: .init(count: 12, valueByCurrency: ["GBP", "EUR", "USD"].map { .init(currency: $0, value: 5_000) }),
+                open: .init(count: 1, valueByCurrency: [.init(currency: nil, value: 900)])))),
+            ("small-empty", .systemSmall, CGSize(width: 158, height: 158), .totals(SalesTotals())),
+            ("small-old", .systemSmall, CGSize(width: 158, height: 158), .notOffered),
+            ("medium", .systemMedium, CGSize(width: 364, height: 170), SalesEntry.sample.state),
+            ("medium-two", .systemMedium, CGSize(width: 364, height: 170), two),
+            ("rectangular", .accessoryRectangular, CGSize(width: 172, height: 76), SalesEntry.sample.state),
+            ("rectangular-out", .accessoryRectangular, CGSize(width: 172, height: 76), .signedOut),
+        ]
+        for scheme in [ColorScheme.light, .dark] {
+            for (name, family, size, state) in shots {
+                let accessory = family == .accessoryRectangular
+                let view = SalesWidgetView(entry: SalesEntry(date: .now, state: state), family: family)
+                    .padding(accessory ? 0 : 16)
+                    .frame(width: size.width, height: size.height)
+                    .background { if accessory { Color(white: scheme == .dark ? 0.12 : 0.55) } else { WidgetBackground() } }
+                    .environment(\.colorScheme, scheme)
+                let renderer = ImageRenderer(content: view)
+                renderer.scale = 2
+                let png = try #require(renderer.uiImage?.pngData())
+                if let folder { try png.write(to: folder.appending(path: "sales-\(name)-\(scheme == .dark ? "dark" : "light").png")) }
+            }
+        }
     }
 
     /// A lead brought in from another system keeps its own names for the value and the currency.

@@ -11,6 +11,7 @@ struct GSAMWidgetBundle: WidgetBundle {
         PulseWidget()
         TeamWidget()
         ProjectsWidget()
+        SalesWidget()
         NewsWidget()
         AskLeadControl()
         PlayBriefingControl()

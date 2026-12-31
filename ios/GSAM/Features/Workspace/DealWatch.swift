@@ -104,12 +104,8 @@ extension DealWatch.Row {
 
     /// Why it is on the list: "Was due 18 Dec, 12 days ago", "Due 8 Jan, in 9 days", "No contact for 45 days".
     func reason(now: Date = Date(), calendar: Calendar = .current) -> String {
-        guard let text = deal.expectedCloseDate, let day = WSDay.date(text) else { return silence ?? "" }
-        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: day)).day ?? 0
-        let away = RelativeDateTimeFormatter()
-        away.dateTimeStyle = .named
-        let due = "\(deal.overdue == true ? "Was due" : "Due") \(WSDay.label(text) ?? text), \(away.localizedString(from: DateComponents(day: days)))"
-        return [due, silence].compactMap { $0 }.joined(separator: ". ")
+        guard let text = deal.expectedCloseDate, WSDay.date(text) != nil else { return silence ?? "" }
+        return [WSDay.due(text, late: deal.overdue == true, now: now, calendar: calendar), silence].compactMap { $0 }.joined(separator: ". ")
     }
 
     private var silence: String? { deal.quietDays.map { "No contact for \($0) \($0 == 1 ? "day" : "days")" } }
@@ -243,61 +239,18 @@ private struct DealWatchRow: View {
     @Environment(AskAboutPresenter.self) private var askAbout: AskAboutPresenter?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button(action: open) {
-                SettingsChevron {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(row.deal.title).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
-                        let facts = [showsCompany ? row.company.name : "", row.facts].filter { !$0.isEmpty }.joined(separator: " \u{00B7} ")
-                        if !facts.isEmpty { Text(facts).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground) }
-                        Text(row.reason())
-                            .font(GS.font(.footnote, .semibold))
-                            .foregroundStyle(row.deal.overdue == true ? GS.status("blocked") : GS.foreground)
-                        if row.deal.expectedCloseDate == nil {
-                            Text(row.deal.lastTouchLabel.map { "Last contact: \($0.replacing(": ", with: ", ", maxReplacements: 1))" } ?? "Nobody has written down a call, meeting or note yet")
-                                .font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground).gsLineLimit(2)
-                        }
-                    }
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(minHeight: GS.Size.control)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .combine)
-            .accessibilityHint("Opens the deal")
+        WatchRow(title: row.deal.title,
+                 facts: [showsCompany ? row.company.name : "", row.facts].filter { !$0.isEmpty }.joined(separator: " \u{00B7} "),
+                 reason: row.reason(), isLate: row.deal.overdue == true, note: lastContact, hint: "Opens the deal", open: open) {
             if let askAbout, let (lead, company) = askAbout.lead(companyId: row.company.id), company.id == row.company.id {
-                Button { askAbout.ask(row.followUp) } label: {
-                    Label("Ask \(lead.name) for a follow-up", systemImage: "sparkles")
-                        .labelStyle(CompactLabelStyle())
-                        .font(GS.font(.footnote, .semibold))
-                        .foregroundStyle(GS.primary)
-                        .frame(minHeight: GS.Size.control)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Ask \(lead.name) for a follow-up on \(row.deal.title)")
-                .accessibilityHint("Opens the chat with the words written. Nothing is sent.")
+                WatchAction(label: "Ask \(lead.name) for a follow-up", symbol: "sparkles", spoken: "Ask \(lead.name) for a follow-up on \(row.deal.title)") { askAbout.ask(row.followUp) }
+                    .accessibilityHint("Opens the chat with the words written. Nothing is sent.")
             }
         }
     }
-}
 
-/// The way in, on Today's card and above the pipelines; there only when there is something to do.
-struct DealWatchEntry<Route: Hashable>: View {
-    let model: DealWatchModel
-    let route: Route
-
-    var body: some View {
-        if let summary = model.summary {
-            NavigationLink(value: route) {
-                TodayRow(symbol: "briefcase", title: DealWatchView.title, detail: summary) {
-                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(GS.mutedForeground).accessibilityHidden(true)
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .combine)
-        }
+    private var lastContact: String? {
+        guard row.deal.expectedCloseDate == nil else { return nil }
+        return row.deal.lastTouchLabel.map { "Last contact: \($0.replacing(": ", with: ", ", maxReplacements: 1))" } ?? "Nobody has written down a call, meeting or note yet"
     }
 }

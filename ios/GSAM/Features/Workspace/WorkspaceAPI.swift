@@ -211,10 +211,7 @@ struct WSCaseRow: Decodable, Equatable, Hashable, Identifiable, Sendable {
     /// "£8,400", or the bare number when the deal names no currency.
     var amountText: String? { amount.map { Self.money($0.value, $0.currency) } }
 
-    static func money(_ value: Double, _ currency: String?) -> String {
-        guard let code = currency?.uppercased(), code.count == 3 else { return value.formatted(.number.precision(.fractionLength(0 ... 2))) }
-        return value.formatted(.currency(code: code).precision(.fractionLength(0)))
-    }
+    static func money(_ value: Double, _ currency: String?) -> String { SalesMoney.text(value, currency) }
 }
 
 private struct WSTransitionResult: Decodable {
@@ -281,6 +278,11 @@ struct WSCheckIn: Decodable, Equatable, Identifiable, Sendable {
     let createdAt: Date?
 }
 
+/// A number recorded on a KPI goal.
+struct WSReading: Decodable, Equatable, Sendable {
+    let createdAt: Date?
+}
+
 struct WSGoal: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let id: String
     let title: String
@@ -308,6 +310,11 @@ struct WSGoal: Decodable, Equatable, Hashable, Identifiable, Sendable {
     /// "down" when lower is better; anything else means up.
     var kpiDirection: String? = nil
     var baselineValue: JSONValue? = nil
+    /// The newest word on it, and the newest number; lists carry both.
+    var latestCheckIn: WSCheckIn? = nil
+    var latestReading: WSReading? = nil
+    var kpiStatus: WSKpiStatus? = nil
+    var updatedAt: Date? = nil
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 

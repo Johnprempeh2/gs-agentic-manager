@@ -817,6 +817,7 @@ struct TaskCard: View {
 struct TaskStart {
     let company: Company
     var agent: Agent?
+    var title = ""
     var details = ""
 }
 
@@ -831,7 +832,7 @@ struct NewTaskSheet: View {
     let start: TaskStart?
     /// Create stays off until it is done.
     let onCreated: (TaskRow) async -> Void
-    @State private var title = ""
+    @State private var title: String
     @State private var details: String
     @State private var companyId: String
     @State private var agentId: String
@@ -848,6 +849,7 @@ struct NewTaskSheet: View {
         self.agent = agent
         self.start = start
         self.onCreated = onCreated
+        _title = State(initialValue: start?.title ?? "")
         _details = State(initialValue: start?.details ?? "")
         _companyId = State(initialValue: agent?.company.id ?? start?.company.id ?? session.companies.first?.id ?? "")
         _agentId = State(initialValue: agent?.agent.id ?? start?.agent?.id ?? "")
@@ -859,7 +861,7 @@ struct NewTaskSheet: View {
         (model.agents.first { $0.company.id == companyId }?.agents ?? [agent?.agent ?? start?.agent].compactMap(\.self)).filter { $0.status != "pending_approval" }
     }
 
-    private var unsaved: Bool { CancelButton.typed(title, details == start?.details ? "" : details) }
+    private var unsaved: Bool { CancelButton.typed(title == start?.title ? "" : title, details == start?.details ? "" : details) }
 
     private var whatHappens: String {
         if agentId.isEmpty { return "It waits in the list until someone takes it." }
@@ -928,7 +930,8 @@ struct NewTaskSheet: View {
                     }
                 }
             }
-            .onAppear { titleFocused = true }
+            // Filled in already: the whole form shows, no keyboard over it.
+            .onAppear { titleFocused = title.isEmpty }
             .onChange(of: companyId) { agentId = ""; projectId = ""; projects = [] }
             .task(id: companyId) { await loadChoices() }
         }

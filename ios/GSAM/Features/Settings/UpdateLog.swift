@@ -64,6 +64,26 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 221...221, date: "2026-12-31", headline: "Goals to look after",
+              changes: [
+                  "Today says when goals are past their date, behind plan or due within two weeks. Tap it to see which ones and why.",
+                  "Ask your lead what to do about a goal, with the question already written.",
+                  "The Goals page has the same list, and adds goals nobody has updated for a month. Check in on one without opening it.",
+                  "Search finds the page too, and a shortcut can open it.",
+              ],
+              tags: [.today, .workspace]),
+        Build(builds: 220...220, date: "2026-12-31", headline: "Turn a story into a task",
+              changes: [
+                  "Every story, quick win and opportunity in Intelligence has Make it a task. New task opens with the title, the source and the link filled in and your lead chosen. Change what you like, then tap Create.",
+                  "Hold a story's card for the same thing without opening it.",
+              ],
+              tags: [.workspace, .tasks], tryIt: .intelligence),
+        Build(builds: 219...219, date: "2026-12-31", headline: "Your sales on your Home Screen",
+              changes: [
+                  "A new Sales widget shows what you won in the last 30 days and what is still open. The wider one adds what was lost. It comes for the Lock Screen too.",
+                  "Tap the widget to open Your sales. On the Lock Screen, your phone's own setting for widgets decides whether the amounts show while it is locked.",
+              ],
+              tags: [.widgets, .workspace]),
         Build(builds: 218...218, date: "2026-12-31", headline: "Clients in your phone's own search",
               changes: [
                   "Swipe down on your Home Screen and type the name of a client or of a main contact there. Tap it and their page opens. The names stay on your device, and signing out removes them.",
