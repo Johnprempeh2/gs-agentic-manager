@@ -28,7 +28,9 @@ enum DemoWorkspace {
             return organisationDetail(id: id, ago)
         case "/api/companies/c1/pipelines":
             return empty ? "[]" : "[\(pipeline(withStages: true, ago))]"
-        case "/api/pipelines/p1":
+        case let p where p.hasPrefix("/api/companies/") && p.hasSuffix("/pipelines"):
+            return empty ? "[]" : "[\(pipeline(withStages: true, ago))]".replacing(#""id":"p1""#, with: #""id":"c2-p1""#)
+        case "/api/pipelines/p1", "/api/pipelines/c2-p1":
             return pipeline(withStages: true, ago)
         case let p where p.hasPrefix("/api/cases/") && p.hasSuffix("/crm-history"): return clientHistory(ago)
         case let p where p.hasPrefix("/api/cases/") && p.hasSuffix("-links"): return "[]"
@@ -36,9 +38,13 @@ enum DemoWorkspace {
             return empty ? #"{"since":"\#(ago(60_000))","sinceSource":"last_visit","agents":[]}"# : digest(ago)
         case let p where p.hasSuffix("/search/closing-deals"):
             return empty ? #"{"days":30,"deals":[],"total":0,"overdueCount":0}"# : ownDeals(closingDeals, p)
+        case let p where p.hasSuffix("/search/pipeline-summary"):
+            return empty ? #"{"total":0,"valueByCurrency":[],"stages":[],"topDeals":[],"owners":[],"missing":{"closeDate":0,"value":0,"owner":0,"organisation":0,"deals":[]}}"# : ownDeals(openSales, p)
+        case let p where p.hasSuffix("/search/won-lost"):
+            return empty ? #"{"days":30,"won":{"count":0,"valueByCurrency":[],"deals":[]},"lost":{"count":0,"valueByCurrency":[],"deals":[],"reasons":[]}}"# : ownDeals(closedSales, p).replacing(#""days":30"#, with: #""days":\#(query.firstMatch(of: /days=(\d+)/)?.1 ?? "30")"#)
         case let p where p.hasSuffix("/search/quiet-clients"):
             return empty ? #"{"days":30,"clients":[],"total":0}"# : ownDeals(quietDeals(ago), p)
-        case "/api/pipelines/p1/cases":
+        case "/api/pipelines/p1/cases", "/api/pipelines/c2-p1/cases":
             return empty ? "[]" : deals(ago)
         case "/api/companies/c1/projects":
             return empty ? "[]" : DemoMode.timelineDemo ? timelineProjects : projects
@@ -181,6 +187,33 @@ enum DemoWorkspace {
     /// With several companies (`-GSAMTwoCompanies YES`) each has the same deals under its own ids.
     private static func ownDeals(_ body: String, _ path: String) -> String {
         path.contains("/c1/") ? body : body.replacingOccurrences(of: #""caseId":""#, with: #""caseId":"\#(path.split(separator: "/")[2])-"#)
+    }
+
+    /// The board's six deals; four of them without what the numbers need.
+    private static let openSales = """
+    {"ownerFilter":null,"total":6,"valueByCurrency":[{"currency":"GBP","value":60500,"count":2},{"currency":null,"value":0,"count":4}],"stages":[
+      {"pipelineId":"p1","pipelineName":"New business","stageName":"Lead","count":2,"valueByCurrency":[]},
+      {"pipelineId":"p1","pipelineName":"New business","stageName":"Qualified","count":1,"valueByCurrency":[]},
+      {"pipelineId":"p1","pipelineName":"New business","stageName":"Proposal","count":2,"valueByCurrency":[{"currency":"GBP","value":12500}]},
+      {"pipelineId":"p1","pipelineName":"New business","stageName":"Negotiation","count":1,"valueByCurrency":[{"currency":"GBP","value":48000}]}],
+     "topDeals":[],"owners":[{"owner":null,"count":6,"valueByCurrency":[]}],"missing":{"closeDate":4,"value":4,"owner":6,"organisation":0,"deals":[
+      {"caseId":"d1","title":"Northwind AI readiness review","pipelineName":"New business","stageName":"Lead","missing":["closeDate","value","owner"],"href":"/GRE/pipelines/p1/items/d1"},
+      {"caseId":"d6","title":"Ashford Capital re-engagement","pipelineName":"New business","stageName":"Lead","missing":["closeDate","value","owner"],"href":"/GRE/pipelines/p1/items/d6"},
+      {"caseId":"d5","title":"Meridian agent rollout, phase 2","pipelineName":"New business","stageName":"Qualified","missing":["closeDate","value","owner"],"href":"/GRE/pipelines/p1/items/d5"},
+      {"caseId":"d3","title":"Harbour telesales automation","pipelineName":"New business","stageName":"Proposal","missing":["closeDate","value","owner"],"href":"/GRE/pipelines/p1/items/d3"},
+      {"caseId":"d2","title":"Lumen Events event operations","pipelineName":"New business","stageName":"Proposal","missing":["owner"],"href":"/GRE/pipelines/p1/items/d2"}]}}
+    """
+
+    private static var closedSales: String {
+        func day(_ ago: Double) -> String { YourDayModel.isoDay(Date().addingTimeInterval(-ago * 86_400)) }
+        return """
+        {"days":30,"won":{"count":2,"valueByCurrency":[{"currency":"GBP","value":31000},{"currency":"EUR","value":4200}],"deals":[
+          {"caseId":"w1","title":"Meridian support contract","pipelineName":"New business","organisationName":"Meridian","closedOn":"\(day(3))","value":31000,"currency":"GBP","lostReason":null,"href":"/GRE/pipelines/p1/items/w1"},
+          {"caseId":"w2","title":"Lumen Events pilot","pipelineName":"New business","organisationName":"Lumen Events","closedOn":"\(day(17))","value":4200,"currency":"EUR","lostReason":null,"href":"/GRE/pipelines/p1/items/w2"}]},
+         "lost":{"count":3,"valueByCurrency":[{"currency":"GBP","value":9000}],"deals":[
+          {"caseId":"l1","title":"Harbour alumni portal","pipelineName":"New business","organisationName":"Harbour Business School","closedOn":"\(day(9))","value":9000,"currency":"GBP","lostReason":"No budget this year","href":"/GRE/pipelines/p1/items/l1"}],
+          "reasons":[{"reason":"No budget this year","count":2},{"reason":"Chose another supplier","count":1}]}}
+        """
     }
 
     /// One past its date, one due soon that also went quiet.
