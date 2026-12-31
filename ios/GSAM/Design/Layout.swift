@@ -143,6 +143,40 @@ struct GSGroupedCard<Content: View>: View {
     }
 }
 
+// MARK: Undo
+
+/// "Approved: Release v2 to live" with Undo, at the bottom of the screen for a few seconds.
+struct GSUndoBar: View {
+    let symbol: String
+    var tint = GS.primary
+    let text: String
+    var bottomPadding: CGFloat = 8
+    let undo: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            // Hidden: a tick reads as "Selected".
+            Image(systemName: symbol).foregroundStyle(tint).accessibilityHidden(true)
+            Text(text)
+                .font(GS.font(.subheadline, .semibold))
+                .foregroundStyle(GS.foreground)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button("Undo", action: undo)
+                .font(GS.font(.subheadline, .bold))
+                .foregroundStyle(GS.primary)
+                .buttonStyle(.gsTap(minWidth: GS.Size.control))
+        }
+        .padding(.horizontal, 16)
+        .gsGlass(cornerRadius: 24)
+        .padding(.horizontal, 16)
+        .padding(.bottom, bottomPadding)
+        .gsTransition(.move(edge: .bottom).combined(with: .opacity))
+        .accessibilityElement(children: .combine)
+        .accessibilityAction(named: "Undo", undo)
+    }
+}
+
 // MARK: Picker
 
 /// One glass capsule of segments, the chosen one filled in the brand colour.
