@@ -61,6 +61,22 @@ enum UpdateLog {
     }
 
     static let all: [Build] = [
+        Build(builds: 213...213, date: "2026-12-31", headline: "Look up a client with Siri",
+              changes: [
+                  "Say \u{201C}Look up a client in GSAM\u{201D}, then the name. Siri tells you their open deals, your last contact and who to ask for.",
+                  "It asks you to unlock first, because it reads out client details.",
+                  "Settings has a Siri page with everything you can say to GSAM.",
+              ],
+              tags: [.siri, .workspace, .settings]),
+        Build(builds: 212...212, date: "2026-12-31", headline: "Your year with your agents",
+              changes: [
+                  "From the middle of December through January, Today has a card for your year. Tap it to play it.",
+                  "It shows how much your agents finished, month by month, who did the most, the decisions you made and the deals you won.",
+                  "Share any card as a picture. The last one opens a chat to plan the new year.",
+                  "Your week and Your year now wait on the card you are sharing instead of playing on.",
+                  "The card appears once your GSAM server has its next update.",
+              ],
+              tags: [.today]),
         Build(builds: 211...211, date: "2026-12-31", headline: "Your sales in one place",
               changes: [
                   "Pipelines has a new row, Your sales. It says how many deals are open and how many you won lately.",

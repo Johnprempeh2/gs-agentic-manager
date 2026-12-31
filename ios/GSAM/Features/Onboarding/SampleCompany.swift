@@ -122,6 +122,7 @@ actor SampleServer: HTTPTransport {
         case "PUT companies/*/resource-memberships/*/projects/*": star("starred", call); return [:] as Row
         case "PUT companies/*/resource-memberships/*/agents/*": star("starredAgents", call); return [:] as Row
         case "GET companies/*/weekly-report": return ["pipeline": ["added": 1, "moved": 3, "won": 0, "lost": 0]]
+        case "GET companies/*/year-report": return yearReport(call.query["year"].flatMap(Int.init) ?? 0)
         case "GET companies/*/voice-calls/*": return ["enabled": false, "detail": Self.missing]
         case "GET companies/*/calendar": return calendar(mine: call.query["scope"] == "mine")
         case "GET companies/*/morning-summary": return summary
@@ -635,6 +636,19 @@ actor SampleServer: HTTPTransport {
         func count(_ field: String) -> Int { gaps.count { ($0["missing"] as? [String] ?? []).contains(field) } }
         return ["total": openDeals.count, "valueByCurrency": worth(openDeals), "stages": stages, "topDeals": [], "owners": [],
                 "missing": ["closeDate": count("closeDate"), "value": count("value"), "owner": 0, "organisation": 0, "deals": gaps] as Row]
+    }
+
+    /// The studio's first months with its agents.
+    private func yearReport(_ year: Int) -> Row {
+        let closed = closedSales(days: 365)
+        let (won, lost) = (closed["won"] as? Row ?? [:], closed["lost"] as? Row ?? [:])
+        let work = [("iris", 41), ("noah", 27), ("theo", 19), ("maya", 13), ("ada", 11)]
+        return ["year": year, "finished": 111, "finishedByMonth": [0, 0, 0, 0, 0, 0, 0, 0, 9, 21, 34, 47],
+                "busiestDay": ["date": "\(year)-12-09", "finished": 6] as Row,
+                "agents": work.map { id, count in ["agentId": id, "name": row("agents", id)?["name"] ?? id, "finished": count] as Row },
+                "decisions": ["count": 23, "medianSeconds": 1_500, "fastestSeconds": 20] as Row,
+                "deals": ["won": won["count"] ?? 0, "lost": lost["count"] ?? 0, "wonValueByCurrency": won["valueByCurrency"] ?? []] as Row,
+                "spentCents": 0]
     }
 
     private func closedSales(days: Double) -> Row {
