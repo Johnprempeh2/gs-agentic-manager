@@ -69,7 +69,10 @@ enum LookAround {
         var isWorking = true
         /// What to ask for in the enquiry to get one like it. None for the lead: every company has one.
         var area: GSAMEnquiry.Area?
+        var picture: String { (area?.look ?? GSAMEnquiry.leadLook).path }
     }
+
+    static func picture(_ name: String) -> String? { team.first { $0.name == name }?.picture }
 
     static let team: [Agent] = [
         .init(name: "Ada", role: "Lead", now: "Planning the day", detail: "Splits the work between agents, checks it, and brings you only what needs a person."),
@@ -100,6 +103,7 @@ struct LookAroundView: View {
     @State private var agent: String?
     @AppStorage(ThemeChoice.key) private var theme = ThemeChoice.greatstone
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -124,6 +128,8 @@ struct LookAroundView: View {
                         }
                     }
                     .transition(.opacity)
+                    // The largest text leaves little room between the bars, so only Next stays put.
+                    if typeSize.isAccessibilitySize { quiet("Open the whole app", onOpen) }
                 }
                 .scrollPosition($position)
                 .onChange(of: step) { position.scrollTo(edge: .top) }
@@ -181,7 +187,7 @@ struct LookAroundView: View {
     private var decide: some View {
         VStack(alignment: .leading, spacing: GS.Space.m) {
             HStack(spacing: GS.Space.s) {
-                Avatar(name: "Noah", size: 32)
+                Avatar(name: "Noah", imagePath: LookAround.picture("Noah"), size: 40)
                 Text("Noah · Sales").font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
                 Spacer()
                 if let approved {
@@ -241,7 +247,7 @@ struct LookAroundView: View {
                     .accessibilityLabel("You: \(question.ask)")
                 if index < answered {
                     HStack(alignment: .top, spacing: GS.Space.s) {
-                        Avatar(name: LookAround.lead, size: 32)
+                        Avatar(name: LookAround.lead, imagePath: LookAround.picture(LookAround.lead), size: 40)
                         Text(question.answer)
                             .font(GS.font(.subheadline)).foregroundStyle(GS.foreground)
                             .padding(GS.Space.l)
@@ -260,7 +266,7 @@ struct LookAroundView: View {
                         Spacer(minLength: GS.Space.s)
                         Image(systemName: "arrow.up.circle.fill").foregroundStyle(GS.primary)
                     }
-                    .padding(.horizontal, GS.Space.l)
+                    .padding(.horizontal, GS.Space.l).padding(.vertical, GS.Space.m)
                     .frame(minHeight: GS.Size.row)
                     .gsGlass(cornerRadius: GS.Radius.card, interactive: true)
                     .contentShape(Rectangle())
@@ -297,11 +303,8 @@ struct LookAroundView: View {
             Button { withAnimation(motion) { agent = agent == item.id ? nil : item.id } } label: {
                 VStack(alignment: .leading, spacing: GS.Space.s) {
                     HStack(spacing: GS.Space.m) {
-                        Avatar(name: item.name, size: 40, live: item.isWorking)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(item.name) · \(item.role)").font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
-                            Text(item.now).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
-                        }
+                        Avatar(name: item.name, imagePath: item.picture, size: 52, live: item.isWorking)
+                        if !typeSize.isAccessibilitySize { title(item) }
                         Spacer(minLength: 0)
                         if let area = item.area, picked.contains(area) {
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(GS.primary).accessibilityLabel("On your list")
@@ -309,6 +312,7 @@ struct LookAroundView: View {
                         Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(GS.mutedForeground)
                             .rotationEffect(.degrees(agent == item.id ? 180 : 0)).accessibilityHidden(true)
                     }
+                    if typeSize.isAccessibilitySize { title(item) }
                     if agent == item.id {
                         Text(item.detail).font(GS.font(.subheadline)).foregroundStyle(GS.foreground).multilineTextAlignment(.leading)
                     }
@@ -320,6 +324,14 @@ struct LookAroundView: View {
             .accessibilityHint(agent == item.id ? "" : "Says what it does")
             if agent == item.id, let area = item.area { pick(area, role: item.role) }
         }
+    }
+
+    private func title(_ item: LookAround.Agent) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(item.name) · \(item.role)").font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
+            Text(item.now).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
+        }
+        .multilineTextAlignment(.leading)
     }
 
     private func pick(_ area: GSAMEnquiry.Area, role: String) -> some View {
@@ -369,7 +381,7 @@ struct LookAroundView: View {
                     // The first step is the point of GSAM: decide something.
                     .disabled(step == .decide && approved == nil)
             }
-            quiet("Open the whole app", onOpen)
+            if !typeSize.isAccessibilitySize { quiet("Open the whole app", onOpen) }
         }
         .padding(.horizontal, GS.Space.margin)
         .padding(.vertical, GS.Space.s)

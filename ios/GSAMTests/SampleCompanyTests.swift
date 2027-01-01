@@ -23,6 +23,8 @@ struct SampleCompanyTests {
         #expect(company.id == id && company.name == LookAround.company)
         let agents = try await client.agents(companyId: id)
         #expect(agents.map(\.name) == LookAround.team.map(\.name))
+        // The gem a newcomer meets is the one they get when they ask for "one like this".
+        #expect(agents.map { $0.avatarUrl.flatMap(GemLook.init(path:)) } == LookAround.team.map { $0.area?.look ?? GSAMEnquiry.leadLook })
         #expect(agents.filter(\.isWorking).map(\.name) == LookAround.team.filter(\.isWorking).map(\.name))
         #expect(try await client.decisionsFeed(companyId: id).cards.count == 3)
         #expect(try await client.agentChats(companyId: id).count == 3)

@@ -45,7 +45,7 @@ struct TeamPictureCard: View {
                 GreatstoneMark(height: 22)
                 Text(picture.title).font(.custom(GS.Weight.bold.rawValue, fixedSize: 30)).foregroundStyle(GS.foreground)
                     .lineLimit(2).multilineTextAlignment(.center)
-                Text(picture.company).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.mutedForeground)
+                if !picture.company.isEmpty { Text(picture.company).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.mutedForeground) }
             }
             .minimumScaleFactor(0.6)
             Spacer(minLength: 0)
@@ -92,10 +92,10 @@ struct TeamPictureCard: View {
             .overlay(Circle().strokeBorder(GS.bubbleInBorder))
             .padding(.bottom, 4)
             Text(member.name).font(.custom(GS.Weight.bold.rawValue, fixedSize: size > 100 ? 17 : 12)).foregroundStyle(GS.foreground)
-                .minimumScaleFactor(0.7)
+                .minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
             if picture.showsJobs, let job = member.job, !job.isEmpty {
                 Text(job).font(.custom(GS.Weight.medium.rawValue, fixedSize: size > 100 ? 12 : 9)).foregroundStyle(GS.mutedForeground)
-                    .lineLimit(2).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(4).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.horizontal, 2)
@@ -112,7 +112,7 @@ struct TeamPictureCard: View {
 /// Makes the picture on this phone; it goes only where the person shares it.
 struct TeamPictureSheet: View {
     let rows: [AgentRow]
-    let client: GSAMClient
+    let client: GSAMClient?
     @State private var companyId: String
     @State private var picture: TeamPicture
     @State private var images: [String: UIImage] = [:]
@@ -125,6 +125,14 @@ struct TeamPictureSheet: View {
         let first = rows.first?.company
         _companyId = State(initialValue: first?.id ?? "")
         _picture = State(initialValue: TeamPicture(company: first?.name ?? "", members: TeamPicture.members(rows, companyId: first?.id ?? "")))
+    }
+
+    /// A team that is only an example: nothing to ask a server for.
+    init(picture: TeamPicture) {
+        rows = []
+        client = nil
+        _companyId = State(initialValue: "")
+        _picture = State(initialValue: picture)
     }
 
     private var companies: [Company] {
@@ -141,7 +149,7 @@ struct TeamPictureSheet: View {
                         Image(uiImage: made).resizable().scaledToFit()
                             .clipShape(.rect(cornerRadius: GS.Radius.card))
                             .shadow(color: GS.primary.opacity(0.2), radius: 20, y: 8)
-                            .accessibilityLabel("\(picture.title), \(picture.company): \(picture.members.map(\.name).formatted())")
+                            .accessibilityLabel("\([picture.title, picture.company].filter { !$0.isEmpty }.joined(separator: ", ")): \(picture.members.map(\.name).formatted())")
                     } else {
                         ProgressView().frame(height: 320)
                     }
@@ -160,7 +168,7 @@ struct TeamPictureSheet: View {
                         SettingsPicker("Company", selection: $companyId) { ForEach(companies) { Text($0.name).tag($0.id) } }
                     }
                     SettingsField(title: "Title", text: $picture.title)
-                    Toggle("Job titles", isOn: $picture.showsJobs)
+                    Toggle(client == nil ? "What they do" : "Job titles", isOn: $picture.showsJobs)
                     Toggle("Dark", isOn: $picture.dark)
                 } footer: {
                     Text("Made on this device. It goes only where you share it.")
@@ -183,7 +191,11 @@ struct TeamPictureSheet: View {
             await withTaskGroup(of: (String, UIImage?).self) { group in
                 for member in picture.members.prefix(TeamPicture.most) {
                     guard let path = member.picture else { continue }
-                    group.addTask { [client] in (member.id, await AvatarCache.shared.image(path: path, client: client)) }
+                    group.addTask { [client] in
+                        if let look = GemLook(path: path) { return (member.id, await AvatarCache.shared.draw(look, pixels: 512)) }
+                        guard let client else { return (member.id, nil) }
+                        return (member.id, await AvatarCache.shared.image(path: path, client: client))
+                    }
                 }
                 var found: [String: UIImage] = [:]
                 for await (id, image) in group { found[id] = image }

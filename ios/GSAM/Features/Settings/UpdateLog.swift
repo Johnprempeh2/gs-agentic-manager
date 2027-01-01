@@ -64,6 +64,14 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 231...231, date: "2027-01-01", headline: "Gems for people who are new",
+              changes: [
+                  "Look around first and Your own digital office show each agent with its own gem.",
+                  "An agent you ask for there looks like the one you met. Show a colleague makes a picture of the whole example team.",
+                  "In a team picture, names keep their size and long job titles get more room.",
+                  "Look around first is easier to read at the largest text sizes.",
+              ],
+              tags: [.team, .accessibility, .fixes], tryIt: nil),
         Build(builds: 230...230, date: "2027-01-01", headline: "A picture of your whole team",
               changes: [
                   "Make a team picture is at the end of Agents: your lead in front and everyone else below, ready to share.",
