@@ -70,6 +70,8 @@ struct DemoMode {
 
     /// The chat screen opens the first conversation once Messages loads.
     nonisolated(unsafe) static var opensFirstChat = false
+    /// `-GSAMStuck YES`: Ridge stopped on a problem, until it is tried again or marked as sorted.
+    nonisolated(unsafe) static var stuck = UserDefaults.standard.bool(forKey: "GSAMStuck")
     /// Messages opens this agent's chat once it loads.
     nonisolated(unsafe) static var opensAgentChat: String?
     /// Messages opens New message, with people as well as agents.
@@ -290,7 +292,7 @@ struct DemoMode {
         Self.opensLastTourCard = screen == .tourLast
         Self.showsCall = screen == .call
         Self.opensAgentProfile = [.agentProfile, .watch, .watchlive].contains(screen)
-        Self.profileDemo = [.agentProfile, .watch, .watchlive].contains(screen)
+        Self.profileDemo = [.agentProfile, .watch, .watchlive].contains(screen) || Self.stuck
         Self.opensWatch = screen == .watch || screen == .watchlive
         DemoWatch.acpx = screen == .watchlive
         Self.opensWeek = screen == .week
@@ -513,7 +515,15 @@ struct DemoTransport: HTTPTransport {
         } else if screen == .outbox, path.hasSuffix("/comments"), request.httpMethod == "POST" {
             // Tailscale is off for sending: the waiting message stays waiting.
             throw URLError(.cannotConnectToHost)
-        } else if path.hasSuffix("/pause") || path.hasSuffix("/resume") {
+        } else if DemoMode.stuck, path.hasSuffix("/agents") {
+            body = Self.agents.replacingOccurrences(of: #""role":"engineer","status":"idle""#, with: #""role":"engineer","status":"error""#)
+        } else if path.hasSuffix("/wakeup") {
+            DemoMode.stuck = false
+            body = #"{"id":"r10","status":"queued"}"#
+        } else if path.hasSuffix("/heartbeat-runs/r7") {
+            body = #"{"id":"r7","status":"failed","createdAt":"\#(DemoExtra.ago(9_260))","startedAt":"\#(DemoExtra.ago(9_240))","finishedAt":"\#(DemoExtra.ago(9_000))","errorCode":"provider_quota","error":"You've hit your limit · resets 9pm (Europe/London)","contextSnapshot":{"issueId":"t1"}}"#
+        } else if path.hasSuffix("/pause") || path.hasSuffix("/resume") || path.hasSuffix("/clear-error") {
+            DemoMode.stuck = false
             let paused = path.hasSuffix("/pause")
             let id = path.split(separator: "/").dropLast().last.map(String.init) ?? ""
             let rows = (try? JSONSerialization.jsonObject(with: Data(Self.agents.utf8)) as? [[String: Any]]) ?? []

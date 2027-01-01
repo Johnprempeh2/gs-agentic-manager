@@ -1297,9 +1297,9 @@ struct AgentChip: View {
                     Text(row.agent.name)
                         .font(GS.font(.subheadline, .bold))
                         .foregroundStyle(GS.foreground)
-                    Text(row.agent.isWorking ? "Working" : row.isPaused ? "Paused" : "Idle")
+                    Text(row.agent.statusLabel)
                         .font(GS.font(.caption))
-                        .foregroundStyle(row.agent.isWorking ? GS.live : GS.mutedForeground)
+                        .foregroundStyle(row.agent.isWorking ? GS.live : row.agent.status == "error" ? GS.destructive : GS.mutedForeground)
                 }
             }
             Text(row.current?.task.title ?? "No task started")

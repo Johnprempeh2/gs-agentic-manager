@@ -555,7 +555,7 @@ struct ChatView: View {
             return model.conversation.isWorking ? "\(lead) is working…" : "Focus session with \(lead)"
         }
         let what: String = switch model.conversation.kind {
-        case .agent: ChatHeader.subtitle(isWorking: model.conversation.isWorking, task: headerTask?.task.title)
+        case .agent: ChatHeader.subtitle(isWorking: model.conversation.isWorking, task: headerTask?.task.title, status: model.conversation.status)
         case .direct: "Direct message"
         case .group: "Group"
         }
@@ -1163,10 +1163,10 @@ extension ChatModel.Message.Status {
 
 /// The agent chat header's line under the name.
 enum ChatHeader {
-    /// "Working on Verify the December invoices", "Working now" or "Idle". One
-    /// line: a title's line breaks become spaces; the view truncates the rest.
-    static func subtitle(isWorking: Bool, task: String?) -> String {
-        guard isWorking else { return "Idle" }
+    /// "Working on Verify the December invoices", "Working now", or how it is ("Paused", "Needs help").
+    /// One line: a title's line breaks become spaces; the view truncates the rest.
+    static func subtitle(isWorking: Bool, task: String?, status: String? = nil) -> String {
+        guard isWorking else { return status ?? "Idle" }
         let title = task?.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
         return title.isEmpty ? "Working now" : "Working on \(title)"
     }

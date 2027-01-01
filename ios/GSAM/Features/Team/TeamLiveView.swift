@@ -682,7 +682,7 @@ private struct TeamLiveCard: View {
         if let task = node.task {
             return "Working on \(task.task.identifier.map { "\($0) " } ?? "")\(task.task.title)"
         }
-        if node.activity == .paused { return "Paused. Takes no new work." }
+        if let standstill = node.row.standstill { return standstill }
         let open = node.row.tasks.count
         return open == 0 ? "No open tasks" : "\(open) open task\(open == 1 ? "" : "s"), none started"
     }

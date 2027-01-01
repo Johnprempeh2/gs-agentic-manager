@@ -214,7 +214,7 @@ struct AgentRowView: View {
         if let current = row.current {
             return "\(current.task.identifier.map { "\($0) " } ?? "")\(current.task.title)"
         }
-        if row.isPaused { return "Paused. Takes no new work." }
+        if let standstill = row.standstill { return standstill }
         let open = row.tasks.count
         return open == 0 ? "No open tasks" : "\(open) open task\(open == 1 ? "" : "s"), none started"
     }
