@@ -210,7 +210,8 @@ private struct HireForm: View {
                 title: hired.waits ? "\(name) is waiting for approval" : "\(name) is hired",
                 symbol: hired.waits ? "hourglass" : "person.crop.circle.badge.checkmark",
                 message: hired.waits ? "Your company checks new hires. It is on the Desk."
-                    : isFirst ? "\(name) leads your team. It asks what you need, then suggests a plan and a team for you to approve." : "Say hello, or write its instructions first."
+                    : isFirst ? "\(name) leads your team. It asks what you need, then suggests a plan and a team for you to approve." : "Say hello, or write its instructions first.",
+                look: editor.draft.look
             ) {
                 Button {
                     if hired.waits {
@@ -250,8 +251,8 @@ private struct HireForm: View {
                     HStack(spacing: GS.Space.m) {
                         Avatar(name: "New agent", imagePath: look.path, size: 84, turns: true)
                         VStack(alignment: .leading, spacing: GS.Space.s) {
-                            Button { choosingLook = true } label: { Text("Choose its look").frame(maxWidth: .infinity, alignment: .leading) }
-                            Button { editor.draft.look = .random(shapes: shapes, not: look) } label: { Text("Surprise me").frame(maxWidth: .infinity, alignment: .leading) }
+                            Button { choosingLook = true } label: { Text("Choose its look").multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }
+                            Button { editor.draft.look = .random(shapes: shapes, not: look) } label: { Text("Surprise me").multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }
                         }
                         .buttonStyle(.borderless)
                     }

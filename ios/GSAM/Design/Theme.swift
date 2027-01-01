@@ -418,6 +418,8 @@ struct GSEmptyState<Actions: View>: View {
     let title: String
     let symbol: String
     let message: String
+    /// An agent's gem in place of the symbol.
+    var look: GemLook?
     @ViewBuilder var actions: () -> Actions
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -425,8 +427,10 @@ struct GSEmptyState<Actions: View>: View {
         VStack(spacing: 10) {
             // At the largest text sizes the words need the room.
             if !typeSize.isAccessibilitySize {
-                EmptyStateGlyph(symbol: symbol)
-                    .padding(.bottom, 6)
+                Group {
+                    if let look { Avatar(name: title, imagePath: look.path, size: 116, turns: true) } else { EmptyStateGlyph(symbol: symbol) }
+                }
+                .padding(.bottom, 6)
             }
             Text(title)
                 .font(GS.font(.title3, .bold))

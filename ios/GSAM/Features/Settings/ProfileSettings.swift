@@ -121,7 +121,7 @@ private struct ProfileForm: View {
                             try await client.setProfilePhoto(profile, companyId: companyId, photo)
                             await reload()
                         }
-                        Button { makingGem = true } label: { Text("Make a gem").frame(maxWidth: .infinity, alignment: .leading) }
+                        Button { makingGem = true } label: { Text("Make a gem").multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }
                         if profile.image != nil {
                             SettingsActionButton(title: "Remove picture", runner: runner, role: .destructive, question: "Remove your picture?") {
                                 _ = try await client.updateProfile(name: profile.name ?? "", image: nil)

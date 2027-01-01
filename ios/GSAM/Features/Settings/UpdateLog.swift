@@ -68,6 +68,7 @@ enum UpdateLog {
               changes: [
                   "Your profile has Make a gem. Pick a shape, colour, style, face or symbol, and it becomes your picture for your team and your agents.",
                   "Hiring an agent shows its look first. Choose it yourself, or let Surprise me try another.",
+                  "A new agent greets you with its gem once it is hired, and so does a chat with no messages yet. Both turn under your finger.",
               ],
               tags: [.team, .settings], tryIt: .open("gsam://settings/profile")),
         Build(builds: 228...228, date: "2027-01-01", headline: "Gems that turn, and your own photo",
