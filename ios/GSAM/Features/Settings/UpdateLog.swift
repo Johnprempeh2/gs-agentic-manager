@@ -64,6 +64,14 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 241...241, date: "2027-01-01", headline: "Today tells you who needs help",
+              changes: [
+                  "When an agent has stopped on a problem, Today says so by name. Tap it for the reason.",
+                  "Your team on Today shows who needs help first, then who is working.",
+                  "A paused agent sleeps in the widgets too.",
+                  "With large text, the signs on Today's rows stay inside their circles.",
+              ],
+              tags: [.today, .team, .widgets, .accessibility]),
         Build(builds: 240...240, date: "2027-01-01", headline: "See who is stuck, and why",
               changes: [
                   "An agent that stopped on a problem looks worried, in every list and chat.",

@@ -271,6 +271,7 @@ struct TodayView: View {
         case .briefing: if hero != .briefing, !agents.noneYet { BriefingCard(session: session, agents: agents, compact: true) }
         // In the grouped card; `grouped(_:)` draws them.
         case .away: awayRow
+        case .stuck: stuckRow
         case .team: teamRow
         case .tasks: yourTasks
         case .meetings: MeetingsCard(session: session, agents: agents) { go(.calendar) }
@@ -328,6 +329,24 @@ struct TodayView: View {
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
+        }
+    }
+
+    /// There only while an agent is stopped on a problem: to its page, or to the team for more than one.
+    @ViewBuilder
+    private var stuckRow: some View {
+        let stuck = agents.stuck
+        if let line = TeamToday.stuckLine(stuck.map(\.agent.name)), let first = stuck.first {
+            Button { if stuck.count == 1 { path.append(first) } else { path.append(TodayRoute.agents) } } label: {
+                TodayRow(symbol: "exclamationmark.bubble", title: line.title, detail: line.detail) {
+                    Avatar(name: first.agent.name, imagePath: first.agent.avatarPath, size: GS.Size.icon)
+                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(GS.mutedForeground)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(line.title), \(line.detail)")
+            .accessibilityAddTraits(.isButton)
         }
     }
 
@@ -864,7 +883,7 @@ struct TodayView: View {
     @ViewBuilder
     private var workingNow: some View {
         if case let .loaded(rows) = agents.state, !rows.isEmpty {
-            let ordered = rows.sorted { ($0.agent.isWorking ? 0 : 1, $0.agent.name) < ($1.agent.isWorking ? 0 : 1, $1.agent.name) }
+            let ordered = TeamToday.ordered(rows)
             section("Your team", trailing: "All") { path.append(TodayRoute.agents) }
             ScrollView(.horizontal) {
                 HStack(spacing: 10) {
@@ -992,11 +1011,11 @@ enum TodayRoute: Hashable {
 /// Today's sections, top to bottom: John's own work first, then the
 /// agents folded into one card, then the rest.
 enum TodaySection: CaseIterable {
-    case header, firstRun, hero, decideNext, plan, pickUp, year, briefing, away, team, tasks, meetings, deals, goals, intelligence, week, alerts, unread, workspace, spend
+    case header, firstRun, hero, decideNext, plan, pickUp, year, briefing, away, stuck, team, tasks, meetings, deals, goals, intelligence, week, alerts, unread, workspace, spend
     static let order = allCases
 
     /// Compact rows that share one card when they sit next to each other.
-    static let grouped: Set<TodaySection> = [.away, .team, .tasks, .meetings, .deals, .goals, .intelligence]
+    static let grouped: Set<TodaySection> = [.away, .stuck, .team, .tasks, .meetings, .deals, .goals, .intelligence]
 
     /// `order` as Today draws it: each grouped run one block (one card), every other section its own.
     static func blocks(_ order: [TodaySection]) -> [[TodaySection]] {
@@ -1043,6 +1062,7 @@ struct TodayRow<Trailing: View>: View {
         HStack(spacing: GS.Space.m) {
             Image(systemName: symbol)
                 .font(GS.font(.subheadline, .semibold))
+                .dynamicTypeSize(...DynamicTypeSize.xLarge) // it sits in a circle that does not grow
                 .foregroundStyle(GS.primary)
                 .frame(width: GS.Size.icon, height: GS.Size.icon)
                 .background(Circle().fill(GS.limeWash))
@@ -1077,6 +1097,21 @@ enum TeamToday {
     static func toggle(_ open: Bool, defaults: UserDefaults = .standard) -> Bool {
         defaults.set(!open, forKey: openKey)
         return !open
+    }
+
+    /// Who needs a hand first, then who works, then the rest by name.
+    static func ordered(_ rows: [AgentRow]) -> [AgentRow] {
+        func rank(_ row: AgentRow) -> Int { row.agent.status == "error" ? 0 : row.agent.isWorking ? 1 : 2 }
+        return rows.sorted { (rank($0), $0.agent.name) < (rank($1), $1.agent.name) }
+    }
+
+    /// The row for who needs help: one by name, more as a count with the names under it.
+    static func stuckLine(_ names: [String]) -> (title: String, detail: String)? {
+        switch names.count {
+        case 0: nil
+        case 1: ("\(names[0]) needs help", "Stopped on a problem")
+        default: ("\(names.count) agents need help", names.formatted(.list(type: .and)))
+        }
     }
 
     /// "3 agents working · 12 tasks moved today · 2 blocked": agents always,

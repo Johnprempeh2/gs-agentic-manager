@@ -64,6 +64,12 @@ final class AgentsModel: FreshLoading {
         return rows.filter { $0.agent.isWorking }.count
     }
 
+    /// Agents that stopped on a problem.
+    var stuck: [AgentRow] {
+        guard case let .loaded(rows) = state else { return [] }
+        return rows.filter { $0.agent.status == "error" }
+    }
+
     /// Nil when the team is not loaded.
     var knownWorking: Int? {
         if case .loaded = state { workingCount } else { nil }

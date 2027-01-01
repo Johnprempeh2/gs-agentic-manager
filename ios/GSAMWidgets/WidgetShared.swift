@@ -482,6 +482,8 @@ struct WAgent: Decodable, Sendable {
     /// The gem at widget size, as the app asks for it.
     var avatarPath: String? {
         guard let avatarUrl, var parts = URLComponents(string: avatarUrl) else { return nil }
+        // A paused agent's gem sleeps, as in the app. The server draws that one.
+        if isPaused { parts.path = parts.path.replacing(".rest.png", with: ".sleepy.png") }
         parts.queryItems = [URLQueryItem(name: "size", value: "96"), URLQueryItem(name: "scale", value: "2")]
         return parts.string
     }
