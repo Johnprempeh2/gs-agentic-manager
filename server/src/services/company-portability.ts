@@ -1,4 +1,4 @@
-import { agentAppearanceSchema } from "@greatstone/shared";
+import { agentAppearanceSchema, withAgentPhoto } from "@greatstone/shared";
 import { createHash, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { execFile } from "node:child_process";
@@ -139,6 +139,11 @@ async function mapWithConcurrency<T, R>(
 }
 
 /** Build OrgNode tree from manifest agent list (slug + reportsToSlug). */
+/** A photo is a file of one company, so a bundle carries the gem under it instead. */
+function portableAppearance<T extends import("@greatstone/shared").AgentAppearance | null | undefined>(appearance: T) {
+  return appearance?.characterVersion === "gem-v2" && appearance.photo ? withAgentPhoto(appearance) : appearance;
+}
+
 function buildOrgTreeFromManifest(agents: CompanyPortabilityManifest["agents"]): OrgNode[] {
   const ROLE_LABELS: Record<string, string> = {
     ceo: "Chief Executive", cto: "Technology", cmo: "Marketing",
@@ -3243,7 +3248,7 @@ function buildManifestFromPackageFiles(
       role: asString(extension.role) ?? asString(frontmatter.role) ?? "agent",
       title,
       icon: asString(extension.icon),
-      appearance: extension.appearance == null ? undefined : agentAppearanceSchema.parse(extension.appearance),
+      appearance: extension.appearance == null ? undefined : portableAppearance(agentAppearanceSchema.parse(extension.appearance)),
       capabilities: asString(extension.capabilities),
       reportsToSlug: asString(frontmatter.reportsTo) ?? asString(extension.reportsTo),
       reportsToExistingAgentId: asString(extension.reportsToExistingAgentId),
@@ -4300,7 +4305,7 @@ export function companyPortabilityService(db: Db, storage?: StorageService) {
         const extension = stripEmptyValues({
           role: agent.role !== "agent" ? agent.role : undefined,
           icon: agent.icon ?? null,
-          appearance: agent.appearance,
+          appearance: portableAppearance(agent.appearance),
           capabilities: agent.capabilities ?? null,
           adapter: {
             type: agent.adapterType,

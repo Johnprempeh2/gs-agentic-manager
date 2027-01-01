@@ -598,6 +598,7 @@ import {
   createProjectLinkSchema,
   updateCaseContactSchema,
 } from "./pipelines-schemas.js";
+import { wakeClaudeChatSchema } from "./claude-wake.js";
 
 type JsonSchema = Record<string, unknown>;
 type OpenApiResponse = Record<string, unknown>;
@@ -4308,6 +4309,23 @@ registry.registerPath({
   summary: "What reviewed decisions say about a person's judgement: hit rate, calibration, categories, lessons and advice",
   request: { query: z.object({ userId: z.string().optional() }) },
   responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/claude-chats/status",
+  tags: ["agents"],
+  summary: "Whether this server can wake a Claude chat (a Claude scheduled task's fire URL and token are set)",
+  responses: { 200: r.ok(), 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/me/claude-chats",
+  tags: ["agents"],
+  summary: "Wake a new Claude chat with a brief, through the owner's Claude scheduled task; returns the chat's claude.ai link",
+  request: { body: { content: { "application/json": { schema: wakeClaudeChatSchema } } } },
+  responses: { 201: r.ok(), 401: r.unauthorized, 409: r.conflict, 422: r.unprocessable, 429: r.ok(), 502: r.ok() },
 });
 
 registry.registerPath({
@@ -8880,6 +8898,18 @@ registry.registerPath({
   summary: "This week at the company: finished work by agent, stuck tasks, pipeline moves, what needs the caller and spend by agent",
   request: { params: z.object({ companyId: z.string() }) },
   responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/year-report",
+  tags: ["inbox"],
+  summary: "A calendar year (UTC) in totals: finished work by month and agent, the caller's decisions, deals won and lost, and spend",
+  request: {
+    params: z.object({ companyId: z.string() }),
+    query: z.object({ year: z.coerce.number().int().min(2000).optional() }),
+  },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
 });
 
 registry.registerPath({

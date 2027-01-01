@@ -2,7 +2,9 @@
 // Makes a throwaway checkout of a pull request, branch, tag or commit for a
 // big-change or ready check (GRE-8852), so Flint and Keystone stop building one
 // by hand on every check. It fetches the ref from origin, adds a detached
-// checkout at <dest> and runs `pnpm install --frozen-lockfile` there.
+// checkout at <dest> and runs `pnpm install --frozen-lockfile` there, then
+// builds @greatstone/shared and @greatstone/plugin-sdk, whose dist/ is not in
+// git, so vitest can resolve them (GRE-10562).
 //
 //   pnpm pr:scratch-checkout <ref> <dest> [--no-install]
 //
@@ -26,12 +28,13 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const USAGE = `usage: pnpm pr:scratch-checkout <ref> <dest> [--no-install]
 
 Makes a detached checkout of <ref> at <dest> for a throwaway check, then runs
-pnpm install --frozen-lockfile in it.
+pnpm install --frozen-lockfile in it and builds @greatstone/shared and
+@greatstone/plugin-sdk (their dist/ is not in git; vitest needs it).
 
   <ref>         pull request number (1530 or #1530), branch, tag or commit
   <dest>        new or empty folder inside $GSAM_RUN_SCRATCH_DIR
                 (or $GSAM_SCRATCH_DIR); never under .gsam/worktrees/ or ~/GSAM
-  --no-install  skip pnpm install
+  --no-install  skip pnpm install and the package build
   --help        show this text
 
 Writes <dest>/.gsam/.env (an isolated instance kept inside <dest>) when it is
@@ -190,7 +193,11 @@ export function main(argv = process.argv.slice(2), { env = process.env, home = h
   const { commit, label } = resolveRef(args.ref, run);
   run("git", ["worktree", "add", "--detach", dest, commit]);
   const { envPath, written } = writeScratchEnv(dest, { name: `scratch ${label}` });
-  if (args.install) run("pnpm", ["install", "--frozen-lockfile"], { cwd: dest, inherit: true });
+  if (args.install) {
+    run("pnpm", ["install", "--frozen-lockfile"], { cwd: dest, inherit: true });
+    // The same step CI runs before vitest; it builds shared, then plugin-sdk.
+    run("pnpm", ["--filter", "@greatstone/plugin-sdk", "ensure-build-deps"], { cwd: dest, inherit: true });
+  }
   log(`scratch checkout of ${label}`);
   log(`  path    ${dest}`);
   log(`  commit  ${commit}`);

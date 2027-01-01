@@ -405,4 +405,33 @@ describeEmbeddedPostgres("documentService system issue documents", () => {
       lockedAt: null,
     }));
   });
+
+  it("refuses a key that is another document's id instead of creating a shadow copy", async () => {
+    const { issueId } = await createIssueWithDocuments();
+    const plan = (await svc.getIssueDocumentByKey(issueId, "plan"))!;
+
+    await expect(svc.upsertIssueDocument({
+      issueId,
+      key: plan.id,
+      format: "markdown",
+      body: "# Written to the id",
+    })).rejects.toMatchObject({
+      status: 422,
+      message: expect.stringContaining('Use the key "plan"'),
+      details: { key: plan.id, documentKey: "plan" },
+    });
+
+    const docs = await svc.listIssueDocuments(issueId);
+    expect(docs.map((doc) => doc.key)).toEqual(["plan"]);
+
+    // A UUID-shaped key that is no document's id stays allowed.
+    const unrelated = randomUUID();
+    const created = await svc.upsertIssueDocument({
+      issueId,
+      key: unrelated,
+      format: "markdown",
+      body: "# Unrelated",
+    });
+    expect(created.document.key).toBe(unrelated);
+  });
 });

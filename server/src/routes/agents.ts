@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { resolveAgentAppearance, agentAvatarUrl, HEARTBEAT_RUN_STATUSES } from "@greatstone/shared";
+import { resolveAgentAppearance, agentPictureUrl, HEARTBEAT_RUN_STATUSES } from "@greatstone/shared";
 import { listOpenRouterModels } from "../services/openrouter-models.js";
 import { prepareManagedAiRuntime, assertManagedAiProjectAuth, stripAiAuthBindings } from "../services/ai-connection-runtime.js";
 import { assertAgentAuthorizedSecretRefs } from "../services/agent-secret-bindings.js";
@@ -5325,8 +5325,9 @@ export function agentRoutes(
       await assertBoardCanManageAgentsForCompany(req, existing.companyId);
     }
 
+    // canConfigureAgents stays in permissionFlags so a revocation is saved on
+    // the agent and the root agent's default grants keep it off (upstream #28316).
     const {
-      canConfigureAgents,
       canChangeSkills,
       canContributeMemory,
       canApproveMemory,
@@ -5406,7 +5407,7 @@ export function agentRoutes(
     }
     const grantedByUserId = req.actor.type === "board" ? (req.actor.userId ?? null) : null;
     const changeGrants: Array<[PermissionKey, boolean | undefined]> = [
-      ["agents:configure", canConfigureAgents],
+      ["agents:configure", req.body.canConfigureAgents],
       ["skills:create", canChangeSkills],
     ];
     for (const [permissionKey, enabled] of changeGrants) {
@@ -5518,7 +5519,7 @@ export function agentRoutes(
         canCreateAgents: agent.permissions?.canCreateAgents ?? false,
         canCreateSkills: agent.permissions?.canCreateSkills ?? true,
         canAssignTasks: effectiveCanAssignTasks,
-        ...(typeof canConfigureAgents === "boolean" ? { canConfigureAgents } : {}),
+        ...(typeof req.body.canConfigureAgents === "boolean" ? { canConfigureAgents: req.body.canConfigureAgents } : {}),
         ...(typeof canChangeSkills === "boolean" ? { canChangeSkills } : {}),
         trustPreset: agent.permissions?.trustPreset ?? "standard",
       },
@@ -7412,7 +7413,7 @@ export function agentRoutes(
       res.json(await runRedactions.redactForRuns(companyId, await Promise.all(rows.map(async (run) => ({
         ...heartbeat.decorateActiveRunStatus(run),
         agentAppearance: resolveAgentAppearance(run.agentAppearance, run.agentId),
-        avatarUrl: agentAvatarUrl(resolveAgentAppearance(run.agentAppearance, run.agentId), 512),
+        avatarUrl: agentPictureUrl(resolveAgentAppearance(run.agentAppearance, run.agentId)),
         execution: projections.get(run.id) ?? null,
         outputSilence: await heartbeat.buildRunOutputSilence(run),
       })))));
@@ -7423,7 +7424,7 @@ export function agentRoutes(
     res.json(await runRedactions.redactForRuns(companyId, await Promise.all(liveRuns.map(async (run) => ({
       ...heartbeat.decorateActiveRunStatus(run),
         agentAppearance: resolveAgentAppearance(run.agentAppearance, run.agentId),
-        avatarUrl: agentAvatarUrl(resolveAgentAppearance(run.agentAppearance, run.agentId), 512),
+        avatarUrl: agentPictureUrl(resolveAgentAppearance(run.agentAppearance, run.agentId)),
         execution: projections.get(run.id) ?? null,
       outputSilence: await heartbeat.buildRunOutputSilence(run),
     })))));
@@ -8059,7 +8060,7 @@ export function agentRoutes(
     res.json(await Promise.all(liveRuns.map(async (run) => ({
       ...heartbeat.decorateActiveRunStatus(run, { companyId: issue.companyId, issueId: issue.id }),
       agentAppearance: resolveAgentAppearance(run.agentAppearance, run.agentId),
-      avatarUrl: agentAvatarUrl(resolveAgentAppearance(run.agentAppearance, run.agentId), 512),
+      avatarUrl: agentPictureUrl(resolveAgentAppearance(run.agentAppearance, run.agentId)),
       execution: projections.get(run.id) ?? null,
       outputSilence: await heartbeat.buildRunOutputSilence({ ...run, companyId: issue.companyId }),
     }))));

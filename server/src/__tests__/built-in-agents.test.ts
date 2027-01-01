@@ -27,6 +27,7 @@ import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
+import { accessService } from "../services/access.ts";
 import { agentInstructionsService } from "../services/agent-instructions.ts";
 import { agentService } from "../services/agents.ts";
 import { approvalService } from "../services/approvals.ts";
@@ -700,6 +701,35 @@ describeEmbeddedPostgres("built-in agents", () => {
         scope: { requiresChangeGrant: true },
       })).resolves.toMatchObject({ allowed: true, reason: "allow_direct_change" });
     }
+  });
+
+  it("keeps board-revoked root CEO default grants revoked across startup reconcile", async () => {
+    const companyId = await seedCompany({ requireApproval: false });
+    const agentsSvc = agentService(db);
+    const root = await agentsSvc.create(companyId, {
+      name: "CEO",
+      role: "ceo",
+      status: "idle",
+      adapterType: "codex_local",
+      adapterConfig: {},
+      runtimeConfig: {},
+      permissions: {},
+    });
+    await reconcileBuiltInAgentsOnStartup(db);
+    expect(await permissionKeysForAgent(root.id)).toEqual(expect.arrayContaining(["agents:configure", "skills:create"]));
+
+    // What PATCH /agents/:id/permissions does for canConfigureAgents: false.
+    await agentsSvc.updatePermissions(root.id, { canCreateAgents: true, canConfigureAgents: false });
+    await accessService(db).setPrincipalPermission(companyId, "agent", root.id, "agents:configure", false, null);
+
+    await reconcileBuiltInAgentsOnStartup(db);
+    const revokedKeys = await permissionKeysForAgent(root.id);
+    expect(revokedKeys).not.toContain("agents:configure");
+    expect(revokedKeys).toContain("skills:create");
+
+    await agentsSvc.updatePermissions(root.id, { canCreateAgents: true, canConfigureAgents: true });
+    await reconcileBuiltInAgentsOnStartup(db);
+    expect(await permissionKeysForAgent(root.id)).toEqual(expect.arrayContaining(["agents:configure", "skills:create"]));
   });
 
   it("recreates missing managed resource bindings idempotently during concurrent reconcile", async () => {
