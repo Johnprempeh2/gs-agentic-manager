@@ -121,6 +121,19 @@ import FoundationModels
         #expect(bullets.first?.kind == .decided)
     }
 
+    /// Real answers of the on-device model.
+    @Test func bulletsLeaveOutRepeatsAndFiller() {
+        let twice = ChatSummary(decided: ["Noah finished the Lumen Events proposal."],
+                                doing: ["Noah finished the Lumen Events proposal.", "Iris is answering two booking emails."],
+                                waitingOnYou: ["Approve the Lumen Events proposal before noon."])
+        #expect(CatchUp.bullets(twice).map(\.text) == [
+            "Noah finished the Lumen Events proposal.", "Iris is answering two booking emails.", "Approve the Lumen Events proposal before noon.",
+        ])
+        #expect(CatchUp.bullets(twice).first?.kind == .doing)
+        let filler = ChatSummary(decided: ["Go with 1,000", "No other choices"], doing: ["Nothing other than the lunch moved.", "No other tasks mentioned."], waitingOnYou: ["None.", "nothing"])
+        #expect(CatchUp.bullets(filler).map(\.text) == ["Go with 1,000", "Nothing other than the lunch moved."])
+    }
+
     // MARK: Errors
 
     struct Boom: Error {}

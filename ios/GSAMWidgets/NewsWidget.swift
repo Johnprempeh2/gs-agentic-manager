@@ -52,7 +52,7 @@ extension WidgetAPI {
             }
             return .none
         } catch {
-            return .failed
+            return error.isSignedOut ? .signedOut : .failed
         }
     }
 }

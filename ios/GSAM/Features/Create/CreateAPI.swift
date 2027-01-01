@@ -66,9 +66,10 @@ extension GSAMClient {
         return try await send("POST", "/api/companies/\(companyId)/projects", body: body)
     }
 
-    func createGoal(companyId: String, title: String, description: String?) async throws -> WSGoal {
+    func createGoal(companyId: String, title: String, description: String?, targetDate: String?) async throws -> WSGoal {
         var body = ["title": title]
         body["description"] = description
+        body["targetDate"] = targetDate
         return try await send("POST", "/api/companies/\(companyId)/goals", body: body)
     }
 

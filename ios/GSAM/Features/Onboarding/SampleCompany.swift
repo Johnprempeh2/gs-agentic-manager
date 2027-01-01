@@ -195,7 +195,7 @@ actor SampleServer: HTTPTransport {
         case "GET goals/*/check-ins": return rows("checkIns").filter { $0["goal"] as? String == call.id(1) }.reversed() as [Row]
         case "POST goals/*/check-ins":
             return add("checkIns", call.body, ["goal": call.id(1), "authorUserId": "sam", "createdAt": Self.stamp(now())])
-        case "POST companies/*/goals": return add("goals", call.body, ["level": "team", "status": "active"])
+        case "POST companies/*/goals": return add("goals", call.body, ["level": "task", "status": "planned"])
         case "GET companies/*/deliverables":
             let project = call.query["projectId"], words = call.query["q"]?.lowercased() ?? ""
             let found = rows("deliverables").map(deliverable).filter {

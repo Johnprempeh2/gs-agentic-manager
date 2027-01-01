@@ -39,7 +39,7 @@ struct TasksView: View {
                 .animation(.snappy, value: model.lastMove)
                 .task(id: model.lastMove) {
                     guard let move = model.lastMove else { return }
-                    try? await Task.sleep(for: .seconds(move.rows.count > 1 ? 10 : 5))
+                    try? await Task.sleep(for: .seconds(max(GSUndoBar.seconds, move.rows.count > 1 ? 10 : 0)))
                     if !Task.isCancelled { model.lastMove = nil }
                 }
                 .gsScreen(segment == nil ? "Tasks" : "Projects", trailing: {

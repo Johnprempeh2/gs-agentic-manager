@@ -41,6 +41,9 @@ final class SettingsEditor<Draft: Equatable> {
         }
     }
 
+    /// Something beside the save did not work; what was typed stays.
+    func fail(_ error: Error) { phase = .failed(settingsReason(error)) }
+
     /// Sets both sides, after reading the server again.
     func reset(to value: Draft) {
         saved = value

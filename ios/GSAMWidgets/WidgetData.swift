@@ -76,7 +76,7 @@ enum WidgetAPI {
             let cards = try await decisions(credential, companies(credential)).filter { !approvalsOnly || $0.card.isApproval }
             return NeedsYou(count: cards.count, top: cards.first?.card, topCompanyId: cards.first?.companyId, signedIn: true, failed: false)
         } catch {
-            return NeedsYou(count: 0, top: nil, topCompanyId: nil, signedIn: true, failed: true)
+            return NeedsYou(count: 0, top: nil, topCompanyId: nil, signedIn: !error.isSignedOut, failed: !error.isSignedOut)
         }
     }
 
@@ -110,7 +110,7 @@ enum WidgetAPI {
             }
             return WTeam(members: members)
         } catch {
-            return WTeam(failed: true)
+            return WTeam(signedIn: !error.isSignedOut, failed: !error.isSignedOut)
         }
     }
 
@@ -129,7 +129,7 @@ enum WidgetAPI {
             }
             return WTeam(members: [member])
         } catch {
-            return WTeam(failed: true)
+            return WTeam(signedIn: !error.isSignedOut, failed: !error.isSignedOut)
         }
     }
 
@@ -151,7 +151,7 @@ enum WidgetAPI {
             let needsYou = NeedsYou(count: cards.count, top: cards.first?.card, topCompanyId: cards.first?.companyId, signedIn: true, failed: false)
             return (needsYou, working, blocked)
         } catch {
-            return (NeedsYou(count: 0, top: nil, topCompanyId: nil, signedIn: true, failed: true), 0, 0)
+            return (NeedsYou(count: 0, top: nil, topCompanyId: nil, signedIn: !error.isSignedOut, failed: !error.isSignedOut), 0, 0)
         }
     }
 
@@ -174,7 +174,7 @@ enum WidgetAPI {
             }
             return totals.map(SalesEntry.State.totals) ?? .notOffered
         } catch {
-            return .failed
+            return error.isSignedOut ? .signedOut : .failed
         }
     }
 

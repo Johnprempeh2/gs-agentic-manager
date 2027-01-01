@@ -247,7 +247,7 @@ struct GoalWatchView: View {
         }
     }
 
-    /// What settles it: a word on a quiet goal, the end or a new date for a late one. The lead's view on any that is in trouble.
+    /// What settles it: a word on a quiet goal, the end for one that got there, a new date for a late or close one. The lead's view on any that is in trouble.
     private func action(_ row: GoalWatch.Row) -> some View {
         GSAdaptiveStack(spacing: GS.Space.l) {
             let goal = row.goal
@@ -255,11 +255,11 @@ struct GoalWatchView: View {
                 WatchAction(label: "Check in", symbol: "text.bubble", spoken: "Check in on \(goal.title)") { checkingIn = goal }
             } else if row.isReached {
                 WatchAction(label: "Mark as achieved", symbol: "checkmark.circle", spoken: "Mark \(goal.title) as achieved") { Task { await model.markAchieved(goal) } }
-            } else if row.kind == .late {
-                NewDateMenu(about: goal.title, now: model.session.client.now()) { day in Task { await model.move(goal, to: day) } }
+            } else if row.kind == .late || row.kind == .soon {
+                NewDateMenu(about: goal.title, now: model.session.client.now(), due: goal.targetDate) { day in Task { await model.move(goal, to: day) } }
             }
             if row.kind != .quiet, let askAbout, let (lead, company) = askAbout.lead(companyId: row.company.id), company.id == row.company.id {
-                WatchAction(label: row.kind == .late ? "Ask \(lead.name)" : "Ask \(lead.name) what to do", symbol: "sparkles",
+                WatchAction(label: row.kind == .behind ? "Ask \(lead.name) what to do" : "Ask \(lead.name)", symbol: "sparkles",
                             spoken: "Ask \(lead.name) what to do about \(goal.title)") { askAbout.ask(row.question) }
                     .accessibilityHint("Opens the chat with the words written. Nothing is sent.")
             }
@@ -333,10 +333,12 @@ struct WatchAction: View {
     }
 }
 
-/// A new date for something late: three near ones, or any day from tomorrow.
+/// A new date for something late or close: three near ones, or any day from tomorrow.
 struct NewDateMenu: View {
     let about: String
     let now: Date
+    /// The date it has now. While that is still to come, the near ones count on from it.
+    var due: String?
     let move: (_ day: String) -> Void
     @State private var choosing = false
     @State private var day = Date.now
@@ -344,14 +346,14 @@ struct NewDateMenu: View {
 
     var body: some View {
         Menu {
-            ForEach([(7, "In a week"), (14, "In two weeks"), (30, "In 30 days")], id: \.0) { days, label in
-                let day = TaskEditSheet.day(date(in: days))
-                Button { move(day) } label: {
-                    Text(label)
-                    Text(WSDay.label(day) ?? day)
+            let choices = Self.choices(now: now, due: due)
+            ForEach(choices, id: \.day) { choice in
+                Button { move(choice.day) } label: {
+                    Text(choice.label)
+                    Text(WSDay.label(choice.day) ?? choice.day)
                 }
             }
-            Button("Another day") { (day, choosing) = (date(in: 7), true) }
+            Button("Another day") { (day, choosing) = (TaskEditSheet.date(choices[0].day) ?? now, true) }
         } label: {
             WatchAction.Face(label: "New date", symbol: "calendar")
         }
@@ -365,13 +367,19 @@ struct NewDateMenu: View {
                 (picked, choosing) = (TaskEditSheet.day(day), false)
             } fields: {
                 SettingsSection {
-                    DatePicker("New date", selection: $day, in: date(in: 1)..., displayedComponents: .date).datePickerStyle(.graphical)
+                    DatePicker("New date", selection: $day, in: (Calendar.current.date(byAdding: .day, value: 1, to: now) ?? now)..., displayedComponents: .date).datePickerStyle(.graphical)
                 } header: { Text(about) }
             }
         }
     }
 
-    private func date(in days: Int) -> Date { Calendar.current.date(byAdding: .day, value: days, to: now) ?? now }
+    static func choices(now: Date, due: String?) -> [(label: String, day: String)] {
+        let ahead = due.flatMap(WSDay.date).flatMap { $0 > now ? $0 : nil }
+        let labels = ahead == nil ? ["In a week", "In two weeks", "In 30 days"] : ["A week later", "Two weeks later", "30 days later"]
+        return zip(labels, [7, 14, 30]).map { label, days in
+            (label, TaskEditSheet.day(Calendar.current.date(byAdding: .day, value: days, to: ahead ?? now) ?? now))
+        }
+    }
 }
 
 /// What was just settled from a list, and the way back.
@@ -390,10 +398,8 @@ extension View {
         .animation(.snappy, value: change.wrappedValue)
         .sensoryFeedback(.success, trigger: change.wrappedValue) { _, new in new != nil }
         .task(id: change.wrappedValue) {
-            guard let last = change.wrappedValue else { return }
-            AccessibilityNotification.Announcement(last.said).post()
-            // Longer for somebody who has to find Undo by ear.
-            try? await Task.sleep(for: .seconds(UIAccessibility.isVoiceOverRunning ? 20 : 6))
+            guard change.wrappedValue != nil else { return }
+            try? await Task.sleep(for: .seconds(GSUndoBar.seconds))
             if !Task.isCancelled { change.wrappedValue = nil }
         }
         .alert("That did not work", isPresented: Binding(get: { failure.wrappedValue != nil }, set: { if !$0 { failure.wrappedValue = nil } })) {

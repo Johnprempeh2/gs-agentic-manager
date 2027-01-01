@@ -204,6 +204,7 @@ struct NewGoalSheet: View {
     @State private var companyId: String
     @State private var title = ""
     @State private var details = ""
+    @State private var due = ""
     @State private var saving = false
     @State private var failure: String?
     @FocusState private var focused: Bool
@@ -217,7 +218,7 @@ struct NewGoalSheet: View {
     private var problem: String? { CreateCheck.problem([("a title", title)]) }
 
     var body: some View {
-        CreateSheet(title: "New goal", problem: problem, failure: failure, saving: saving, unsaved: CancelButton.typed(title, details), onCreate: create) {
+        CreateSheet(title: "New goal", problem: problem, failure: failure, saving: saving, unsaved: CancelButton.typed(title, details, due), onCreate: create) {
             SettingsSection {
                 TextField("What do you want to achieve?", text: $title, axis: .vertical)
                     .font(GS.font(.body, .semibold))
@@ -226,6 +227,7 @@ struct NewGoalSheet: View {
                 TextField("How you will know it is done (optional)", text: $details, axis: .vertical)
                     .lineLimit(3 ... 8)
             } footer: { MissingHint(problem: problem) }
+            SettingsSection { DayRows(toggle: "Target date", label: "Reach it by", day: $due) }
             CreateCompanyPicker(session: session, companyId: $companyId)
         }
         .onAppear { focused = true }
@@ -236,7 +238,7 @@ struct NewGoalSheet: View {
         let goal = await attempt($saving, $failure) {
             try await session.client.createGoal(
                 companyId: company.id, title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                description: CreateCheck.optional(details)
+                description: CreateCheck.optional(details), targetDate: CreateCheck.optional(due)
             )
         }
         if let goal { onCreated(WSLink(company: company, item: goal)) }

@@ -83,6 +83,15 @@ struct GoalWatchTests {
     }
 
     /// Settled from the list, each with a way back.
+    /// Something late counts on from today, something still to come from the date it has.
+    @Test func aNewDateIsNeverEarlierThanTheOldOne() throws {
+        let now = try #require(TaskEditSheet.date("2027-01-01"))
+        #expect(NewDateMenu.choices(now: now, due: "2026-12-20").map(\.day) == ["2027-01-08", "2027-01-15", "2027-01-31"])
+        let ahead = NewDateMenu.choices(now: now, due: "2027-01-12")
+        #expect(ahead.map(\.day) == ["2027-01-19", "2027-01-26", "2027-02-11"])
+        #expect(ahead.first?.label == "A week later")
+    }
+
     @Test func aLateGoalIsAchievedOrGetsANewDate() async throws {
         let transport = FakeTransport()
         func goals(_ body: String) -> FakeTransport.Reply { .init(body: "[\(body)]") }
