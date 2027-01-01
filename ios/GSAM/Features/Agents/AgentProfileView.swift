@@ -40,12 +40,19 @@ struct AgentDetailView: View {
         return rows.filter { $0.company.id == current.company.id }
     }
 
+    private var loadedProfile: AgentProfile? {
+        if case let .loaded(loaded) = profile.state { loaded } else { nil }
+    }
+
     var body: some View {
         let row = current
         ScrollView {
             VStack(spacing: GS.Space.l) {
                 hero(row)
                 actions(row)
+                if row.agent.status == "error" {
+                    ProblemCard(row: row, profile: loadedProfile, model: model) { watching = RunWatchRoute(row: row) }
+                }
                 if let share = row.budgetShare { BudgetCard(agent: row.agent, share: share, paused: row.isPaused) }
                 else if row.isPaused, row.agent.pauseReason == "budget" { BudgetCard(agent: row.agent, share: 1, paused: true) }
                 nowSection(row)
@@ -81,6 +88,11 @@ struct AgentDetailView: View {
         // Back from the new task: "Now" may have it already.
         .onChange(of: given) { _, open in
             if open == nil { Task { await model.load() } }
+        }
+        // Back from its run: it may be well again, or in trouble.
+        .onChange(of: watching) { _, open in
+            guard open == nil else { return }
+            Task { await model.load(); await profile.load(current) }
         }
         .sheet(isPresented: $changingLook) {
             LookSheet(agentId: row.id, companyId: row.company.id, name: row.agent.name, picture: row.agent.avatarUrl, client: session.client) { await model.load() }
@@ -422,6 +434,76 @@ extension BudgetLevel {
         case .fine: GS.primary
         case .warning: GS.severity(.medium)
         case .usedUp: GS.destructive
+        }
+    }
+}
+
+/// An agent that stopped on a problem: what happened, and what to do about it.
+private struct ProblemCard: View {
+    let row: AgentRow
+    /// Nil until the page has its runs.
+    let profile: AgentProfile?
+    let model: AgentsModel
+    let onRetried: () -> Void
+    @State private var busy: String?
+    @State private var failure: String?
+
+    private var run: AgentRun? { profile?.problem }
+    private var task: TaskItem? { run?.issueId.flatMap { profile?.tasks[$0] } }
+
+    private var story: String {
+        let stopped = "\(row.agent.name) stopped " + (task.map { "while working on “\($0.title)”." } ?? "on a problem.")
+        return [stopped, run?.reason].compactMap { $0 }.joined(separator: " ")
+    }
+
+    var body: some View {
+        ProfileSection(title: "Needs help", symbol: "exclamationmark.triangle.fill", trailing: run?.at.formatted(.relative(presentation: .named))) {
+            Text(story)
+                .font(GS.font(.subheadline))
+                .foregroundStyle(GS.foreground)
+                .fixedSize(horizontal: false, vertical: true)
+            if let said = run?.error, !said.isEmpty {
+                Text(said)
+                    .font(GS.font(.footnote))
+                    .foregroundStyle(GS.mutedForeground)
+                    .lineLimit(6)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(GS.Space.m)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(GS.muted.opacity(0.6)))
+                    .accessibilityLabel("What GSAM said: \(said)")
+            }
+            GSAdaptiveStack(spacing: GS.Space.m) {
+                if let run {
+                    Button { act("retry") { try await model.session.client.retryRun(run.id, agentId: row.id); onRetried() } } label: {
+                        if busy == "retry" { ProgressView() } else { Text("Try again") }
+                    }
+                    .buttonStyle(GSPrimaryButtonStyle())
+                    .accessibilityHint("Starts the same work again")
+                }
+                Button { act("clear") { try await model.clearError(row) } } label: {
+                    if busy == "clear" { ProgressView() } else { Text("Mark as sorted").font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground) }
+                }
+                .buttonStyle(GSTapButtonStyle(inset: GS.Space.s))
+                .accessibilityHint("\(row.agent.name) is ready for work again. Nothing starts.")
+            }
+            if let failure {
+                Text(failure)
+                    .font(GS.font(.footnote, .medium))
+                    .foregroundStyle(GS.destructive)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .disabled(busy != nil)
+        .sensoryFeedback(.warning, trigger: failure) { _, new in new != nil }
+    }
+
+    private func act(_ name: String, _ work: @escaping @MainActor () async throws -> Void) {
+        busy = name
+        failure = nil
+        Task {
+            defer { busy = nil }
+            do { try await work() } catch is CancellationError {} catch { failure = settingsReason(error) }
         }
     }
 }
