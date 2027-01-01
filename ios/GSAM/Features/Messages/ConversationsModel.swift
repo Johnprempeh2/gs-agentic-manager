@@ -156,7 +156,7 @@ final class ConversationsModel: FreshLoading {
             pins.chats = (await layout)?.pinnedChats ?? []
             state = .loaded(pins.arrange(perCompany.flatMap(\.1)))
             freshness.mark()
-            Spotlight.replace(.chats, with: Spotlight.chats(perCompany.flatMap(\.1)))
+            Spotlight.replace(.chats, with: Spotlight.chats(perCompany.flatMap(\.1)), client: session.client)
         } catch is CancellationError {
             return
         } catch GSAMError.signedOut {

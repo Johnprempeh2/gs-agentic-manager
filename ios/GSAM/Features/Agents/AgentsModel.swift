@@ -78,7 +78,7 @@ final class AgentsModel: FreshLoading {
             state = .loaded(rows)
             freshness.mark()
             QuickAction.update(lead: rows.first(where: \.isLead)?.agent.name)
-            Spotlight.replace(.agents, with: Spotlight.agents(rows))
+            Spotlight.replace(.agents, with: Spotlight.agents(rows), client: client)
         } catch is CancellationError {
             return
         } catch GSAMError.signedOut {
