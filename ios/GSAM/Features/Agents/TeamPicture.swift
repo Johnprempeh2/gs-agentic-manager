@@ -115,7 +115,8 @@ struct TeamPictureSheet: View {
     let client: GSAMClient?
     @State private var companyId: String
     @State private var picture: TeamPicture
-    @State private var images: [String: UIImage] = [:]
+    /// Nil while they load: the picture waits for them, so nobody shares letters.
+    @State private var images: [String: UIImage]?
     @State private var made: UIImage?
     @Environment(\.dismiss) private var dismiss
 
@@ -139,7 +140,7 @@ struct TeamPictureSheet: View {
         rows.map(\.company).reduce(into: []) { found, company in if !found.contains(where: { $0.id == company.id }) { found.append(company) } }
     }
 
-    private struct Drawing: Hashable { let picture: TeamPicture; let loaded: Int }
+    private struct Drawing: Hashable { let picture: TeamPicture; let loaded: Set<String>? }
 
     var body: some View {
         NavigationStack {
@@ -186,6 +187,8 @@ struct TeamPictureSheet: View {
         .onChange(of: companyId) { _, id in
             picture.company = companies.first { $0.id == id }?.name ?? ""
             picture.members = TeamPicture.members(rows, companyId: id)
+            images = nil
+            made = nil
         }
         .task(id: companyId) {
             await withTaskGroup(of: (String, UIImage?).self) { group in
@@ -202,6 +205,8 @@ struct TeamPictureSheet: View {
                 images = found
             }
         }
-        .task(id: Drawing(picture: picture, loaded: images.count)) { made = TeamPictureCard.image(picture, images: images) }
+        .task(id: Drawing(picture: picture, loaded: images.map { Set($0.keys) })) {
+            if let images { made = TeamPictureCard.image(picture, images: images) }
+        }
     }
 }

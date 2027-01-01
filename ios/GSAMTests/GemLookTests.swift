@@ -41,6 +41,15 @@ struct GemLookTests {
         #expect(GemLook.random(newer: true, not: marked).front == marked.front)
     }
 
+    @Test func anOlderServersRefusalIsExplained() {
+        let refused = GSAMError.server(status: 400, message: "Validation error")
+        #expect(LookSheet.reason(refused, for: GemLook(palette: "gs-lime", style: .opal)).contains("does not know this look yet"))
+        #expect(LookSheet.reason(refused, for: GemLook(palette: "gs-lime", front: .face(.visor))).contains("does not know this look yet"))
+        #expect(LookSheet.reason(refused, for: GemLook(palette: "gs-lime")) == settingsReason(refused))
+        #expect(LookSheet.reason(refused, for: nil) == settingsReason(refused))
+        #expect(LookSheet.reason(GSAMError.forbidden, for: GemLook(palette: "gs-lime", style: .opal)) == settingsReason(GSAMError.forbidden))
+    }
+
     @Test func everyShapeTurns() throws {
         for shape in GemLook.Shape.allCases {
             let turned = try #require(GemArt.makeTurned(GemLook(palette: "gs-lime", shape: shape)), "\(shape)")
