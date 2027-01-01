@@ -118,6 +118,7 @@ struct PushInfo: Equatable {
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         QuickAction.update(lead: nil)
+        OpenLinkIntent.open = { NotificationRouter.shared.openFromOutside($0) }
         return true
     }
 

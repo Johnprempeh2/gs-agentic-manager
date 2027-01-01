@@ -59,7 +59,7 @@ struct WidgetsSettingsView: View {
                 SettingsLabel(title: "Lock Screen", symbol: "lock",
                               subtitle: "Touch and hold the Lock Screen. Tap Customise, then the space under the clock.")
                 SettingsLabel(title: "Control Centre", symbol: "switch.2",
-                              subtitle: "Open it, touch and hold an empty space, then tap Add a Control. GSAM has Ask your lead agent and Play briefing.")
+                              subtitle: "Open it, touch and hold an empty space, then tap Add a Control. GSAM has Ask your lead agent, Play briefing and Open a page, which opens the page you choose.")
             } header: { Text("How to add one") }
 
             SettingsSection {

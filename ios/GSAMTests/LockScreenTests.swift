@@ -58,4 +58,28 @@ import Testing
             #expect(DeepLink(url: link.url) == link)
         }
     }
+
+    /// A control's button hands its link to the app. Apple's own OpenURLIntent does nothing on a control.
+    @Test func aControlsButtonOpensItsLink() async throws {
+        let app = OpenLinkIntent.open
+        defer { OpenLinkIntent.open = app }
+        var opened: [DeepLink] = []
+        OpenLinkIntent.open = { opened.append($0) }
+        for link in [DeepLink.agent(DeepLink.lead), .briefing, .open("gsam://page/sales")] {
+            _ = try await OpenLinkIntent(link).perform()
+        }
+        #expect(opened == [.agent(DeepLink.lead), .briefing, .open("gsam://page/sales")])
+        #expect(OpenLinkIntent.openAppWhenRun)
+    }
+
+    /// The Control Centre button "Open a page": every choice opens a page, under the app's own name and picture for it.
+    @Test func everyControlPageOpensAndIsNamedLikeTheApp() throws {
+        for choice in ControlPage.allCases {
+            #expect(DeepLink(url: choice.link.url) == choice.link)
+            guard case let .open(href) = choice.link else { continue }
+            let page = try #require(AppPage(rawValue: choice.rawValue), "\(href) is not a page")
+            #expect(String(localized: choice.title) == page.title)
+            #expect(choice.symbol == page.symbol)
+        }
+    }
 }
