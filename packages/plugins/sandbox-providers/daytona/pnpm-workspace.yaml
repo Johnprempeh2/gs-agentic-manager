@@ -14,4 +14,4 @@ allowBuilds:
 # pnpm 9 reads package.json#pnpm.overrides; keep the two lists equal.
 overrides:
   "@daytonaio/sdk>tar": "8.1.10"
-  "ws@>=8.0.0 <9.0.0": "8.23.1"
+  "ws@>=8.0.0 <9.0.0": "8.23.4"
