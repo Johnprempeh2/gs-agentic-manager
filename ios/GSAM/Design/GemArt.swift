@@ -117,9 +117,10 @@ enum GemArt {
                 return (saturate(metal * 0.34, 1.2), metal, simd_min(metal * 0.55 + 0.47, white))
             }
             if look.style == .marble { return (.zero, saturate(colour * 0.85, 1.25), white) }
-            if look.style == .opal { return (.zero, colour, white) }
+            if [.opal, .agate, .galaxy].contains(look.style) { return (.zero, colour, white) }
             return (saturate(colour * 0.26, 1.35), saturate(colour, 1.12), simd_min(colour * 0.35 + (obsidian ? bright * 0.4 : SIMD3(repeating: 0.68)), white))
         }
+        let slide: Float = 0.19 * sin(turned), narrow = cos(turned)
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
         source.withUnsafeBufferPointer { source in
             var lean = 0, count = 0
@@ -139,9 +140,13 @@ enum GemArt {
                         let across = ((u - 0.27) * 0.6 + v - 0.17) / 0.976
                         let mix = blend[Int(min(1, max(0, across * 0.92 + (turn - middle) * 0.7 + 0.04)) * 255)]
                         var colour: SIMD3<Float>
+                        // Where on the stone this is, while it turns.
+                        let on = 0.5 + (u - 0.5 - slide) / narrow
                         switch look.style {
                         case .metal: colour = metal(mix, light: Float(light) / 255, lean: turn - middle, u, v)
-                        case .marble: colour = marble(mix.lit, light: Float(light) / 255, lean: turn - middle, 0.5 + (u - 0.5 - 0.19 * sin(turned)) / cos(turned), v)
+                        case .marble: colour = marble(mix.lit, light: Float(light) / 255, lean: turn - middle, on, v)
+                        case .agate: colour = agate(mix.lit, light: Float(light) / 255, lean: turn - middle, on, v)
+                        case .galaxy: colour = galaxy(mix.lit, light: Float(light) / 255, lean: turn - middle, on, v)
                         case .opal: colour = opal(mix.lit, light: Float(light) / 255, lean: turn, across: across)
                         default:
                             colour = mix.deep + (mix.lit - mix.deep) * low[light]
@@ -208,6 +213,43 @@ enum GemArt {
         return milky + (simd_min(rainbow * 0.35 + 0.72, white) - milky) * ease(0.5, 1, light) * 0.72
     }
 
+    /// Cut through a geode: rings in light and dark of the gem's colours, pale in the middle, where the face is.
+    private static func agate(_ own: SIMD3<Float>, light: Float, lean: Float, _ u: Float, _ v: Float) -> SIMD3<Float> {
+        let white = SIMD3<Float>(repeating: 1), x = u - 0.5, y = (v - 0.56) * 1.12, turn = atan2(y, x)
+        let out: Float = hypot(x, y) + 0.016 * sin(3 * turn + 1) + 0.007 * sin(5 * turn + 2)
+        let ring: Float = out * 104 + 1.3 * sin(out * 21)
+        let strong = saturate(own, 1.35), pale = simd_mix(strong, white, SIMD3(repeating: 0.76)), deep = saturate(strong * 0.6, 1.3)
+        var colour = pale + (strong - pale) * ease(0.15, 0.85, 0.5 + 0.5 * sin(ring))
+        colour += (deep - colour) * ease(0.1, 0.8, sin(ring * 0.29 + 4.4)) * 0.85
+        colour += (white - colour) * ease(0.75, 1, sin(ring * 0.43 + 5.2)) * 0.9
+        colour += (pale - colour) * (1 - ease(0.185, 0.2, out))
+        let shade: Float = 0.97 + lean * 0.36 + (ease(0, 0.7, light) - 0.6) * 0.16
+        return simd_min(colour * min(1.06, max(0.8, shade)), white)
+    }
+
+    /// A night sky inside the stone: a bright band of the gem's colours across it, and stars.
+    private static func galaxy(_ own: SIMD3<Float>, light: Float, lean: Float, _ u: Float, _ v: Float) -> SIMD3<Float> {
+        let white = SIMD3<Float>(repeating: 1), half = SIMD3<Float>(repeating: 0.5)
+        let inner: Float = sin(v * 5.3 + 0.8 * sin(u * 9.7 - v * 4.1)), other: Float = sin(u * 11 + v * 8)
+        let swirl: Float = sin(u * 7.1 + 1.9 * inner) + 0.5 * sin(u * 17 - v * 13 + 1.4 * other)
+        let away: Float = abs(0.62 * u + 0.78 * v - 0.70 + 0.05 * swirl)
+        let band: Float = (1 - ease(0, 0.34, away)) * (0.62 + 0.25 * swirl)
+        let colour = saturate(own, 1.4), night = SIMD3<Float>(0.035, 0.035, 0.085)
+        var sky = night + (colour - night) * (min(1, max(0, band)) * 0.85 + 0.08)
+        sky += (colour + (white - colour) * 0.6 - sky) * ease(0.55, 1, band) * 0.55
+        sky *= 0.62 + 0.75 * ease(0, 0.8, light) + lean * 0.5
+        // One star at most in each square of a grid, and none over the face.
+        let across = u * 17, down = v * 17, column = Int(across.rounded(.down)), row = Int(down.rounded(.down))
+        let n = abs(column * column * 131 + column * 977 + row * row * 211 + row * 523 + column * row * 67) % 1009
+        if n % 7 < 4 {
+            let part = Float(n * 71 % 1009) / 1009, size: Float = 0.07 + 0.2 * part * part * part
+            let right: Float = across - Float(column) - 0.12 - 0.76 * Float(n) / 1009
+            let below: Float = down - Float(row) - 0.12 - 0.76 * Float(n * 37 % 1009) / 1009
+            sky += (white - sky) * (1 - ease(size * 0.4, size, hypot(right, below))) * (1 - 0.85 * middle(u, v))
+        }
+        return sky + (simd_mix(colour, white, half) - sky) * ease(0.6, 1, light) * 0.35
+    }
+
     private static func luminance(_ c: SIMD3<Float>) -> Float { 0.3 * c.x + 0.59 * c.y + 0.11 * c.z }
     private static func saturate(_ c: SIMD3<Float>, _ amount: Float) -> SIMD3<Float> {
         let grey = SIMD3<Float>(repeating: luminance(c))
@@ -252,7 +294,7 @@ enum GemArt {
 
     private static func face(_ canvas: CGContext, _ face: GemLook.Face, _ look: GemLook, bright: SIMD3<Float>, blinks: Bool) {
         let (y, width) = place(look.shape)
-        let glows = look.style == .obsidian, playful = look.style == .playful, size: CGFloat = playful ? 1.25 : 1
+        let glows = look.style.glows, playful = look.style == .playful, size: CGFloat = playful ? 1.25 : 1
         let gap = 11.5 * width, ink = glows ? colour(bright) : ink, rose = UIColor(red: 1, green: 0.42, blue: 0.52, alpha: 1)
         canvas.setLineCap(.round)
         canvas.setLineJoin(.round)
@@ -509,7 +551,7 @@ enum GemArt {
         func put(_ tint: UIColor, _ drop: CGFloat) {
             image.withTintColor(tint, renderingMode: .alwaysOriginal).draw(in: CGRect(x: 50 - side / 2, y: y + 1 - side / 2 + drop, width: side, height: side))
         }
-        if look.style == .obsidian { return put(colour(bright), 0) }
+        if look.style.glows { return put(colour(bright), 0) }
         let pale = luminance(stone) > 0.72 || [.marble, .opal].contains(look.style)
         put(pale ? UIColor(white: 1, alpha: 0.5) : UIColor(white: 0, alpha: 0.35), 1)
         put(pale ? ink : .white, 0)
@@ -525,7 +567,7 @@ enum GemArt {
     }
 
     private static func twinkle(_ canvas: CGContext, _ look: GemLook) {
-        guard look.style != .badge, look.style != .obsidian else { return }
+        guard look.style != .badge, !look.style.glows else { return }
         let c = CGPoint(x: look.shape == .brilliant ? 76 : 80, y: 20), r: CGFloat = 5.5, path = CGMutablePath()
         path.move(to: CGPoint(x: c.x, y: c.y - r))
         for end in [CGPoint(x: c.x + r, y: c.y), CGPoint(x: c.x, y: c.y + r), CGPoint(x: c.x - r, y: c.y), CGPoint(x: c.x, y: c.y - r)] { path.addQuadCurve(to: end, control: c) }
