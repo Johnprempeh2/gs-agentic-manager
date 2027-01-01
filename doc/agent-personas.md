@@ -27,9 +27,9 @@ colours. Two versions are stored:
   (`AGENT_GEM_FACES`), no face (`none`) or an agent icon as a symbol. Any look
   that gem-v1 can express stays gem-v1, so older instances can read it.
 
-`gemStyle` is one of `AGENT_GEM_STYLES`. `metal`, `marble` and `opal` change the
-stone itself (`gem-art.ts`), in the palette's colours; an older instance refuses
-them.
+`gemStyle` is one of `AGENT_GEM_STYLES`. `metal`, `marble`, `opal`, `agate` and
+`galaxy` change the stone itself (`gem-art.ts`), in the palette's colours; an
+older instance refuses them.
 
 `gem-v2` may also have `photo`: the id of a PNG, JPEG, WebP or GIF in the
 company's own assets, shown instead of the gem. `Agent.avatarUrl` is then
