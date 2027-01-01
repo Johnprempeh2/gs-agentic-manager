@@ -132,7 +132,8 @@ memory sign-in and tools through Tailscale Funnel, for example:
 ```sh
 tailscale funnel --bg --https=443 --set-path=/api/mcp/memory-tools http://127.0.0.1:3100/api/mcp/memory-tools
 tailscale funnel --bg --https=443 --set-path=/oauth/memory http://127.0.0.1:3100/oauth/memory
-tailscale funnel --bg --https=443 --set-path=/.well-known http://127.0.0.1:3100/.well-known
+tailscale funnel --bg --https=443 --set-path=/.well-known/oauth-protected-resource http://127.0.0.1:3100/.well-known/oauth-protected-resource
+tailscale funnel --bg --https=443 --set-path=/.well-known/oauth-authorization-server http://127.0.0.1:3100/.well-known/oauth-authorization-server
 ```
 
 Set `GSAM_MEMORY_PUBLIC_URL` to the Funnel address and keep
