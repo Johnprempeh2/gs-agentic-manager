@@ -203,6 +203,8 @@ extension AvatarTint {
 /// An agent's gem, a photo, or initials on a tinted disc.
 struct Avatar: View {
     let name: String
+    /// The id of the person or agent: their picture shows when `imagePath` gives none.
+    var who: String?
     var symbol: String?
     /// An agent's gem, which the phone draws itself, or a picture on the server; initials show until that loads.
     var imagePath: String?
@@ -216,12 +218,13 @@ struct Avatar: View {
     @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
 
-    private var gem: GemLook? { imagePath.flatMap(GemLook.init(path:)) }
-    private var isPhoto: Bool { imagePath?.hasPrefix("/api/assets/") == true }
+    private var path: String? { imagePath ?? Faces.shared.path(who) }
+    private var gem: GemLook? { path.flatMap(GemLook.init(path:)) }
+    private var isPhoto: Bool { path?.hasPrefix("/api/assets/") == true }
 
     /// People and organisations get their own tint; agents keep the neutral
     /// disc their gem sits on.
-    private var tinted: Bool { imagePath == nil && symbol == nil }
+    private var tinted: Bool { path == nil && symbol == nil }
 
     var body: some View {
         let gem = gem, picture = image ?? gem.flatMap { AvatarCache.shared.drawn($0, pixels: size * displayScale) }
@@ -267,10 +270,11 @@ struct Avatar: View {
             }
         }
         .accessibilityHidden(!live)
-        .task(id: imagePath) {
+        .task(id: path) {
+            if path == nil { image = nil }
             if let gem { image = await AvatarCache.shared.draw(gem, pixels: size * displayScale); return }
-            guard let imagePath, let client else { return }
-            image = await AvatarCache.shared.image(path: imagePath, client: client)
+            guard let path, let client else { return }
+            image = await AvatarCache.shared.image(path: path, client: client)
         }
     }
 

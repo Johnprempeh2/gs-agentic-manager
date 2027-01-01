@@ -234,7 +234,7 @@ struct UpdateCard: View {
     private func news(_ event: UpdateStack.Event, small: Bool = false) -> some View {
         let update = event.update
         return HStack(alignment: .top, spacing: GS.Space.m) {
-            Avatar(name: update.who, imagePath: agents[update.actorId]?.avatarPath, size: small ? 28 : 40)
+            Avatar(name: update.who, who: update.actorId, imagePath: agents[update.actorId]?.avatarPath, size: small ? 28 : 40)
                 .overlay(alignment: .bottomTrailing) { if !small { badge(update.kind.symbol, update.kind.colour) } }
                 .frame(width: 40)
             VStack(alignment: .leading, spacing: GS.Space.xs) {

@@ -24,6 +24,7 @@ struct PersonSummary: Decodable, Equatable, Hashable, Sendable {
     let id: String
     var name: String? = nil
     var email: String? = nil
+    var image: String? = nil
 
     var display: String { [name, email].compactMap { $0 }.first { !$0.isEmpty } ?? id }
 }
@@ -134,7 +135,9 @@ struct JoinRequest: Decodable, Equatable, Identifiable, Sendable {
 
 extension GSAMClient {
     func members(companyId: String, archived: Bool = false) async throws -> MemberList {
-        try await send("GET", "/api/companies/\(companyId)/members", query: archived ? ["includeArchived": "true"] : [:])
+        let list: MemberList = try await send("GET", "/api/companies/\(companyId)/members", query: archived ? ["includeArchived": "true"] : [:])
+        await Faces.shared.keep(list.members.map { ($0.principalId, $0.user?.name, $0.user?.image) })
+        return list
     }
 
     func updateMember(companyId: String, id: String, role: MemberRole?, status: String) async throws {
@@ -221,7 +224,7 @@ struct MembersSettingsView: View {
             ForEach(members) { member in
                 SettingsLink(value: .member(member.id)) {
                     HStack(spacing: GS.Space.m) {
-                        Avatar(name: member.name, size: 40).settingsPicture(width: 40)
+                        Avatar(name: member.name, who: member.principalId, size: 40).settingsPicture(width: 40)
                         SettingsFact(
                             title: member.name + (member.principalId == me ? " (you)" : ""),
                             detail: member.status == "active" ? member.user?.email : member.statusLabel,
@@ -346,7 +349,7 @@ private struct MemberForm: View {
     var body: some View {
         SettingsSection {
             HStack(spacing: GS.Space.m) {
-                Avatar(name: member.name, size: 52)
+                Avatar(name: member.name, who: member.principalId, size: 64)
                 SettingsFact(title: member.name, detail: member.user?.email)
             }
         }

@@ -36,11 +36,16 @@ struct InboxTidyPolicy: Codable, Equatable, Sendable {
 }
 
 extension GSAMClient {
-    func profile() async throws -> UserProfile { try await send("GET", "/api/auth/profile") }
+    func profile() async throws -> UserProfile { await keepFace(try await send("GET", "/api/auth/profile")) }
+
+    private func keepFace(_ profile: UserProfile) async -> UserProfile {
+        await Faces.shared.keep([(profile.id, profile.name, profile.image)])
+        return profile
+    }
 
     /// The server replaces both, so the photo goes back with the name.
     func updateProfile(name: String, image: String?) async throws -> UserProfile {
-        try await change("PATCH", "/api/auth/profile", ["name": .string(name), "image": image.map(JSONValue.string) ?? .null])
+        await keepFace(try await change("PATCH", "/api/auth/profile", ["name": .string(name), "image": image.map(JSONValue.string) ?? .null]))
     }
 
     func setProfilePhoto(_ profile: UserProfile, companyId: String, _ photo: ChatUpload) async throws {

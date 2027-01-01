@@ -271,6 +271,7 @@ struct GSAMClient: Sendable {
         }
         // Again for an answer saved from before, when the server is out of reach.
         agentsStore.keep(agents, for: companyId)
+        await Faces.shared.keep(agents.map { ($0.id, $0.name, $0.avatarPath) })
         return agents
     }
 

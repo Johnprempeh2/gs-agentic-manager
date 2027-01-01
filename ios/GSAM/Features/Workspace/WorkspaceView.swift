@@ -1489,7 +1489,10 @@ private struct CheckInRow: View {
                     checkIn.progressPercent.map { "\(Int($0.rounded()))%" }].compactMap { $0 }.joined(separator: " · ")
         VStack(alignment: .leading, spacing: GS.Space.xs) {
             GSAdaptiveStack(horizontal: .firstTextBaseline, spacing: GS.Space.s) {
-                Text(author).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
+                HStack(spacing: GS.Space.s) {
+                    Avatar(name: author, who: checkIn.authorAgentId ?? checkIn.authorUserId, size: 28)
+                    Text(author).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
+                }
                 Spacer(minLength: 0)
                 Text(when).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground)
             }

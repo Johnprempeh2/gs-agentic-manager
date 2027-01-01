@@ -95,7 +95,8 @@ struct ReviewView: View {
                 .foregroundStyle(GS.foreground)
             HStack(spacing: 8) {
                 if let agent = model.agentName {
-                    Label(agent, systemImage: "person.crop.circle")
+                    Avatar(name: agent, who: model.agentId, size: 24)
+                    Text(agent)
                 }
                 if let version = model.versionLabel {
                     Text(version)

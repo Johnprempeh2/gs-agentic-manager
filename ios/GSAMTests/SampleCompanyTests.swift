@@ -124,6 +124,16 @@ struct SampleCompanyTests {
         #expect(guide.next == .decide && !guide.asksForOwn)
     }
 
+    @Test func theGroupCanBeChanged() async throws {
+        let chat = try #require(try await client.teamChats(companyId: "harbour").first)
+        #expect(try await client.teamChat(id: chat.id).members.count == 4)
+        #expect(try await client.muteTeamChat(id: chat.id, muted: true).muted)
+        #expect(try await client.setListening(chatId: chat.id, agentId: "noah", listening: true).members.first { $0.id == "noah" }?.listening == true)
+        #expect(try await client.addToTeamChat(id: chat.id, userIds: [], agentIds: ["iris"]).members.last?.name == "Iris")
+        try await client.removeFromTeamChat(id: chat.id, member: try #require(chat.members.first { $0.id == "noah" }))
+        #expect(try await client.teamChat(id: chat.id).members.map(\.id) == ["sam", "priya", "ada", "iris"])
+    }
+
     @Test func theLeadCanBeChanged() async throws {
         try await client.makeLead("noah", companyId: id)
         #expect(try await client.companies().first?.defaultChatAgentId == "noah")

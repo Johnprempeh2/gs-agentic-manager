@@ -6,6 +6,8 @@ struct FirstRunCard: View {
     let model: FirstRunModel
     /// Runs a step's action (the screen owns links, sheets and alerts).
     let perform: (FirstRunAction) -> Void
+    @State private var dressing: Agent?
+    @Environment(\.gsamClient) private var client
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -17,7 +19,7 @@ struct FirstRunCard: View {
                 progress
                 VStack(spacing: 0) {
                     ForEach(FirstRunStep.allCases) { step in
-                        row(step)
+                        if step == .lead, model.isDone(.lead), let lead = model.facts?.lead { leadRow(lead) } else { row(step) }
                         if step != FirstRunStep.allCases.last, !model.isDone(step) { Divider().overlay(GS.border).padding(.leading, 52) }
                     }
                 }
@@ -27,6 +29,11 @@ struct FirstRunCard: View {
         .gsClearCard(cornerRadius: 20, stroke: GS.primary.opacity(0.35))
         .animation(reduceMotion ? nil : .snappy, value: model.doneCount)
         .animation(reduceMotion ? nil : .snappy, value: model.phase)
+        .sheet(item: $dressing) { lead in
+            if let client, let company = model.company {
+                LookSheet(agentId: lead.id, companyId: company.id, name: lead.name, picture: lead.avatarUrl, client: client) {}
+            }
+        }
         .alert("Could not start", isPresented: Binding(get: { model.startError != nil }, set: { if !$0 { model.startError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -78,6 +85,41 @@ struct FirstRunCard: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(model.doneCount) of \(FirstRunStep.allCases.count) steps done")
+    }
+
+    /// The lead is there: meet it, and choose how it looks.
+    private func leadRow(_ lead: Agent) -> some View {
+        Button { dressing = lead } label: {
+            HStack(spacing: 12) {
+                Avatar(name: lead.name, imagePath: lead.avatarPath, size: 40)
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(GS.primaryForeground, GS.primary)
+                    }
+                    .dynamicTypeSize(.large)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(lead.name) leads your team")
+                        .font(GS.font(.subheadline, .bold))
+                        .foregroundStyle(GS.foreground)
+                    Text("Choose how \(lead.name) looks")
+                        .font(GS.font(.footnote))
+                        .foregroundStyle(GS.mutedForeground)
+                }
+                .multilineTextAlignment(.leading)
+                Spacer(minLength: 4)
+                Image(systemName: "paintbrush.pointed")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(GS.primary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue("Done")
     }
 
     private func row(_ step: FirstRunStep) -> some View {
@@ -136,10 +178,14 @@ struct FirstRunCard: View {
     private var setUp: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                Image(systemName: "checkmark.seal.fill")
-                    .font(.title2)
-                    .foregroundStyle(GS.primary)
-                    .accessibilityHidden(true)
+                if let lead = model.facts?.lead {
+                    Avatar(name: lead.name, imagePath: lead.avatarPath, size: 56, turns: true)
+                } else {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.title2)
+                        .foregroundStyle(GS.primary)
+                        .accessibilityHidden(true)
+                }
                 Text("Your agents have what they need. When they want a yes or an answer, it shows on Today and on your Desk.")
                     .font(GS.font(.subheadline))
                     .foregroundStyle(GS.mutedForeground)

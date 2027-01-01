@@ -176,7 +176,7 @@ struct SettingsView: View {
 
             SettingsLink(value: SettingsRoute.profile) {
                 GSAdaptiveStack(spacing: 14) {
-                    Avatar(name: access.user?.name ?? account.name ?? "?", size: 52)
+                    Avatar(name: access.user?.name ?? account.name ?? "?", who: access.user?.id, size: 52)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(access.user?.name ?? account.name ?? "Signed in")
                             .font(GS.font(.headline, .bold))

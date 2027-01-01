@@ -245,7 +245,7 @@ private struct BoardCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
                 if let name = row.assigneeName {
-                    Avatar(name: name, imagePath: row.agent?.avatarPath, size: 24, live: row.isWorking)
+                    Avatar(name: name, who: row.task.assigneeUserId, imagePath: row.agent?.avatarPath, size: 24, live: row.isWorking)
                     Text(row.isWorking ? "\(name) working" : name)
                         .font(GS.font(size: 12, .medium, relativeTo: .caption))
                         .foregroundStyle(row.isWorking ? GS.foreground : GS.mutedForeground)

@@ -195,6 +195,18 @@ actor SampleServer: HTTPTransport {
         case "GET companies/*/chats": return chats
         case "POST companies/*/chats/*": return ["id": "chat-\(call.id(3))"]
         case "GET companies/*/team-chats": return [group]
+        case "GET team-chats/*": return group
+        case "PUT team-chats/*/mute": return changeGroup { $0["muted"] = call.body["muted"] }
+        case "PUT team-chats/*/agents/*/listening":
+            return changeMembers { $0.map { $0["id"] as? String == call.id(3) ? $0.merging(["listening": call.body["listening"] ?? false]) { $1 } : $0 } }
+        case "POST team-chats/*/members":
+            return changeMembers { members in
+                members + [("user", "people", "userIds"), ("agent", "agents", "agentIds")].flatMap { type, list, ids in
+                    (call.body[ids] as? [String] ?? []).compactMap { id in row(list, id).map { ["type": type, "id": id, "name": $0["name"] ?? ""] } }
+                }
+            }
+        // Its last part is an id too, so it has no star.
+        case let shape where shape.hasPrefix("DELETE team-chats/*/members/"): return changeMembers { $0.filter { $0["id"] as? String != call.id(4) } }
 
         // Workspace
         case "GET companies/*/projects": return live(rows("projects"), call.query).map(counted)
@@ -546,6 +558,17 @@ actor SampleServer: HTTPTransport {
             guard let last = shown(id).last else { return nil }
             return ["agentId": String(id.dropFirst(5)), "issueId": id].merging(latest(id, last)) { $1 }
         }
+    }
+
+    private func changeGroup(_ change: (inout Row) -> Void) -> Row {
+        var saved = data["group"] as? Row ?? [:]
+        change(&saved)
+        data["group"] = saved
+        return group
+    }
+
+    private func changeMembers(_ change: ([Row]) -> [Row]) -> Row {
+        changeGroup { $0["members"] = change($0["members"] as? [Row] ?? []) }
     }
 
     private var group: Row {

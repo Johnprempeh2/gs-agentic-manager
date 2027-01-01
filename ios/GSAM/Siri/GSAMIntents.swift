@@ -196,6 +196,8 @@ struct AskAgentIntent: AudioPlaybackIntent {
             // The agent's voice is reading it: Siri only shows the text.
             dialog = IntentDialog(full: "", supporting: "\(answer.spoken)")
         }
+        // A snippet is drawn once, so the gem has to be there already.
+        if let look = answer.agent.avatarPath.flatMap(GemLook.init(path:)) { _ = await AvatarCache.shared.draw(look, pixels: 96) }
         return .result(dialog: dialog, view: AskAgentSnippet(answer: answer))
     }
 }
@@ -207,7 +209,7 @@ struct AskAgentSnippet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Avatar(name: answer.agent.name, size: 32)
+                Avatar(name: answer.agent.name, imagePath: answer.agent.avatarPath, size: 32)
                 Text(answer.agent.name).font(GS.font(.headline, .semibold))
             }
             Text(answer.question)
@@ -228,9 +230,11 @@ struct AgentEntity: AppEntity, Equatable {
     let id: String
     let name: String
     let title: String?
+    /// Its gem, for the list in Shortcuts.
+    var picture: Data?
 
     var displayRepresentation: DisplayRepresentation {
-        DisplayRepresentation(title: "\(name)", subtitle: title.map { "\($0)" })
+        DisplayRepresentation(title: "\(name)", subtitle: title.map { "\($0)" }, image: picture.map { .init(data: $0) })
     }
 }
 
@@ -245,7 +249,8 @@ struct AgentQuery: EntityStringQuery {
 
     func suggestedEntities() async throws -> [AgentEntity] {
         try await SiriCommands.spoken { try await SiriCommands.live().agents() }
-            .map { AgentEntity(id: $0.agent.id, name: $0.agent.name, title: $0.agent.title) }
+            .map { AgentEntity(id: $0.agent.id, name: $0.agent.name, title: $0.agent.title,
+                               picture: $0.agent.avatarPath.flatMap(GemLook.init(path:)).flatMap { GemArt.image($0, side: 192)?.pngData() }) }
     }
 }
 
