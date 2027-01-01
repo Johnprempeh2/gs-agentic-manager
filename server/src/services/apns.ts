@@ -91,7 +91,7 @@ export interface ApnsMessage {
   /** Who wrote a chat message, so the phone can show their face and name. */
   sender?: PushSender;
   /** The agent that stopped, so the phone can offer "Try again". */
-  agent?: { id: string; name: string };
+  agent?: { id: string; name: string; pictureUrl?: string };
   /** `also` wakes the app as well as showing the push; `only` shows nothing. */
   wake?: "also" | "only";
 }
@@ -127,14 +127,19 @@ export function apnsPayload(message: ApnsMessage) {
       "filter-criteria": issueId ? "message" : message.cardId || message.tag === "decisions" ? "decision" : "update",
       ...(message.badge === undefined ? {} : { badge: message.badge }),
       ...(category ? { category } : {}),
-      ...(category === APNS_CATEGORY_AGENT_MESSAGE ? { "mutable-content": 1 } : {}),
+      // The app puts the sender's or the stuck agent's picture on it.
+      ...(category === APNS_CATEGORY_AGENT_MESSAGE || (category === APNS_CATEGORY_AGENT_STUCK && message.agent?.pictureUrl) ? { "mutable-content": 1 } : {}),
       // A decision or a finished plan also wakes the iPhone app in the background,
       // so its Live Activity, widgets and badge catch up at once (iOS build 47).
       ...(decision || message.wake ? { "content-available": 1 } : {}),
     },
     url: message.url,
     ...(message.companyId ? { companyId: message.companyId } : {}),
-    ...(decision ? { cardId: message.cardId } : issueId ? { issueId } : message.agent ? { agentId: message.agent.id, agentName: message.agent.name } : {}),
+    ...(decision ? { cardId: message.cardId } : issueId ? { issueId } : message.agent ? {
+      agentId: message.agent.id,
+      agentName: message.agent.name,
+      ...(message.agent.pictureUrl ? { agentPictureUrl: message.agent.pictureUrl } : {}),
+    } : {}),
     ...(!decision && issueId && message.sender
       ? {
         senderName: message.sender.name,

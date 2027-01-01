@@ -4,7 +4,7 @@ import { mkdtemp, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { eq, inArray } from "drizzle-orm";
-import { agents, clientAcceptanceLinks, createDb, companies, issues, pipelineCaseEvents, pipelineCases, pipelineStages, pipelines, pushNotificationLog, pushNotifiedDecisions, pushSubscriptions } from "@greatstone/db";
+import { agents, heartbeatRuns, clientAcceptanceLinks, createDb, companies, issues, pipelineCaseEvents, pipelineCases, pipelineStages, pipelines, pushNotificationLog, pushNotifiedDecisions, pushSubscriptions } from "@greatstone/db";
 import { startEmbeddedPostgresTestDatabase } from "@greatstone/db/test-embedded-postgres";
 import { DEFAULT_NOTIFICATION_PREFERENCES, type DecisionCard, type NotificationPreferences } from "@greatstone/shared";
 import { acceptancePushMessage, assignedTaskPushMessage, closedDealPushMessage, type ClientAcceptance, decisionPushMessage, finishedTaskPushMessage, type ClosedDeal, pushNotificationService, stuckAgentPushMessage, type DecisionPushMessage, type FinishedTask } from "../services/push-notifications.js";
@@ -293,9 +293,23 @@ describe("notification choices", () => {
       expect(await service().notifyNewDecisions()).toBe(1);
       expect(sent[0]!.message).toEqual({
         title: "Ridge is stuck", body: "It stopped on a problem and needs your help.",
-        url: `/PSH/agents/${ridge.id}`, tag: `stuck-agent:${ridge.id}`, badge: 0, agent: { id: ridge.id, name: "Ridge" },
+        url: `/PSH/agents/${ridge.id}`, tag: `stuck-agent:${ridge.id}`, badge: 0,
+        agent: { id: ridge.id, name: "Ridge", pictureUrl: expect.stringMatching(/^\/api\/agent-avatars\/.*confused\.png\?size=512/) },
       });
       expect(await service().notifyNewDecisions()).toBe(0);
+    });
+
+    it("says why, from the last run that failed", async () => {
+      await service().subscribe(companyId, "john", phone(1));
+      const ridge = await agent("Ridge", "error", 11);
+      const run = (status: string, errorCode: string | null, minutes: number) =>
+        db.insert(heartbeatRuns).values({ companyId, agentId: ridge.id, status, errorCode, startedAt: minutesAgo(minutes) });
+      await run("failed", "timeout", 50);
+      await run("failed", "provider_quota", 12);
+      await run("succeeded", null, 90);
+      expect(await service().notifyNewDecisions()).toBe(1);
+      expect(sent[0]!.message.body).toBe("Its AI plan has reached its limit. It can work again when the limit resets.");
+      await db.delete(heartbeatRuns).where(eq(heartbeatRuns.companyId, companyId));
     });
 
     it("is not told again while the agent keeps trying and failing, until twelve hours have passed", async () => {
@@ -331,6 +345,9 @@ describe("notification choices", () => {
       expect(stuckAgentPushMessage([{ id: "a", name: "Ridge" }, { id: "b", name: "Mica" }], 2, "PSH")).toEqual({
         title: "2 agents are stuck", body: "Ridge and 1 more stopped on a problem and need your help.", url: "/PSH/agents", tag: "stuck-agents", badge: 2,
       });
+      const quota = ["Ridge", "Mica"].map((name) => ({ id: name, name, errorCode: "provider_quota" }));
+      expect(stuckAgentPushMessage(quota, 2, "PSH").body).toBe("The AI plan has reached its limit. They can work again when it resets.");
+      expect(stuckAgentPushMessage([{ ...quota[0]!, errorCode: "claude_auth_required" }], 1, "PSH").body).toContain("signing in again");
     });
   });
 

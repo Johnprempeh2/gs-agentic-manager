@@ -1,6 +1,6 @@
 import { and, desc, eq, gte, inArray, isNotNull, lt, ne, or, isNull, sql } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
-import { agents, clientAcceptanceLinks, companies, issues, pipelineCaseEvents, pipelineCases, pipelines, pushNotificationLog, pushNotifiedDecisions, pushSubscriptions } from "@greatstone/db";
+import { agents, clientAcceptanceLinks, companies, heartbeatRuns, issues, pipelineCaseEvents, pipelineCases, pipelines, pushNotificationLog, pushNotifiedDecisions, pushSubscriptions } from "@greatstone/db";
 import { agentAvatarUrl, agentPhoto, agentPictureUrl, resolveAgentAppearance } from "@greatstone/shared";
 import type { DecisionCard, DecisionsFeed, NeedsMeTask, NotificationPreferences, RecentNotification } from "@greatstone/shared";
 import { logger } from "../middleware/logger.js";
@@ -110,6 +110,10 @@ type AcceptanceReader = (companyId: string, since: Date) => Promise<ClientAccept
 export interface StuckAgent {
   id: string;
   name: string;
+  /** Why its last run failed. */
+  errorCode?: string | null;
+  /** Its photo, or its gem looking worried. */
+  pictureUrl?: string;
 }
 type PreferencesReader = (companyId: string, userId: string) => Promise<NotificationPreferences>;
 type Sender = (target: PushTarget, message: DecisionPushMessage) => Promise<PushSendResult>;
@@ -135,13 +139,27 @@ export const STUCK_AGAIN_MS = 12 * 60 * 60 * 1000;
 /** What stopped longer ago is old news, as on the day this alert first ran. */
 const STUCK_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+/** The plain words the iPhone app uses for the same codes (`AgentRun.reason`). */
+function stuckReason(code: string | null | undefined): string | null {
+  if (code === "provider_quota") return "Its AI plan has reached its limit. It can work again when the limit resets.";
+  if (code?.endsWith("auth_required")) return "It is no longer signed in to its AI provider and needs signing in again.";
+  if (code === "process_lost" || code === "server_shutdown_interrupted") return "GSAM restarted while it was working, and it did not carry on.";
+  if (code === "timeout") return "It ran out of time and needs your help.";
+  return null;
+}
+
 /** One notification for the agents that stopped. One agent opens its page, several open the list. */
 export function stuckAgentPushMessage(fresh: StuckAgent[], count: number, prefix: string): DecisionPushMessage {
-  const first = fresh[0]!;
+  const { errorCode, ...first } = fresh[0]!;
   const one = fresh.length === 1;
   return {
     title: one ? `${first.name} is stuck` : `${fresh.length} agents are stuck`,
-    body: one ? "It stopped on a problem and needs your help." : `${first.name} and ${fresh.length - 1} more stopped on a problem and need your help.`,
+    body: one
+      ? stuckReason(errorCode) ?? "It stopped on a problem and needs your help."
+      // A whole team stops at once when the plan it shares is used up.
+      : fresh.every((agent) => agent.errorCode === "provider_quota")
+        ? "The AI plan has reached its limit. They can work again when it resets."
+        : `${first.name} and ${fresh.length - 1} more stopped on a problem and need your help.`,
     url: one ? `/${prefix}/agents/${first.id}` : `/${prefix}/agents`,
     tag: one ? stuckAgentCardId(first.id) : "stuck-agents",
     badge: count,
@@ -372,9 +390,9 @@ export function pushNotificationService(
       ))
       .limit(50) as Promise<ClosedDeal[]>);
   // The error state is set when a run fails, and its time is `lastHeartbeatAt`.
-  const readStuck = (companyId: string, at: Date): Promise<StuckAgent[]> =>
+  const readStuck = (companyId: string, at: Date) =>
     db
-      .select({ id: agents.id, name: agents.name })
+      .select({ id: agents.id, name: agents.name, appearance: agents.appearance })
       .from(agents)
       .where(and(
         eq(agents.companyId, companyId),
@@ -383,6 +401,22 @@ export function pushNotificationService(
         gte(agents.lastHeartbeatAt, new Date(at.getTime() - STUCK_WINDOW_MS)),
       ))
       .limit(50);
+  const describeStuck = async (companyId: string, stuck: Awaited<ReturnType<typeof readStuck>>): Promise<StuckAgent[]> => {
+    const runs = await db
+      .selectDistinctOn([heartbeatRuns.agentId], { agentId: heartbeatRuns.agentId, errorCode: heartbeatRuns.errorCode })
+      .from(heartbeatRuns)
+      .where(and(eq(heartbeatRuns.companyId, companyId), inArray(heartbeatRuns.agentId, stuck.map((agent) => agent.id)), inArray(heartbeatRuns.status, ["failed", "timed_out"])))
+      .orderBy(heartbeatRuns.agentId, desc(heartbeatRuns.startedAt));
+    return stuck.map(({ id, name, appearance }) => {
+      const look = resolveAgentAppearance(appearance, id);
+      return {
+        id,
+        name,
+        errorCode: runs.find((run) => run.agentId === id)?.errorCode,
+        pictureUrl: agentPhoto(look) ? agentPictureUrl(look) : agentAvatarUrl(look, 512, 1, "confused"),
+      };
+    });
+  };
   // Clients who accepted the engagement on their acceptance page.
   const readAcceptances: AcceptanceReader = options.acceptances ?? ((companyId, since) =>
     db
@@ -649,7 +683,7 @@ export function pushNotificationService(
             sent += delivered;
           }
           if (prefs.agentStuck && freshStuck.length > 0) {
-            const { delivered } = await deliver(companyId, userId, stuckAgentPushMessage(freshStuck, feed.count, prefix));
+            const { delivered } = await deliver(companyId, userId, stuckAgentPushMessage(await describeStuck(companyId, freshStuck), feed.count, prefix));
             sent += delivered;
           }
           if (prefs.assignedTasks && freshTasks.length > 0) {
