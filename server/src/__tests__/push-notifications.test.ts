@@ -4,10 +4,10 @@ import { mkdtemp, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { eq, inArray } from "drizzle-orm";
-import { clientAcceptanceLinks, createDb, companies, issues, pipelineCaseEvents, pipelineCases, pipelineStages, pipelines, pushNotificationLog, pushNotifiedDecisions, pushSubscriptions } from "@greatstone/db";
+import { agents, clientAcceptanceLinks, createDb, companies, issues, pipelineCaseEvents, pipelineCases, pipelineStages, pipelines, pushNotificationLog, pushNotifiedDecisions, pushSubscriptions } from "@greatstone/db";
 import { startEmbeddedPostgresTestDatabase } from "@greatstone/db/test-embedded-postgres";
 import { DEFAULT_NOTIFICATION_PREFERENCES, type DecisionCard, type NotificationPreferences } from "@greatstone/shared";
-import { acceptancePushMessage, assignedTaskPushMessage, closedDealPushMessage, type ClientAcceptance, decisionPushMessage, finishedTaskPushMessage, type ClosedDeal, pushNotificationService, type DecisionPushMessage, type FinishedTask } from "../services/push-notifications.js";
+import { acceptancePushMessage, assignedTaskPushMessage, closedDealPushMessage, type ClientAcceptance, decisionPushMessage, finishedTaskPushMessage, type ClosedDeal, pushNotificationService, stuckAgentPushMessage, type DecisionPushMessage, type FinishedTask } from "../services/push-notifications.js";
 import { loadOrCreateVapidKeys } from "../services/push-keys.js";
 import { generateVapidKeys, type PushSendResult, type PushTarget } from "../services/web-push.js";
 
@@ -272,6 +272,66 @@ describe("notification choices", () => {
     await spy.notifyNewDecisions();
     expect(sent.map((entry) => entry.message.body)).toEqual(["Globex, accepted by Ama"]);
     await db.delete(pipelines).where(eq(pipelines.id, pipelineId));
+  });
+
+  describe("a stuck agent", () => {
+    const minutesAgo = (minutes: number) => new Date(clock.getTime() - minutes * 60_000);
+    const agent = async (name: string, status: string, stoppedMinutesAgo: number) => {
+      const [row] = await db.insert(agents).values({ companyId, name, status, lastHeartbeatAt: minutesAgo(stoppedMinutesAgo) }).returning();
+      return row!;
+    };
+    const set = (id: string, status: string) => db.update(agents).set({ status, lastHeartbeatAt: clock }).where(eq(agents.id, id));
+    afterEach(async () => { await db.delete(agents).where(eq(agents.companyId, companyId)); });
+
+    it("is told once, after ten minutes, opening that agent", async () => {
+      await service().subscribe(companyId, "john", phone(1));
+      const ridge = await agent("Ridge", "error", 9);
+      await agent("Mica", "running", 30);
+      await agent("Summit", "error", 25 * 60);
+      expect(await service().notifyNewDecisions()).toBe(0);
+      clock = new Date(clock.getTime() + 2 * 60_000);
+      expect(await service().notifyNewDecisions()).toBe(1);
+      expect(sent[0]!.message).toEqual({
+        title: "Ridge is stuck", body: "It stopped on a problem and needs your help.",
+        url: `/PSH/agents/${ridge.id}`, tag: `stuck-agent:${ridge.id}`, badge: 0, agent: { id: ridge.id, name: "Ridge" },
+      });
+      expect(await service().notifyNewDecisions()).toBe(0);
+    });
+
+    it("is not told again while the agent keeps trying and failing, until twelve hours have passed", async () => {
+      await service().subscribe(companyId, "john", phone(1));
+      const ridge = await agent("Ridge", "error", 11);
+      expect(await service().notifyNewDecisions()).toBe(1);
+      const told = async () => {
+        await set(ridge.id, "running");
+        await service().notifyNewDecisions();
+        await set(ridge.id, "error");
+        clock = new Date(clock.getTime() + 11 * 60_000);
+        return service().notifyNewDecisions();
+      };
+      // The row's time comes from the database clock, the test's own is fixed.
+      await db.update(pushNotifiedDecisions).set({ notifiedAt: clock });
+      expect(await told()).toBe(0);
+      await db.update(pushNotifiedDecisions).set({ notifiedAt: new Date(clock.getTime() - 13 * 3_600_000) });
+      expect(await told()).toBe(1);
+    });
+
+    it("says nothing about an agent already stuck when alerts are turned on, nor when switched off", async () => {
+      await agent("Ridge", "error", 20);
+      await service().subscribe(companyId, "john", phone(1));
+      expect(await service().notifyNewDecisions()).toBe(0);
+      prefs = { ...prefs, agentStuck: false };
+      await agent("Mica", "error", 20);
+      expect(await service().notifyNewDecisions()).toBe(0);
+      prefs = { ...prefs, agentStuck: true };
+      expect(await service().notifyNewDecisions()).toBe(0);
+    });
+
+    it("summarises several at once", () => {
+      expect(stuckAgentPushMessage([{ id: "a", name: "Ridge" }, { id: "b", name: "Mica" }], 2, "PSH")).toEqual({
+        title: "2 agents are stuck", body: "Ridge and 1 more stopped on a problem and need your help.", url: "/PSH/agents", tag: "stuck-agents", badge: 2,
+      });
+    });
   });
 
   it("summarises several closed deals, counting won and lost", () => {

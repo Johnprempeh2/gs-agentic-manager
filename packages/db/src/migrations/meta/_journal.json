@@ -3123,6 +3123,13 @@
       "when": 1797596335876,
       "tag": "0447_agent_watch_attention",
       "breakpoints": true
+    },
+    {
+      "idx": 448,
+      "version": "7",
+      "when": 1798838898160,
+      "tag": "0448_agent_stuck_alert",
+      "breakpoints": true
     }
   ]
 }

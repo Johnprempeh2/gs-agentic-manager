@@ -1,6 +1,6 @@
 import { and, desc, eq, gte, inArray, isNotNull, lt, ne, or, isNull, sql } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
-import { clientAcceptanceLinks, companies, issues, pipelineCaseEvents, pipelineCases, pipelines, pushNotificationLog, pushNotifiedDecisions, pushSubscriptions } from "@greatstone/db";
+import { agents, clientAcceptanceLinks, companies, issues, pipelineCaseEvents, pipelineCases, pipelines, pushNotificationLog, pushNotifiedDecisions, pushSubscriptions } from "@greatstone/db";
 import { agentAvatarUrl, agentPhoto, agentPictureUrl, resolveAgentAppearance } from "@greatstone/shared";
 import type { DecisionCard, DecisionsFeed, NeedsMeTask, NotificationPreferences, RecentNotification } from "@greatstone/shared";
 import { logger } from "../middleware/logger.js";
@@ -58,6 +58,8 @@ export interface DecisionPushMessage {
   cardId?: string;
   /** Who wrote a chat message, for the iPhone's sender face and name. Sent to the iPhone only. */
   sender?: PushSender;
+  /** The one agent that stopped, so the iPhone can offer "Try again". Sent to the iPhone only. */
+  agent?: StuckAgent;
   /**
    * Wakes the iPhone app so its Lock Screen and widgets catch up: `also` with
    * the notification, `only` with nothing shown. A browser never gets `only`.
@@ -104,6 +106,11 @@ export interface ClientAcceptance {
   acceptedName: string | null;
 }
 type AcceptanceReader = (companyId: string, since: Date) => Promise<ClientAcceptance[]>;
+/** An agent that stopped on a problem and has not started again. */
+export interface StuckAgent {
+  id: string;
+  name: string;
+}
 type PreferencesReader = (companyId: string, userId: string) => Promise<NotificationPreferences>;
 type Sender = (target: PushTarget, message: DecisionPushMessage) => Promise<PushSendResult>;
 
@@ -117,6 +124,30 @@ export const assignedTaskCardId = (issueId: string) => `assigned:${issueId}`;
 
 /** Remembered-card id for a finished task the user was told about. */
 export const finishedTaskCardId = (issueId: string) => `finished:${issueId}`;
+
+/** Remembered-card id for an agent the user was told is stuck. */
+export const stuckAgentCardId = (agentId: string) => `stuck-agent:${agentId}`;
+
+/** Many runs fail once and work at the next try, so only an agent still stopped after this is worth an alert. */
+export const STUCK_AFTER_MS = 10 * 60 * 1000;
+/** An agent that keeps trying and failing leaves and enters its error state each time: it is told again only after this. */
+export const STUCK_AGAIN_MS = 12 * 60 * 60 * 1000;
+/** What stopped longer ago is old news, as on the day this alert first ran. */
+const STUCK_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** One notification for the agents that stopped. One agent opens its page, several open the list. */
+export function stuckAgentPushMessage(fresh: StuckAgent[], count: number, prefix: string): DecisionPushMessage {
+  const first = fresh[0]!;
+  const one = fresh.length === 1;
+  return {
+    title: one ? `${first.name} is stuck` : `${fresh.length} agents are stuck`,
+    body: one ? "It stopped on a problem and needs your help." : `${first.name} and ${fresh.length - 1} more stopped on a problem and need your help.`,
+    url: one ? `/${prefix}/agents/${first.id}` : `/${prefix}/agents`,
+    tag: one ? stuckAgentCardId(first.id) : "stuck-agents",
+    badge: count,
+    ...(one ? { agent: first } : {}),
+  };
+}
 
 /** Remembered-card id for how far a plan had come, so each step is told once. */
 export const planCardId = (plan: Pick<PlanProgress, "id" | "done" | "total">) => `plan:${plan.id}:${plan.done}/${plan.total}`;
@@ -251,8 +282,8 @@ export function decisionPushMessage(fresh: DecisionCard[], count: number, prefix
   };
 }
 
-/** Web push gets the same message as before `cardId` and `sender` existed. */
-function withoutCardId({ cardId: _cardId, sender: _sender, wake: _wake, ...message }: DecisionPushMessage) {
+/** Web push gets the same message as before `cardId`, `sender` and `agent` existed. */
+function withoutCardId({ cardId: _cardId, sender: _sender, agent: _agent, wake: _wake, ...message }: DecisionPushMessage) {
   return message;
 }
 
@@ -340,6 +371,18 @@ export function pushNotificationService(
         sql`not exists (select 1 from ${pipelineCaseEvents} where ${pipelineCaseEvents.caseId} = ${pipelineCases.id} and ${pipelineCaseEvents.actorUserId} = ${userId} and ${pipelineCaseEvents.createdAt} >= ${since.toISOString()})`,
       ))
       .limit(50) as Promise<ClosedDeal[]>);
+  // The error state is set when a run fails, and its time is `lastHeartbeatAt`.
+  const readStuck = (companyId: string, at: Date): Promise<StuckAgent[]> =>
+    db
+      .select({ id: agents.id, name: agents.name })
+      .from(agents)
+      .where(and(
+        eq(agents.companyId, companyId),
+        eq(agents.status, "error"),
+        lt(agents.lastHeartbeatAt, new Date(at.getTime() - STUCK_AFTER_MS)),
+        gte(agents.lastHeartbeatAt, new Date(at.getTime() - STUCK_WINDOW_MS)),
+      ))
+      .limit(50);
   // Clients who accepted the engagement on their acceptance page.
   const readAcceptances: AcceptanceReader = options.acceptances ?? ((companyId, since) =>
     db
@@ -446,7 +489,9 @@ export function pushNotificationService(
       const closed = await readClosedDeals(companyId, userId, since);
       const accepted = await readAcceptances(companyId, since);
       const plans = await readPlans(companyId, userId, since);
+      const stuck = await readStuck(companyId, at);
       await rememberCards(companyId, userId, [
+        ...stuck.map((agent) => stuckAgentCardId(agent.id)),
         ...feed.cards.map((card) => card.id),
         ...(feed.assignedTasks ?? []).map((task) => assignedTaskCardId(task.id)),
         ...finished.map((task) => finishedTaskCardId(task.id)),
@@ -533,19 +578,21 @@ export function pushNotificationService(
           // "At your desk" cards never go to the phone (GRE-450).
           const feed = { ...built, cards: built.cards.filter((card) => !card.atDesk) };
           const assigned = built.assignedTasks ?? [];
-          const known = new Set(
-            (await db
-              .select({ cardId: pushNotifiedDecisions.cardId })
-              .from(pushNotifiedDecisions)
-              .where(and(eq(pushNotifiedDecisions.companyId, companyId), eq(pushNotifiedDecisions.userId, userId))))
-              .map((row) => row.cardId),
-          );
+          const remembered = await db
+            .select({ cardId: pushNotifiedDecisions.cardId, notifiedAt: pushNotifiedDecisions.notifiedAt })
+            .from(pushNotifiedDecisions)
+            .where(and(eq(pushNotifiedDecisions.companyId, companyId), eq(pushNotifiedDecisions.userId, userId)));
+          const known = new Set(remembered.map((row) => row.cardId));
           const since = new Date(now().getTime() - FINISHED_WINDOW_MS);
           const finished = await readFinished(companyId, userId, since);
           const closed = await readClosedDeals(companyId, userId, since);
           const accepted = await readAcceptances(companyId, since);
           const plans = await readPlans(companyId, userId, since);
+          const stuck = await readStuck(companyId, now());
+          const lately = now().getTime() - STUCK_AGAIN_MS;
           const current = new Set([
+            ...stuck.map((agent) => stuckAgentCardId(agent.id)),
+            ...remembered.filter((row) => row.cardId.startsWith(stuckAgentCardId("")) && row.notifiedAt.getTime() > lately).map((row) => row.cardId),
             ...feed.cards.map((card) => card.id),
             ...assigned.map((task) => assignedTaskCardId(task.id)),
             ...finished.map((task) => finishedTaskCardId(task.id)),
@@ -581,7 +628,8 @@ export function pushNotificationService(
           const freshClosed = closed.filter((deal) => !known.has(closedDealCardId(deal.id)));
           const freshAccepted = accepted.filter((item) => !known.has(acceptanceCardId(item.id)));
           const freshPlans = plans.filter((plan) => !known.has(planCardId(plan)));
-          if (fresh.length === 0 && freshTasks.length === 0 && freshFinished.length === 0 && freshClosed.length === 0 && freshAccepted.length === 0 && freshPlans.length === 0) continue;
+          const freshStuck = stuck.filter((agent) => !known.has(stuckAgentCardId(agent.id)));
+          if (fresh.length === 0 && freshTasks.length === 0 && freshFinished.length === 0 && freshClosed.length === 0 && freshAccepted.length === 0 && freshPlans.length === 0 && freshStuck.length === 0) continue;
           // Remember first: a slow or failing push service never repeats a
           // card. A topic switched off is remembered too, so switching it back
           // on never floods the phone with the backlog.
@@ -592,11 +640,16 @@ export function pushNotificationService(
             ...freshClosed.map((deal) => closedDealCardId(deal.id)),
             ...freshAccepted.map((item) => acceptanceCardId(item.id)),
             ...freshPlans.map(planCardId),
+            ...freshStuck.map((agent) => stuckAgentCardId(agent.id)),
           ]);
           // An outage notice is about GSAM itself, so it ignores the decisions switch.
           const sendCards = prefs.decisions ? fresh : fresh.filter((card) => card.kind === "outage");
           if (sendCards.length > 0) {
             const { delivered } = await deliver(companyId, userId, decisionPushMessage(sendCards, feed.count, prefix));
+            sent += delivered;
+          }
+          if (prefs.agentStuck && freshStuck.length > 0) {
+            const { delivered } = await deliver(companyId, userId, stuckAgentPushMessage(freshStuck, feed.count, prefix));
             sent += delivered;
           }
           if (prefs.assignedTasks && freshTasks.length > 0) {
