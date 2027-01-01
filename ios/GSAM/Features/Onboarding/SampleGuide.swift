@@ -1,19 +1,20 @@
 import Observation
 import SwiftUI
 
-/// Three things to try in the sample company, one at a time. The pretend
+/// Four things to try in the sample company, one at a time. The pretend
 /// server says when each is done, so doing it any other way counts too.
 @MainActor
 @Observable
 final class SampleGuide {
     enum Step: CaseIterable, Sendable {
-        case decide, ask, give
+        case decide, ask, give, brand
 
         var symbol: String {
             switch self {
             case .decide: "checkmark.seal"
             case .ask: "bubble.left.and.text.bubble.right"
             case .give: "person.badge.plus"
+            case .brand: "building.2"
             }
         }
 
@@ -22,6 +23,7 @@ final class SampleGuide {
             case .decide: "Make a decision"
             case .ask: "Ask \(LookAround.lead) a question"
             case .give: "Give someone a job"
+            case .brand: "Put your company on it"
             }
         }
 
@@ -30,6 +32,7 @@ final class SampleGuide {
             case .decide: "An agent has work ready. Read it, then say yes or ask for changes."
             case .ask: "\(LookAround.lead) knows what everyone is doing. Ask in your own words."
             case .give: "Make a task and choose who does it. They answer you there."
+            case .brand: "Add your own logo and name. They stay on this device, and are gone when you leave."
             }
         }
 
@@ -38,6 +41,7 @@ final class SampleGuide {
             case .decide: .decisions
             case .ask: .agent("ada")
             case .give: .newTask
+            case .brand: .open("gsam://settings/company")
             }
         }
     }
@@ -52,7 +56,8 @@ final class SampleGuide {
     func did(_ step: Step) { done.insert(step) }
 
     func reset() {
-        done = []
+        // Already wearing the logo chosen in the first look.
+        done = SampleCompany.logo == nil ? [] : [.brand]
         asksForOwn = false
     }
 }
@@ -78,7 +83,7 @@ struct SampleGuideCard: View {
                 .buttonStyle(.plain)
             } else {
                 HStack(spacing: 12) {
-                    words("checkmark.seal.fill", small: "You tried all three", "That is GSAM", "Your own has your agents, your apps and your clients, and they do the work.")
+                    words("checkmark.seal.fill", small: "You tried all four", "That is GSAM", "Your own has your agents, your apps and your clients, and they do the work.")
                 }
                 Button { guide.asksForOwn = true } label: { Text("Ask for your own GSAM").frame(maxWidth: .infinity) }
                     .buttonStyle(GSPrimaryButtonStyle())

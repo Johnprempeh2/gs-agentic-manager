@@ -64,6 +64,27 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 238...238, date: "2027-01-01", headline: "See GSAM with your own logo first",
+              changes: [
+                  "Looking around the sample company, you can now put your own logo and name on it. Both stay on this device and are gone when you leave.",
+                  "After a company gets a new name, Settings, the team picture and your week show it at once.",
+              ],
+              tags: [.settings, .team, .fixes]),
+        Build(builds: 237...237, date: "2027-01-01", headline: "Your company's own logo",
+              changes: [
+                  "The logo you add under Settings, Company now shows in Settings, on the team picture and on the picture of your week.",
+                  "It shows whole, however wide it is, and a clear background stays clear when you add one.",
+                  "With your own colour as the theme, GSAM can take it straight from that logo.",
+              ],
+              tags: [.settings, .team], tryIt: .open("gsam://settings/company")),
+        Build(builds: 236...236, date: "2027-01-01", headline: "Dress the whole team at once",
+              changes: [
+                  "Dress the team, under your list of agents: a new look for everybody, mixed or all in one style. Shuffle until you like it, change one alone, then save.",
+                  "You can put the old looks back right after. A photo stays, and so does a symbol you chose.",
+                  "When a server is too old for a look, the app now says so in plain words.",
+                  "The team picture waits for everybody's picture, so you never share one with letters.",
+              ],
+              tags: [.team, .fixes], tryIt: .open("gsam://page/agents")),
         Build(builds: 235...235, date: "2027-01-01", headline: "Seven more faces",
               changes: [
                   "New faces for a gem: laughing, cheeky, wow, heart eyes, monocle, visor and moustache.",

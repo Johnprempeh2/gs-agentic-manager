@@ -10,6 +10,10 @@ struct SampleBar: View {
         HStack(spacing: GS.Space.s) {
             // The two ways on keep their words at any text size; the label gets shorter first.
             ViewThatFits(in: .horizontal) {
+                if Faces.shared.path(SampleCompany.id) != nil {
+                    marked("Sample company")
+                    marked("Sample")
+                }
                 Label("Sample company", systemImage: "eye")
                 Label("Sample", systemImage: "eye")
                 Text("Sample")
@@ -29,5 +33,13 @@ struct SampleBar: View {
         .padding(.vertical, 6)
         .background(GS.muted.ignoresSafeArea(edges: .top))
         .sheet(isPresented: $guide.asksForOwn) { NewToGSAMView(asked: askedAt > 0) }
+    }
+
+    /// With the visitor's own logo.
+    private func marked(_ words: String) -> some View {
+        HStack(spacing: GS.Space.s) {
+            CompanyLogo(id: SampleCompany.id, name: words, height: 24)
+            Text(words)
+        }
     }
 }

@@ -403,6 +403,9 @@ struct DemoTransport: HTTPTransport {
             let status = UserDefaults.standard.integer(forKey: "GSAMRefuseStatus")
             return (Data("{}".utf8), HTTPURLResponse(url: request.url!, statusCode: status == 0 ? 404 : status, httpVersion: nil, headerFields: nil)!)
         }
+        if path == DemoSettings.companyLogoPath {
+            return (DemoSettings.companyLogo, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
         if path == DemoSettings.fernwayLogoPath {
             return (DemoSettings.fernwayLogo, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
@@ -502,7 +505,7 @@ struct DemoTransport: HTTPTransport {
             body = screen == .reportcustomer ? #"[{"id":"c1","name":"Northwind Logistics","issuePrefix":"NWL"}]"#
                 : UserDefaults.standard.bool(forKey: "GSAMTwoCompanies")
                 ? #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"},{"id":"c2","name":"Northwind Logistics","issuePrefix":"NWL"}]"#
-                : #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"}]"#
+                : #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"\#(DemoSettings.logoField)}]"#
         } else if path.hasSuffix("/calendar"), screen != .error, screen != .offline {
             body = DemoCalendarTab.gsamJSON(mine: (request.url?.query() ?? "").contains("scope=mine"))
         } else if screen == .error || screen == .offline {

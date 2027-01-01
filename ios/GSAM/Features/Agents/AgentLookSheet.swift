@@ -40,8 +40,7 @@ struct LookSheet: View {
         self.keep = keep
         photo = picture.flatMap { $0.hasPrefix("/api/assets/") ? $0 : nil }
         first = picture.flatMap(GemLook.init(path:))
-        // A flat gem is the server's drawing: start from the same gem in 3D.
-        _look = State(initialValue: start ?? first ?? picture.flatMap { GemLook(path: $0.replacing("/flat.", with: "/refined.")) } ?? GemLook(palette: "gs-emerald"))
+        _look = State(initialValue: start ?? GemLook(picture: picture) ?? GemLook(palette: "gs-emerald"))
     }
 
     private enum Part: String, CaseIterable {
@@ -175,7 +174,7 @@ struct LookSheet: View {
     }
 
     private var summary: String {
-        showsPhoto ? "a photo" : "\(GemLook.palettes.first { $0.id == look.palette }?.title ?? "") \(look.shape.title.lowercased()), \(look.style.title.lowercased())" + (look.front == .face(.smile) ? "" : ", \(look.front.title.lowercased())")
+        showsPhoto ? "a photo" : look.summary
     }
 
     private func grid<Tiles: View>(@ViewBuilder _ tiles: () -> Tiles) -> some View {
@@ -202,8 +201,16 @@ struct LookSheet: View {
             try await keep(look, chosen)
             dismiss()
         } catch {
-            failure = settingsReason(error)
+            failure = Self.reason(error, for: chosen == nil ? look : nil)
         }
+    }
+
+    /// A server from before a stone, shape or face only says that the request is not valid.
+    static func reason(_ error: Error, for look: GemLook?) -> String {
+        if case GSAMError.server(status: 400, _) = error, let look, look.isNew || !GemLook.Style.first.contains(look.style) {
+            return "This GSAM server does not know this look yet. Choose another one, or ask whoever runs GSAM to update it."
+        }
+        return settingsReason(error)
     }
 }
 

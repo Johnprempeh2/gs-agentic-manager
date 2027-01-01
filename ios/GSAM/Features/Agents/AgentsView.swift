@@ -18,6 +18,7 @@ struct AgentsView: View {
     #endif
     @State private var showsTeamLive = false
     @State private var makesPicture = false
+    @State private var dresses = false
 
     var body: some View {
         if embedded {
@@ -149,6 +150,16 @@ struct AgentsView: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     .sheet(isPresented: $makesPicture) { TeamPictureSheet(rows: rows, client: session.client) }
+                    Button { dresses = true } label: {
+                        Label("Dress the team", systemImage: "paintbrush")
+                            .font(GS.font(.subheadline, .semibold))
+                            .frame(maxWidth: .infinity, minHeight: GS.Size.control)
+                    }
+                    .buttonStyle(.borderless)
+                    .tint(GS.primary)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .sheet(isPresented: $dresses) { TeamLooksSheet(rows: rows, client: session.client) }
                 }
             }
         }

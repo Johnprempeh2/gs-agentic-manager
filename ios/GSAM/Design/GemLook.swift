@@ -167,10 +167,24 @@ extension GemLook {
         return look
     }
 
-    private static func front(instead old: Front?, newer: Bool) -> Front {
+    /// A surprise never sleeps: that is how a paused agent looks.
+    static let surprises = Face.allCases.filter { $0 != .sleepy }
+
+    static func front(instead old: Front?, newer: Bool, face: Face = surprises.randomElement()!) -> Front {
         guard let old else { return .face(.smile) }
         guard newer, case .face = old else { return old }
-        return .face(Face.allCases.randomElement()!)
+        return .face(face)
+    }
+
+    /// The gem in a picture's address. A flat one is the server's drawing: the same gem in 3D.
+    init?(picture: String?) {
+        guard let picture, let look = GemLook(path: picture) ?? GemLook(path: picture.replacing("/flat.", with: "/refined.")) else { return nil }
+        self = look
+    }
+
+    /// In words, such as "Lime diamond, marble, grin".
+    var summary: String {
+        "\(Self.palettes.first { $0.id == palette }?.title ?? "") \(shape.title.lowercased()), \(style.title.lowercased())" + (front == .face(.smile) ? "" : ", \(front.title.lowercased())")
     }
 
     static func colours(_ palette: String) -> (a: SIMD3<Float>, b: SIMD3<Float>)? {

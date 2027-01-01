@@ -82,7 +82,7 @@ struct RootView: View {
             case let .signedIn(session):
                 // Above Home, not over it, so each screen's bar sits below the banner.
                 VStack(spacing: 0) {
-                    if session.isSample { SampleBar { Task { await store.signOut() } } } else { OfflineBanner() }
+                    if session.isSample { SampleBar { Task { await store.signOut() } }.environment(\.gsamClient, session.client) } else { OfflineBanner() }
                     HomeView(store: store, session: session, tab: startTab)
                         .askAboutHost(session: session, onSessionEnded: { store.sessionEnded() })
                 }

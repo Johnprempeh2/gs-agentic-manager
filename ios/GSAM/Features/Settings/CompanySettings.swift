@@ -25,12 +25,18 @@ struct CompanyDetail: Decodable, Equatable, Sendable {
 
 extension GSAMClient {
     func companyDetail(id: String) async throws -> CompanyDetail {
-        try await send("GET", "/api/companies/\(id)")
+        await shown(try await send("GET", "/api/companies/\(id)"))
+    }
+
+    /// Its name and logo, as just read or saved, everywhere the app shows them.
+    private func shown(_ company: CompanyDetail) async -> CompanyDetail {
+        await Faces.shared.keep([(company.id, company.name, company.logoUrl)])
+        return company
     }
 
     /// Any of the fields the website's company page saves.
     func updateCompany(id: String, _ fields: [String: JSONValue]) async throws -> CompanyDetail {
-        try await change("PATCH", "/api/companies/\(id)", fields)
+        await shown(try await change("PATCH", "/api/companies/\(id)", fields))
     }
 
     /// The company's monthly budget, through the budget endpoint so the
@@ -142,12 +148,13 @@ private struct CompanyForm: View {
 
     var body: some View {
         SettingsSection {
-            HStack(spacing: GS.Space.m) {
-                Avatar(name: company.name, imagePath: company.logoUrl, size: 56)
+            VStack(alignment: .leading, spacing: GS.Space.m) {
+                CompanyLogo(id: company.id, name: company.name, height: 56)
+                    .accessibilityElement(children: .ignore)
                     .accessibilityLabel(company.logoUrl == nil ? "No logo" : "Company logo")
                 if canManage {
-                    VStack(alignment: .leading, spacing: GS.Space.s) {
-                        PhotoPickButton(title: company.logoUrl == nil ? "Add a logo" : "Change the logo", runner: runner) { image in
+                    GSAdaptiveStack(spacing: GS.Space.l) {
+                        PhotoPickButton(title: company.logoUrl == nil ? "Add a logo" : "Change the logo", runner: runner, prepare: { .logo($0) }) { image in
                             try await client.setCompanyLogo(id: company.id, image)
                             await reload()
                         }
@@ -161,6 +168,7 @@ private struct CompanyForm: View {
                     .buttonStyle(.borderless)
                 }
             }
+            .padding(.vertical, GS.Space.xs)
             if canManage {
                 SettingsField(title: "Name", text: $details.draft.name)
                 SettingsField(title: "Description", text: $details.draft.description, prompt: "What the company does", lines: 2...6)
@@ -185,6 +193,12 @@ private struct CompanyForm: View {
         }
         .settingsErrors(runner)
 
+        // The sample company has a name and a logo, and no rules of its own.
+        if !SampleCompany.isOpen { rules }
+    }
+
+    @ViewBuilder
+    private var rules: some View {
         SettingsSection {
             SettingsSwitch(title: "Board approves new hires", isOn: company.requireBoardApprovalForNewAgents ?? false, runner: runner) { on in
                 _ = try await client.updateCompany(id: company.id, ["requireBoardApprovalForNewAgents": .bool(on)])
@@ -341,6 +355,7 @@ private struct CompanyStopSections: View {
 struct PhotoPickButton: View {
     let title: String
     let runner: SettingsRunner
+    var prepare: (Data) -> ChatUpload? = { .photo($0, name: "image") }
     let work: (ChatUpload) async throws -> Void
     @State private var picked: PhotosPickerItem?
 
@@ -354,7 +369,7 @@ struct PhotoPickButton: View {
             picked = nil
             Task {
                 await runner.run(title) {
-                    guard let data = try await item.loadTransferable(type: Data.self), let photo = ChatUpload.photo(data, name: "image") else {
+                    guard let data = try await item.loadTransferable(type: Data.self), let photo = prepare(data) else {
                         throw GSAMError.server(status: 0, message: "That photo could not be read. Choose another.")
                     }
                     try await work(photo)

@@ -21,3 +21,8 @@ final class Faces {
         if all != faces { faces = all }
     }
 }
+
+extension Company {
+    /// The name as last read: the list a session started with is older than a rename.
+    @MainActor var shownName: String { Faces.shared.name(id) ?? name }
+}

@@ -163,6 +163,6 @@ final class YearRecapModel {
             return try await group.reduce(into: []) { $0.append($1) }.sorted { $0.0 < $1.0 }
         }
         guard let parts else { return }
-        stats = YearRecap.stats(parts.map(\.1), agents: parts.flatMap(\.2), company: WeekRecap.place(companies.map(\.name)), now: now, calendar: calendar)
+        stats = YearRecap.stats(parts.map(\.1), agents: parts.flatMap(\.2), company: WeekRecap.place(companies.map { $0.shownName }), now: now, calendar: calendar)
     }
 }

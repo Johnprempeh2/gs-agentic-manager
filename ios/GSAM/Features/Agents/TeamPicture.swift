@@ -16,6 +16,9 @@ struct TeamPicture: Hashable {
     var members: [Member]
     var showsJobs = true
     var dark = true
+    /// The company's own logo goes on top; the Greatstone mark then signs the picture.
+    var logo: String?
+    static let logoKey = "logo"
 
     static func members(_ rows: [AgentRow], companyId: String) -> [Member] {
         rows.filter { $0.company.id == companyId }
@@ -42,7 +45,7 @@ struct TeamPictureCard: View {
         let lines = TeamPicture.lines(others.count), cell = (Self.width - Self.margin * 2) / CGFloat(lines.max() ?? 1)
         VStack(spacing: 18) {
             VStack(spacing: 6) {
-                GreatstoneMark(height: 22)
+                if let logo = images[TeamPicture.logoKey] { LogoPicture(image: logo, height: 44).padding(.bottom, 2) } else { GreatstoneMark(height: 22) }
                 Text(picture.title).font(.custom(GS.Weight.bold.rawValue, fixedSize: 30)).foregroundStyle(GS.foreground)
                     .lineLimit(2).multilineTextAlignment(.center)
                 if !picture.company.isEmpty { Text(picture.company).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.mutedForeground) }
@@ -60,7 +63,10 @@ struct TeamPictureCard: View {
                 Text("and \(picture.members.count - shown.count) more").font(GS.font(.footnote, .semibold)).foregroundStyle(GS.mutedForeground)
             }
             Spacer(minLength: 0)
-            Text("Made with GSAM").font(GS.font(.caption2, .semibold)).foregroundStyle(GS.mutedForeground)
+            HStack(spacing: 5) {
+                if images[TeamPicture.logoKey] != nil { GreatstoneMark(height: 12) }
+                Text("Made with GSAM").font(GS.font(.caption2, .semibold)).foregroundStyle(GS.mutedForeground)
+            }
         }
         .lineLimit(1)
         .padding(Self.margin)
@@ -115,7 +121,8 @@ struct TeamPictureSheet: View {
     let client: GSAMClient?
     @State private var companyId: String
     @State private var picture: TeamPicture
-    @State private var images: [String: UIImage] = [:]
+    /// Nil while they load: the picture waits for them, so nobody shares letters.
+    @State private var images: [String: UIImage]?
     @State private var made: UIImage?
     @Environment(\.dismiss) private var dismiss
 
@@ -124,7 +131,7 @@ struct TeamPictureSheet: View {
         self.client = client
         let first = rows.first?.company
         _companyId = State(initialValue: first?.id ?? "")
-        _picture = State(initialValue: TeamPicture(company: first?.name ?? "", members: TeamPicture.members(rows, companyId: first?.id ?? "")))
+        _picture = State(initialValue: TeamPicture(company: first?.shownName ?? "", members: TeamPicture.members(rows, companyId: first?.id ?? ""), logo: Faces.shared.path(first?.id)))
     }
 
     /// A team that is only an example: nothing to ask a server for.
@@ -139,7 +146,7 @@ struct TeamPictureSheet: View {
         rows.map(\.company).reduce(into: []) { found, company in if !found.contains(where: { $0.id == company.id }) { found.append(company) } }
     }
 
-    private struct Drawing: Hashable { let picture: TeamPicture; let loaded: Int }
+    private struct Drawing: Hashable { let picture: TeamPicture; let loaded: Set<String>? }
 
     var body: some View {
         NavigationStack {
@@ -184,11 +191,15 @@ struct TeamPictureSheet: View {
             if title.count > TeamPicture.longestTitle { picture.title = String(title.prefix(TeamPicture.longestTitle)) }
         }
         .onChange(of: companyId) { _, id in
-            picture.company = companies.first { $0.id == id }?.name ?? ""
+            picture.company = companies.first { $0.id == id }?.shownName ?? ""
             picture.members = TeamPicture.members(rows, companyId: id)
+            picture.logo = Faces.shared.path(id)
+            images = nil
+            made = nil
         }
         .task(id: companyId) {
             await withTaskGroup(of: (String, UIImage?).self) { group in
+                group.addTask { [client, logo = picture.logo] in (TeamPicture.logoKey, await CompanyLogo.image(logo, client: client)) }
                 for member in picture.members.prefix(TeamPicture.most) {
                     guard let path = member.picture else { continue }
                     group.addTask { [client] in
@@ -202,6 +213,8 @@ struct TeamPictureSheet: View {
                 images = found
             }
         }
-        .task(id: Drawing(picture: picture, loaded: images.count)) { made = TeamPictureCard.image(picture, images: images) }
+        .task(id: Drawing(picture: picture, loaded: images.map { Set($0.keys) })) {
+            if let images { made = TeamPictureCard.image(picture, images: images) }
+        }
     }
 }
