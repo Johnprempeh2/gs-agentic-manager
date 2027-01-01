@@ -58,7 +58,11 @@ describe("apns", () => {
     const bare = apnsPayload({ ...chat, sender: { name: "Ava", agentId: "agent-1" } });
     expect(bare).toMatchObject({ senderName: "Ava", senderAgentId: "agent-1" });
     expect(bare).not.toHaveProperty("senderAvatarUrl");
-    // A person's message is still mutable, with no sender fields.
+    // A colleague in a group: their own picture, and where it was written.
+    const colleague = apnsPayload({ ...chat, sender: { name: "Carol", userId: "u1", photoUrl: "/api/assets/a1/content", group: "Launch" } });
+    expect(colleague).toMatchObject({ senderName: "Carol", senderUserId: "u1", senderPhotoUrl: "/api/assets/a1/content", senderGroup: "Launch" });
+    expect(colleague).not.toHaveProperty("senderAgentId");
+    // With nobody named it is still mutable, with no sender fields.
     const person = apnsPayload(chat);
     expect(person.aps).toMatchObject({ "mutable-content": 1 });
     expect(person).not.toHaveProperty("senderName");

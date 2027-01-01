@@ -21,9 +21,7 @@ import {
   TEAM_CHAT_LISTEN_DELAY_MS,
   TEAM_CHAT_MAX_PINS,
   TEAM_CHAT_ORIGIN_KIND,
-  agentAvatarUrl,
   directMessageOriginId,
-  resolveAgentAppearance,
   extractAgentMentionIds,
   findNamedAgents,
   parseTeamChatReply,
@@ -48,7 +46,7 @@ import { notFound, unprocessable } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import { logActivity } from "./activity-log.js";
 import { issueService } from "./issues.js";
-import { pushNotificationService, type DecisionPushMessage } from "./push-notifications.js";
+import { agentPushSender, pushNotificationService, type DecisionPushMessage, type PushSender } from "./push-notifications.js";
 
 /**
  * Guidance an agent gets when a team chat wakes it (enableTeamChat). Kept
@@ -1135,13 +1133,17 @@ export function teamChatService(
         if (!due.length) return 0;
         const nameOf = await names([author]);
         const authorName = nameOf(author.type, author.id);
-        // An agent's face and name for the iPhone's message-style alert.
-        const [look] = author.type === "agent"
-          ? await db.select({ appearance: agents.appearance }).from(agents).where(eq(agents.id, author.id))
-          : [];
-        const sender = look
-          ? { name: authorName, agentId: author.id, avatarUrl: agentAvatarUrl(resolveAgentAppearance(look.appearance, author.id), 96, 2) }
-          : undefined;
+        // The writer's face and name for the iPhone's message-style alert.
+        let sender: PushSender | undefined;
+        if (author.type === "agent") {
+          const [look] = await db.select({ appearance: agents.appearance }).from(agents).where(eq(agents.id, author.id));
+          if (look) sender = agentPushSender(author.id, authorName, look.appearance);
+        } else {
+          const [person] = await db.select({ image: authUsers.image }).from(authUsers).where(eq(authUsers.id, author.id));
+          // A picture on another site stays there: the phone loads only from this server.
+          if (person) sender = { name: authorName, userId: author.id, ...(person.image?.startsWith("/api/") ? { photoUrl: person.image } : {}) };
+        }
+        if (sender && !direct) sender.group = issue.title;
         const [company] = await db.select({ prefix: companies.issuePrefix }).from(companies).where(eq(companies.id, issue.companyId));
         // A chat alert opens at the message itself, not just the newest one.
         const url = chat
