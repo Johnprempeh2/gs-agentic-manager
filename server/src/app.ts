@@ -101,6 +101,7 @@ import { chatRoutes } from "./routes/chats.js";
 import { agentMessageRoutes } from "./routes/agent-messages.js";
 import { agentWatchRoutes } from "./routes/agent-watches.js";
 import { agentDecisionRoutes } from "./routes/agent-decisions.js";
+import { claudeWakeRoutes } from "./routes/claude-wake.js";
 import { personCalendarRoutes } from "./routes/person-calendars.js";
 import { agentChartRoutes } from "./routes/agent-charts.js";
 import { missionRoutes } from "./routes/missions.js";
@@ -929,6 +930,7 @@ export async function createApp(
   api.use(agentMessageRoutes(db));
   api.use(agentWatchRoutes(db));
   api.use(agentDecisionRoutes(db));
+  api.use(claudeWakeRoutes(db));
   api.use(personCalendarRoutes(db));
   api.use(agentChartRoutes());
   api.use(missionRoutes(db));
