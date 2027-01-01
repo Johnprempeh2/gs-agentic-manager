@@ -64,6 +64,13 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 230...230, date: "2027-01-01", headline: "A picture of your whole team",
+              changes: [
+                  "Make a team picture is at the end of Agents: your lead in front and everyone else below, ready to share.",
+                  "Give it a title, light or dark, with or without job titles. It is made on your phone and goes only where you share it.",
+                  "A paused agent's gem sleeps until you resume it. One with a symbol or a photo stays as it is.",
+              ],
+              tags: [.team], tryIt: .open("gsam://page/agents")),
         Build(builds: 229...229, date: "2027-01-01", headline: "A gem of your own",
               changes: [
                   "Your profile has Make a gem. Pick a shape, colour, style, face or symbol, and it becomes your picture for your team and your agents.",

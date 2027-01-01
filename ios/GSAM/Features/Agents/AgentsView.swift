@@ -17,6 +17,7 @@ struct AgentsView: View {
     @State private var showsChart = false
     #endif
     @State private var showsTeamLive = false
+    @State private var makesPicture = false
 
     var body: some View {
         if embedded {
@@ -136,6 +137,18 @@ struct AgentsView: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparatorTint(GS.border)
                     .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                }
+                if !rows.isEmpty {
+                    Button { makesPicture = true } label: {
+                        Label("Make a team picture", systemImage: "photo.on.rectangle.angled")
+                            .font(GS.font(.subheadline, .semibold))
+                            .frame(maxWidth: .infinity, minHeight: GS.Size.control)
+                    }
+                    .buttonStyle(.borderless)
+                    .tint(GS.primary)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .sheet(isPresented: $makesPicture) { TeamPictureSheet(rows: rows, client: session.client) }
                 }
             }
         }
