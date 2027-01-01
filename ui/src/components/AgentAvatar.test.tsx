@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it } from "vitest";
-import { appearanceForPalette } from "@greatstone/shared";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { appearanceForPalette, gemLook } from "@greatstone/shared";
 import { AgentAvatar } from "./AgentAvatar";
 
 let host: HTMLDivElement;
@@ -14,6 +14,7 @@ beforeEach(() => {
 afterEach(() => {
   flushSync(() => root.unmount());
   host.remove();
+  vi.useRealTimers();
 });
 
 // A long task thread re-renders hundreds of agent bubbles when transcript
@@ -41,4 +42,36 @@ it("redraws the SVG when the appearance changes", () => {
   expect(host.querySelector("svg")).toBe(first);
   render("gs-lime");
   expect(host.innerHTML).not.toBe(firstMarkup);
+});
+
+it("shows the server's picture of the stone with the face on top, and draws the gem itself when that fails", () => {
+  vi.useFakeTimers();
+  flushSync(() => root.render(<AgentAvatar appearance={gemLook("gs-tide", "refined", "star", "wink")} size={48} />));
+  const picture = host.querySelector("img")!;
+  // The face is drawn here so it can move; the picture must not have one too.
+  expect(picture.getAttribute("src")).toBe("/api/agent-avatars/gem-v2/gs-tide/refined.star.none.rest.png?size=48&scale=2");
+  const layer = host.querySelector("svg")!.parentElement!;
+  expect(layer.className).toContain("opacity-0");
+  flushSync(() => picture.dispatchEvent(new Event("load")));
+  expect(layer.className).not.toContain("opacity-0");
+
+  flushSync(() => picture.dispatchEvent(new Event("error")));
+  expect(host.querySelector("img")).toBeNull();
+  expect(host.querySelector("svg")?.innerHTML).toContain("stop-color");
+  // A busy server gets another try; a broken one is left alone after three.
+  for (const wait of [5000, 10000, 15000]) {
+    flushSync(() => void vi.advanceTimersByTime(wait));
+    flushSync(() => host.querySelector("img")!.dispatchEvent(new Event("error")));
+  }
+  flushSync(() => void vi.advanceTimersByTime(60000));
+  expect(host.querySelector("img")).toBeNull();
+  // Another look gets its own chance.
+  flushSync(() => root.render(<AgentAvatar appearance={gemLook("gs-lime", "refined", "star", "wink")} size={48} />));
+  expect(host.querySelector("img")).not.toBeNull();
+});
+
+it("draws the flat style without a picture", () => {
+  flushSync(() => root.render(<AgentAvatar appearance={gemLook("gs-tide", "flat", "heart")} size={48} />));
+  expect(host.querySelector("img")).toBeNull();
+  expect(host.querySelector("svg")).not.toBeNull();
 });

@@ -3,7 +3,7 @@ import type { AgentAvatarRequest } from "./agent-avatars.js";
 
 type Job = { request: AgentAvatarRequest; resolve: (png: Buffer) => void; reject: (error: Error) => void };
 /** Lazy, bounded workers isolate geometry/rasterization from the API event loop. */
-export function createAgentAvatarPool(concurrency = 2, maxQueue = 64) {
+export function createAgentAvatarPool(concurrency = 2, maxQueue = 128) {
   const queue: Job[] = [];
   let active = 0;
   const idle: Worker[] = [];

@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { appearanceForPalette } from "@greatstone/shared";
+import { appearanceForPalette, gemLook } from "@greatstone/shared";
 import { AgentAvatar } from "./AgentAvatar";
 import { AgentCharacter } from "./AgentCharacter";
 import { useAgentAppearanceDraft } from "../hooks/useAgentAppearanceDraft";
@@ -30,13 +30,16 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 async function show() { await act(async () => { for (const observer of observers) observer([{ isIntersecting: true }]); }); }
 describe("agent persona presentation", () => {
-  it("draws 500 gems inline without a live renderer, each with its own SVG ids", async () => {
-    await act(async () => root.render(<>{Array.from({ length: 500 }, (_, i) => <AgentAvatar key={i} appearance={appearance} size={24} />)}</>));
+  it("draws 500 gems without a live renderer: one shared picture, and SVG ids of their own", async () => {
+    await act(async () => root.render(<>{Array.from({ length: 500 }, (_, i) => <AgentAvatar key={i} appearance={i % 2 ? appearance : gemLook("gs-tide", "flat", "heart")} size={24} />)}</>));
     expect(host.querySelectorAll('[data-slot="agent-avatar"] svg')).toHaveLength(500);
     expect(host.querySelector("canvas")).toBeNull();
-    expect(host.querySelector("img")).toBeNull();
+    const pictures = Array.from(host.querySelectorAll("img"), (image) => image.src);
+    expect(pictures).toHaveLength(250);
+    expect(new Set(pictures).size).toBe(1);
     expect(createCharacter).not.toHaveBeenCalled();
     const ids = Array.from(host.querySelectorAll("svg [id]"), (node) => node.id);
+    expect(ids.length).toBeGreaterThan(0);
     expect(new Set(ids).size).toBe(ids.length);
     expect(host.querySelector('[data-slot="agent-avatar"]')?.className).toContain("size-6");
   });

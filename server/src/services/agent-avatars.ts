@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { isGemAppearance, type AgentAppearance, type AgentAvatarSize, type CharacterState } from "@greatstone/shared";
+import { agentGemMark, isGemAppearance, type AgentAppearance, type AgentAvatarSize, type CharacterState } from "@greatstone/shared";
 import type { StorageProvider } from "../storage/types.js";
 import { createInviteRateLimiter } from "./invite-rate-limit.js";
 import { createAgentAvatarPool } from "./agent-avatar-pool.js";
@@ -14,7 +14,7 @@ export interface AgentAvatarRequest {
 export function avatarCacheKey(request: AgentAvatarRequest) {
   const { appearance, size, scale, pose, muted } = request;
   const palette = muted ? "muted-dream" : appearance.paletteId;
-  const look = isGemAppearance(appearance) ? `${appearance.gemStyle}/${appearance.gemCut}/` : "";
+  const look = isGemAppearance(appearance) ? `${appearance.gemStyle}/${appearance.gemCut}/${appearance.characterVersion === "gem-v2" ? `${agentGemMark(appearance)}/` : ""}` : "";
   return `generated-agent-avatars/${appearance.characterVersion}/${palette}/${look}${pose}-${size}-${scale}.png`;
 }
 export class AvatarAdmissionError extends Error {
@@ -26,8 +26,10 @@ export function createAgentAvatarService(storage: StorageProvider, render?: (req
   const pending = new Map<string, Promise<CacheMetadata>>();
   // Only cold keys consume admission; warm images and single-flight joiners
   // remain available. Leave at least half the pool queue for other clients.
+  // The look picker shows about 45 gems at once, and each new shape or style
+  // asks for about as many again.
   const activeByClient = new Map<string, number>();
-  const limiter = createInviteRateLimiter({ maxRequests: 256 });
+  const limiter = createInviteRateLimiter({ maxRequests: 512 });
   async function ensure(request: AgentAvatarRequest, key: string, client: string): Promise<CacheMetadata> {
     const metadataKey = `${key}.json`;
     const [image, metadata] = await Promise.all([
@@ -43,7 +45,7 @@ export function createAgentAvatarService(storage: StorageProvider, render?: (req
       } catch { /* Disposable metadata: regenerate a corrupt or old cache entry. */ }
     }
     const active = activeByClient.get(client) ?? 0;
-    if (active >= 32) throw new AvatarAdmissionError(5);
+    if (active >= 64) throw new AvatarAdmissionError(5);
     const admission = limiter.consume(client);
     if (!admission.allowed) throw new AvatarAdmissionError(admission.retryAfterSeconds);
     activeByClient.set(client, active + 1);
