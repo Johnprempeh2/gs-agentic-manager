@@ -11,6 +11,8 @@ enum SampleCompany {
 
     /// Its one company, as in `SampleCompany.json`.
     static let id = "harbour"
+    /// What the visitor called it, for their enquiry. Nil while it has its own name.
+    @MainActor static var ownName: String? { Faces.shared.name(id).flatMap { $0 == "Harbour Studio" ? nil : $0 } }
 
     /// Set by `SessionStore`, for the code that acts outside the app's own screens.
     nonisolated(unsafe) static var isOpen = false

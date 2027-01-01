@@ -53,7 +53,7 @@ struct CompanyLogoTests {
         transport.on("GET /api/companies", json: #"[{"id":"logo-c1","name":"Fernway","issuePrefix":"FER","logoUrl":"/api/assets/l1/content"}]"#)
         let client = GSAMClient(baseURL: URL(string: "https://gsam.example")!, token: "t", transport: transport)
         #expect(try await client.companies().first?.logoUrl == "/api/assets/l1/content")
-        #expect(Faces.shared.path("logo-c1") == "/api/assets/l1/content")
+        #expect(Faces.shared.path("logo-c1") == "/api/assets/l1/content?as=png")
         _ = try await client.companyDetail(id: "logo-c1")
         #expect(Faces.shared.path("logo-c1") == nil)
         transport.on("PATCH /api/companies/logo-c1", json: #"{"id":"logo-c1","name":"Fernway Ltd","logoUrl":null}"#)
@@ -81,6 +81,17 @@ struct CompanyLogoTests {
         #expect(company.shownName == "Old name")
         Faces.shared.keep([("logo-c2", "New name", nil)])
         #expect(company.shownName == "New name")
+    }
+
+    /// The enquiry knows what they called the sample company, and its picture wears their logo.
+    @Test func anEnquiryCarriesTheVisitorsOwnCompany() {
+        Faces.shared.keep([(SampleCompany.id, "Harbour Studio", nil)])
+        #expect(SampleCompany.ownName == nil)
+        Faces.shared.keep([(SampleCompany.id, "Fernway", "/api/assets/l1/content")])
+        #expect(SampleCompany.ownName == "Fernway")
+        #expect(GSAMEnquiry.picture([.crm], company: "Fernway", logo: Faces.shared.path(SampleCompany.id)).logo == "/api/assets/l1/content")
+        Faces.shared.keep([(SampleCompany.id, nil, nil)])
+        #expect(SampleCompany.ownName == nil)
     }
 
     /// Both pictures people share, with the customer's own logo and without one.
