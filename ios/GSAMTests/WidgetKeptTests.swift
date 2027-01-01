@@ -41,7 +41,9 @@ struct WidgetKeptTests {
         transport.on("GET", .init(body: "1"), .init(status: 500), .init(status: 403), Self.offline, .init(body: "2"), .init(status: 401), Self.offline)
         func load() async -> String {
             await WidgetKept.loading(token: "t1", in: folder) {
-                do { return try await ask("/api/one", transport) } catch { return "\((error as? URLError)?.code == .resourceUnavailable ? "not offered" : "failed")" }
+                do { return try await ask("/api/one", transport) } catch {
+                    return error.isSignedOut ? "signed out" : (error as? URLError)?.code == .resourceUnavailable ? "not offered" : "failed"
+                }
             }.0
         }
         #expect(await load() == "1")
@@ -52,7 +54,7 @@ struct WidgetKeptTests {
         #expect(await load() == "not offered")
         #expect(await load() == "2")
         // Signed out on the server: what was kept is gone.
-        #expect(await load() == "failed")
+        #expect(await load() == "signed out")
         #expect(await load() == "failed")
     }
 

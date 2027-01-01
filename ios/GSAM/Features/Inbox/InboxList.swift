@@ -16,7 +16,8 @@ struct InboxList: View {
     /// Messages, Finished or Files: one kind of update.
     @State private var group: TaskUpdate.Group?
     @State private var archived = 0
-    @State private var undoTask: Task<Void, Never>?
+    /// What the card said it was about: its news may be a sub-task's.
+    @State private var archivedTitle = ""
 
     var body: some View {
         content
@@ -32,6 +33,12 @@ struct InboxList: View {
                 }
             }
             .overlay(alignment: .bottom) { undoBar }
+            .animation(.snappy, value: model.lastArchived?.id)
+            .task(id: model.lastArchived?.id) {
+                guard model.lastArchived != nil else { return }
+                try? await Task.sleep(for: .seconds(GSUndoBar.seconds))
+                if !Task.isCancelled { model.clearUndo() }
+            }
             .sensoryFeedback(.warning, trigger: model.actionError) { _, new in new != nil }
             .alert("Not done", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
                 Button("OK", role: .cancel) {}
@@ -67,9 +74,9 @@ struct InboxList: View {
                 .sensoryFeedback(.selection, trigger: chip.wrappedValue)
                 .wsHeaderRow()
 
-            InboxCatchUp(rows: model.unreadRows) { row in
-                Task { await model.setRead(true, row) }
-                open(row)
+            InboxCatchUp(count: model.unreadCount, unread: { model.stacks().filter(\.isUnread) }) { stack in
+                Task { await model.setRead(true, stack.row) }
+                open(stack.subject)
             }
 
             ForEach(sections, id: \.title) { section in
@@ -111,54 +118,28 @@ struct InboxList: View {
             .tint(GS.live)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button { archive(row) } label: { Label("Archive", systemImage: "archivebox") }
+            Button { archive(stack) } label: { Label("Archive", systemImage: "archivebox") }
                 .tint(GS.primary)
         }
         .contextMenu {
             Button(unread ? "Mark read" : "Mark unread", systemImage: unread ? "envelope.open" : "envelope.badge") {
                 Task { await model.setRead(unread, row) }
             }
-            Button("Archive", systemImage: "archivebox") { archive(row) }
+            Button("Archive", systemImage: "archivebox") { archive(stack) }
         }
-        .accessibilityAction(named: "Archive") { archive(row) }
+        .accessibilityAction(named: "Archive") { archive(stack) }
     }
 
-    private func archive(_ row: TaskRow) {
+    private func archive(_ stack: UpdateStack) {
         archived += 1
-        Task { await model.archive(row) }
-        undoTask?.cancel()
-        undoTask = Task {
-            try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled else { return }
-            withAnimation { model.clearUndo() }
-        }
+        archivedTitle = stack.subject.task.title
+        Task { await model.archive(stack.row) }
     }
 
     @ViewBuilder
     private var undoBar: some View {
-        if let row = model.lastArchived {
-            HStack(spacing: 12) {
-                Image(systemName: "archivebox.fill").foregroundStyle(GS.primary)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Archived").font(GS.font(.caption)).foregroundStyle(GS.mutedForeground)
-                    Text(row.task.title).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground).lineLimit(1)
-                }
-                .padding(.vertical, GS.Space.s)
-                .accessibilityElement(children: .combine)
-                Spacer()
-                Button("Undo") {
-                    undoTask?.cancel()
-                    Task { await model.undoArchive() }
-                }
-                .font(GS.font(.subheadline, .bold))
-                .foregroundStyle(GS.primary)
-                .buttonStyle(.gsTap(minWidth: GS.Size.control))
-            }
-            .padding(.horizontal, 16)
-            .gsGlass(cornerRadius: 24)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 8)
-            .gsTransition(.move(edge: .bottom).combined(with: .opacity))
+        if model.lastArchived != nil {
+            GSUndoBar(symbol: "archivebox.fill", text: "Archived: \(archivedTitle)") { Task { await model.undoArchive() } }
         }
     }
 

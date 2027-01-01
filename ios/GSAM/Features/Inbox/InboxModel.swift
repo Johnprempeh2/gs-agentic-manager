@@ -61,6 +61,8 @@ final class InboxModel: FreshLoading {
     private(set) var lastArchived: TaskRow?
     /// Everything that archive took: the row and its folded sub-tasks.
     @ObservationIgnored private var lastArchivedThread: [TaskRow] = []
+    /// The archive being sent: an Undo waits for it, or it would be overtaken and lose.
+    @ObservationIgnored private var archiving: Task<Void, Never>?
     /// Off: a sub-task's update shows on its main task. Tasks' "Show sub-tasks"
     /// sets it; Updates has no menu of its own.
     var showsSubtasks: Bool
@@ -285,15 +287,19 @@ final class InboxModel: FreshLoading {
         state = .loaded(rows.filter { !ids.contains($0.id) })
         lastArchived = row
         lastArchivedThread = thread
-        do {
-            for task in thread { try await session.client.archiveFromInbox(issueId: task.id) }
-        } catch GSAMError.signedOut {
-            onSessionEnded()
-        } catch {
-            clearUndo()
-            await load()
-            actionError = "Could not archive it. \(error.localizedDescription)"
+        let sending = Task {
+            do {
+                for task in thread { try await session.client.archiveFromInbox(issueId: task.id) }
+            } catch GSAMError.signedOut {
+                onSessionEnded()
+            } catch {
+                clearUndo()
+                await load()
+                actionError = "Could not archive it. \(error.localizedDescription)"
+            }
         }
+        archiving = sending
+        await sending.value
     }
 
     func undoArchive() async {
@@ -305,7 +311,15 @@ final class InboxModel: FreshLoading {
             rows += thread.filter { !ids.contains($0.id) }
             state = .loaded(rows.sorted { $0.task.activityAt > $1.task.activityAt })
         }
-        for task in thread { try? await session.client.unarchiveFromInbox(issueId: task.id) }
+        await archiving?.value
+        do {
+            for task in thread { try await session.client.unarchiveFromInbox(issueId: task.id) }
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+        } catch {
+            await load()
+            actionError = "Could not bring it back. \(error.localizedDescription)"
+        }
     }
 
     func clearUndo() {

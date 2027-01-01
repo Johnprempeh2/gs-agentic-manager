@@ -58,15 +58,15 @@ import UIKit
         ])
     }
 
-    @Test func aGoalSendsItsTitleAndDescription() async throws {
+    @Test func aGoalSendsItsTitleAndTargetDate() async throws {
         transport.on("POST /api/companies/c2/goals", json: #"{"id":"g9","title":"Win ten clients","status":"planned"}"#, status: 201)
 
-        let goal = try await client.createGoal(companyId: "c2", title: "Win ten clients", description: nil)
+        let goal = try await client.createGoal(companyId: "c2", title: "Win ten clients", description: nil, targetDate: "2027-03-31")
 
         #expect(goal.title == "Win ten clients")
         let request = try #require(transport.sent.first)
         #expect(request.url?.path() == "/api/companies/c2/goals")
-        #expect(try body(request) as? [String: String] == ["title": "Win ten clients"])
+        #expect(try body(request) as? [String: String] == ["title": "Win ten clients", "targetDate": "2027-03-31"])
     }
 
     @Test func aClientIsAnOrganisationWithAStatus() async throws {

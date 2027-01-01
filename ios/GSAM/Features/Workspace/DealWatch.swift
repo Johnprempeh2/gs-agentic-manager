@@ -315,8 +315,8 @@ private struct DealWatchRow: View {
                  facts: [showsCompany ? row.company.name : "", row.facts].filter { !$0.isEmpty }.joined(separator: " \u{00B7} "),
                  reason: row.reason(), isLate: row.deal.overdue == true, note: lastContact, hint: "Opens the deal", open: open) {
             GSAdaptiveStack(spacing: GS.Space.l) {
-                if row.deal.overdue == true {
-                    NewDateMenu(about: row.deal.title, now: now, move: move)
+                if row.deal.expectedCloseDate != nil {
+                    NewDateMenu(about: row.deal.title, now: now, due: row.deal.expectedCloseDate, move: move)
                 } else if canWrite {
                     WatchAction(label: "Write it down", symbol: "square.and.pencil", spoken: "Write down a call or note about \(row.deal.title)") {
                         opening = true
@@ -326,7 +326,7 @@ private struct DealWatchRow: View {
                     .opacity(opening ? 0.5 : 1)
                 }
                 if let askAbout, let (lead, company) = askAbout.lead(companyId: row.company.id), company.id == row.company.id {
-                    WatchAction(label: row.deal.overdue == true || canWrite ? "Ask \(lead.name)" : "Ask \(lead.name) for a follow-up", symbol: "sparkles",
+                    WatchAction(label: row.deal.expectedCloseDate != nil || canWrite ? "Ask \(lead.name)" : "Ask \(lead.name) for a follow-up", symbol: "sparkles",
                                 spoken: "Ask \(lead.name) for a follow-up on \(row.deal.title)") { askAbout.ask(row.followUp) }
                         .accessibilityHint("Opens the chat with the words written. Nothing is sent.")
                 }
