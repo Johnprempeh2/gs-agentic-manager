@@ -81,6 +81,8 @@ export const gem2AgentAppearanceSchema = z.object({
   gemStyle: z.enum(AGENT_GEM_STYLES).exclude(["flat"]),
   gemCut: z.enum(AGENT_GEM_SHAPES),
   mark: z.enum(AGENT_GEM_MARKS),
+  /** A picture in the company's own files, shown instead of the gem. The gem stays for when it is taken away, and for places that cannot sign in. */
+  photo: z.string().uuid().optional(),
 }).strict();
 export const agentAppearanceSchema = z.discriminatedUnion("characterVersion", [capAgentAppearanceSchema, gemAgentAppearanceSchema, gem2AgentAppearanceSchema]);
 export type CapAgentAppearance = z.infer<typeof capAgentAppearanceSchema>;
@@ -107,6 +109,14 @@ export function gemLook(paletteId: AgentPaletteId, gemStyle: AgentGemStyle, gemC
   if (gemStyle === "flat") return gemAppearance(paletteId, gemStyle, cut);
   return cut && mark === "face" ? gemAppearance(paletteId, gemStyle, cut) : { schemaVersion: 1, characterVersion: "gem-v2", paletteId, gemStyle, gemCut, mark };
 }
+export function agentPhoto(appearance: AgentAppearance): string | undefined {
+  return appearance.characterVersion === "gem-v2" ? appearance.photo : undefined;
+}
+/** The same gem with this photo over it, or without one. */
+export function withAgentPhoto(appearance: GemAgentAppearance, photo?: string): GemAgentAppearance {
+  const gem = gemLook(appearance.paletteId, appearance.gemStyle === "flat" && photo ? "refined" : appearance.gemStyle, appearance.gemCut, agentGemMark(appearance));
+  return photo ? { ...gem, gemStyle: gem.gemStyle as Gem2AgentAppearance["gemStyle"], characterVersion: "gem-v2", mark: agentGemMark(gem), photo } : gem;
+}
 /** The same look in another colour. */
 export function withAgentPalette<T extends AgentAppearance>(appearance: T, paletteId: AgentPaletteId): T {
   return { ...appearance, paletteId };
@@ -120,7 +130,7 @@ export function defaultGemCut(id: string): AgentGemCut {
 export function agentAppearanceEquals(a: AgentAppearance, b: AgentAppearance): boolean {
   if (a.paletteId !== b.paletteId) return false;
   if (!isGemAppearance(a) || !isGemAppearance(b)) return a.characterVersion === b.characterVersion;
-  return a.gemStyle === b.gemStyle && a.gemCut === b.gemCut && agentGemMark(a) === agentGemMark(b);
+  return agentPhoto(a) === agentPhoto(b) && a.gemStyle === b.gemStyle && a.gemCut === b.gemCut && agentGemMark(a) === agentGemMark(b);
 }
 /** A persisted choice, never randomize while rendering. New hires get a refined gem in a Greatstone palette and a random cut. */
 export function randomAgentAppearance(pool: readonly AgentPaletteId[] = GREATSTONE_AGENT_PALETTE_IDS): GemAgentAppearance {
@@ -155,6 +165,7 @@ export function resolveAgentAppearance(appearance: unknown, id = "agent"): GemAg
   const parsed = agentAppearanceSchema.safeParse(appearance);
   return parsed.success ? toGemAppearance(parsed.data, id) : legacyAgentAppearance(id);
 }
+/** The gem as a picture anybody may load: for alerts, chat tools and other places without a sign-in. */
 export function agentAvatarUrl(appearance: AgentAppearance, size: AgentAvatarSize = 512, scale: 1 | 2 = 1, pose: CharacterState = "rest", muted = false): string {
   const palette = muted ? "muted-dream" : appearance.paletteId;
   // Gems are drawn in 3D under gem-v2, whichever way they are stored; pictures are cached by address for a year.
@@ -162,6 +173,11 @@ export function agentAvatarUrl(appearance: AgentAppearance, size: AgentAvatarSiz
   const version = gem && gem.gemStyle !== "flat" ? "gem-v2" : appearance.characterVersion;
   const file = gem ? `${gem.gemStyle}.${gem.gemCut}.${version === "gem-v2" ? `${agentGemMark(gem)}.` : ""}${pose}` : pose;
   return `/api/agent-avatars/${version}/${palette}/${file}.png?size=${size}&scale=${scale}`;
+}
+/** What people see when they are signed in: the agent's photo, or its gem. */
+export function agentPictureUrl(appearance: AgentAppearance): string {
+  const photo = agentPhoto(appearance);
+  return photo ? `/api/assets/${photo}/content` : agentAvatarUrl(appearance);
 }
 export function characterStateForAgent(status: string): CharacterState {
   if (status === "running") return "working";
@@ -173,5 +189,5 @@ export function characterStateForAgent(status: string): CharacterState {
 /** Hydrate compact agent projections without an additional per-agent request. */
 export function withAgentAppearance<T extends { id: string; appearance?: AgentAppearance | null }>(agent: T) {
   const appearance = resolveAgentAppearance(agent.appearance, agent.id);
-  return { ...agent, appearance, avatarUrl: agentAvatarUrl(appearance) };
+  return { ...agent, appearance, avatarUrl: agentPictureUrl(appearance) };
 }

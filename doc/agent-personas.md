@@ -27,6 +27,13 @@ colours. Two versions are stored:
   (`AGENT_GEM_FACES`), no face (`none`) or an agent icon as a symbol. Any look
   that gem-v1 can express stays gem-v1, so older instances can read it.
 
+`gem-v2` may also have `photo`: the id of a PNG, JPEG, WebP or GIF in the
+company's own assets, shown instead of the gem. `Agent.avatarUrl` is then
+`/api/assets/<id>/content`, which needs a sign-in. Alerts, connected chat tools
+and exported companies use the gem under it, and so does the website when the
+photo cannot be loaded. The website crops and shrinks a photo before it uploads
+it.
+
 `GET /api/agent-avatars/gem-v2/<palette>/<style>.<cut>.<mark>.<pose>.png` is the
 3D gem, for both versions. The flat style keeps
 `/gem-v1/<palette>/flat.<cut>.<pose>.png` and its own drawing.

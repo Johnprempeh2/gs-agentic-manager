@@ -2,7 +2,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Palette } from "lucide-react";
 import { characterStateForAgent, resolveAgentAppearance, type AgentAppearance } from "@greatstone/shared";
 import { agentsApi } from "../api/agents";
+import { assetsApi } from "../api/assets";
 import { queryKeys } from "../lib/queryKeys";
+import { squarePicture } from "../lib/square-picture";
 import { AgentCharacter } from "./AgentCharacter";
 import { AgentAppearancePicker } from "./AgentAppearancePicker";
 import type { AvatarAgent } from "./AgentAvatar";
@@ -41,7 +43,8 @@ export function AgentAppearanceEditor({ agent, companyId, size = 96 }: AgentAppe
   });
 
   return (
-    <AgentAppearancePicker value={appearance} agentName={agent.name} onSave={(next) => update.mutateAsync(next)}>
+    <AgentAppearancePicker value={appearance} agentName={agent.name} onSave={(next) => update.mutateAsync(next)}
+      onUpload={companyId ? async (file) => (await assetsApi.uploadImage(companyId, await squarePicture(file), "agent-photos")).assetId : undefined}>
       <button
         type="button"
         aria-label={`Change ${agent.name}'s look`}

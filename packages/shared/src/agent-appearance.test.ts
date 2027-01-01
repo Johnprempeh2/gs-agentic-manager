@@ -4,7 +4,7 @@ import {
   AGENT_PALETTE_GROUPS, AGENT_PALETTE_IDS, GREATSTONE_AGENT_PALETTE_IDS, LEGACY_AGENT_PALETTE_IDS, agentAppearanceSchema,
   agentPaletteLabel, appearanceForPalette, isGreatstoneAgentPalette, legacyAgentAppearance, randomAgentAppearance,
   resolveAgentAppearance, agentAvatarUrl, AGENT_GEM_CUTS, AGENT_GEM_STYLES, CHARACTER_STATES, agentAppearanceEquals, defaultGemCut, toGemAppearance,
-  gemAppearance, withAgentPalette, gemLook, agentGemMarkLabel, AGENT_GEM_FACES, AGENT_GEM_MARKS, AGENT_GEM_SHAPES,
+  gemAppearance, withAgentPalette, gemLook, agentPhoto, agentPictureUrl, withAgentPhoto, agentGemMarkLabel, AGENT_GEM_FACES, AGENT_GEM_MARKS, AGENT_GEM_SHAPES,
 } from "./agent-appearance.js";
 import { GEM_MAP_SIDE, colourGem, renderGem3dSvg, renderGemFrontSvg } from "./gem-art.js";
 import { renderGemSvg } from "./gem-avatar.js";
@@ -166,6 +166,19 @@ describe("gem avatars", () => {
     expect(agentAppearanceEquals(gem, gemAppearance("gs-lime", "glass", "round"))).toBe(false);
     expect(agentAppearanceEquals(gem, appearanceForPalette("gs-lime"))).toBe(false);
     expect(AGENT_GEM_CUTS).toContain(defaultGemCut("Everest"));
+  });
+  it("puts a photo over the gem, and gives the gem back", () => {
+    const photo = "0b0e4a52-3c1c-4f0e-9d5f-6a3f1f2c7b11", gem = gemAppearance("gs-tide", "glass", "heart");
+    const look = withAgentPhoto(gem, photo);
+    expect(agentAppearanceSchema.parse(look)).toEqual(look);
+    expect(agentPhoto(resolveAgentAppearance(look))).toBe(photo);
+    expect(agentPictureUrl(look)).toBe(`/api/assets/${photo}/content`);
+    // Alerts and chat tools cannot sign in: they get the gem.
+    expect(agentAvatarUrl(look)).toBe(agentAvatarUrl(gem));
+    expect(agentAppearanceEquals(look, gem)).toBe(false);
+    expect(withAgentPhoto(look)).toEqual(gem);
+    expect(agentAppearanceSchema.safeParse(withAgentPhoto(gemAppearance("gs-tide", "flat"), photo)).success).toBe(true);
+    expect(agentAppearanceSchema.safeParse({ ...look, photo: "../../secret" }).success).toBe(false);
   });
   it("draws every style, cut and mood as standalone SVG", () => {
     for (const style of AGENT_GEM_STYLES) for (const cut of AGENT_GEM_CUTS) for (const pose of CHARACTER_STATES) {

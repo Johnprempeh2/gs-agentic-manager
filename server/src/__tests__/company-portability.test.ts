@@ -1743,6 +1743,18 @@ describe("company portability", () => {
     for (const [, input] of agentSvc.create.mock.calls) expect(input).toMatchObject({ appearance });
   });
 
+  it("exports the gem under an agent's photo, because the photo is a file of this company only", async () => {
+    const photo = "0b0e4a52-3c1c-4f0e-9d5f-6a3f1f2c7b11";
+    const source = await agentSvc.list();
+    agentSvc.list.mockResolvedValue(source.map((agent: Record<string, unknown>) => ({
+      ...agent, appearance: { schemaVersion: 1, characterVersion: "gem-v2", paletteId: "gs-tide", gemStyle: "glass", gemCut: "star", mark: "wink", photo },
+    })));
+    const exported = await companyPortabilityService({} as any).exportBundle("company-1", { include: { company: true, agents: true, projects: false, issues: false, skills: false } });
+    const yaml = asTextFile(exported.files[".paperclip.yaml"]);
+    expect(yaml).toContain("star");
+    expect(yaml).not.toContain(photo);
+  });
+
   it("reads env inputs back from .paperclip.yaml during preview import", async () => {
     const portability = companyPortabilityService({} as any);
 

@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AGENT_GEM_CUTS, AGENT_GEM_MARKS, AGENT_GEM_SHAPES, AGENT_GEM_STYLES, AGENT_PALETTE_IDS, GREATSTONE_AGENT_PALETTE_IDS, appearanceForPalette, gemAppearance, gemLook } from "@greatstone/shared";
+import { AGENT_GEM_CUTS, AGENT_GEM_MARKS, AGENT_GEM_SHAPES, AGENT_GEM_STYLES, AGENT_PALETTE_IDS, GREATSTONE_AGENT_PALETTE_IDS, appearanceForPalette, gemAppearance, gemLook, withAgentPhoto } from "@greatstone/shared";
 import { AgentAppearanceEditor } from "./AgentAppearanceEditor";
 import { AgentAppearancePicker } from "./AgentAppearancePicker";
 
@@ -167,5 +167,33 @@ describe("AgentAppearancePicker", () => {
     expect(radio("Smile").checked).toBe(false);
     await act(async () => button("Save look").click());
     expect(onSave).toHaveBeenCalledWith(gemLook("gs-lime", "glass", "stack", "crown"));
+  });
+
+  it("takes the person's own picture, says what is wrong with a bad one, and goes back to the gem", async () => {
+    const photo = "0b0e4a52-3c1c-4f0e-9d5f-6a3f1f2c7b11", value = gemLook("gs-lime", "glass", "star", "wink");
+    const onSave = vi.fn(), onUpload = vi.fn().mockRejectedValueOnce(new Error("The browser cannot open this file as a picture.")).mockResolvedValue(photo);
+    await act(async () => root.render(
+      <AgentAppearancePicker value={value} agentName="Keystone" onSave={onSave} onUpload={onUpload}>
+        <button type="button">Open</button>
+      </AgentAppearancePicker>,
+    ));
+    await act(async () => button("Open").click());
+    const choose = async () => {
+      const input = document.body.querySelector<HTMLInputElement>('input[type="file"]')!;
+      Object.defineProperty(input, "files", { configurable: true, value: [new File(["x"], "me.heic")] });
+      await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+    };
+    await choose();
+    expect(document.body.querySelector('[role="alert"]')?.textContent).toContain("cannot open this file");
+    expect(button("Save look").disabled).toBe(true);
+    await choose();
+    expect(document.body.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Keystone: Your own picture");
+    // The choices keep showing gems.
+    expect(document.body.querySelectorAll("[data-photo]")).toHaveLength(1);
+    await act(async () => button("Use the gem").click());
+    expect(button("Save look").disabled).toBe(true);
+    await choose();
+    await act(async () => button("Save look").click());
+    expect(onSave).toHaveBeenCalledWith(withAgentPhoto(value, photo));
   });
 });
