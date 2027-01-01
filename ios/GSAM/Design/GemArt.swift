@@ -1,5 +1,5 @@
 import simd
-import UIKit
+import SwiftUI
 
 /// Draws a `GemLook`. The light in each shape was traced once by `ios/scripts/bake-gems.swift`; here it only gets its colours.
 enum GemArt {
@@ -27,6 +27,30 @@ enum GemArt {
             front(canvas, look, colours, bright: bright)
             twinkle(canvas, look)
         }
+    }
+
+    /// A gem as a person's picture, for the places that show a photo: on a soft ground of its own colours.
+    static func portrait(_ look: GemLook) -> UIImage? {
+        guard let gem = image(look, side: full) else { return nil }
+        return draw(full) { canvas in
+            let colours = groundColours(look).map(\.cgColor)
+            if let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colours as CFArray, locations: nil) {
+                canvas.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 100, y: 100), options: [])
+            }
+            gem.draw(in: CGRect(x: 5, y: 5, width: 90, height: 90))
+        }
+    }
+
+    static func ground(_ look: GemLook) -> LinearGradient {
+        LinearGradient(colors: groundColours(look).map { Color(uiColor: $0) }, startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    /// The gem's two colours, mostly white, the brighter one first.
+    private static func groundColours(_ look: GemLook) -> [UIColor] {
+        let white = SIMD3<Float>(repeating: 1), share = SIMD3<Float>(repeating: 0.3)
+        let (a, b) = GemLook.colours(look.palette) ?? (white, white)
+        let pair: [SIMD3<Float>] = luminance(a) >= luminance(b) ? [a, b] : [b, a]
+        return pair.map { colour(simd_mix(white, $0, share)) }
     }
 
     /// What stays where it is while the stone turns (GemTurn.swift), and what is on the stone.

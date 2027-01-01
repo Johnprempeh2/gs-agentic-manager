@@ -346,7 +346,7 @@ struct PhotoPickButton: View {
 
     var body: some View {
         PhotosPicker(selection: $picked, matching: .images) {
-            Text(title).frame(maxWidth: .infinity, alignment: .leading)
+            Text(title).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
         }
         .disabled(runner.busy)
         .onChange(of: picked) { _, item in

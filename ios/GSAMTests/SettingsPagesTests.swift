@@ -186,12 +186,13 @@ import UIKit
         ok("POST /api/companies/c1/adapters/codex_local/test-environment", #"{"status":"pass","checks":[{"code":"codex_hello_probe_passed","level":"info"}]}"#)
         ok("POST /api/companies/c1/agent-hires", #"{"agent":{"id":"n1","name":"Sage"},"approval":{"id":"ap1"}}"#)
         let account = AIBinding(provider: "openai", method: "subscription", mode: "responsible_user")
-        let result = try await client.hireAgent(companyId: "c1", HireDraft(name: " Sage ", account: account), team: [])
+        let result = try await client.hireAgent(companyId: "c1", HireDraft(name: " Sage ", account: account, look: GemLook(palette: "gs-tide", shape: .heart)), team: [])
         #expect(result.waits)
         let sent = try body("POST", "/api/companies/c1/agent-hires")
         #expect(sent["name"] == .string("Sage"))
         #expect(sent["role"] == .string("ceo"))
         #expect(sent["onboardingFirstAgent"] == .bool(true))
+        #expect(sent["appearance"] == GemLook(palette: "gs-tide", shape: .heart).saved)
         #expect(sent["adapterType"] == .string("codex_local"))
         // ui/src/components/new-agent/NewAgentSetup.tsx sends the same.
         guard case let .object(config)? = sent["adapterConfig"], case let .object(runtime)? = sent["runtimeConfig"] else { Issue.record("no config"); return }

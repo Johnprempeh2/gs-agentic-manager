@@ -345,7 +345,7 @@ private struct AgentSetupForm: View {
         .settingsErrors(runner)
         .sheet(isPresented: $changingLook) {
             if let company = context.companyId {
-                AgentLookSheet(agentId: agent.id, companyId: company, name: agent.name, picture: agent.avatarUrl, client: client, onSaved: reload)
+                LookSheet(agentId: agent.id, companyId: company, name: agent.name, picture: agent.avatarUrl, client: client, onSaved: reload)
             }
         }
 
