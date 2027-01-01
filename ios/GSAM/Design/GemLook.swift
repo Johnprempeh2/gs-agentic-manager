@@ -130,12 +130,17 @@ extension GemLook {
     var isNew: Bool { front != .face(.smile) || !Shape.first.contains(shape) }
 
     /// What `PATCH /api/agents/:id` takes. The older form whenever it can say it, for older servers.
-    var saved: JSONValue {
+    var saved: JSONValue { saved(photo: nil) }
+
+    /// With a photo from the company's files in front. The gem stays under it, for alerts and for when the photo goes.
+    func saved(photo: String?) -> JSONValue {
+        let newer = isNew || photo != nil
         var fields: [String: JSONValue] = [
-            "schemaVersion": .number(1), "characterVersion": .string(isNew ? "gem-v2" : "gem-v1"), "paletteId": .string(palette),
+            "schemaVersion": .number(1), "characterVersion": .string(newer ? "gem-v2" : "gem-v1"), "paletteId": .string(palette),
             "gemStyle": .string(style.rawValue), "gemCut": .string(shape.rawValue),
         ]
-        if isNew { fields["mark"] = .string(front.mark) }
+        if newer { fields["mark"] = .string(front.mark) }
+        if let photo { fields["photo"] = .string(photo) }
         return .object(fields)
     }
 

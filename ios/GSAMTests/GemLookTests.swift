@@ -27,6 +27,26 @@ struct GemLookTests {
         #expect(GemLook(path: newer.path) == newer)
     }
 
+    @Test func everyShapeTurns() throws {
+        for shape in GemLook.Shape.allCases {
+            let turned = try #require(GemArt.makeTurned(GemLook(palette: "gs-lime", shape: shape)), "\(shape)")
+            #expect(turned.stones.count == 17 && turned.stones.allSatisfy { $0.width == 320 && $0.height == 320 }, "\(shape)")
+            // Seen from the front it is the stone people know: the middle has the same colour.
+            let still = try #require(GemArt.image(GemLook(palette: "gs-lime", shape: shape, front: .plain), side: 512)?.cgImage)
+            let (a, b) = (Self.middle(still), Self.middle(turned.stones[8]))
+            #expect(zip(a, b).allSatisfy { abs(Int($0) - Int($1)) < 14 }, "\(shape) \(a) \(b)")
+        }
+    }
+
+    /// The colour of the middle of a picture.
+    private static func middle(_ image: CGImage) -> [UInt8] {
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let canvas = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        let part = CGFloat(image.width) * 0.3
+        if let centre = image.cropping(to: CGRect(x: part, y: part, width: part * 4 / 3, height: part * 4 / 3)) { canvas?.draw(centre, in: CGRect(x: 0, y: 0, width: 1, height: 1)) }
+        return pixel
+    }
+
     @Test func everyShapeStyleAndSymbolDraws() {
         for shape in GemLook.Shape.allCases { #expect(GemArt.image(GemLook(palette: "gs-lime", shape: shape), side: 96)?.size.width == 96, "\(shape)") }
         for style in GemLook.Style.allCases { #expect(GemArt.image(GemLook(palette: "deep-tide", style: style), side: 96) != nil, "\(style)") }
@@ -56,5 +76,27 @@ struct GemLookTests {
         client.agentsStore.clear()
         let iris = try await client.agents(companyId: "harbour").first { $0.id == "iris" }
         #expect(iris?.avatarPath.flatMap(GemLook.init(path:)) == look)
+    }
+
+    /// The sample keeps the photo like a server does, and still knows the gem under it.
+    @Test func aPhotoGoesOverTheGemAndTheGemComesBack() async throws {
+        let gem = GemLook(palette: "gs-tide", style: .glass, shape: .heart)
+        #expect(gem.saved(photo: "p1") == .object(["schemaVersion": .number(1), "characterVersion": .string("gem-v2"), "paletteId": .string("gs-tide"), "gemStyle": .string("glass"), "gemCut": .string("heart"), "mark": .string("face"), "photo": .string("p1")]))
+
+        let wide = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 100)).image { context in
+            UIColor.red.setFill(); context.fill(CGRect(x: 0, y: 0, width: 300, height: 100))
+        }
+        let square = try #require(wide.pngData().flatMap { AgentLookSheet.square($0) })
+        #expect(square.size == CGSize(width: 512, height: 512) && square.scale == 1)
+        #expect(AgentLookSheet.square(Data("words".utf8)) == nil)
+
+        let client = GSAMClient(baseURL: SampleCompany.address, token: "sample", transport: SampleServer(now: { .now }))
+        let photo = try await client.keepPhoto(square, companyId: "harbour")
+        try await client.updateAgent(id: "iris", ["appearance": gem.saved(photo: photo)])
+        let iris = try await client.agents(companyId: "harbour").first { $0.id == "iris" }
+        let path = try #require(iris?.avatarPath)
+        #expect(path.hasPrefix("/api/assets/\(photo)/content")) // the size asked for follows
+        #expect(await AvatarCache().image(path: path, client: client)?.size.width == 512)
+        #expect(try await client.gem(agentId: "iris", companyId: "harbour") == gem)
     }
 }
