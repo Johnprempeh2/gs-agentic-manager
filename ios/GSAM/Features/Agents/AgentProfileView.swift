@@ -83,7 +83,7 @@ struct AgentDetailView: View {
             if open == nil { Task { await model.load() } }
         }
         .sheet(isPresented: $changingLook) {
-            AgentLookSheet(agentId: row.id, name: row.agent.name, picture: row.agent.avatarUrl, client: session.client) { await model.load() }
+            AgentLookSheet(agentId: row.id, companyId: row.company.id, name: row.agent.name, picture: row.agent.avatarUrl, client: session.client) { await model.load() }
         }
         .sheet(isPresented: $giving) {
             NewTaskSheet(model: tasks, session: session, to: current) { giving = false; given = $0 }
@@ -114,7 +114,7 @@ struct AgentDetailView: View {
         let reports = team.filter { $0.agent.reportsTo == row.id && $0.id != row.id }
         return VStack(spacing: 10) {
             Button { changingLook = true } label: {
-                Avatar(name: row.agent.name, imagePath: row.agent.avatarPath, size: 116, live: row.agent.isWorking)
+                Avatar(name: row.agent.name, imagePath: row.agent.avatarPath, size: 116, live: row.agent.isWorking, turns: true)
                     .shadow(color: GS.primary.opacity(0.25), radius: 24, y: 8)
                     .overlay(alignment: .topTrailing) {
                         Image(systemName: "paintbrush.fill")

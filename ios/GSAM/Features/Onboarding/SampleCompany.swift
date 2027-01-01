@@ -56,6 +56,8 @@ actor SampleServer: HTTPTransport {
     /// When the person last read what the agents did: half a day ago when the sample opens.
     private var visited: Date
     private var made = 100
+    /// Photos chosen for agents.
+    private var photos: [String: Data] = [:]
 
     private static let me = "sam"
     private static let missing = "This part is not in the sample company. It works in your own GSAM."
@@ -91,6 +93,14 @@ actor SampleServer: HTTPTransport {
                         query: Dictionary(query.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { $1 }), body: sent)
         if call.id(0) == "sample-files", let file = rows("deliverables").first(where: { $0["id"] as? String == call.id(1) }) {
             return Self.reply(200, Data((file["body"] as? String ?? "").utf8), url, type: "text/markdown")
+        }
+        if call.id(0) == "assets", let photo = photos[call.id(1)] { return Self.reply(200, photo, url, type: "image/jpeg") }
+        // The one file in the form: a JPEG, from its first bytes to the line before the closing boundary.
+        if call.method == "POST", call.parts.suffix(2) == ["assets", "images"], let body = request.httpBody, let start = body.range(of: Data([0xFF, 0xD8, 0xFF])),
+           let end = body.range(of: Data("\r\n--".utf8), options: .backwards, in: start.lowerBound..<body.endIndex) {
+            made += 1
+            photos["photo-\(made)"] = body[start.lowerBound..<end.lowerBound]
+            return Self.reply(201, Self.json(["assetId": "photo-\(made)"]), url)
         }
         guard let answer = answer(call) else { return Self.reply(404, Self.json(["error": Self.missing]), url) }
         return Self.reply(200, Self.json(answer), url)
@@ -139,7 +149,8 @@ actor SampleServer: HTTPTransport {
         case "PATCH agents/*":
             if let look = call.body["appearance"] as? Row {
                 let part = { (key: String) in look[key] as? String ?? "face" }
-                set("agents", call.id(1), ["avatarUrl": "/api/agent-avatars/gem-v2/\(part("paletteId"))/\(part("gemStyle")).\(part("gemCut")).\(part("mark")).rest.png"])
+                let photo = (look["photo"] as? String).map { "/api/assets/\($0)/content" }
+                set("agents", call.id(1), ["appearance": look, "avatarUrl": photo ?? "/api/agent-avatars/gem-v2/\(part("paletteId"))/\(part("gemStyle")).\(part("gemCut")).\(part("mark")).rest.png"])
             }
             return row("agents", call.id(1))
         case "POST agents/*/pause", "POST agents/*/resume":

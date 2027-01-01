@@ -64,6 +64,16 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 228...228, date: "2027-01-01", headline: "Gems that turn, and your own photo",
+              changes: [
+                  "An agent's gem is now a stone that you can turn: drag it to the side on the agent's page or while you choose its look. It turns once by itself when it comes up.",
+                  "Reduce Motion and Low Power Mode keep it still until you drag it.",
+                  "Give an agent a photo of your own: tap its picture, then Your photo. It shows wherever you are signed in, on the website too.",
+                  "The gem stays underneath. Use the gem brings it back, and alerts keep showing it.",
+                  "The app makes the photo square and small before it sends it, and leaves out the place where it was taken.",
+                  "This comes with the next GSAM update for your company. Until then GSAM says that it cannot save a photo.",
+              ],
+              tags: [.team, .settings], tryIt: .open("gsam://page/agents")),
         Build(builds: 227...227, date: "2027-01-01", headline: "Agents in 3D, and you choose the look",
               changes: [
                   "Every agent's gem is now drawn as a real stone: light passes through it, it shines and it casts a shadow. The shape, colours and face are the ones it had.",

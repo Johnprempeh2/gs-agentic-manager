@@ -321,7 +321,7 @@ private struct AgentSetupForm: View {
             .buttonStyle(.plain)
             if canEdit {
                 Button { changingLook = true } label: {
-                    SettingsChevron { SettingsLabel(title: "Look", symbol: "paintbrush", subtitle: "Its shape, colours and style") }
+                    SettingsChevron { SettingsLabel(title: "Look", symbol: "paintbrush", subtitle: "Its shape, colours and style, or a photo") }
                 }
                 .buttonStyle(.plain)
             }
@@ -344,7 +344,9 @@ private struct AgentSetupForm: View {
         }
         .settingsErrors(runner)
         .sheet(isPresented: $changingLook) {
-            AgentLookSheet(agentId: agent.id, name: agent.name, picture: agent.avatarUrl, client: client, onSaved: reload)
+            if let company = context.companyId {
+                AgentLookSheet(agentId: agent.id, companyId: company, name: agent.name, picture: agent.avatarUrl, client: client, onSaved: reload)
+            }
         }
 
         SettingsSection("About") {

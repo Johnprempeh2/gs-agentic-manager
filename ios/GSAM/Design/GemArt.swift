@@ -13,40 +13,67 @@ enum GemArt {
     }
 
     static func image(_ look: GemLook, side: Int) -> UIImage? {
-        guard let colours = GemLook.colours(look.palette), let stone = stone(look, a: colours.a, b: colours.b, half: side <= full / 2) else { return nil }
+        guard let colours = GemLook.colours(look.palette), let planes = planes(look.shape),
+              let stone = stone(look, a: colours.a, b: colours.b, planes: planes, full: full, half: side <= full / 2) else { return nil }
         let bright = luminance(colours.a) >= luminance(colours.b) ? colours.a : colours.b
+        return draw(side) { canvas in
+            behind(canvas, look, bright: bright)
+            if look.style == .badge {
+                canvas.translateBy(x: 50, y: 50)
+                canvas.scaleBy(x: 0.72, y: 0.72)
+                canvas.translateBy(x: -50, y: -53)
+            }
+            UIImage(cgImage: stone).draw(in: CGRect(x: 0, y: 0, width: 100, height: 100))
+            front(canvas, look, colours, bright: bright)
+            twinkle(canvas, look)
+        }
+    }
+
+    /// What stays where it is while the stone turns (GemTurn.swift), and what is on the stone.
+    static func behind(_ look: GemLook) -> UIImage {
+        let (a, b) = GemLook.colours(look.palette) ?? (.zero, .zero)
+        return draw(full) { canvas in
+            behind(canvas, look, bright: luminance(a) >= luminance(b) ? a : b)
+            twinkle(canvas, look)
+        }
+    }
+
+    static func front(_ look: GemLook) -> UIImage {
+        let (a, b) = GemLook.colours(look.palette) ?? (.zero, .zero)
+        return draw(full) { front($0, look, (a, b), bright: luminance(a) >= luminance(b) ? a : b) }
+    }
+
+    /// A square picture, 100 by 100 to draw on.
+    private static func draw(_ side: Int, _ work: (CGContext) -> Void) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { context in
             let canvas = context.cgContext
             canvas.scaleBy(x: CGFloat(side) / 100, y: CGFloat(side) / 100)
             canvas.interpolationQuality = .high
-            let badge = look.style == .badge
-            if badge {
-                fill(canvas, CGRect(x: 2, y: 2, width: 96, height: 96), UIColor(white: 0.165, alpha: 1))
-                canvas.setStrokeColor(colour(bright, 0.75).cgColor)
-                canvas.setLineWidth(2.2)
-                canvas.strokeEllipse(in: CGRect(x: 4.5, y: 4.5, width: 91, height: 91))
-                canvas.translateBy(x: 50, y: 50)
-                canvas.scaleBy(x: 0.72, y: 0.72)
-                canvas.translateBy(x: -50, y: -53)
-            } else {
-                shadow(canvas)
-            }
-            UIImage(cgImage: stone).draw(in: CGRect(x: 0, y: 0, width: 100, height: 100))
-            switch look.front {
-            case let .face(chosen): face(canvas, chosen, look, bright: bright)
-            case let .symbol(name): symbol(canvas, name, look, on: (colours.a + colours.b) / 2, bright: bright)
-            case .plain: break
-            }
-            if !badge, look.style != .obsidian { twinkle(canvas, at: CGPoint(x: look.shape == .brilliant ? 76 : 80, y: 20)) }
+            work(canvas)
+        }
+    }
+
+    private static func behind(_ canvas: CGContext, _ look: GemLook, bright: SIMD3<Float>) {
+        guard look.style == .badge else { return shadow(canvas) }
+        fill(canvas, CGRect(x: 2, y: 2, width: 96, height: 96), UIColor(white: 0.165, alpha: 1))
+        canvas.setStrokeColor(colour(bright, 0.75).cgColor)
+        canvas.setLineWidth(2.2)
+        canvas.strokeEllipse(in: CGRect(x: 4.5, y: 4.5, width: 91, height: 91))
+    }
+
+    private static func front(_ canvas: CGContext, _ look: GemLook, _ colours: (a: SIMD3<Float>, b: SIMD3<Float>), bright: SIMD3<Float>) {
+        switch look.front {
+        case let .face(chosen): face(canvas, chosen, look, bright: bright)
+        case let .symbol(name): symbol(canvas, name, look, on: (colours.a + colours.b) / 2, bright: bright)
+        case .plain: break
         }
     }
 
     // MARK: Stone
 
-    private static func stone(_ look: GemLook, a: SIMD3<Float>, b: SIMD3<Float>, half: Bool) -> CGImage? {
-        guard let source = planes(look.shape) else { return nil }
+    static func stone(_ look: GemLook, a: SIMD3<Float>, b: SIMD3<Float>, planes source: [UInt8], full: Int, half: Bool) -> CGImage? {
         let step = half ? 2 : 1, side = full / step, plane = full * full
         var (a, b) = (a, b)
         let white = SIMD3<Float>(repeating: 1), obsidian = look.style == .obsidian
@@ -312,8 +339,9 @@ enum GemArt {
         canvas.restoreGState()
     }
 
-    private static func twinkle(_ canvas: CGContext, at c: CGPoint) {
-        let r: CGFloat = 5.5, path = CGMutablePath()
+    private static func twinkle(_ canvas: CGContext, _ look: GemLook) {
+        guard look.style != .badge, look.style != .obsidian else { return }
+        let c = CGPoint(x: look.shape == .brilliant ? 76 : 80, y: 20), r: CGFloat = 5.5, path = CGMutablePath()
         path.move(to: CGPoint(x: c.x, y: c.y - r))
         for end in [CGPoint(x: c.x + r, y: c.y), CGPoint(x: c.x, y: c.y + r), CGPoint(x: c.x - r, y: c.y), CGPoint(x: c.x, y: c.y - r)] { path.addQuadCurve(to: end, control: c) }
         canvas.addPath(path)

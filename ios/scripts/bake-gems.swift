@@ -1,7 +1,10 @@
 import Foundation
+import ImageIO
 import simd
+import UniformTypeIdentifiers
 // Traces the light in each agent gem once and packs it for the app (GemArt.swift) and the server.
-//   xcrun --sdk macosx swiftc -Ounchecked bake-gems.swift -o bake-gems && ./bake-gems <folder> [shape ...]
+//   xcrun --sdk macosx swiftc -Ounchecked bake-gems.swift -o bake-gems && ./bake-gems <folder> [--turn] [shape ...]
+// With --turn it packs each stone seen from 17 sides instead (<shape>-turn.heic, for GemTurn.swift).
 // The shapes are the ones in packages/shared/src/gem-avatar.ts, given depth: outline, table and facets as a height map with
 // rounded edges, lit as a polished stone. Each file is 512 x 512 in four planes (raw deflate): light that came through,
 // which way it leans (mixes the two colours), shine on the surface, and the shape.
@@ -31,7 +34,11 @@ func faces(_ cut: String, back: Bool) -> [T3] {
     let T = P.map { q in let w = P2(c.x+(q.x-c.x)*k, c.y-lift+(q.y-c.y)*k); return V(w.x, w.y, up) }
     var f: [T3] = []; for i in 0..<n { let j = (i+1)%n, a = V(P[i].x,P[i].y,0), b = V(P[j].x,P[j].y,0); f.append((a,b,T[j])); f.append((a,T[j],T[i])); f.append((T[i],T[j],V(c.x,c.y-lift,up))) }
     return f }
-let out = 512, ss = 2, N = out*ss, scale = Float(100)/Float(N)
+nonisolated(unsafe) var turn: Float = 0
+func turned(_ v: V) -> V { V(50 + (v.x-50)*cos(turn) + v.z*sin(turn), v.y, v.z*cos(turn) - (v.x-50)*sin(turn)) }
+func solid(_ cut: String) -> [T3] { [false, true].flatMap { faces(cut, back: $0) }.map { (turned($0.0), turned($0.1), turned($0.2)) } }
+let turning = CommandLine.arguments.contains("--turn")
+let out = turning ? 320 : 512, ss = 2, N = out*ss, scale = Float(100)/Float(N)
 func blur(_ s: [Float], _ sigma: Float) -> [Float] { let r = Int(ceil(sigma*3)); var w = (-r...r).map { exp(-Float($0*$0)/(2*sigma*sigma)) }; let t = w.reduce(0,+); w = w.map { $0/t }
     func pass(_ s: [Float], _ dx: Int, _ dy: Int) -> [Float] { var o = [Float](repeating: 0, count: N*N); o.withUnsafeMutableBufferPointer { b in nonisolated(unsafe) let b = b; s.withUnsafeBufferPointer { s in nonisolated(unsafe) let s = s
         DispatchQueue.concurrentPerform(iterations: N) { y in for x in 0..<N { var a: Float = 0; for i in -r...r { let X = min(N-1,max(0,x+i*dx)), Y = min(N-1,max(0,y+i*dy)); a += s[Y*N+X]*w[i+r] }; b[y*N+x] = a } } } }; return o }
@@ -42,9 +49,12 @@ func stones(_ cut: String) -> [(P2, P2, Float, Float)]? {
     case "stack": return [([50,79],[36,12.5],17,2.5),([48,56.5],[29,12],16,2.45),([52,35],[22,11],14,2.4),([49,17],[13,8],10,2.2)]
     default: return nil } }
 func height(_ cut: String, back: Bool) -> ([Float],[Float]) { var h = [Float](repeating: 0, count: N*N), m = h
-    if let all = stones(cut) { for (c, r, d, k) in all { for y in 0..<N { for x in 0..<N { let q = (P2((Float(x)+0.5)*scale,(Float(y)+0.5)*scale)-c)/r; let e = pow(abs(q.x),k)+pow(abs(q.y),k); if e < 1 { let z = d*pow(1-e,0.5)*(back ? -1 : 1); if m[y*N+x] == 0 || abs(z) > abs(h[y*N+x]) { h[y*N+x] = z }; m[y*N+x] = 1 } } } }; return (h,m) }
-    for (a,b,c) in faces(cut, back: back) { let A = P2(a.x,a.y), B = P2(b.x,b.y), C = P2(c.x,c.y), lo = simd_min(A,simd_min(B,C)), hi = simd_max(A,simd_max(B,C))
-        for y in max(0,Int(lo.y/scale)-1)...min(N-1,Int(hi.y/scale)+1) { for x in max(0,Int(lo.x/scale)-1)...min(N-1,Int(hi.x/scale)+1) { if let w = inTri(P2((Float(x)+0.5)*scale,(Float(y)+0.5)*scale), A,B,C) { h[y*N+x] = w.x*a.z+w.y*b.z+w.z*c.z; m[y*N+x] = 1 } } } }
+    if let all = stones(cut) { for (c0, r0, d0, k) in all {
+        // A ball that is wider than it is deep, seen from the side: narrower, and its surface leans.
+        let co = cos(turn), si = sin(turn), wide = sqrt(r0.x*r0.x*co*co + d0*d0*si*si), c = P2(50+(c0.x-50)*co, c0.y), r = P2(wide, r0.y), d = r0.x*d0/wide, slope = (d0*d0-r0.x*r0.x)*si*co/wide
+        for y in 0..<N { for x in 0..<N { let q = (P2((Float(x)+0.5)*scale,(Float(y)+0.5)*scale)-c)/r; let e = pow(abs(q.x),k)+pow(abs(q.y),k); if e < 1 { let z = d*pow(1-e,0.5)*(back ? -1 : 1) + slope*q.x; if m[y*N+x] == 0 || (back ? z < h[y*N+x] : z > h[y*N+x]) { h[y*N+x] = z }; m[y*N+x] = 1 } } } }; return (h,m) }
+    for (a,b,c) in solid(cut) { let A = P2(a.x,a.y), B = P2(b.x,b.y), C = P2(c.x,c.y), lo = simd_min(A,simd_min(B,C)), hi = simd_max(A,simd_max(B,C))
+        for y in max(0,Int(lo.y/scale)-1)...min(N-1,Int(hi.y/scale)+1) { for x in max(0,Int(lo.x/scale)-1)...min(N-1,Int(hi.x/scale)+1) { if let w = inTri(P2((Float(x)+0.5)*scale,(Float(y)+0.5)*scale), A,B,C) { let z = w.x*a.z+w.y*b.z+w.z*c.z; if m[y*N+x] == 0 || (back ? z < h[y*N+x] : z > h[y*N+x]) { h[y*N+x] = z }; m[y*N+x] = 1 } } } }
     return (h,m) }
 func faceY(_ cut: String) -> Float { cut == "brilliant" ? 0.02 : cut == "heart" ? 0.0 : cut == "pear" ? 0.14 : cut == "trillion" ? 0.16 : cut == "crystal" ? 0.2 : 0.03 }
 func sm(_ a: Float, _ b: Float, _ x: Float) -> Float { let t = min(1,max(0,(x-a)/(b-a))); return t*t*(3-2*t) }
@@ -93,7 +103,7 @@ func shade(_ g: [Tri], _ o: V, _ d: V) -> SIMD4<Float> {
     return SIMD4(light, way, spec, 1)
 }
 func mesh(_ cut: String) -> [Tri] { var o: [Tri] = []
-    for back in [false, true] { for (a,b,c) in faces(cut, back: back) { func p(_ v: V) -> V { V((v.x-50)/40, -(v.y-53)/40, v.z/40) }; let A = p(a), B = p(b), C = p(c); let n = cross(B-A,C-A); if length(n) > 1e-7 { o.append(Tri(a: A, e1: B-A, e2: C-A, n: normalize(n))) } } }
+    do { for (a,b,c) in solid(cut) { func p(_ v: V) -> V { V((v.x-50)/40, -(v.y-53)/40, v.z/40) }; let A = p(a), B = p(b), C = p(c); let n = cross(B-A,C-A); if length(n) > 1e-7 { o.append(Tri(a: A, e1: B-A, e2: C-A, n: normalize(n))) } } }
     return o }
 func bake(_ cut: String) -> [UInt8] {
     let smooth = stones(cut) != nil, tris = smooth ? [] : mesh(cut)
@@ -129,9 +139,20 @@ extension SIMD3 { var xy: SIMD2<Scalar> { [x,y] } }
 // The last bits only cost space: nobody can see them.
 let keep: [UInt8] = [0xFE, 0xF8, 0xFC, 0xFF]
 let folder = URL(fileURLWithPath: CommandLine.arguments[1])
-let chosen = CommandLine.arguments.count > 2 ? Array(CommandLine.arguments.dropFirst(2))
+let named = CommandLine.arguments.dropFirst(2).filter { $0 != "--turn" }
+let chosen = !named.isEmpty ? Array(named)
     : ["brilliant", "round", "cushion", "emerald", "oval", "heart", "hexagon", "pear", "trillion", "star", "crystal", "pebble", "stack"]
-for cut in chosen {
+for cut in chosen where turning {
+    let turns = stride(from: -32, through: 32, by: 4).map { Float($0) }, wide = out*turns.count
+    var sheet = [UInt8](repeating: 0, count: wide*out*4)
+    for (i, degrees) in turns.enumerated() { turn = degrees * .pi / 180; let baked = bake(cut)
+        for k in 0..<4 { for y in 0..<out { for x in 0..<out { sheet[(k*out+y)*wide + i*out + x] = baked[(y*out+x)*4+k] } } } }
+    let image = CGImage(width: wide, height: out*4, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: wide, space: CGColorSpace(name: CGColorSpace.genericGrayGamma2_2)!, bitmapInfo: [], provider: CGDataProvider(data: Data(sheet) as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+    let file = CGImageDestinationCreateWithURL(folder.appendingPathComponent("\(cut)-turn.heic") as CFURL, UTType.heic.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(file, image, [kCGImageDestinationLossyCompressionQuality: 0.6] as CFDictionary)
+    guard CGImageDestinationFinalize(file) else { fatalError("\(cut) was not written") }
+}
+for cut in chosen where !turning {
     let baked = bake(cut), planes = Data((0..<4).flatMap { k in stride(from: k, to: baked.count, by: 4).map { baked[$0] & keep[k] } })
     try (planes as NSData).compressed(using: .zlib).write(to: folder.appendingPathComponent("\(cut).gem"))
 }
