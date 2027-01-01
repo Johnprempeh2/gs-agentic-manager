@@ -155,7 +155,7 @@ enum DemoExtra {
             return #"{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"}"#
         }
         if path.hasSuffix("/notification-preferences") {
-            return #"{"decisions":true,"assignedTasks":true,"teamChat":false,"finishedWork":true,"dealsClosed":true,"morningSummary":true,"morningSummaryHour":8,"eveningSummary":false,"eveningSummaryHour":18,"weeklyReport":true,"quietHoursStart":22,"quietHoursEnd":7,"quietWeekends":false,"pausedUntil":null}"#
+            return #"{"decisions":true,"assignedTasks":true,"teamChat":false,"finishedWork":true,"dealsClosed":true,"agentStuck":true,"morningSummary":true,"morningSummaryHour":8,"eveningSummary":false,"eveningSummaryHour":18,"weeklyReport":true,"quietHoursStart":22,"quietHoursEnd":7,"quietWeekends":false,"pausedUntil":null}"#
         }
         if path.hasPrefix("/api/cases/"), path.hasSuffix("/events") {
             return #"{"items":[{"id":"e1","type":"ingested","createdAt":"\#(ago(20 * 86_400))","toStage":null,"actorAgent":null},{"id":"e2","type":"transitioned","createdAt":"\#(ago(3 * 86_400))","toStage":{"name":"Proposal"},"actorAgent":{"name":"Everest"}}],"pagination":{"nextOffset":null}}"#

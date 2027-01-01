@@ -50,7 +50,7 @@ enum DecisionAlerts {
     /// button says Approve and the card is checked again when it is pressed;
     /// GSAMNotify switches a review card's push to the review category.
     static var allCategories: Set<UNNotificationCategory> {
-        [category(for: "Approve"), category(for: "Approve", identifier: remoteCategory), reviewCategory(), RemotePush.replyCategory(), MeetingReminder.category()]
+        [category(for: "Approve"), category(for: "Approve", identifier: remoteCategory), reviewCategory(), RemotePush.replyCategory(), RemotePush.stuckCategory(), MeetingReminder.category()]
     }
 
     @MainActor
@@ -255,6 +255,8 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
             note.body = text
             note.userInfo = ["issueId": info.issueId]
             try? await center.add(UNNotificationRequest(identifier: "reply-failed-\(info.issueId)", content: note, trigger: nil))
+        } else if response.actionIdentifier == RemotePush.retryAction {
+            try? await center.add(UNNotificationRequest(identifier: "retry-\(info.agentId)", content: await RemotePush.retry(info), trigger: nil))
         } else if response.actionIdentifier == MeetingReminder.writeUpAction {
             let content = response.notification.request.content
             let text = (response as? UNTextInputNotificationResponse)?.userText ?? ""

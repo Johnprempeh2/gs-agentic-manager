@@ -104,6 +104,29 @@ import UserNotifications
         #expect(body == ["body": "Go ahead", "clientRequestId": "r1"])
     }
 
+    @Test func tryAgainStartsTheFailedWorkAndSaysHowItWent() async throws {
+        let info = PushInfo(["url": "/GRE/agents/ag3", "companyId": "c1", "agentId": "ag3", "agentName": "Ridge"])
+        func run(_ status: String) -> String { #"[{"id":"r7","status":"\#(status)","createdAt":"2027-01-01T12:00:00.000Z"}]"# }
+        transport.on("GET /api/companies/c1/heartbeat-runs", [.init(body: run("running")), .init(body: run("failed"))])
+        transport.on("POST /api/agents/ag3/wakeup", [.init(body: #"{"id":"r8","status":"queued"}"#), .init(status: 403, body: #"{"error":"no"}"#)])
+
+        // The alert can be old: an agent that works again is left alone.
+        #expect(await RemotePush.retry(info, client: client).title == "Ridge is not stuck any more")
+        #expect(transport.sent.allSatisfy { $0.httpMethod == "GET" })
+
+        let started = await RemotePush.retry(info, client: client)
+        #expect(started.title == "Ridge is trying again")
+        #expect(started.userInfo["url"] as? String == "/GRE/agents/ag3")
+        let post = try #require(transport.sent.last)
+        let body = try JSONSerialization.jsonObject(with: post.httpBody ?? Data()) as? [String: String]
+        #expect(body?["failedRunId"] == "r7")
+
+        let refused = await RemotePush.retry(info, client: client)
+        #expect(refused.title == "Ridge did not start again")
+        #expect(refused.body == "Your role can't change this. Ask an owner or admin.")
+        #expect(await RemotePush.retry(info, client: nil).title == "Ridge did not start again")
+    }
+
     @Test func approveReadsTheCardAgainAndRunsOnlyASafeAction() async {
         typealias T = DecisionAlertsTests
         transport.on("GET /api/companies/c1/decisions-feed", json: Self.feed(

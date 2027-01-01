@@ -31,6 +31,12 @@ struct SiriCommands: Sendable {
         defaults: UserDefaults = .standard,
         transport: HTTPTransport = URLSession.shared
     ) throws -> SiriCommands {
+        #if DEBUG
+        // The test server of WidgetBridge, so an alert's button can be pressed in a demo.
+        if let test = defaults.string(forKey: "GSAMWidgetServer").flatMap(URL.init(string:)) {
+            return SiriCommands(client: GSAMClient(baseURL: test, token: "widget-test", transport: transport))
+        }
+        #endif
         let address = defaults.string(forKey: SessionStore.serverAddressKey) ?? ""
         guard case let .success(url) = SessionStore.serverURL(from: address),
               let token = try? tokenStore.read()
