@@ -10,13 +10,14 @@ struct TurningGem: View {
     @State private var views: GemArt.Turned?
     @State private var angle = 0.0
     @State private var held = false
+    @State private var blinks = false
     @Environment(\.motion) private var motion
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
             if let views, views.look == look {
-                TurnedGem(views: views, still: still, angle: angle)
+                TurnedGem(views: views, still: blinks ? views.blink ?? still : still, angle: angle)
             } else if let still {
                 Image(uiImage: still).resizable()
             }
@@ -41,9 +42,19 @@ struct TurningGem: View {
             views = turned
             guard motion.allows(visible: true), !UIAccessibility.isVoiceOverRunning else { return }
             for (to, time) in first ? [(-24, 0.6), (20, 0.9), (0, 0.8)] : [(16, 0.35), (0, 0.6)] as [(Double, Double)] {
-                guard !held, !Task.isCancelled else { return }
+                guard !Task.isCancelled else { return }
+                if held { break }
                 withAnimation(.easeInOut(duration: time)) { angle = to }
                 try? await Task.sleep(for: .seconds(time))
+            }
+            guard turned.blink != nil else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(.random(in: 2.5...6)))
+                guard !Task.isCancelled else { return }
+                guard motion.allows(visible: true), !held else { continue }
+                blinks = true
+                try? await Task.sleep(for: .milliseconds(130))
+                blinks = false
             }
         }
     }
@@ -98,6 +109,8 @@ extension GemArt {
         let behind: UIImage
         let stones: [CGImage]
         let front: UIImage
+        /// With its eyes shut; nil for a face without open eyes, and for a symbol.
+        let blink: UIImage?
     }
 
     @concurrent static func turned(_ look: GemLook) async -> Turned? { makeTurned(look) }
@@ -119,10 +132,11 @@ extension GemArt {
                 let start: Int = row * width + view * side
                 planes += grey[start..<start + side]
             }
-            return stone(look, a: colours.a, b: colours.b, planes: planes, full: side, half: false)
+            let degrees = Double(view) * Turned.step - Turned.limit
+            return stone(look, a: colours.a, b: colours.b, planes: planes, full: side, half: false, turned: Float(degrees * .pi / 180))
         }
         guard stones.count == count else { return nil }
-        return Turned(look: look, behind: behind(look), stones: stones, front: front(look))
+        return Turned(look: look, behind: behind(look), stones: stones, front: front(look), blink: look.canBlink ? image(look, side: 512, blinks: true) : nil)
     }
 }
 

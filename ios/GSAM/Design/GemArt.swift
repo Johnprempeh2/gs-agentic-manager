@@ -12,7 +12,8 @@ enum GemArt {
         return [UInt8](data as Data)
     }
 
-    static func image(_ look: GemLook, side: Int) -> UIImage? {
+    /// `blinks`: with its eyes shut, for a moment.
+    static func image(_ look: GemLook, side: Int, blinks: Bool = false) -> UIImage? {
         guard let colours = GemLook.colours(look.palette), let planes = planes(look.shape),
               let stone = stone(look, a: colours.a, b: colours.b, planes: planes, full: full, half: side <= full / 2) else { return nil }
         let bright = luminance(colours.a) >= luminance(colours.b) ? colours.a : colours.b
@@ -24,7 +25,7 @@ enum GemArt {
                 canvas.translateBy(x: -50, y: -53)
             }
             UIImage(cgImage: stone).draw(in: CGRect(x: 0, y: 0, width: 100, height: 100))
-            front(canvas, look, colours, bright: bright)
+            front(canvas, look, colours, bright: bright, blinks: blinks)
             twinkle(canvas, look)
         }
     }
@@ -87,9 +88,9 @@ enum GemArt {
         canvas.strokeEllipse(in: CGRect(x: 4.5, y: 4.5, width: 91, height: 91))
     }
 
-    private static func front(_ canvas: CGContext, _ look: GemLook, _ colours: (a: SIMD3<Float>, b: SIMD3<Float>), bright: SIMD3<Float>) {
+    private static func front(_ canvas: CGContext, _ look: GemLook, _ colours: (a: SIMD3<Float>, b: SIMD3<Float>), bright: SIMD3<Float>, blinks: Bool = false) {
         switch look.front {
-        case let .face(chosen): face(canvas, chosen, look, bright: bright)
+        case let .face(chosen): face(canvas, chosen, look, bright: bright, blinks: blinks)
         case let .symbol(name): symbol(canvas, name, look, on: (colours.a + colours.b) / 2, bright: bright)
         case .plain: break
         }
@@ -97,7 +98,8 @@ enum GemArt {
 
     // MARK: Stone
 
-    static func stone(_ look: GemLook, a: SIMD3<Float>, b: SIMD3<Float>, planes source: [UInt8], full: Int, half: Bool) -> CGImage? {
+    /// `turned` is how far the stone has turned, in radians.
+    static func stone(_ look: GemLook, a: SIMD3<Float>, b: SIMD3<Float>, planes source: [UInt8], full: Int, half: Bool, turned: Float = 0) -> CGImage? {
         let step = half ? 2 : 1, side = full / step, plane = full * full
         var (a, b) = (a, b)
         let white = SIMD3<Float>(repeating: 1), obsidian = look.style == .obsidian
@@ -110,6 +112,12 @@ enum GemArt {
         let low = (0..<256).map { ease(0.03, 0.50, Float($0) / 255) }, high = (0..<256).map { ease(0.50, 1, Float($0) / 255) * 0.72 }
         let blend = (0..<256).map { step -> (deep: SIMD3<Float>, lit: SIMD3<Float>, glow: SIMD3<Float>) in
             let colour = a + (b - a) * (Float(step) / 255)
+            if look.style == .metal {
+                let metal = saturate(colour, 1.12)
+                return (saturate(metal * 0.34, 1.2), metal, simd_min(metal * 0.55 + 0.47, white))
+            }
+            if look.style == .marble { return (.zero, saturate(colour * 0.85, 1.25), white) }
+            if look.style == .opal { return (.zero, colour, white) }
             return (saturate(colour * 0.26, 1.35), saturate(colour, 1.12), simd_min(colour * 0.35 + (obsidian ? bright * 0.4 : SIMD3(repeating: 0.68)), white))
         }
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
@@ -127,10 +135,18 @@ enum GemArt {
                         let alpha = value(3, x, y)
                         guard alpha > 0 else { continue }
                         let light = value(0, x, y), turn = Float(value(1, x, y)) / 255, top = Float(value(2, x, y)) / 255 * 0.85
-                        let across = ((Float(x) / Float(side) - 0.27) * 0.6 + Float(y) / Float(side) - 0.17) / 0.976
+                        let u = Float(x) / Float(side), v = Float(y) / Float(side)
+                        let across = ((u - 0.27) * 0.6 + v - 0.17) / 0.976
                         let mix = blend[Int(min(1, max(0, across * 0.92 + (turn - middle) * 0.7 + 0.04)) * 255)]
-                        var colour = mix.deep + (mix.lit - mix.deep) * low[light]
-                        colour += (mix.glow - colour) * high[light]
+                        var colour: SIMD3<Float>
+                        switch look.style {
+                        case .metal: colour = metal(mix, light: Float(light) / 255, lean: turn - middle, u, v)
+                        case .marble: colour = marble(mix.lit, light: Float(light) / 255, lean: turn - middle, 0.5 + (u - 0.5 - 0.19 * sin(turned)) / cos(turned), v)
+                        case .opal: colour = opal(mix.lit, light: Float(light) / 255, lean: turn, across: across)
+                        default:
+                            colour = mix.deep + (mix.lit - mix.deep) * low[light]
+                            colour += (mix.glow - colour) * high[light]
+                        }
                         colour += (shine - colour) * top
                         let i = (y * side + x) * 4, strength = Float(alpha)
                         out[i] = UInt8(min(1, max(0, colour.x)) * strength)
@@ -144,6 +160,52 @@ enum GemArt {
         guard let data = CGDataProvider(data: Data(pixels) as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         return CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4, space: space,
                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: data, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
+    /// 1 where the face is, 0 a little way from it.
+    private static func middle(_ u: Float, _ v: Float) -> Float { 1 - ease(0.06, 0.30, hypot(u - 0.5, (v - 0.56) * 1.15)) }
+
+    /// Polished metal: bands of a bright room in it, lighter behind the face.
+    private static func metal(_ mix: (deep: SIMD3<Float>, lit: SIMD3<Float>, glow: SIMD3<Float>), light: Float, lean: Float, _ u: Float, _ v: Float) -> SIMD3<Float> {
+        let place: Float = light * 0.62 + lean * 1.5 + 0.28 - (v - 0.5) * 0.35
+        var band = ease(0, 1, 0.5 + 0.5 * cos(min(1, max(0, place)) * 3 * .pi))
+        band += (1 - band) * middle(u, v) * 0.55
+        let colour = mix.deep + (mix.lit - mix.deep) * ease(0, 0.55, band)
+        return colour + (mix.glow - colour) * ease(0.5, 1, band)
+    }
+
+    /// Each vein: its line across the stone (x, y, where), how much it wanders, how wide and how strong it is, and its own start.
+    private static let veins: [(x: Float, y: Float, at: Float, wander: Float, width: Float, start: Float, strength: Float)] = [
+        (0.80, -0.60, 0.02, 0.055, 0.030, 1.0, 0.9), (0.70, -0.71, -0.27, 0.045, 0.016, 2.3, 0.6),
+        (0.86, -0.50, 0.33, 0.050, 0.020, 4.1, 0.7), (0.30, 0.95, 0.86, 0.050, 0.011, 5.2, 0.4),
+    ]
+
+    /// White stone with veins in the gem's colours. They run over its edges, for they go right through it.
+    private static func marble(_ vein: SIMD3<Float>, light: Float, lean: Float, _ u: Float, _ v: Float) -> SIMD3<Float> {
+        var line: Float = 0
+        for each in veins {
+            var wave: Float = sin(u * 5.3 + v * 2.1 + each.start)
+            wave += 0.55 * sin(u * 3.1 - v * 12.7 + each.start * 2.1)
+            wave += 0.3 * sin(u * 23 + v * 19 + each.start * 3.3)
+            let away = abs(each.x * u + each.y * v - each.at + each.wander * wave)
+            let sharp: Float = 1 - ease(0, each.width, away), soft: Float = (1 - ease(0, each.width * 6, away)) * 0.38
+            line = max(line, max(sharp, soft) * each.strength)
+        }
+        line *= 1 - 0.5 * middle(u, v)
+        let shade: Float = 0.90 + lean * 0.55 + (ease(0, 0.7, light) - 0.6) * 0.14
+        let stone = SIMD3<Float>(0.985, 0.978, 0.965)
+        return (stone + (vein - stone) * line) * min(1, max(0.7, shade))
+    }
+
+    /// Milky, with every colour in it: which one depends on how each face leans.
+    private static func opal(_ own: SIMD3<Float>, light: Float, lean: Float, across: Float) -> SIMD3<Float> {
+        let hue: Float = lean * 2.2 + light * 1.3 + across * 0.9
+        let white = SIMD3<Float>(repeating: 1)
+        let rainbow = SIMD3<Float>(0.5 + 0.5 * cos(2 * .pi * hue), 0.5 + 0.5 * cos(2 * .pi * (hue + 0.33)), 0.5 + 0.5 * cos(2 * .pi * (hue + 0.67)))
+        let colour = own * 0.38 + (rainbow * 0.4 + 0.6) * 0.62
+        let deep = saturate(colour * 0.55, 1.3)
+        let milky = deep + (simd_min(colour * 0.55 + 0.45, white) - deep) * ease(0, 0.55, light)
+        return milky + (simd_min(rainbow * 0.35 + 0.72, white) - milky) * ease(0.5, 1, light) * 0.72
     }
 
     private static func luminance(_ c: SIMD3<Float>) -> Float { 0.3 * c.x + 0.59 * c.y + 0.11 * c.z }
@@ -188,10 +250,10 @@ enum GemArt {
         CGRect(x: x - width, y: y - height, width: width * 2, height: height * 2)
     }
 
-    private static func face(_ canvas: CGContext, _ face: GemLook.Face, _ look: GemLook, bright: SIMD3<Float>) {
+    private static func face(_ canvas: CGContext, _ face: GemLook.Face, _ look: GemLook, bright: SIMD3<Float>, blinks: Bool) {
         let (y, width) = place(look.shape)
         let glows = look.style == .obsidian, playful = look.style == .playful, size: CGFloat = playful ? 1.25 : 1
-        let gap = 11.5 * width, ink = glows ? colour(bright) : ink
+        let gap = 11.5 * width, ink = glows ? colour(bright) : ink, rose = UIColor(red: 1, green: 0.42, blue: 0.52, alpha: 1)
         canvas.setLineCap(.round)
         canvas.setLineJoin(.round)
 
@@ -217,6 +279,7 @@ enum GemArt {
         }
         func eye(_ x: CGFloat, _ y: CGFloat, _ scale: CGFloat = 1, look: CGPoint = .zero) {
             let size = size * scale
+            if blinks { return curve(x, y + 0.8, 3.9 * size, 1.6, 2.2) }
             if glows {
                 fill(canvas, around(x, y, 3.7 * size + 3.2, 4.5 * size + 3.2), colour(bright, 0.22))
                 fill(canvas, around(x, y, 3.7 * size, 4.5 * size), ink)
@@ -258,6 +321,89 @@ enum GemArt {
             eye(left, y); eye(right, y); smile()
         case .grin:
             eye(left, y - 0.5); eye(right, y - 0.5); laugh(6)
+        case .laughing:
+            for (x, side) in [(left, 1), (right, -1)] as [(CGFloat, CGFloat)] {
+                line(2.3) { $0.addLines(between: [CGPoint(x: x - side * 3.6, y: y - 3.6), CGPoint(x: x + side * 3.2, y: y), CGPoint(x: x - side * 3.6, y: y + 3.6)]) }
+            }
+            laugh(6.4)
+        case .cheeky:
+            eye(left, y - 0.5); eye(right, y - 0.5)
+            let tongue = CGMutablePath()
+            tongue.move(to: CGPoint(x: 49.6, y: y + 8.2)); tongue.addLine(to: CGPoint(x: 55.2, y: y + 7)); tongue.addLine(to: CGPoint(x: 55.2, y: y + 11))
+            tongue.addArc(center: CGPoint(x: 52.4, y: y + 11), radius: 2.8, startAngle: 0, endAngle: .pi, clockwise: false)
+            tongue.closeSubpath()
+            canvas.setFillColor(rose.cgColor)
+            canvas.setStrokeColor(ink.cgColor)
+            canvas.setLineWidth(1.2)
+            canvas.addPath(tongue)
+            canvas.drawPath(using: .fillStroke)
+            curve(50, y + 6.2, 5.4, 4.4, 1.9)
+        case .wow:
+            for x in [left, right] { eye(x, y, 1.16, look: CGPoint(x: -1.1, y: 0.4)); curve(x, y - 8.6, 3.8, -2.8, 1.8) }
+            fill(canvas, around(50, y + 10, 3.1, 4), ink)
+            if !glows { fill(canvas, around(50, y + 12.2, 1.9, 1.4), rose) }
+        case .love:
+            for x in [left, right] {
+                let heart = CGMutablePath()
+                heart.move(to: CGPoint(x: x, y: y + 5.6))
+                for side in [-1, 1] as [CGFloat] {
+                    // Down the left from the bottom and over the top, then the same on the right.
+                    let points = [CGPoint(x: x + side * 8, y: y + 0.8), CGPoint(x: x + side * 6, y: y - 5.6), CGPoint(x: x + side * 2.8, y: y - 5.2),
+                                  CGPoint(x: x + side * 1.2, y: y - 5), CGPoint(x: x, y: y - 3.8), CGPoint(x: x, y: y - 2.6)]
+                    if side < 0 {
+                        heart.addCurve(to: points[2], control1: points[0], control2: points[1])
+                        heart.addCurve(to: points[5], control1: points[3], control2: points[4])
+                    } else {
+                        heart.addCurve(to: points[2], control1: points[4], control2: points[3])
+                        heart.addCurve(to: CGPoint(x: x, y: y + 5.6), control1: points[1], control2: points[0])
+                    }
+                }
+                heart.closeSubpath()
+                line(1.8) { $0.addPath(heart) }
+                canvas.setFillColor((glows ? ink : UIColor(red: 1, green: 0.23, blue: 0.37, alpha: 1)).cgColor)
+                canvas.addPath(heart)
+                canvas.fillPath()
+                fill(canvas, around(x + 2.5, y - 2.5, 1.2, 1.1), UIColor(white: 1, alpha: 0.85))
+            }
+            laugh(5)
+        case .monocle:
+            eye(left, y); eye(right, y, 0.9)
+            let glass = around(right, y, 7.4 * width, 7.4 * width)
+            fill(canvas, glass, UIColor(white: 1, alpha: glows ? 0.06 : 0.16))
+            line(1.7) { $0.addEllipse(in: glass) }
+            line(1.1) { $0.move(to: CGPoint(x: right + 5.4 * width, y: y + 5.2)); $0.addQuadCurve(to: CGPoint(x: right + 3.4, y: y + 14), control: CGPoint(x: right + 7, y: y + 9)) }
+            curve(left - 0.4, y - 8.4, 3.8, -2.2, 1.8)
+            curve(49, y + 8.2, 3.4, 2.6, 1.9)
+        case .visor:
+            let band = CGPath(roundedRect: CGRect(x: left - 10, y: y - 6, width: gap * 2 + 20, height: 11.6), cornerWidth: 5.8, cornerHeight: 5.8, transform: nil)
+            line(1.6) { $0.addPath(band) }
+            canvas.setFillColor((glows ? UIColor(white: 0.05, alpha: 1) : self.ink).cgColor)
+            canvas.addPath(band)
+            canvas.fillPath()
+            for x in [left, right] {
+                fill(canvas, around(x, y - 0.2, 4.4, 4), colour(bright, 0.28))
+                fill(canvas, around(x, y - 0.2, 2.5, 2.7), colour(bright))
+            }
+            canvas.setStrokeColor(UIColor(white: 1, alpha: 0.3).cgColor)
+            canvas.setLineWidth(1.1)
+            canvas.strokeLineSegments(between: [CGPoint(x: left - 4, y: y - 4.2), CGPoint(x: 50 + gap * 0.3, y: y - 4.2)])
+            curve(50, y + 10, 3.4, 2.8, 1.9)
+        case .moustache:
+            eye(left, y - 1); eye(right, y - 1)
+            let hair = CGMutablePath()
+            hair.move(to: CGPoint(x: 50, y: y + 5.4))
+            hair.addCurve(to: CGPoint(x: 41, y: y + 7), control1: CGPoint(x: 47.2, y: y + 3.2), control2: CGPoint(x: 43, y: y + 4))
+            hair.addCurve(to: CGPoint(x: 37, y: y + 7.8), control1: CGPoint(x: 40, y: y + 8.5), control2: CGPoint(x: 38.4, y: y + 8.8))
+            hair.addCurve(to: CGPoint(x: 50, y: y + 8.6), control1: CGPoint(x: 38.4, y: y + 12), control2: CGPoint(x: 45, y: y + 12.4))
+            hair.addCurve(to: CGPoint(x: 63, y: y + 7.8), control1: CGPoint(x: 55, y: y + 12.4), control2: CGPoint(x: 61.6, y: y + 12))
+            hair.addCurve(to: CGPoint(x: 59, y: y + 7), control1: CGPoint(x: 61.6, y: y + 8.8), control2: CGPoint(x: 60, y: y + 8.5))
+            hair.addCurve(to: CGPoint(x: 50, y: y + 5.4), control1: CGPoint(x: 57, y: y + 4), control2: CGPoint(x: 52.8, y: y + 3.2))
+            hair.closeSubpath()
+            canvas.setFillColor(ink.cgColor)
+            canvas.setStrokeColor(UIColor(white: 1, alpha: glows ? 0 : 0.3).cgColor)
+            canvas.setLineWidth(0.7)
+            canvas.addPath(hair)
+            canvas.drawPath(using: .fillStroke)
         case .wink:
             eye(left, y); curve(right, y + 1, 4.4, -5, 2.3); smile(4.2)
         case .calm:
@@ -349,7 +495,7 @@ enum GemArt {
             image.withTintColor(tint, renderingMode: .alwaysOriginal).draw(in: CGRect(x: 50 - side / 2, y: y + 1 - side / 2 + drop, width: side, height: side))
         }
         if look.style == .obsidian { return put(colour(bright), 0) }
-        let pale = luminance(stone) > 0.72
+        let pale = luminance(stone) > 0.72 || [.marble, .opal].contains(look.style)
         put(pale ? UIColor(white: 1, alpha: 0.5) : UIColor(white: 0, alpha: 0.35), 1)
         put(pale ? ink : .white, 0)
     }

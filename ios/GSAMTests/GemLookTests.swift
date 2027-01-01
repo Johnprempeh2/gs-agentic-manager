@@ -27,6 +27,20 @@ struct GemLookTests {
         #expect(GemLook(path: newer.path) == newer)
     }
 
+    @Test func aSurpriseIsSomethingTheServerKnows() {
+        let old = GemLook(palette: "gs-lime")
+        for _ in 0..<60 {
+            let look = GemLook.random(newer: false, not: old)
+            #expect(look != old && GemLook.Shape.first.contains(look.shape) && GemLook.Style.first.contains(look.style))
+            #expect(GemLook.random(newer: true, not: nil).style == .refined)
+        }
+        let surprises = (0..<300).map { _ in GemLook.random(newer: true, not: old) }
+        #expect(Set(surprises.map(\.style)).count > GemLook.Style.first.count && Set(surprises.map(\.front)).count > 12)
+        #expect(GemLook.random(newer: false, not: old).front == old.front)
+        let marked = GemLook(palette: "gs-lime", front: .symbol("brain"))
+        #expect(GemLook.random(newer: true, not: marked).front == marked.front)
+    }
+
     @Test func everyShapeTurns() throws {
         for shape in GemLook.Shape.allCases {
             let turned = try #require(GemArt.makeTurned(GemLook(palette: "gs-lime", shape: shape)), "\(shape)")
@@ -50,10 +64,22 @@ struct GemLookTests {
     @Test func everyShapeStyleAndSymbolDraws() {
         for shape in GemLook.Shape.allCases { #expect(GemArt.image(GemLook(palette: "gs-lime", shape: shape), side: 96)?.size.width == 96, "\(shape)") }
         for style in GemLook.Style.allCases { #expect(GemArt.image(GemLook(palette: "deep-tide", style: style), side: 96) != nil, "\(style)") }
+        // Each style is its own stone; marble and opal are pale ones.
+        let middles = GemLook.Style.allCases.filter { ![.playful, .badge].contains($0) }.compactMap { style in
+            GemArt.image(GemLook(palette: "gs-emerald", style: style, front: .plain), side: 512)?.cgImage.map { (style, Self.middle($0)) }
+        }
+        #expect(middles.count == 6 && Set(middles.map(\.1)).count == 6, "\(middles)")
+        for (style, colour) in middles where style == .marble || style == .opal { #expect(colour.prefix(3).allSatisfy { $0 > 110 }, "\(style) \(colour)") }
         for face in GemLook.Face.allCases {
             #expect(GemArt.image(GemLook(palette: "gs-tide", front: .face(face)), side: 96) != nil, "\(face)")
             #expect(GemLook.Front(mark: face.rawValue) == .face(face))
         }
+        // A blink changes every face with open eyes, and no other.
+        for face in GemLook.Face.allCases {
+            let look = GemLook(palette: "gs-tide", front: .face(face))
+            #expect((GemArt.image(look, side: 96)?.pngData() != GemArt.image(look, side: 96, blinks: true)?.pngData()) == look.canBlink, "\(face)")
+        }
+        #expect(!GemLook(palette: "gs-tide", front: .symbol("brain")).canBlink && !GemLook(palette: "gs-tide", front: .plain).canBlink)
         for symbol in GemLook.symbols { #expect(UIImage(named: "GemSymbols/\(symbol)") != nil, "\(symbol)") }
         #expect(Set(GemLook.palettes.map(\.id)).count == 25 && GemLook.symbols.count == 41)
     }
