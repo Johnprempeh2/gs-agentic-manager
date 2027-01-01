@@ -60,3 +60,4 @@ decided #25854 2026-12-18 port GRE-9163 remote-http-endpoint-guard.ts matched on
 decided #24300 2026-12-18 not-ours GRE-9164 no Langfuse observability code in server/ or packages/ (grep -ril langfuse finds nothing)
 decided #26277 2026-12-20 port GRE-9336 ported in this PR
 decided #27536 2026-12-28 port GRE-10190 our PATCH /api/issues/:id only logs reviewer/approver changes; an agent can name itself and approve its own work
+decided #27116 2026-12-25 port GRE-9889 ported as GRE-9891, PR #1717 merged 2026-12-25
