@@ -182,7 +182,8 @@ export function agentPictureUrl(appearance: AgentAppearance): string {
 export function characterStateForAgent(status: string): CharacterState {
   if (status === "running") return "working";
   if (status === "error") return "confused";
-  if (status === "paused" || status === "terminated" || status === "pending_approval") return "rest";
+  if (status === "paused") return "sleepy";
+  if (status === "terminated" || status === "pending_approval") return "rest";
   return "idle";
 }
 
