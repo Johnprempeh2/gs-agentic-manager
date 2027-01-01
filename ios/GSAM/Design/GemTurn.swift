@@ -115,7 +115,10 @@ extension GemArt {
         let stones = (0..<count).compactMap { view -> CGImage? in
             var planes = [UInt8]()
             planes.reserveCapacity(side * side * 4)
-            for row in 0..<side * 4 { planes += grey[(row * width + view * side)..<(row * width + (view + 1) * side)] }
+            for row in 0..<side * 4 {
+                let start: Int = row * width + view * side
+                planes += grey[start..<start + side]
+            }
             return stone(look, a: colours.a, b: colours.b, planes: planes, full: side, half: false)
         }
         guard stones.count == count else { return nil }
