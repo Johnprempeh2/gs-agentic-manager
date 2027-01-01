@@ -51,7 +51,7 @@ import Testing
             userInfo: ["senderName": "Everest", "senderAgentId": "ag1", "issueId": "i1", "senderAvatarUrl": "/api/agent-avatars/a1.png"],
             category: AgentMessageSender.category
         ))
-        #expect(sender?.avatarRequest(server: server, token: "t")?.url?.host() == "gsam.example.ts.net")
+        #expect(sender?.pictures.first.flatMap { AgentMessageSender.request($0, server: server, token: "t") }?.url?.host() == "gsam.example.ts.net")
     }
 
     // MARK: Sign-out and a 401 leave nothing behind

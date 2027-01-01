@@ -1,5 +1,6 @@
 import CoreSpotlight
 import Foundation
+import UIKit
 
 /// GSAM in iPhone search: agents, open tasks, projects, chats, clients and the app's own pages. Each item's
 /// id is the `gsam://` link that opens it, so a tap routes like a widget's link.
@@ -12,6 +13,8 @@ enum Spotlight {
         let keywords: [String]
         /// A person at a client opens the client's page: this keeps the two apart. The link ignores it.
         var person: String? = nil
+        /// The gem or photo beside it.
+        var picture: String? = nil
 
         var id: String { link.url.absoluteString + (person.map { "&person=\($0)" } ?? "") }
     }
@@ -27,7 +30,8 @@ enum Spotlight {
                 link: .open(href(row.company, "agents", row.agent.id)),
                 title: row.agent.name,
                 detail: [row.isLead ? "Lead agent" : row.agent.title, now].compactMap { $0 }.joined(separator: " · "),
-                keywords: [row.agent.name, row.agent.title, row.company.name].compactMap { $0 }
+                keywords: [row.agent.name, row.agent.title, row.company.name].compactMap { $0 },
+                picture: row.agent.avatarPath
             )
         }
     }
@@ -66,7 +70,8 @@ enum Spotlight {
                 link: link,
                 title: row.kind == .agent ? "Chat with \(row.name)" : row.name,
                 detail: row.lastMessagePreview.map { String($0.prefix(140)) },
-                keywords: [row.name] + (row.kind == .agent ? ["chat", "message"] : [])
+                keywords: [row.name] + (row.kind == .agent ? ["chat", "message"] : []),
+                picture: row.avatarPath ?? Faces.shared.path(row.personId)
             )
         }
     }
@@ -104,11 +109,12 @@ enum Spotlight {
         company.issuePrefix.map { "/\($0)/\(section)/\(id)" } ?? "/\(section)/\(id)"
     }
 
-    nonisolated static func item(_ entry: Entry, domain: Domain) -> CSSearchableItem {
+    nonisolated static func item(_ entry: Entry, domain: Domain, thumbnail: Data? = nil) -> CSSearchableItem {
         let attributes = CSSearchableItemAttributeSet(contentType: .content)
         attributes.title = entry.title
         attributes.contentDescription = entry.detail
         attributes.keywords = entry.keywords
+        attributes.thumbnailData = thumbnail
         return CSSearchableItem(uniqueIdentifier: entry.id, domainIdentifier: domain.rawValue, attributeSet: attributes)
     }
 
@@ -129,7 +135,8 @@ enum Spotlight {
 
     /// Replaces one domain's items, off the main thread. The new ones go in before
     /// the old ones come out: leaving the app half-way must not empty the search.
-    static func replace(_ domain: Domain, with entries: [Entry]) {
+    /// `client` loads the photos; a gem is drawn here.
+    static func replace(_ domain: Domain, with entries: [Entry], client: GSAMClient? = nil) {
         guard !SampleCompany.isOpen, CSSearchableIndex.isIndexingAvailable(), indexed[domain] != entries else { return }
         indexed[domain] = entries
         let before = sending
@@ -143,13 +150,24 @@ enum Spotlight {
             if was == nil { try? await index.deleteSearchableItems(withDomainIdentifiers: [domain.rawValue]) }
             defaults.set(gone + now, forKey: key(domain))
             do {
-                try await index.indexSearchableItems(entries.map { item($0, domain: domain) })
+                var items: [CSSearchableItem] = []
+                for entry in entries { items.append(item(entry, domain: domain, thumbnail: await thumbnail(entry.picture, client: client))) }
+                try await index.indexSearchableItems(items)
                 if !gone.isEmpty { try await index.deleteSearchableItems(withIdentifiers: gone) }
                 defaults.set(now, forKey: key(domain))
             } catch {
                 // Search is an extra: the next launch tries again, with the ids still kept.
             }
         }
+    }
+
+    nonisolated static func thumbnail(_ path: String?, client: GSAMClient?) async -> Data? {
+        guard let path else { return nil }
+        let gem = GemLook(path: path)
+        let picture: UIImage? = if let gem { await AvatarCache.shared.draw(gem, pixels: 192) }
+            else if let client { await AvatarCache.shared.image(path: path, client: client) }
+            else { nil }
+        return picture.map { AgentMessageSender.disc($0, photo: AgentMessageSender.isPhoto(path), size: 64) }?.pngData()
     }
 
     /// Live projects across companies; the other domains index as their screens load.
