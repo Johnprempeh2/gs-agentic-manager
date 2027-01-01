@@ -65,6 +65,7 @@ import {
 import { cloudRuntimeIdentityMiddleware } from "./middleware/cloud-runtime-identity.js";
 import { cloudControlMiddleware } from "./middleware/cloud-control.js";
 import { memoryOnlyKeyGuard } from "./middleware/memory-only-key-guard.js";
+import { memoryPublicGate } from "./middleware/memory-public-gate.js";
 import { cloudRoutes } from "./routes/cloud.js";
 import { companyRoutes } from "./routes/companies.js";
 import { companySkillRoutes } from "./routes/company-skills.js";
@@ -654,6 +655,8 @@ export async function createApp(
   // when the server may be reachable without a known reverse proxy in front.
   applyTrustProxy(app, parseTrustProxyEnv(process.env.TRUST_PROXY));
   app.use(securityHeaders({ publicBaseUrl: opts.authPublicBaseUrl }));
+  // Budgets on the public memory address, before any key is looked up (1 Jan 2027).
+  app.use(memoryPublicGate());
   app.use("/api", apiDefaultSecurityHeaders());
 
   app.use(

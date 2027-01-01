@@ -244,6 +244,47 @@ describeEmbeddedPostgres("memory_only agent keys (GRE-958)", () => {
     expect(leaks).toEqual([]);
   }, 600_000);
 
+  it("through Funnel takes only an unexpired app sign-in key, and only while app sign-in is on (1 Jan 2027)", async () => {
+    const signInToken = `pcp_signin_${randomBytes(24).toString("hex")}`;
+    const expiredToken = `pcp_expired_${randomBytes(24).toString("hex")}`;
+    await ctx.db.insert(agentApiKeys).values([
+      {
+        agentId: claudeId, companyId, name: "Claude.ai (signed in)", responsibleUserId: ownerId,
+        keyHash: createHash("sha256").update(signInToken).digest("hex"),
+        scopeConfig: { kind: "memory_only", via: "app_sign_in", expiresAt: new Date(Date.now() + 86_400_000).toISOString() },
+      },
+      {
+        agentId: claudeId, companyId, name: "Claude.ai (old sign-in)", responsibleUserId: ownerId,
+        keyHash: createHash("sha256").update(expiredToken).digest("hex"),
+        scopeConfig: { kind: "memory_only", via: "app_sign_in", expiresAt: new Date(Date.now() - 1000).toISOString() },
+      },
+    ]);
+    const funnel = { "Tailscale-Funnel-Request": "?1", "X-Forwarded-For": "203.0.113.9" };
+    const list = { jsonrpc: "2.0", id: 1, method: "tools/list" };
+
+    const handMade = await call({ ...asMemoryKey, ...funnel }, "POST", "/api/mcp/memory-tools", list);
+    expect(handMade.status).toBe(403);
+    expect(handMade.body.details).toMatchObject({ code: "MEMORY_KEY_TAILNET_ONLY", reason: "funnel" });
+
+    const off = await call({ Authorization: `Bearer ${signInToken}`, ...funnel }, "POST", "/api/mcp/memory-tools", list);
+    expect(off.status).toBe(403);
+    expect(off.body.details).toMatchObject({ code: "MEMORY_PUBLIC_OFF" });
+
+    await ctx.db.update(memorySettings).set({ appSignIn: true }).where(eq(memorySettings.companyId, companyId));
+    try {
+      const on = await call({ Authorization: `Bearer ${signInToken}`, ...funnel }, "POST", "/api/mcp/memory-tools", list);
+      expect(on.status).toBe(200);
+      // Memory only, even through the public address.
+      const elsewhere = await call({ Authorization: `Bearer ${signInToken}`, ...funnel }, "GET", `/api/companies/${companyId}/issues`);
+      expect(elsewhere.status).toBe(403);
+      const expired = await call({ Authorization: `Bearer ${expiredToken}` }, "POST", "/api/mcp/memory-tools", list);
+      expect(expired.status).toBe(401);
+      expect(expired.body.details).toMatchObject({ code: "MEMORY_KEY_EXPIRED" });
+    } finally {
+      await ctx.db.update(memorySettings).set({ appSignIn: false }).where(eq(memorySettings.companyId, companyId));
+    }
+  });
+
   it("reaches the memory REST routes and the memory MCP endpoint", async () => {
     const settings = await call(asMemoryKey, "GET", `/api/companies/${companyId}/memory/settings`);
     expect(settings.status).toBe(200);

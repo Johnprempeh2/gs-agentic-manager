@@ -123,3 +123,33 @@ Addresses:
   `X-Forwarded-Host` counts.
 - `GSAM_MEMORY_CONSENT_URL`: optional private address for the Allow screen, for
   example the Tailscale name, so the board itself never has to be public.
+
+## The public memory address (1 Jan 2027)
+
+Claude.ai and ChatGPT connectors need a public HTTPS address. Publish only the
+memory sign-in and tools through Tailscale Funnel, for example:
+
+```sh
+tailscale funnel --bg --https=443 --set-path=/api/mcp/memory-tools http://127.0.0.1:3100/api/mcp/memory-tools
+tailscale funnel --bg --https=443 --set-path=/oauth/memory http://127.0.0.1:3100/oauth/memory
+tailscale funnel --bg --https=443 --set-path=/.well-known http://127.0.0.1:3100/.well-known
+```
+
+Set `GSAM_MEMORY_PUBLIC_URL` to the Funnel address and keep
+`GSAM_MEMORY_CONSENT_URL` on the tailnet, so only a person signed in to GSAM on
+their own device can press Allow.
+
+What protects it:
+
+- Only keys made by the app sign-in pass through Funnel. Hand-made memory keys
+  stay tailnet-only.
+- App sign-in keys last 90 days (`expires_in` in the token answer), then the app
+  signs in again.
+- The company's app sign-in switch (Memory settings) is read on every public
+  call. Turning it off closes the public address for that company at once.
+  `tailscale funnel ... off` closes it for the whole machine.
+- Each outside address has a budget per minute: 20 on sign-in paths, 120 on the
+  memory tools. Over it, the answer is 429 with `Retry-After`.
+- Keys reach memory only. Disconnect on the Memory page revokes an app at once.
+- Every save is checked for secrets and personal data, and for the topics in
+  `GSAM_MEMORY_BLOCKED_TERMS` (comma separated, whole words, case ignored).

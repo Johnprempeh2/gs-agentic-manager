@@ -42,6 +42,8 @@ const TOKEN_PATH = "/oauth/memory/token";
 const REGISTER_PATH = "/oauth/memory/register";
 const CONSENT_UI_PATH = "/memory/connect-app";
 const CODE_TTL_MS = 5 * 60 * 1000;
+/** App sign-in keys last 90 days; then the app signs in again (1 Jan 2027). */
+export const MEMORY_APP_KEY_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 const MAX_REDIRECT_URIS = 5;
 export const MEMORY_APP_SIGN_IN_OFF_MESSAGE = "App sign-in is turned off for this company's memory";
 
@@ -292,7 +294,10 @@ export function memoryOAuthRoutes(db: Db, options: MemoryOAuthOptions = {}) {
     const settings = await gateway.getSettings(code.c);
     if (!settings.enabled || !settings.appSignIn) return fail("access_denied", MEMORY_APP_SIGN_IN_OFF_MESSAGE);
     const client = readClient(signing, field("client_id"));
-    const minted = await links.mintKey(code.c, code.a, `${(client?.n ?? "App").slice(0, 60)} (signed in)`, code.u);
+    const expiresAt = new Date(now() + MEMORY_APP_KEY_TTL_MS);
+    const minted = await links.mintKey(code.c, code.a, `${(client?.n ?? "App").slice(0, 60)} (signed in)`, code.u, {
+      appSignInExpiresAt: expiresAt,
+    });
     if (!minted) return fail("invalid_grant", "The connection was removed");
     await logActivity(db, {
       companyId: code.c,
@@ -301,9 +306,14 @@ export function memoryOAuthRoutes(db: Db, options: MemoryOAuthOptions = {}) {
       action: "memory.connection_created",
       entityType: "agent",
       entityId: code.a,
-      details: { app: minted.connection.app, keyId: minted.keyId, via: "oauth" },
+      details: { app: minted.connection.app, keyId: minted.keyId, via: "oauth", expiresAt: expiresAt.toISOString() },
     });
-    res.json({ access_token: minted.token, token_type: "Bearer", scope: "memory" });
+    res.json({
+      access_token: minted.token,
+      token_type: "Bearer",
+      scope: "memory",
+      expires_in: Math.floor(MEMORY_APP_KEY_TTL_MS / 1000),
+    });
   });
 
   return router;
