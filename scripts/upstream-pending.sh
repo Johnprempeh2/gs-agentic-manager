@@ -1290,6 +1290,10 @@ echo "Upstream commits: $total. Pending: $pending. Partial: ${#partial[@]}."
 [ -z "$THROUGH" ] || echo "Sorted through: $(git rev-parse --short "$through_sha") ($through_date, $through_task)."
 carried_line
 partial_line
+# The cut history hides older ports: 35 partials showed where 57 were open
+# (GRE-10621).
+[ "$(git rev-parse --is-shallow-repository)" != "true" ] \
+  || echo "Not complete: this shallow clone hides older ports, so partial entries are missing and pending is too high. Run git fetch --unshallow."
 section() {
   local title="$1"; shift
   echo

@@ -122,3 +122,18 @@ test("a partial port with an adapt line is decided: dated, not counted, not due"
     f.done();
   }
 });
+
+test("a shallow clone says that its partial list is not complete", () => {
+  const f = partialFixture();
+  try {
+    f.port("2026-12-01", `Upstream-Commit: ${f.up.plain} partial`);
+    assert.doesNotMatch(f.list("2026-12-22"), /^Not complete:/m);
+    assert.equal(f.list("2026-12-22", "--count"), "1\n");
+    writeFileSync(join(f.dir, ".git", "shallow"), `${git(f.dir, "rev-parse", "main~1").trim()}\n`);
+    assert.match(f.list("2026-12-22"), /^Not complete: this shallow clone hides older ports/m);
+    // The cut hides the port that took the others; --count stays a bare number.
+    assert.equal(f.list("2026-12-22", "--count"), "3\n");
+  } finally {
+    f.done();
+  }
+});
