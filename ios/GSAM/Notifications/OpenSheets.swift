@@ -16,17 +16,36 @@ enum OpenSheets {
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
         // The lock screen has a window of its own, above this one.
         guard let root = windows.first(where: { $0.windowLevel == .normal })?.rootViewController,
-              let sheet = root.presentedViewController, !sheet.isBeingDismissed else { return open() }
-        guard holdsWork(sheet) else {
-            root.dismiss(animated: false)
-            return open()
+              let sheet = root.presentedViewController else { return open() }
+        // A page that still slides away counts as open until it is gone.
+        if sheet.isBeingDismissed {
+            Task {
+                await closed(sheet)
+                close(then: open)
+            }
+            return
         }
-        let alert = question {
-            root.dismiss(animated: false)
-            open()
-        }
+        guard holdsWork(sheet) else { return leave(root, then: open) }
+        let alert = question { leave(root, then: open) }
         asking = alert
         top(sheet).present(alert, animated: true)
+    }
+
+    /// SwiftUI notes that a page has closed a moment after it has, by clearing what it showed.
+    /// A link set before that is cleared with it, and nothing opens.
+    private static func leave(_ root: UIViewController, then open: @escaping @MainActor () -> Void) {
+        let sheet = root.presentedViewController
+        root.dismiss(animated: false)
+        Task {
+            if let sheet { await closed(sheet) }
+            open()
+        }
+    }
+
+    /// Waits until a closing page is gone and SwiftUI has noted it.
+    static func closed(_ sheet: UIViewController) async {
+        while sheet.presentingViewController != nil, sheet.isBeingDismissed { try? await Task.sleep(for: .milliseconds(50)) }
+        try? await Task.sleep(for: .milliseconds(150))
     }
 
     static func question(leave: @escaping @MainActor () -> Void) -> UIAlertController {

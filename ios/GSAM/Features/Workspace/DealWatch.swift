@@ -129,6 +129,8 @@ final class DealWatchModel: FreshLoading {
     @ObservationIgnored var freshness: Freshness
     private(set) var state: LoadState<DealWatch> = .loading
     var opensFromSaved: Bool { true }
+    var lastChange: WatchChange?
+    var actionError: String?
     @ObservationIgnored let session: Session
     @ObservationIgnored let onSessionEnded: @MainActor () -> Void
 
@@ -136,6 +138,56 @@ final class DealWatchModel: FreshLoading {
         self.session = session
         self.onSessionEnded = onSessionEnded
         freshness = Freshness(now: session.client.now)
+    }
+
+    func move(_ deal: WatchedDeal, to day: String) async {
+        guard let before = await setClosing(deal.caseId, day) else { return }
+        lastChange = WatchChange(id: deal.caseId, said: "Now closing \(WSDay.label(day) ?? day): \(deal.title)", undo: ["day": .string(before)])
+    }
+
+    func undo() async {
+        guard let change = lastChange, case let .string(day)? = change.undo["day"] else { return }
+        lastChange = nil
+        if await setClosing(change.id, day) == nil { lastChange = change }
+    }
+
+    /// Saves over the deal as it is now, so nobody else's change is lost, then reads the list again. Answers the day it had.
+    private func setClosing(_ id: String, _ day: String) async -> String? {
+        await act {
+            let deal = try await session.client.wsDeal(id: id).case
+            let old = DealDraft(deal, fields: DealGapDraft.fields)
+            var draft = old
+            draft.closingDay = day
+            let changes = draft.changes(from: old, onto: deal, fields: DealGapDraft.fields, currency: nil)
+            if !changes.isEmpty { _ = try await session.client.editDeal(deal, changes) }
+            await load()
+            return old.closingDay
+        }
+    }
+
+    /// Whose page a call about this deal goes on, and who is there; the list itself names no ids.
+    func client(of row: DealWatch.Row) async -> (client: WSLink<WSOrganisation>, people: [WSContact])? {
+        await act {
+            guard let id = try await session.client.wsDeal(id: row.id).case.organisationId else {
+                actionError = "This deal has no client any more, so there is no page to write on."
+                return nil
+            }
+            let found = try await session.client.wsOrganisation(companyId: row.company.id, id: id)
+            return (WSLink(company: row.company, item: found.organisation), found.contacts)
+        }
+    }
+
+    private func act<Value>(_ work: @MainActor () async throws -> Value?) async -> Value? {
+        do {
+            return try await work()
+        } catch is CancellationError {
+            return nil
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+        } catch {
+            actionError = error.localizedDescription
+        }
+        return nil
     }
 
     /// The line for Today and Pipelines; nil until there is something to say.
@@ -170,8 +222,13 @@ final class DealWatchModel: FreshLoading {
 /// "Deals to look after": each with why it is here, its page a tap away, and the follow-up one more.
 struct DealWatchView: View {
     static let title = "Deals to look after"
-    let model: DealWatchModel
+    @Bindable var model: DealWatchModel
     @State private var openLink: AppLink?
+    /// Writing down a call about a quiet deal, and the task that may come of it.
+    @State private var place: WSContactPlace?
+    @State private var people: [WSContact] = []
+    @State private var log: ContactLog?
+    @State private var taskFrom: WSContactEntry?
 
     var body: some View {
         ScrollView {
@@ -208,10 +265,20 @@ struct DealWatchView: View {
         .gsTopGlow(height: 420)
         .navigationTitle(Self.title)
         .gsColumnTitle()
+        .watchUndo($model.lastChange, failure: $model.actionError) { await model.undo() }
+        .logsContact($log, place: place, people: people, taskFrom: $taskFrom)
+        .makesTask(from: $taskFrom, place: place, openLink: $openLink)
         .appLink($openLink, session: model.session, onSessionEnded: model.onSessionEnded, push: true)
         .task { await model.loadIfStale() }
         // Back from a deal: a call written down or a new date takes it off the list.
         .onChange(of: openLink) { _, link in if link != nil { model.expire() } }
+    }
+
+    /// The form, on the page of the deal's client.
+    private func write(_ row: DealWatch.Row) async {
+        guard let (client, found) = await model.client(of: row) else { return }
+        place = .init(client: client, dealId: row.id, session: model.session, onSessionEnded: model.onSessionEnded) { await model.load() }
+        (people, log) = (found, ContactLog(kind: .call))
     }
 
     @ViewBuilder
@@ -220,7 +287,9 @@ struct DealWatchView: View {
             WSCard(title: "\(title) (\(group.total))") {
                 ForEach(group.rows) { row in
                     if row.id != group.rows.first?.id { Divider().overlay(GS.border) }
-                    DealWatchRow(row: row, showsCompany: model.session.companies.count > 1) { openLink = AppLink(href: row.deal.href) }
+                    DealWatchRow(row: row, showsCompany: model.session.companies.count > 1, now: model.session.client.now(),
+                                 move: { day in Task { await model.move(row.deal, to: day) } },
+                                 write: { await write(row) }) { openLink = AppLink(href: row.deal.href) }
                 }
                 if group.more > 0 {
                     Text("And \(group.more) more, on your pipelines\u{2019} boards.")
@@ -235,19 +304,39 @@ struct DealWatchView: View {
 private struct DealWatchRow: View {
     let row: DealWatch.Row
     let showsCompany: Bool
+    let now: Date
+    let move: (_ day: String) -> Void
+    let write: () async -> Void
     let open: () -> Void
+    @State private var opening = false
     @Environment(AskAboutPresenter.self) private var askAbout: AskAboutPresenter?
 
     var body: some View {
         WatchRow(title: row.deal.title,
                  facts: [showsCompany ? row.company.name : "", row.facts].filter { !$0.isEmpty }.joined(separator: " \u{00B7} "),
                  reason: row.reason(), isLate: row.deal.overdue == true, note: lastContact, hint: "Opens the deal", open: open) {
-            if let askAbout, let (lead, company) = askAbout.lead(companyId: row.company.id), company.id == row.company.id {
-                WatchAction(label: "Ask \(lead.name) for a follow-up", symbol: "sparkles", spoken: "Ask \(lead.name) for a follow-up on \(row.deal.title)") { askAbout.ask(row.followUp) }
-                    .accessibilityHint("Opens the chat with the words written. Nothing is sent.")
+            GSAdaptiveStack(spacing: GS.Space.l) {
+                if row.deal.overdue == true {
+                    NewDateMenu(about: row.deal.title, now: now, move: move)
+                } else if canWrite {
+                    WatchAction(label: "Write it down", symbol: "square.and.pencil", spoken: "Write down a call or note about \(row.deal.title)") {
+                        opening = true
+                        Task { await write(); opening = false }
+                    }
+                    .disabled(opening)
+                    .opacity(opening ? 0.5 : 1)
+                }
+                if let askAbout, let (lead, company) = askAbout.lead(companyId: row.company.id), company.id == row.company.id {
+                    WatchAction(label: row.deal.overdue == true || canWrite ? "Ask \(lead.name)" : "Ask \(lead.name) for a follow-up", symbol: "sparkles",
+                                spoken: "Ask \(lead.name) for a follow-up on \(row.deal.title)") { askAbout.ask(row.followUp) }
+                        .accessibilityHint("Opens the chat with the words written. Nothing is sent.")
+                }
             }
         }
     }
+
+    /// Quiet, and with a client: a call has a page to go on.
+    private var canWrite: Bool { row.deal.expectedCloseDate == nil && row.deal.organisationName != nil }
 
     private var lastContact: String? {
         guard row.deal.expectedCloseDate == nil else { return nil }

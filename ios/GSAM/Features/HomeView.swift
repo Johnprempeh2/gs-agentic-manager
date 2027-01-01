@@ -192,6 +192,15 @@ struct HomeView: View {
     }
 
     private func openPendingLink() {
+        guard link != nil || searches else { return openNow() }
+        // A page Home showed clears `link` or `searches` once it has closed, and would clear the new one with it.
+        Task {
+            for _ in 0..<30 where link != nil || searches { try? await Task.sleep(for: .milliseconds(50)) }
+            openNow()
+        }
+    }
+
+    private func openNow() {
         if let link = NotificationRouter.shared.takeLink(locked: AppLock.shared.isLocked) { open(link) }
     }
 

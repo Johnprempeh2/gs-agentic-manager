@@ -225,7 +225,7 @@ struct AgentView: View {
 struct AskLeadControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "AskLead", provider: LeadName()) { name in
-            ControlWidgetButton(action: OpenURLIntent(DeepLink.agent(DeepLink.lead).url)) {
+            ControlWidgetButton(action: OpenLinkIntent(.agent(DeepLink.lead))) {
                 Label("Ask \(name)", systemImage: "bubble.left.and.text.bubble.right")
             }
         }
@@ -239,7 +239,7 @@ struct AskLeadControl: ControlWidget {
 struct PlayBriefingControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "PlayBriefing") {
-            ControlWidgetButton(action: OpenURLIntent(DeepLink.briefing.url)) {
+            ControlWidgetButton(action: OpenLinkIntent(.briefing)) {
                 Label("Play briefing", systemImage: "waveform")
             }
         }

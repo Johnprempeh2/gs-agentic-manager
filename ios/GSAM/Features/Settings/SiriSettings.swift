@@ -47,7 +47,7 @@ struct SiriSettingsView: View {
             SettingsSection {
                 if UIDevice.current.userInterfaceIdiom == .phone {
                     SettingsLabel(title: "Action button", symbol: "button.horizontal.top.press",
-                                  subtitle: "On an iPhone that has one: in Settings, tap Action Button, choose Shortcut and pick one from GSAM.")
+                                  subtitle: "On an iPhone that has one: in Settings, tap Action Button, choose Shortcut or Controls and pick one from GSAM.")
                 }
                 SettingsLabel(title: "In the car or with headphones", symbol: "headphones",
                               subtitle: "Looking up a client or changing something asks you to unlock first.")

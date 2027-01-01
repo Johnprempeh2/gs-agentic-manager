@@ -103,13 +103,7 @@ final class GoalWatchModel: FreshLoading {
     @ObservationIgnored var freshness: Freshness
     private(set) var state: LoadState<GoalWatch> = .loading
     var opensFromSaved: Bool { true }
-    /// The last goal settled from the list, for Undo.
-    struct Change: Equatable {
-        let goalId: String
-        let said: String
-        let undo: [String: JSONValue]
-    }
-    var lastChange: Change?
+    var lastChange: WatchChange?
     var actionError: String?
     @ObservationIgnored let session: Session
     @ObservationIgnored let onSessionEnded: @MainActor () -> Void
@@ -131,13 +125,13 @@ final class GoalWatchModel: FreshLoading {
     private func change(_ goal: WSGoal, _ changes: [String: JSONValue], saying said: String) async {
         let before: [String: JSONValue] = ["status": .string(goal.status ?? "active"), "targetDate": goal.targetDate.map { .string(String($0.prefix(10))) } ?? .null]
         guard await send(goal.id, changes) else { return }
-        lastChange = Change(goalId: goal.id, said: said, undo: before.filter { changes[$0.key] != nil })
+        lastChange = WatchChange(id: goal.id, said: said, undo: before.filter { changes[$0.key] != nil })
     }
 
     func undo() async {
         guard let change = lastChange else { return }
         lastChange = nil
-        if await !send(change.goalId, change.undo) { lastChange = change }
+        if await !send(change.id, change.undo) { lastChange = change }
     }
 
     /// Saves, then reads the list again: the goal may belong in another group now.
@@ -184,10 +178,9 @@ final class GoalWatchModel: FreshLoading {
 /// "Goals to look after": each with why it is here, its page a tap away, and a check-in or a question one more.
 struct GoalWatchView: View {
     static let title = "Goals to look after"
-    let model: GoalWatchModel
+    @Bindable var model: GoalWatchModel
     @State private var openLink: AppLink?
     @State private var checkingIn: WSGoal?
-    @State private var editing: WSGoal?
     @Environment(AskAboutPresenter.self) private var askAbout: AskAboutPresenter?
 
     var body: some View {
@@ -231,27 +224,7 @@ struct GoalWatchView: View {
         .sheet(item: $checkingIn, onDismiss: { Task { await model.load() } }) { goal in
             CheckInSheet(goal: goal, session: model.session) { checkingIn = nil }
         }
-        .sheet(item: $editing) { goal in
-            EditGoalSheet(goal: goal, session: model.session) {
-                editing = nil
-                Task { await model.load() }
-            }
-        }
-        .overlay(alignment: .bottom) {
-            if let change = model.lastChange { GSUndoBar(symbol: "checkmark.circle.fill", text: change.said) { Task { await model.undo() } } }
-        }
-        .animation(.snappy, value: model.lastChange)
-        .sensoryFeedback(.success, trigger: model.lastChange) { _, new in new != nil }
-        .task(id: model.lastChange) {
-            guard let change = model.lastChange else { return }
-            AccessibilityNotification.Announcement(change.said).post()
-            // Longer for somebody who has to find Undo by ear.
-            try? await Task.sleep(for: .seconds(UIAccessibility.isVoiceOverRunning ? 20 : 6))
-            if !Task.isCancelled { model.lastChange = nil }
-        }
-        .alert("Not saved", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
-            Button("OK") {}
-        } message: { Text(model.actionError ?? "") }
+        .watchUndo($model.lastChange, failure: $model.actionError) { await model.undo() }
         .task { await model.loadIfStale() }
         // Back from a goal: a new date or a check-in takes it off the list.
         .onChange(of: openLink) { _, link in if link != nil { model.expire() } }
@@ -284,7 +257,7 @@ struct GoalWatchView: View {
             } else if row.isReached {
                 WatchAction(label: "Mark as achieved", symbol: "checkmark.circle", spoken: "Mark \(goal.title) as achieved") { Task { await model.markAchieved(goal) } }
             } else if row.kind == .late {
-                newDate(goal)
+                NewDateMenu(about: goal.title, now: model.session.client.now()) { day in Task { await model.move(goal, to: day) } }
             }
             if row.kind != .quiet, let askAbout, let (lead, company) = askAbout.lead(companyId: row.company.id), company.id == row.company.id {
                 WatchAction(label: row.kind == .late ? "Ask \(lead.name)" : "Ask \(lead.name) what to do", symbol: "sparkles",
@@ -292,22 +265,6 @@ struct GoalWatchView: View {
                     .accessibilityHint("Opens the chat with the words written. Nothing is sent.")
             }
         }
-    }
-
-    private func newDate(_ goal: WSGoal) -> some View {
-        Menu {
-            ForEach([(7, "In a week"), (14, "In two weeks"), (30, "In 30 days")], id: \.0) { days, label in
-                let day = TaskEditSheet.day(Calendar.current.date(byAdding: .day, value: days, to: model.session.client.now()) ?? .now)
-                Button { Task { await model.move(goal, to: day) } } label: {
-                    Text(label)
-                    Text(WSDay.label(day) ?? day)
-                }
-            }
-            Button("Another day") { editing = goal }
-        } label: {
-            WatchAction.Face(label: "New date", symbol: "calendar")
-        }
-        .accessibilityLabel("Give \(goal.title) a new date")
     }
 }
 
@@ -374,6 +331,75 @@ struct WatchAction: View {
                 .frame(minHeight: GS.Size.control)
                 .contentShape(Rectangle())
         }
+    }
+}
+
+/// A new date for something late: three near ones, or any day from tomorrow.
+struct NewDateMenu: View {
+    let about: String
+    let now: Date
+    let move: (_ day: String) -> Void
+    @State private var choosing = false
+    @State private var day = Date.now
+    @State private var picked: String?
+
+    var body: some View {
+        Menu {
+            ForEach([(7, "In a week"), (14, "In two weeks"), (30, "In 30 days")], id: \.0) { days, label in
+                let day = TaskEditSheet.day(date(in: days))
+                Button { move(day) } label: {
+                    Text(label)
+                    Text(WSDay.label(day) ?? day)
+                }
+            }
+            Button("Another day") { (day, choosing) = (date(in: 7), true) }
+        } label: {
+            WatchAction.Face(label: "New date", symbol: "calendar")
+        }
+        .accessibilityLabel("Give \(about) a new date")
+        // Saved once it has closed: a refusal could not show over it.
+        .sheet(isPresented: $choosing, onDismiss: {
+            if let picked { move(picked) }
+            picked = nil
+        }) {
+            CreateSheet(title: "New date", problem: nil, failure: nil, saving: false, unsaved: false, action: "Save") {
+                (picked, choosing) = (TaskEditSheet.day(day), false)
+            } fields: {
+                SettingsSection {
+                    DatePicker("New date", selection: $day, in: date(in: 1)..., displayedComponents: .date).datePickerStyle(.graphical)
+                } header: { Text(about) }
+            }
+        }
+    }
+
+    private func date(in days: Int) -> Date { Calendar.current.date(byAdding: .day, value: days, to: now) ?? now }
+}
+
+/// What was just settled from a list, and the way back.
+struct WatchChange: Equatable {
+    let id: String
+    let said: String
+    let undo: [String: JSONValue]
+}
+
+extension View {
+    /// Says what a tap on the list did and offers Undo for a few seconds; a refusal says why.
+    func watchUndo(_ change: Binding<WatchChange?>, failure: Binding<String?>, undo: @escaping () async -> Void) -> some View {
+        overlay(alignment: .bottom) {
+            if let last = change.wrappedValue { GSUndoBar(symbol: "checkmark.circle.fill", text: last.said) { Task { await undo() } } }
+        }
+        .animation(.snappy, value: change.wrappedValue)
+        .sensoryFeedback(.success, trigger: change.wrappedValue) { _, new in new != nil }
+        .task(id: change.wrappedValue) {
+            guard let last = change.wrappedValue else { return }
+            AccessibilityNotification.Announcement(last.said).post()
+            // Longer for somebody who has to find Undo by ear.
+            try? await Task.sleep(for: .seconds(UIAccessibility.isVoiceOverRunning ? 20 : 6))
+            if !Task.isCancelled { change.wrappedValue = nil }
+        }
+        .alert("That did not work", isPresented: Binding(get: { failure.wrappedValue != nil }, set: { if !$0 { failure.wrappedValue = nil } })) {
+            Button("OK") {}
+        } message: { Text(failure.wrappedValue ?? "") }
     }
 }
 

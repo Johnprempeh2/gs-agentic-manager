@@ -64,6 +64,21 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 224...224, date: "2027-01-01", headline: "Any page from Control Centre",
+              changes: [
+                  "A new control, Open a page, goes straight to the page you choose: New task, Search, Updates, Intelligence, Clients, Recent contact, Your sales, or the deals and goals to look after.",
+                  "Add it to Control Centre, the Lock Screen or the Action button, as many times as you like, each with its own page.",
+                  "Ask your lead agent and Play briefing did nothing when you tapped them there. Now they open.",
+              ],
+              tags: [.widgets, .fixes]),
+        Build(builds: 223...223, date: "2027-01-01", headline: "Move a late deal in one tap",
+              changes: [
+                  "In Deals to look after, give a late deal a new closing date without opening it. You can undo it.",
+                  "For a deal nobody has been in touch with, write down the call or note from the list, and make a task from it if there is something to do.",
+                  "Another day, for a goal or a deal, now opens a calendar instead of the whole form.",
+                  "An alert, widget or link you tap while another page is open now opens its own page. Before, it could only close the one you were on.",
+              ],
+              tags: [.workspace, .fixes]),
         Build(builds: 222...222, date: "2026-12-31", headline: "Settle a late goal in one tap",
               changes: [
                   "In Goals to look after, mark a late goal as achieved when its tasks are done, or give it a new date. You can undo either one.",

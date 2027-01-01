@@ -70,6 +70,61 @@ struct DealWatchTests {
         #expect(broken.summary == "Could not check your deals")
     }
 
+    /// A late deal gets a new date in one tap: over the deal's own fields as they are now, and Undo puts the old one back.
+    @Test func aLateDealGetsANewDate() async throws {
+        let transport = FakeTransport()
+        func deal(_ day: String, _ version: Int) -> String {
+            #"{"id":"a","title":"Launch","summary":null,"stageId":"s1","caseKey":null,"organisationId":"o1","version":\#(version),"updatedAt":null,"fields":{"expectedCloseDate":"\#(day)","dealValue":12500,"source":"Fair"}}"#
+        }
+        func page(_ day: String, _ version: Int) -> FakeTransport.Reply { .init(body: #"{"case":\#(deal(day, version)),"stage":null}"#) }
+        // Somebody moved it by a day after the list was read: Undo goes back to theirs.
+        transport.on("GET /api/cases/a", page("2026-12-19", 3), page("2099-01-08", 4), page("2099-01-08", 4))
+        transport.on("PATCH /api/cases/a", .init(body: deal("2099-01-08", 4)), .init(status: 403, body: #"{"error":"Viewers cannot change deals"}"#), .init(body: deal("2026-12-19", 5)))
+        transport.on("/api/companies/c1/search/closing-deals", .init(body: closing))
+        transport.on("/api/companies/c1/search/quiet-clients", .init(body: quiet))
+        let model = DealWatchModel(session: TaskThreadsTests.session(transport), onSessionEnded: {})
+        await model.load()
+        guard case let .loaded(watch) = model.state else { Issue.record("not loaded"); return }
+        let late = try #require(watch.late.rows.first)
+
+        await model.move(late.deal, to: "2099-01-08")
+        let sent = try #require(transport.sent.last { $0.httpMethod == "PATCH" }?.httpBody)
+        #expect(try JSONDecoder().decode([String: JSONValue].self, from: sent) == [
+            "expectedVersion": .number(3), "fields": .object(["expectedCloseDate": .string("2099-01-08"), "dealValue": .number(12500), "source": .string("Fair")])])
+        #expect(model.lastChange?.undo == ["day": .string("2026-12-19")])
+
+        // Refused: the way back stays, and the page says why.
+        await model.undo()
+        #expect(model.lastChange != nil && model.actionError != nil)
+        await model.undo()
+        #expect(model.lastChange == nil)
+        let back = String(decoding: transport.sent.last { $0.httpMethod == "PATCH" }?.httpBody ?? Data(), as: UTF8.self)
+        #expect(back.contains("2026-12-19"))
+    }
+
+    @Test func aCallAboutAQuietDealGoesOnItsClient() async throws {
+        let transport = FakeTransport()
+        transport.on("GET /api/cases/q", .init(body: #"{"case":{"id":"q","title":"Old lead","summary":null,"stageId":"s1","caseKey":null,"organisationId":"o7","version":1,"updatedAt":null,"fields":{}},"stage":null}"#),
+                     .init(body: #"{"case":{"id":"q","title":"Old lead","summary":null,"stageId":"s1","caseKey":null,"organisationId":null,"version":2,"updatedAt":null,"fields":{}},"stage":null}"#),
+                     .init(status: 500, body: #"{"error":"No"}"#))
+        transport.on("/api/companies/c1/organisations/o7", .init(body: #"{"organisation":{"id":"o7","name":"Copper"},"contacts":[{"id":"p1","name":"Ama"}]}"#))
+        transport.on("/api/companies/c1/search/closing-deals", .init(body: closing))
+        transport.on("/api/companies/c1/search/quiet-clients", .init(body: quiet))
+        let model = DealWatchModel(session: TaskThreadsTests.session(transport), onSessionEnded: {})
+        await model.load()
+        guard case let .loaded(watch) = model.state else { Issue.record("not loaded"); return }
+        let row = try #require(watch.quiet.rows.first)
+        let found = await model.client(of: row)
+        #expect(found?.client.item.name == "Copper")
+        #expect(found?.people.map(\.name) == ["Ama"])
+        // Its client is gone, then a fault: both say so instead of doing nothing.
+        for _ in 1 ... 2 {
+            #expect(await model.client(of: row) == nil)
+            #expect(model.actionError != nil)
+            model.actionError = nil
+        }
+    }
+
     /// The sample company: writing down a call takes the quiet deal off the list, a later date the closing one.
     @Test func theSampleDealsLeaveOnceLookedAfter() async throws {
         let client = GSAMClient(baseURL: SampleCompany.address, token: "sample", transport: SampleServer(now: { .now }))
