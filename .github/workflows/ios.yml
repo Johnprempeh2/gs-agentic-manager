@@ -181,31 +181,17 @@ jobs:
       # and run 51498019773 hit the 30-minute limit one screen from the end.
       # One simulator, booted and installed once, shoots light then dark.
       # The step limit leaves time to upload what was taken.
+      # GRE-10607: the script restarts the simulator and retries one screenshot
+      # when the simulator loses its screen. The limit went from 20 to 24
+      # minutes: run 53166504565 lost its screen 19 min 8 s into this step, and
+      # a restart (about 2.5 min) plus the last screens needs about 23. The
+      # steps before this one take up to 5 minutes, so 24 fits the job's 30.
       - name: Take screenshots
-        timeout-minutes: 20
+        timeout-minutes: 24
         run: |
           set -euo pipefail
           app=$(find build/Build/Products -path "*iphonesimulator/GSAM.app" -maxdepth 3 | head -1)
-          mkdir -p screenshots
-          udid="${{ steps.sim.outputs.udid }}"
-          stamp() { echo "[$(date -u +%H:%M:%S)] $*"; }
-          stamp "boot"
-          xcrun simctl boot "$udid" 2>/dev/null || true
-          xcrun simctl bootstatus "$udid" -b
-          xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
-          stamp "install"
-          xcrun simctl install "$udid" "$app"
-          for appearance in light dark; do
-            xcrun simctl ui "$udid" appearance "$appearance"
-            for screen in signIn messages chat decisions triage answer tasks agents team blocked empty error; do
-              stamp "$screen-$appearance"
-              xcrun simctl launch --terminate-running-process "$udid" com.greatstone.gsam -GSAMDemo "$screen"
-              sleep 4
-              xcrun simctl io "$udid" screenshot "screenshots/${screen}-${appearance}.png"
-            done
-          done
-          stamp "done"
-          ls -l screenshots
+          bash scripts/take-screenshots.sh "${{ steps.sim.outputs.udid }}" "$app" screenshots
 
       - name: Upload screenshots
         if: always()
