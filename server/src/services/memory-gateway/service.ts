@@ -70,6 +70,7 @@ import {
   MEMORY_SENSITIVE_CONTENT_CODE,
   MemorySensitiveContentError,
 } from "./sensitive-content.js";
+import { MEMORY_PRE_NDA_CLIENT_CODE, MemoryPreNdaClientError, namesMentioned, preNdaClientNames } from "./pre-nda.js";
 
 export const MEMORY_TOPICS_REQUIRED_CODE = "memory_topics_required";
 
@@ -761,6 +762,21 @@ export function memoryGatewayService(
         detail: { reason: MEMORY_SENSITIVE_CONTENT_CODE, matchedTypes },
       });
       throw new MemorySensitiveContentError(matchedTypes);
+    }
+    // From an outside app, no client detail before that client's NDA (1 Jan 2027).
+    if (isExternalApp(caller)) {
+      const named = namesMentioned(
+        [input.title, input.content, ...input.entities, ...input.topics].filter(Boolean).join("\n"),
+        await preNdaClientNames(db, caller.companyId),
+      );
+      if (named.length > 0) {
+        // Names stay out of the audit row, like the values above.
+        await logOperation(caller, "contribute", "denied", {
+          scopeIds: [scope.id],
+          detail: { reason: MEMORY_PRE_NDA_CLIENT_CODE, count: named.length },
+        });
+        throw new MemoryPreNdaClientError(named.length);
+      }
     }
 
     // The record and its outbox entry are written together, so a record never

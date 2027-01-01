@@ -121,10 +121,21 @@ export function memoryConnectionService(db: Db, gateway: MemoryGatewayService) {
   }
 
   /** A new key for a link agent that already exists in the company (OAuth token exchange). */
-  async function mintKey(companyId: string, agentId: string, keyName: string, responsibleUserId: string | null) {
+  async function mintKey(
+    companyId: string,
+    agentId: string,
+    keyName: string,
+    responsibleUserId: string | null,
+    options: { appSignInExpiresAt?: Date } = {},
+  ) {
     const [connection] = await load(companyId, agentId);
     if (!connection) return null;
-    const key = await agentsSvc.createApiKey(agentId, keyName, { kind: "memory_only" }, { responsibleUserId });
+    // Keys made by the app sign-in carry their origin and an end date, so the
+    // public memory address can accept them and nothing else (1 Jan 2027).
+    const scope = options.appSignInExpiresAt
+      ? { kind: "memory_only" as const, via: "app_sign_in" as const, expiresAt: options.appSignInExpiresAt.toISOString() }
+      : { kind: "memory_only" as const };
+    const key = await agentsSvc.createApiKey(agentId, keyName, scope, { responsibleUserId });
     return { token: key.token, keyId: key.id, connection };
   }
 
