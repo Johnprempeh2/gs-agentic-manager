@@ -333,7 +333,7 @@ struct SearchView: View {
     private var statusNote: some View {
         switch model.status {
         case .offline:
-            note("wifi.slash", "You're offline. Showing matches from what's on this device.")
+            note("wifi.slash", "GSAM is not answering. Showing matches from what's on this device.")
         case let .failed(message):
             note("exclamationmark.triangle", "Search could not reach every company. \(message)")
         default:

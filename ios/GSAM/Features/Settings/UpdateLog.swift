@@ -64,6 +64,13 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 250...250, date: "2027-01-01", headline: "Your pages stay when GSAM restarts",
+              changes: [
+                  "While GSAM starts again after an update, pages keep what they last loaded, and a line at the top says GSAM is not answering. Before, they turned into an error.",
+                  "A message you send meanwhile waits, and goes by itself when GSAM is back.",
+                  "Deals, clients, goals, tasks and sales pages you have opened before also open with no signal.",
+              ],
+              tags: [.today, .chat]),
         Build(builds: 249...249, date: "2027-01-01", headline: "Five new gem shapes",
               changes: [
                   "Cat, cloud, flower, mountain and shield. They turn under your finger like the others, in every stone and colour.",

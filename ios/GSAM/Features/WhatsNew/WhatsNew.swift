@@ -58,6 +58,8 @@ enum WhatsNew {
     /// The best of each build, in a line; the update log has everything. A test
     /// fails once this falls ten builds behind.
     static let all: [Entry] = [
+        Entry(build: 250, symbol: "checkmark.icloud", title: "Your pages stay when GSAM restarts",
+              detail: "During an update you keep what was on screen, and your messages wait and then send.", link: nil),
         Entry(build: 249, symbol: "cat", title: "Five new gem shapes",
               detail: "A cat, a cloud, a flower, a mountain and a shield, in every stone. Try one on.", link: .link(.open("gsam://settings/profile"))),
         Entry(build: 248, symbol: "sparkles", title: "Two new stones: agate and galaxy",
