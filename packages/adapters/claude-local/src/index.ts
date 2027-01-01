@@ -41,8 +41,9 @@ export const type = "claude_local";
 
 export function claudeLocalReasoningEffortsForModel(model: string): readonly string[] {
   const id = model.trim().replace(/\[1m\]$/, "").replace(/^(?:(?:us|eu|apac|global)\.)?anthropic\./, "");
-  if (/^claude-haiku-/.test(id)) return [];
-  if (/^claude-(?:opus-5(?:-5)?|opus-4-[78]|sonnet-5|fable-5(?:-1)?)$/.test(id)) {
+  // Haiku 5.5 takes effort; Haiku 4.5 and older do not.
+  if (/^claude-haiku-/.test(id) && id !== "claude-haiku-5-5") return [];
+  if (/^claude-(?:opus-5(?:-[56])?|opus-4-[78]|sonnet-5(?:-[56])?|(?:fable|mythos)-5(?:-[12])?|haiku-5-5)$/.test(id)) {
     return ["low", "medium", "high", "xhigh", "max"];
   }
   if (/^claude-(?:opus|sonnet)-4-6(?:-v1)?$/.test(id)) return ["low", "medium", "high", "max"];
@@ -54,11 +55,18 @@ export const SANDBOX_INSTALL_COMMAND = "npm install -g @anthropic-ai/claude-code
 
 export const models = [
   { id: "claude-opus-4-8", label: "Claude Opus 4.8" },
-  { id: "claude-sonnet-5", label: "Claude Sonnet 5" },
+  { id: "claude-opus-5-6", label: "Claude Opus 5.6" },
+  { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
+  { id: "claude-fable-5-2", label: "Claude Fable 5.2" },
   { id: "claude-fable-5-1", label: "Claude Fable 5.1" },
   { id: "claude-fable-5", label: "Claude Fable 5" },
+  { id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6" },
+  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
+  { id: "claude-sonnet-5", label: "Claude Sonnet 5" },
+  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
+  { id: "claude-mythos-5-2", label: "Claude Mythos 5.2" },
+  { id: "claude-mythos-5-1", label: "Claude Mythos 5.1" },
   { id: "claude-mythos-5", label: "Claude Mythos 5" },
-  { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
   { id: "claude-opus-5", label: "Claude Opus 5" },
   { id: "claude-opus-4-7", label: "Claude Opus 4.7" },
   { id: "claude-opus-4-6", label: "Claude Opus 4.6" },

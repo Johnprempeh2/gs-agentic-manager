@@ -41,7 +41,14 @@ export const API_PRICE_TABLE: Record<string, ProviderPriceTable> = {
   anthropic: {
     cachedIncludedInInput: false,
     models: {
+      // Checked 2026-12-29 against the pricing page. Haiku 5.5 is the price for prompts up to
+      // 100K tokens (5x above that); we only see per-run totals, so long prompts are under-estimated.
+      "claude-fable-5-2": anthropic(8, 0.2, 40),
+      "claude-mythos-5-2": anthropic(8, 0.2, 40),
       "claude-fable-5-1": anthropic(10, 0.25, 50),
+      "claude-mythos-5-1": anthropic(10, 0.25, 50),
+      "claude-mythos-5": anthropic(10, 1, 50),
+      "claude-opus-5-6": anthropic(4, 0.2, 20),
       "claude-fable-5": anthropic(10, 1, 50),
       "claude-opus-5-5": anthropic(4, 0.2, 20),
       "claude-opus-5": anthropic(5, 0.5, 25),
@@ -51,7 +58,10 @@ export const API_PRICE_TABLE: Record<string, ProviderPriceTable> = {
       "claude-opus-4-5": anthropic(5, 0.5, 25),
       "claude-opus-4-1": anthropic(15, 1.5, 75),
       "claude-opus-4": anthropic(15, 1.5, 75),
+      "claude-sonnet-5-6": anthropic(2, 0.1, 10),
+      "claude-sonnet-5-5": anthropic(2, 0.1, 10),
       "claude-sonnet-5": anthropic(2, 0.2, 10),
+      "claude-haiku-5-5": anthropic(0.1, 0.01, 0.5),
       "claude-sonnet-4-6": anthropic(3, 0.3, 15),
       "claude-sonnet-4-5": anthropic(3, 0.3, 15),
       "claude-sonnet-4": anthropic(3, 0.3, 15),
@@ -68,8 +78,11 @@ export const API_PRICE_TABLE: Record<string, ProviderPriceTable> = {
       "gpt-5-mini": openai(0.25, 0.025, 2),
       "gpt-5-nano": openai(0.05, 0.005, 0.4),
       "gpt-6-astra": [price(10, 1, 50, LEGACY_EFFECTIVE_FROM, OPENAI_DEV_SOURCE)],
+      // Checked 2026-12-29, standard tier, short context.
+      "gpt-6.1-sol": [price(2, 0.1, 10, LEGACY_EFFECTIVE_FROM, OPENAI_DEV_SOURCE)],
       "gpt-6-sol": [price(2, 0.2, 10, LEGACY_EFFECTIVE_FROM, OPENAI_DEV_SOURCE)],
       "gpt-6-luna": [price(0.1, 0.01, 0.5, LEGACY_EFFECTIVE_FROM, OPENAI_DEV_SOURCE)],
+      "gpt-5.5": [price(5, 0.5, 30, LEGACY_EFFECTIVE_FROM, OPENAI_DEV_SOURCE)],
       "gpt-5.6-sol": [
         price(5, 0.5, 30, LEGACY_EFFECTIVE_FROM, GPT_5_6_SOURCE, "2026-08-21"),
         // OpenAI calls this promotional, "at least through November 21, 2026"; add a dated row when it ends.
