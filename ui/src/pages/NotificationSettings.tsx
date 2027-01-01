@@ -233,6 +233,12 @@ export function NotificationSettings() {
             onChange={(dealsClosed) => change({ dealsClosed })}
           />
           <ChoiceRow
+            label="An agent is stuck"
+            description="An agent stopped on a problem and has not started again after ten minutes. It opens that agent."
+            checked={prefs.agentStuck}
+            onChange={(agentStuck) => change({ agentStuck })}
+          />
+          <ChoiceRow
             label="Someone messages a team chat I am in"
             description="New messages from people and agents in your team chats."
             checked={prefs.teamChat}

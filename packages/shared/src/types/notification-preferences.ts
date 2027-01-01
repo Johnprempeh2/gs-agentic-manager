@@ -9,6 +9,8 @@ export interface NotificationPreferences {
   /** A task you asked for was finished by an agent or a teammate. */
   finishedWork: boolean;
   dealsClosed: boolean;
+  /** An agent stopped on a problem and has not started again by itself. */
+  agentStuck: boolean;
   /** One message each morning: what needs you, what got done, what is stuck. */
   morningSummary: boolean;
   /** Local hour (0 to 23) the morning summary goes out. */
@@ -39,6 +41,7 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
   teamChat: true,
   finishedWork: true,
   dealsClosed: true,
+  agentStuck: true,
   morningSummary: true,
   morningSummaryHour: 8,
   eveningSummary: false,

@@ -18,6 +18,8 @@ export const notificationPreferences = pgTable(
     finishedWork: boolean("finished_work").notNull().default(true),
     /** A deal (a case on a pipeline that names a client) was won or lost by someone else, or a client accepted. */
     dealsClosed: boolean("deals_closed").notNull().default(true),
+    /** An agent stopped on a problem and has not started again by itself. */
+    agentStuck: boolean("agent_stuck").notNull().default(true),
     morningSummary: boolean("morning_summary").notNull().default(true),
     /** Local hour (0 to 23) the morning summary goes out. */
     morningSummaryHour: integer("morning_summary_hour").notNull().default(8),

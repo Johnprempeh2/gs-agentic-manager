@@ -5,6 +5,7 @@ import {
   agentPaletteLabel, appearanceForPalette, isGreatstoneAgentPalette, legacyAgentAppearance, randomAgentAppearance,
   resolveAgentAppearance, agentAvatarUrl, AGENT_GEM_CUTS, AGENT_GEM_STYLES, CHARACTER_STATES, agentAppearanceEquals, defaultGemCut, toGemAppearance,
   gemAppearance, withAgentPalette, gemLook, agentPhoto, agentPictureUrl, withAgentPhoto, agentGemMarkLabel, AGENT_GEM_FACES, AGENT_GEM_MARKS, AGENT_GEM_SHAPES, AGENT_GEM_WEAR, agentGemWear,
+  characterStateForAgent,
 } from "./agent-appearance.js";
 import { GEM_MAP_SIDE, colourGem, colourWear, renderGem3dSvg, renderGemFrontSvg, wearBox } from "./gem-art.js";
 import { renderGemSvg } from "./gem-avatar.js";
@@ -12,6 +13,13 @@ import { CAP_V1_COLORS } from "./cliplab/palette-tokens.js";
 import { renderAgentSvg } from "./cliplab/static.js";
 
 const MIGRATION_0280 = readFileSync(new URL("../../db/src/migrations/0280_unique_genesis.sql", import.meta.url), "utf8");
+
+describe("an agent's state", () => {
+  it("sleeps while paused and worries when stuck", () => {
+    expect(["running", "error", "paused", "terminated", "pending_approval", "idle", "active"].map(characterStateForAgent))
+      .toEqual(["working", "confused", "sleepy", "rest", "rest", "idle", "idle"]);
+  });
+});
 
 describe("agent palettes", () => {
   it("keeps the legacy list identical to the one migration 0280 hashed over", () => {
