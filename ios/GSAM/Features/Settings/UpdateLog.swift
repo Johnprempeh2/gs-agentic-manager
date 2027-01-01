@@ -64,6 +64,13 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 247...247, date: "2027-01-01", headline: "Good news gets its moment",
+              changes: [
+                  "Win a deal or reach a goal, and your lead agent appears, pleased, with splinters of its own gem flying around it.",
+                  "It leaves by itself after four seconds, or at a tap. With Reduce Motion or Low Power Mode on, nothing flies.",
+                  "The bar with Undo gives long names up to three lines, and stays readable at the largest text size.",
+              ],
+              tags: [.workspace, .team], tryIt: .open("gsam://page/pipelines")),
         Build(builds: 246...246, date: "2027-01-01", headline: "Alerts show who they are about, and why",
               changes: [
                   "The alert about a stuck agent shows its worried face and says what happened, such as an AI plan that reached its limit.",
