@@ -90,6 +90,14 @@ describe("apns", () => {
     const payload = apnsPayload({ title: "Ridge is stuck", body: "b", url: "/PSH/agents/a3", tag: "stuck-agent:a3", companyId: "c1", agent: { id: "a3", name: "Ridge" } });
     expect(payload).toMatchObject({ aps: { category: "GSAM_AGENT_STUCK" }, companyId: "c1", agentId: "a3", agentName: "Ridge" });
     expect(payload.aps).not.toHaveProperty("content-available");
+    expect(payload.aps).not.toHaveProperty("mutable-content");
+    // With a picture the app may change the alert before it is shown.
+    expect(apnsPayload({ title: "t", body: "b", url: "/", tag: "stuck-agent:a3", agent: { id: "a3", name: "Ridge", pictureUrl: "/api/agent-avatars/x.png" } }))
+      .toMatchObject({ aps: { "mutable-content": 1, category: "GSAM_AGENT_STUCK" }, agentPictureUrl: "/api/agent-avatars/x.png" });
+    // A finished task shows its agent too, without the buttons.
+    const finished = apnsPayload({ title: "t", body: "b", url: "/", tag: "finished:i1", agent: { id: "a3", name: "Ridge", pictureUrl: "/api/agent-avatars/x.png" } });
+    expect(finished).toMatchObject({ aps: { "mutable-content": 1 }, agentId: "a3", agentPictureUrl: "/api/agent-avatars/x.png" });
+    expect(finished.aps).not.toHaveProperty("category");
   });
 
   it("sends nothing until configured, and drops tokens Apple no longer knows", async () => {
