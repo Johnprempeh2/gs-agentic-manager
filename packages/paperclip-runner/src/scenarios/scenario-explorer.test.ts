@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { CAPABILITY_SEMANTIC_TOOL_CATALOG } from "../tools/capability-semantic-tool-catalog.js";
 import { CAPABILITY_CONTROL_PLANE_OWNED_OPERATION_IDS } from "../tools/capability-semantic-tool-types.js";
@@ -143,14 +143,29 @@ describe("capability scenario runs", () => {
   }, 60_000);
 
   it("uses fixture time only — no wall-clock instant appears in a fake run", async () => {
-    const artifact = await capabilityRunScenario(entryFor("hb-scoped-wake-01"));
-    const currentYear = new Date().getUTCFullYear();
-    for (const item of artifact.timeline) {
-      expect(item.at).toMatch(/^2026-08-0[89]T/);
-      expect(item.at.startsWith(`${currentYear}-`) && item.at.includes(":")).toBe(
-        item.at.startsWith("2026-"),
-      );
+    // Pin the clock rather than read the real date (GRE-10514): one clock inside
+    // the fixture year and one outside it. A leaked wall-clock instant would show
+    // up as that clock's year or make the two runs differ.
+    const clocks = ["2026-03-15T12:34:56.789Z", "2031-11-20T04:05:06.007Z"];
+    const runs: string[] = [];
+    try {
+      for (const now of clocks) {
+        vi.useFakeTimers({ now: new Date(now), toFake: ["Date"] });
+        const artifact = await capabilityRunScenario(entryFor("hb-scoped-wake-01"));
+        vi.useRealTimers();
+        expect(artifact.timeline.length).toBeGreaterThan(0);
+        for (const item of artifact.timeline) {
+          expect(item.at).toMatch(/^2026-08-0[89]T/);
+          expect(item.at.startsWith(now.slice(0, 10)), `${item.at} follows clock ${now}`).toBe(
+            false,
+          );
+        }
+        runs.push(JSON.stringify(artifact.timeline.map((item) => item.at)));
+      }
+    } finally {
+      vi.useRealTimers();
     }
+    expect(runs[1]).toBe(runs[0]);
   });
 
   it("records the checkout as a control-plane action with no agent tool", async () => {
