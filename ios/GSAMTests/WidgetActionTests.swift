@@ -113,6 +113,19 @@ import Testing
         #expect(!requestId.isEmpty)
     }
 
+    /// The widget says how a press went, for a moment only.
+    @Test func aPressIsRememberedForAMoment() throws {
+        let store = try #require(UserDefaults(suiteName: "widget-press-test"))
+        defer { store.removePersistentDomain(forName: "widget-press-test") }
+        let now = Date()
+        #expect(WidgetPress.recent(now: now, in: store) == nil)
+        WidgetPress.mark(worked: false, at: now, in: store)
+        #expect(WidgetPress.recent(now: now.addingTimeInterval(2), in: store) == false)
+        WidgetPress.mark(worked: true, at: now, in: store)
+        #expect(WidgetPress.recent(now: now.addingTimeInterval(2), in: store) == true)
+        #expect(WidgetPress.recent(now: now.addingTimeInterval(60), in: store) == nil)
+    }
+
     @Test func aTapSendsNothingTheWidgetWouldNotOffer() async {
         let transport = FakeTransport()
         transport.on("GET /api/companies/c1/decisions-feed", json: Self.feed([

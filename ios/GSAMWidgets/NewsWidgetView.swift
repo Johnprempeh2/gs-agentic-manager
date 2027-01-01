@@ -9,6 +9,7 @@ struct NewsEntry: WidgetKit.TimelineEntry {
 
     let date: Date
     let state: State
+    var keptAt: Date?
 
     static let sample = NewsEntry(date: .now, state: .news("Small teams win back a day a week with shared agents"))
 }
@@ -33,7 +34,7 @@ struct NewsWidgetView: View {
     var body: some View {
         content
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(headline.map { "In the news: \($0)" } ?? text)
+            .accessibilityLabel(W.at(entry.keptAt) + (headline.map { "In the news: \($0)" } ?? text))
             .widgetURL(DeepLink.intelligence.url)
     }
 
@@ -49,12 +50,7 @@ struct NewsWidgetView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         default:
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Image("GreatstoneMark").renderingMode(.template).resizable().scaledToFit()
-                        .frame(height: 14).foregroundStyle(W.accent)
-                    Text("NEWS").font(W.font(10, "Montserrat-SemiBold")).kerning(1).foregroundStyle(.soft)
-                    Spacer(minLength: 0)
-                }
+                WidgetHeader(title: "NEWS", keptAt: entry.keptAt)
                 Spacer(minLength: 0)
                 Text(text)
                     .font(headline == nil ? W.font(12, "Montserrat-Medium") : W.font(size == .systemMedium ? 20 : 15))

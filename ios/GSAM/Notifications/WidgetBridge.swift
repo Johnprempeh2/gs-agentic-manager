@@ -10,6 +10,11 @@ enum WidgetBridge {
     static let service = "com.greatstone.gsam.widget"
 
     static func publish(server: URL?, token: String?) {
+        #if DEBUG
+        // `-GSAMWidgetServer http://127.0.0.1:8787`: the widgets load from a test server on the Mac.
+        let test = UserDefaults.standard.string(forKey: "GSAMWidgetServer").flatMap(URL.init(string:))
+        let (server, token) = test.map { ($0, "widget-test") } ?? (server, token)
+        #endif
         let data = server.flatMap { server in token.flatMap { try? JSONEncoder().encode(["server": server.absoluteString, "token": $0]) } }
         store(data, service: service)
         if data == nil { store(nil, service: ProjectsSnapshot.service) }

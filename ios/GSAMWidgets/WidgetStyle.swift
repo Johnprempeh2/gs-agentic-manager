@@ -24,6 +24,8 @@ enum W {
         })
     }
     static func font(_ size: CGFloat, _ weight: String = "Montserrat-Bold") -> Font { .custom(weight, size: size) }
+    /// "10:42 · " before words that were true then; nothing when they are fresh.
+    static func at(_ keptAt: Date?) -> String { keptAt.map { "\($0.formatted(date: .omitted, time: .shortened)) · " } ?? "" }
     /// Every widget reloads about every 15 minutes.
     static var refresh: TimelineReloadPolicy { .after(Date().addingTimeInterval(15 * 60)) }
 }
@@ -38,6 +40,22 @@ struct SoftText: ShapeStyle {
 
 extension ShapeStyle where Self == SoftText {
     static var soft: SoftText { SoftText() }
+}
+
+/// The mark and the widget's name, or the time its numbers are from when they are not fresh.
+struct WidgetHeader: View {
+    let title: String
+    var keptAt: Date?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image("GreatstoneMark").renderingMode(.template).resizable().scaledToFit()
+                .frame(height: 14).foregroundStyle(W.accent)
+            Text(keptAt.map { "AS OF \($0.formatted(date: .omitted, time: .shortened))" } ?? title).font(W.font(10, "Montserrat-SemiBold")).kerning(1).foregroundStyle(.soft)
+                .lineLimit(1).minimumScaleFactor(0.7)
+            Spacer(minLength: 0)
+        }
+    }
 }
 
 struct WidgetBackground: View {

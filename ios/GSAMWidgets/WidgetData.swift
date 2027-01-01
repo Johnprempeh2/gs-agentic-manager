@@ -1,6 +1,6 @@
 import Foundation
-import Security
 import UIKit
+import WidgetKit
 
 struct WCompany: Decodable, Sendable { let id: String; let name: String; let defaultChatAgentId: String? }
 struct WBlocked: Decodable, Sendable { let totalBlocked: Int }
@@ -42,15 +42,14 @@ struct WTeam: Sendable {
 
 enum WidgetAPI {
     static func get<T: Decodable>(_ path: String, _ credential: WidgetCredential, query: [String: String] = [:]) async throws -> T {
-        var components = URLComponents(url: credential.server.appending(path: path), resolvingAgainstBaseURL: false)!
-        if !query.isEmpty { components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) } }
-        var request = URLRequest(url: components.url!, timeoutInterval: 15)
-        request.setValue("Bearer \(credential.token)", forHTTPHeaderField: "Authorization")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        // Not offered: an older server, or a login that may not see it. Anything else is a failure.
-        guard status == 200 else { throw URLError([403, 404].contains(status) ? .resourceUnavailable : .badServerResponse) }
-        return try JSONDecoder().decode(T.self, from: data)
+        try JSONDecoder().decode(T.self, from: await WidgetKept.answer(path, query: query, credential))
+    }
+
+    /// A widget's load. On a Home Screen it uses the kept answers while GSAM cannot be reached, and the date
+    /// says from when. The Lock Screen has no room for the date, so there it stays a dash.
+    static func kept<Value: Sendable>(_ family: WidgetFamily, _ work: @escaping @Sendable () async -> Value) async -> (Value, Date?) {
+        guard [.systemSmall, .systemMedium, .systemLarge].contains(family) else { return (await work(), nil) }
+        return await WidgetKept.loading(token: WidgetCredential.read()?.token, work)
     }
 
     static func companies(_ credential: WidgetCredential) async throws -> [WCompany] {
@@ -181,39 +180,19 @@ enum WidgetAPI {
 
     /// An agent's gem, shrunk to a widget's size so the timeline stays light.
     static func face(_ agent: WAgent, _ credential: WidgetCredential) async -> Data? {
-        guard let path = agent.avatarPath, let url = SameServer.url(path, server: credential.server) else { return nil }
-        var request = URLRequest(url: url, timeoutInterval: 15)
-        request.setValue("Bearer \(credential.token)", forHTTPHeaderField: "Authorization")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
+        guard let path = agent.avatarPath, let url = SameServer.url(path, server: credential.server),
+              let data = try? await WidgetKept.answer(url, credential),
               let image = UIImage(data: data)?.preparingThumbnail(of: CGSize(width: 120, height: 120))
         else { return nil }
         return image.pngData()
     }
 
-    /// Runs a widget button's action (WidgetActionRunner) and notes it for the "Done" moment.
+    /// Runs a widget button's action (WidgetActionRunner): whether it went through.
     static func run(actionId: String, cardId: String, companyId: String) async -> Bool {
         guard let credential = WidgetCredential.read() else { return false }
-        let ok = await WidgetActionRunner.run(
+        return await WidgetActionRunner.run(
             actionId: actionId, cardId: cardId, companyId: companyId,
             server: credential.server, token: credential.token
         ) { try await URLSession.shared.data(for: $0) }
-        if ok { WidgetDone.mark() }
-        return ok
-    }
-}
-
-/// When a widget button last went through, so the next timeline shows "Done" briefly.
-enum WidgetDone {
-    private static let key = "widgetDoneAt"
-    static let shows: TimeInterval = 4
-
-    static func mark() { UserDefaults.standard.set(Date(), forKey: key) }
-
-    /// Still inside the Done moment: when it ends.
-    static func until(now: Date = Date()) -> Date? {
-        guard let at = UserDefaults.standard.object(forKey: key) as? Date else { return nil }
-        let end = at.addingTimeInterval(shows)
-        return end > now ? end : nil
     }
 }

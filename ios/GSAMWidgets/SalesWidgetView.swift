@@ -78,6 +78,7 @@ struct SalesEntry: WidgetKit.TimelineEntry {
 
     let date: Date
     let state: State
+    var keptAt: Date?
 
     static let sample = SalesEntry(date: .now, state: .totals(SalesTotals(
         won: .init(count: 2, valueByCurrency: [.init(currency: "GBP", value: 31_000)]),
@@ -165,13 +166,8 @@ struct SalesWidgetView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 6) {
-            Image("GreatstoneMark").renderingMode(.template).resizable().scaledToFit()
-                .frame(height: 14).foregroundStyle(W.accent)
-            Text("SALES").font(W.font(10, "Montserrat-SemiBold")).kerning(1).foregroundStyle(.soft)
-            Spacer(minLength: 0)
-        }
-        .accessibilityHidden(true)
+        WidgetHeader(title: "SALES", keptAt: entry.keptAt)
+            .accessibilityHidden(entry.keptAt == nil)
     }
 
     @ViewBuilder private func note(_ message: String) -> some View {
