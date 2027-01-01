@@ -58,7 +58,7 @@ enum YearRecap {
               let lastDay = calendar.date(from: DateComponents(year: year, month: 12, day: 31)) else { return nil }
         let end = min(now, lastDay)
         let days = (calendar.dateComponents([.day], from: start, to: end).day ?? 0) + 1
-        let faces = Dictionary(agents.map { ($0.id, $0.avatarPath) }, uniquingKeysWith: { first, _ in first })
+        let faces = Dictionary(agents.map { ($0.id, $0.awakePath) }, uniquingKeysWith: { first, _ in first })
         // A middle cannot be worked out from two middles, so with several companies only one that decided anything gives it.
         let decided = reports.map(\.decisions).filter { $0.count > 0 }
         let deals = reports.compactMap(\.deals)

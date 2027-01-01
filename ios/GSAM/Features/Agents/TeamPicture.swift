@@ -20,7 +20,7 @@ struct TeamPicture: Hashable {
     static func members(_ rows: [AgentRow], companyId: String) -> [Member] {
         rows.filter { $0.company.id == companyId }
             .sorted { ($0.isLead ? 0 : 1, $0.agent.name.lowercased()) < ($1.isLead ? 0 : 1, $1.agent.name.lowercased()) }
-            .map { Member(id: $0.id, name: $0.agent.name, job: $0.agent.title, picture: $0.agent.avatarPath) }
+            .map { Member(id: $0.id, name: $0.agent.name, job: $0.agent.title, picture: $0.agent.awakePath) }
     }
 
     /// How many stand in each row under the lead: rows as even as they can be, the longest last.
@@ -44,6 +44,7 @@ struct TeamPictureCard: View {
             VStack(spacing: 6) {
                 GreatstoneMark(height: 22)
                 Text(picture.title).font(.custom(GS.Weight.bold.rawValue, fixedSize: 30)).foregroundStyle(GS.foreground)
+                    .lineLimit(2).multilineTextAlignment(.center)
                 Text(picture.company).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.mutedForeground)
             }
             .minimumScaleFactor(0.6)
@@ -91,11 +92,12 @@ struct TeamPictureCard: View {
             .overlay(Circle().strokeBorder(GS.bubbleInBorder))
             .padding(.bottom, 4)
             Text(member.name).font(.custom(GS.Weight.bold.rawValue, fixedSize: size > 100 ? 17 : 12)).foregroundStyle(GS.foreground)
+                .minimumScaleFactor(0.7)
             if picture.showsJobs, let job = member.job, !job.isEmpty {
                 Text(job).font(.custom(GS.Weight.medium.rawValue, fixedSize: size > 100 ? 12 : 9)).foregroundStyle(GS.mutedForeground)
+                    .lineLimit(2).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .minimumScaleFactor(0.7)
         .padding(.horizontal, 2)
     }
 

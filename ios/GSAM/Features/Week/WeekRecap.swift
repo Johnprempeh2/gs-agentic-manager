@@ -106,7 +106,7 @@ enum WeekRecap {
         let names = Dictionary(input.agents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let counts = Dictionary(grouping: done.compactMap(\.assigneeAgentId), by: { $0 }).mapValues(\.count)
         let team = counts.compactMap { id, count in
-            names[id].map { WeekStats.AgentWork(id: id, name: $0.name, avatarPath: $0.avatarPath, finished: count) }
+            names[id].map { WeekStats.AgentWork(id: id, name: $0.name, avatarPath: $0.awakePath, finished: count) }
         }
         .sorted { ($0.finished, $1.name) > ($1.finished, $0.name) }
 

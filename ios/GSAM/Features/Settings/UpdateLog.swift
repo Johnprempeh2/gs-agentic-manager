@@ -68,6 +68,7 @@ enum UpdateLog {
               changes: [
                   "Make a team picture is at the end of Agents: your lead in front and everyone else below, ready to share.",
                   "Give it a title, light or dark, with or without job titles. It is made on your phone and goes only where you share it.",
+                  "A paused agent's gem sleeps until you resume it. One with a symbol or a photo stays as it is.",
               ],
               tags: [.team], tryIt: .open("gsam://page/agents")),
         Build(builds: 229...229, date: "2027-01-01", headline: "A gem of your own",

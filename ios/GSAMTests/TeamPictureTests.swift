@@ -29,6 +29,6 @@ struct TeamPictureTests {
     @Test(arguments: [1, 2, 9, 40]) func everyTeamFits(count: Int) throws {
         let members = (0 ..< count).map { TeamPicture.Member(id: "\($0)", name: "A rather long agent name \($0)", job: "Head of something long") }
         let image = try #require(TeamPictureCard.image(TeamPicture(company: "Fernway", members: members, dark: count == 2), images: [:])?.cgImage)
-        #expect(image.width == 1170 && image.height >= 1464 && image.height < 2300, "\(count): \(image.width) by \(image.height)")
+        #expect(image.width == 1170 && image.height >= 1464 && image.height < 2800, "\(count): \(image.width) by \(image.height)")
     }
 }
