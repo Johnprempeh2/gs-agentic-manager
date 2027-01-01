@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { AGENT_GEM_CUTS, agentGemMark, gemAppearance, resolveAgentAppearance, type AgentAppearance, type AgentAvatarSize, type CharacterState } from "@greatstone/shared";
+import { AGENT_GEM_CUTS, agentGemMark, agentPhoto, agentPictureUrl, gemAppearance, resolveAgentAppearance, type AgentAppearance, type AgentAvatarSize, type CharacterState } from "@greatstone/shared";
 import { renderGemFrontSvg } from "@greatstone/shared/gem-art";
 import { renderGemSvg } from "@greatstone/shared/gem-avatar";
 import { agentAvatarUrl } from "@/lib/agent-avatar-url";
@@ -24,7 +24,7 @@ export interface AgentAvatarProps {
   className?: string;
 }
 /**
- * An agent's gem: the server's picture of the 3D stone, with its front (face
+ * An agent's own photo, or its gem. The gem: the server's picture of the 3D stone, with its front (face
  * or symbol) drawn inline on top so that it can follow the pointer. The flat
  * style, and any gem whose picture cannot be loaded, is drawn inline whole.
  * The SVG is built from the validated appearance only (enum ids and fixed
@@ -58,7 +58,18 @@ export function AgentAvatar({ agent, appearance, size = 24, label, pose = "rest"
   );
   const ref = useRef<HTMLSpanElement>(null);
   const following = follow ?? size >= 24;
-  useEffect(() => (following && ref.current ? followPointer(ref.current) : undefined), [following]);
+  const photo = agentPhoto(identity);
+  const [lostPhoto, setLostPhoto] = useState<string | null>(null);
+  const showsPhoto = photo !== undefined && photo !== lostPhoto;
+  useEffect(() => (following && ref.current ? followPointer(ref.current) : undefined), [following, showsPhoto]);
+  if (showsPhoto) {
+    return (
+      <span data-slot="agent-avatar" data-photo={photo} className={cn("relative inline-flex shrink-0 align-middle", avatarSizeClasses[size], className)}
+        role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
+        <img src={agentPictureUrl(identity)} alt="" draggable={false} decoding="async" className={cn("size-full rounded-full object-cover", muted && "opacity-60 grayscale")} onError={() => setLostPhoto(photo)} />
+      </span>
+    );
+  }
   return (
     <span ref={ref} data-slot="agent-avatar" data-gem-style={gemStyle} data-gem-cut={gemCut} data-gem-mark={mark}
       className={cn("relative inline-flex shrink-0 items-center justify-center align-middle", avatarSizeClasses[size], className)}

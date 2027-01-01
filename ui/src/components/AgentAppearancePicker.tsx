@@ -12,12 +12,14 @@ import {
   agentAppearanceEquals,
   agentGemMark,
   agentGemMarkLabel,
+  agentPhoto,
   agentPaletteLabel,
   gemAppearance,
   gemLook,
   isGreatstoneAgentPalette,
   toGemAppearance,
   withAgentPalette,
+  withAgentPhoto,
   type AgentAppearance,
   type AgentAvatarSize,
   type AgentGemMark,
@@ -135,6 +137,7 @@ function ChoiceGrid<T extends string>({ legend, options, value, label, preview, 
 /** Plain-words name of a look, for the preview caption. */
 export function agentAppearanceDescription(appearance: AgentAppearance) {
   const gem = toGemAppearance(appearance);
+  if (agentPhoto(gem)) return "Your own picture";
   const mark = agentGemMark(gem), front = mark === "face" ? "" : `, ${agentGemMarkLabel(mark).toLowerCase()}`;
   return `${AGENT_GEM_STYLE_LABELS[gem.gemStyle]} ${AGENT_GEM_CUT_LABELS[gem.gemCut].toLowerCase()} gem${front}, ${agentPaletteDescription(gem.paletteId)}`;
 }
@@ -150,6 +153,8 @@ interface AgentAppearancePickerProps {
   agentName: string;
   /** Persist the choice. The popover closes when this resolves and stays open with the message if it rejects. */
   onSave: (appearance: AgentAppearance) => Promise<unknown> | unknown;
+  /** Keep a picture in the company's files and give back its id. Without it, the picker offers gems only. */
+  onUpload?: (file: File) => Promise<string>;
   /** The trigger, rendered with `asChild`: pass a button. */
   children: ReactNode;
   align?: "start" | "center" | "end";
@@ -160,22 +165,26 @@ interface AgentAppearancePickerProps {
  * shape and front (a face or a symbol), and every colour grouped Greatstone
  * first. Explicit Save / Cancel so browsing never writes.
  */
-export function AgentAppearancePicker({ value, agentName, onSave, children, align = "start" }: AgentAppearancePickerProps) {
+export function AgentAppearancePicker({ value, agentName, onSave, onUpload, children, align = "start" }: AgentAppearancePickerProps) {
   const [open, setOpen] = useState(false);
   const current = toGemAppearance(value);
   const [draft, setDraft] = useState<GemAgentAppearance>(current);
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const titleId = useId();
   const contentRef = useRef<HTMLDivElement>(null);
   const changed = !agentAppearanceEquals(draft, current);
+  // Choosing anything about the gem puts the gem back in place of a photo.
+  const gem = withAgentPhoto(draft);
   const mark = agentGemMark(draft), flat = draft.gemStyle === "flat";
   const look = (part: { style?: AgentGemStyle; shape?: AgentGemShape; mark?: AgentGemMark }) =>
     gemLook(draft.paletteId, part.style ?? draft.gemStyle, part.shape ?? draft.gemCut, part.mark ?? mark);
   const marks = { value: mark, label: agentGemMarkLabel, onChange: (next: AgentGemMark) => setDraft(look({ mark: next })), columns: "grid-cols-7", disabled: saving };
 
   function handleOpenChange(next: boolean) {
-    if (saving) return;
+    if (saving || uploading) return;
     if (next) {
       setDraft(current);
       setError(null);
@@ -183,8 +192,22 @@ export function AgentAppearancePicker({ value, agentName, onSave, children, alig
     setOpen(next);
   }
 
+  async function upload(file: File | undefined) {
+    if (!file || !onUpload) return;
+    setUploading(true);
+    setError(null);
+    try {
+      const photo = await onUpload(file);
+      setDraft((last) => withAgentPhoto(last, photo));
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : "Could not use this picture. Try another one.");
+    } finally {
+      setUploading(false);
+    }
+  }
+
   async function save() {
-    if (!changed || saving) return;
+    if (!changed || saving || uploading) return;
     setSaving(true);
     setError(null);
     try {
@@ -221,6 +244,13 @@ export function AgentAppearancePicker({ value, agentName, onSave, children, alig
             <h2 id={titleId} className="text-sm font-semibold">Agent look</h2>
             <p className="truncate text-sm">{agentName}</p>
             <p className="text-xs text-muted-foreground" aria-live="polite">{agentAppearanceDescription(draft)}</p>
+            {onUpload ? (
+              <div className="flex flex-wrap gap-1 pt-1">
+                <input ref={fileRef} type="file" accept="image/*" className="hidden" aria-label="Picture file" onChange={(event) => { void upload(event.target.files?.[0]); event.target.value = ""; }} />
+                <Button type="button" variant="outline" size="xs" aria-label={agentPhoto(draft) ? "Change picture" : undefined} disabled={saving || uploading} onClick={() => fileRef.current?.click()}>{uploading ? "Uploading..." : agentPhoto(draft) ? "Change" : "Use your own picture"}</Button>
+                {agentPhoto(draft) ? <Button type="button" variant="ghost" size="xs" disabled={saving || uploading} onClick={() => setDraft(gem)}>Use the gem</Button> : null}
+              </div>
+            ) : null}
           </div>
         </div>
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
@@ -248,7 +278,7 @@ export function AgentAppearancePicker({ value, agentName, onSave, children, alig
           {flat ? null : (
             <ChoiceGrid<AgentGemMark> legend="Face" options={[...AGENT_GEM_FACES, "none"]} {...marks} preview={(face) => <AgentAvatar appearance={look({ mark: face })} size={32} />} />
           )}
-          <AgentPaletteGrid value={draft.paletteId} onChange={(paletteId) => setDraft(withAgentPalette(draft, paletteId))} disabled={saving} look={draft} />
+          <AgentPaletteGrid value={draft.paletteId} onChange={(paletteId) => setDraft(withAgentPalette(gem, paletteId))} disabled={saving} look={gem} />
           {flat ? null : (
             <ChoiceGrid<AgentGemMark> legend="A symbol instead of a face" options={AGENT_ICON_NAMES} {...marks} preview={(name) => <SymbolTile name={name as AgentIconName} />} />
           )}
@@ -256,7 +286,7 @@ export function AgentAppearancePicker({ value, agentName, onSave, children, alig
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-3">
           {error ? <p role="alert" className="w-full text-xs text-destructive">{error}</p> : null}
           <Button type="button" variant="ghost" size="sm" onClick={() => handleOpenChange(false)} disabled={saving}>Cancel</Button>
-          <Button type="button" size="sm" onClick={save} disabled={!changed || saving}>{saving ? "Saving..." : "Save look"}</Button>
+          <Button type="button" size="sm" onClick={save} disabled={!changed || saving || uploading}>{saving ? "Saving..." : "Save look"}</Button>
         </div>
       </PopoverContent>
     </Popover>

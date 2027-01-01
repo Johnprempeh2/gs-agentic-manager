@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { resolveAgentAppearance, agentAvatarUrl, HEARTBEAT_RUN_STATUSES } from "@greatstone/shared";
+import { resolveAgentAppearance, agentPictureUrl, HEARTBEAT_RUN_STATUSES } from "@greatstone/shared";
 import { listOpenRouterModels } from "../services/openrouter-models.js";
 import { prepareManagedAiRuntime, assertManagedAiProjectAuth, stripAiAuthBindings } from "../services/ai-connection-runtime.js";
 import { assertAgentAuthorizedSecretRefs } from "../services/agent-secret-bindings.js";
@@ -7413,7 +7413,7 @@ export function agentRoutes(
       res.json(await runRedactions.redactForRuns(companyId, await Promise.all(rows.map(async (run) => ({
         ...heartbeat.decorateActiveRunStatus(run),
         agentAppearance: resolveAgentAppearance(run.agentAppearance, run.agentId),
-        avatarUrl: agentAvatarUrl(resolveAgentAppearance(run.agentAppearance, run.agentId), 512),
+        avatarUrl: agentPictureUrl(resolveAgentAppearance(run.agentAppearance, run.agentId)),
         execution: projections.get(run.id) ?? null,
         outputSilence: await heartbeat.buildRunOutputSilence(run),
       })))));
@@ -7424,7 +7424,7 @@ export function agentRoutes(
     res.json(await runRedactions.redactForRuns(companyId, await Promise.all(liveRuns.map(async (run) => ({
       ...heartbeat.decorateActiveRunStatus(run),
         agentAppearance: resolveAgentAppearance(run.agentAppearance, run.agentId),
-        avatarUrl: agentAvatarUrl(resolveAgentAppearance(run.agentAppearance, run.agentId), 512),
+        avatarUrl: agentPictureUrl(resolveAgentAppearance(run.agentAppearance, run.agentId)),
         execution: projections.get(run.id) ?? null,
       outputSilence: await heartbeat.buildRunOutputSilence(run),
     })))));
@@ -8060,7 +8060,7 @@ export function agentRoutes(
     res.json(await Promise.all(liveRuns.map(async (run) => ({
       ...heartbeat.decorateActiveRunStatus(run, { companyId: issue.companyId, issueId: issue.id }),
       agentAppearance: resolveAgentAppearance(run.agentAppearance, run.agentId),
-      avatarUrl: agentAvatarUrl(resolveAgentAppearance(run.agentAppearance, run.agentId), 512),
+      avatarUrl: agentPictureUrl(resolveAgentAppearance(run.agentAppearance, run.agentId)),
       execution: projections.get(run.id) ?? null,
       outputSilence: await heartbeat.buildRunOutputSilence({ ...run, companyId: issue.companyId }),
     }))));

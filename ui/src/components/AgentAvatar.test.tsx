@@ -2,7 +2,7 @@
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { appearanceForPalette, gemLook } from "@greatstone/shared";
+import { appearanceForPalette, gemLook, withAgentPhoto } from "@greatstone/shared";
 import { AgentAvatar } from "./AgentAvatar";
 
 let host: HTMLDivElement;
@@ -68,6 +68,17 @@ it("shows the server's picture of the stone with the face on top, and draws the 
   // Another look gets its own chance.
   flushSync(() => root.render(<AgentAvatar appearance={gemLook("gs-lime", "refined", "star", "wink")} size={48} />));
   expect(host.querySelector("img")).not.toBeNull();
+});
+
+it("shows the agent's own photo, and its gem when the photo cannot be loaded", () => {
+  const photo = "0b0e4a52-3c1c-4f0e-9d5f-6a3f1f2c7b11";
+  flushSync(() => root.render(<AgentAvatar appearance={withAgentPhoto(gemLook("gs-tide", "glass", "star"), photo)} size={48} label="Nova" />));
+  const image = host.querySelector("img")!;
+  expect(image.getAttribute("src")).toBe(`/api/assets/${photo}/content`);
+  expect(host.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Nova");
+  expect(host.querySelector("svg")).toBeNull();
+  flushSync(() => image.dispatchEvent(new Event("error")));
+  expect(host.querySelector("[data-gem-cut]")?.getAttribute("data-gem-cut")).toBe("star");
 });
 
 it("draws the flat style without a picture", () => {

@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { agents, companies, createDb } from "@greatstone/db";
-import { GREATSTONE_AGENT_PALETTE_IDS, agentAppearanceSchema, gemAppearance, legacyAgentAppearance, resolveAgentAppearance } from "@greatstone/shared";
+import { agents, assets, companies, createDb } from "@greatstone/db";
+import { GREATSTONE_AGENT_PALETTE_IDS, agentAppearanceSchema, gemAppearance, legacyAgentAppearance, resolveAgentAppearance, withAgentPhoto } from "@greatstone/shared";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { agentService } from "../services/agents.js";
 
@@ -45,6 +45,22 @@ describe("persisted agent personas", () => {
     const reloaded = await agentService(db).getById(agent.id);
     expect(reloaded?.appearance).toEqual(gemAppearance("gs-tide", "flat", "heart"));
     expect(reloaded?.avatarUrl).toMatch(/\/gem-v1\/gs-tide\/flat\.heart\.rest\.png/);
+  });
+  it("shows a photo from the agent's own company, and refuses any other file", async () => {
+    const service = agentService(db), other = randomUUID(), gem = gemAppearance("gs-tide");
+    await db.insert(companies).values({ id: other, name: "Other", issuePrefix: "OTH" });
+    const file = async (company: string, contentType: string) => (await db.insert(assets)
+      .values({ companyId: company, provider: "local_disk", objectKey: randomUUID(), contentType, byteSize: 1, sha256: "0" }).returning())[0]!.id;
+    const photo = await file(companyId, "image/webp");
+    const agent = await service.create(companyId, { name: "Photo", role: "engineer", adapterType: "process", appearance: gem });
+    const shown = await service.update(agent.id, { appearance: withAgentPhoto(gem, photo) });
+    expect(shown?.avatarUrl).toBe(`/api/assets/${photo}/content`);
+    for (const wrong of [await file(other, "image/webp"), await file(companyId, "image/svg+xml"), await file(companyId, "application/pdf"), randomUUID()]) {
+      const appearance = withAgentPhoto(gem, wrong);
+      await expect(service.update(agent.id, { appearance })).rejects.toThrow(/photo/);
+      await expect(service.create(companyId, { name: "Wrong", role: "engineer", adapterType: "process", appearance })).rejects.toThrow(/photo/);
+    }
+    expect((await service.update(agent.id, { appearance: gem }))?.avatarUrl).toMatch(/gem-v2\/gs-tide/);
   });
   it("backfills legacy IDs with exactly the same persisted identity as the runtime fallback", async () => {
     const ids = Array.from({ length: 20 }, () => randomUUID());
