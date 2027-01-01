@@ -30,7 +30,7 @@ extension GSAMClient {
 
     /// Its name and logo, as just read or saved, everywhere the app shows them.
     private func shown(_ company: CompanyDetail) async -> CompanyDetail {
-        await Faces.shared.keep([(company.id, company.name, company.logoUrl)])
+        await Faces.shared.keep([(company.id, company.name, CompanyLogo.picture(company.logoUrl))])
         return company
     }
 

@@ -134,10 +134,10 @@ struct TeamPictureSheet: View {
         _picture = State(initialValue: TeamPicture(company: first?.shownName ?? "", members: TeamPicture.members(rows, companyId: first?.id ?? ""), logo: Faces.shared.path(first?.id)))
     }
 
-    /// A team that is only an example: nothing to ask a server for.
-    init(picture: TeamPicture) {
+    /// A team that is only an example. The client is for a visitor's logo on the sample company.
+    init(picture: TeamPicture, client: GSAMClient?) {
         rows = []
-        client = nil
+        self.client = client
         _companyId = State(initialValue: "")
         _picture = State(initialValue: picture)
     }
@@ -172,10 +172,10 @@ struct TeamPictureSheet: View {
                 }
                 SettingsSection {
                     if companies.count > 1 {
-                        SettingsPicker("Company", selection: $companyId) { ForEach(companies) { Text($0.name).tag($0.id) } }
+                        SettingsPicker("Company", selection: $companyId) { ForEach(companies) { Text($0.shownName).tag($0.id) } }
                     }
                     SettingsField(title: "Title", text: $picture.title)
-                    Toggle(client == nil ? "What they do" : "Job titles", isOn: $picture.showsJobs)
+                    Toggle(rows.isEmpty ? "What they do" : "Job titles", isOn: $picture.showsJobs)
                     Toggle("Dark", isOn: $picture.dark)
                 } footer: {
                     Text("Made on this device. It goes only where you share it.")
@@ -199,7 +199,11 @@ struct TeamPictureSheet: View {
         }
         .task(id: companyId) {
             await withTaskGroup(of: (String, UIImage?).self) { group in
-                group.addTask { [client, logo = picture.logo] in (TeamPicture.logoKey, await CompanyLogo.image(logo, client: client)) }
+                group.addTask { [client, logo = picture.logo] in
+                    // Straight from the first look, before there is a sample company to ask.
+                    if client == nil { return (TeamPicture.logoKey, SampleCompany.logo.flatMap { UIImage(data: $0) }) }
+                    return (TeamPicture.logoKey, await CompanyLogo.image(logo, client: client))
+                }
                 for member in picture.members.prefix(TeamPicture.most) {
                     guard let path = member.picture else { continue }
                     group.addTask { [client] in

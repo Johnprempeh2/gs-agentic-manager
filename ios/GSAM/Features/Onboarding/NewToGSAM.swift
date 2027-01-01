@@ -65,12 +65,12 @@ struct GSAMEnquiry: Codable, Equatable {
     static let leadWork = "Shares out the work, checks it and answers your questions"
 
     /// The example team as one picture, to show a colleague.
-    static func picture(_ areas: Set<Area>, company: String) -> TeamPicture {
+    static func picture(_ areas: Set<Area>, company: String, logo: String? = nil) -> TeamPicture {
         TeamPicture(title: "The team we could have", company: trim(company),
                     members: [.init(id: "lead", name: "Lead", job: leadWork, picture: leadLook.path)]
                         + Area.allCases.filter(areas.contains).map {
                             .init(id: $0.id, name: $0.agent.role.replacingOccurrences(of: " agent", with: ""), job: $0.agent.firstWeek, picture: $0.look.path)
-                        })
+                        }, logo: logo)
     }
 
     /// The website form's own choices.
@@ -177,15 +177,20 @@ struct NewToGSAMView: View {
     private let blank: GSAMEnquiry
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    /// The sample company's, when they ask from inside it.
+    @Environment(\.gsamClient) private var client
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(purpose: GSAMEnquiry.Purpose = .newOffice, company: String = "", name: String = "", asked: Bool = false, areas: Set<GSAMEnquiry.Area> = []) {
+        // The name they gave the sample company is their own.
+        let company = purpose == .newOffice && company.isEmpty ? SampleCompany.ownName ?? "" : company
         blank = GSAMEnquiry(purpose: purpose, name: name, company: company)
         let draft = purpose == .newOffice ? GSAMEnquiry.draft() : nil
         // Agents picked while looking around join what they had begun.
         var enquiry = draft ?? blank
         enquiry.areas.formUnion(areas)
+        if enquiry.company.isEmpty { enquiry.company = company }
         _handedOver = State(initialValue: asked && draft == nil && areas.isEmpty)
         _enquiry = State(initialValue: enquiry)
     }
@@ -204,7 +209,8 @@ struct NewToGSAMView: View {
                             .confirmationDialog(enquiry.purpose == .newOffice ? "Keep this enquiry?" : "Leave without sending?", isPresented: $asksToLeave, titleVisibility: .visible) {
                                 if enquiry.purpose == .newOffice {
                                     Button("Keep for later") { enquiry.keep(); dismiss() }
-                                    Button("Delete", role: .destructive) { blank.keep(); dismiss() }
+                                    // Empty, not `blank`: that one may hold the sample company's name.
+                                    Button("Delete", role: .destructive) { GSAMEnquiry(purpose: .newOffice).keep(); dismiss() }
                                 } else {
                                     Button("Leave", role: .destructive) { dismiss() }
                                 }
@@ -313,7 +319,7 @@ struct NewToGSAMView: View {
                 Label("Show a colleague", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity, minHeight: GS.Size.control)
             }
             .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary)
-            .sheet(isPresented: $showsPicture) { TeamPictureSheet(picture: GSAMEnquiry.picture(areas, company: enquiry.company)) }
+            .sheet(isPresented: $showsPicture) { TeamPictureSheet(picture: GSAMEnquiry.picture(areas, company: enquiry.company, logo: Faces.shared.path(SampleCompany.id)), client: client) }
         } header: {
             Text(title)
         } footer: {
