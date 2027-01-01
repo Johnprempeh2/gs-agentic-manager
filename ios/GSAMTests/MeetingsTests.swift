@@ -199,6 +199,17 @@ import UserNotifications
         #expect(opened)
     }
 
+    /// A link opened while a page slides away waits for it; before, the link was lost and the old page came back.
+    @Test @MainActor func waitsForAPageThatIsClosing() async {
+        let sheet = ClosingSheet()
+        Task {
+            try? await Task.sleep(for: .milliseconds(80))
+            sheet.closing = false
+        }
+        await OpenSheets.closed(sheet)
+        #expect(!sheet.closing)
+    }
+
     // MARK: Meeting links
 
     @Test func findsZoomTeamsAndMeetLinks() {
@@ -304,4 +315,10 @@ import UserNotifications
         #expect(said == "Sent to Everest.")
         #expect(!transport.sent.contains { $0.httpMethod == "POST" && $0.url?.path().contains("/c2/") == true })
     }
+}
+
+private final class ClosingSheet: UIViewController {
+    var closing = true
+    override var isBeingDismissed: Bool { closing }
+    override var presentingViewController: UIViewController? { self }
 }

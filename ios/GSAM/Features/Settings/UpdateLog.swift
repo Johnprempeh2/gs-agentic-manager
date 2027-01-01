@@ -64,13 +64,14 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
-        Build(builds: 223...223, date: "2026-12-31", headline: "Move a late deal in one tap",
+        Build(builds: 223...223, date: "2027-01-01", headline: "Move a late deal in one tap",
               changes: [
                   "In Deals to look after, give a late deal a new closing date without opening it. You can undo it.",
                   "For a deal nobody has been in touch with, write down the call or note from the list, and make a task from it if there is something to do.",
                   "Another day, for a goal or a deal, now opens a calendar instead of the whole form.",
+                  "An alert, widget or link you tap while another page is open now opens its own page. Before, it could only close the one you were on.",
               ],
-              tags: [.workspace]),
+              tags: [.workspace, .fixes]),
         Build(builds: 222...222, date: "2026-12-31", headline: "Settle a late goal in one tap",
               changes: [
                   "In Goals to look after, mark a late goal as achieved when its tasks are done, or give it a new date. You can undo either one.",
