@@ -319,17 +319,19 @@ actor AvatarCache {
     static let shared = AvatarCache()
     nonisolated let images = NSCache<NSString, UIImage>()
     private nonisolated(unsafe) var warning: NSObjectProtocol?
+    private let center: NotificationCenter
 
-    init(countLimit: Int = 200, costLimit: Int = 40 * 1024 * 1024) {
+    init(countLimit: Int = 200, costLimit: Int = 40 * 1024 * 1024, center: NotificationCenter = .default) {
+        self.center = center
         images.countLimit = countLimit
         images.totalCostLimit = costLimit
-        warning = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { [images] _ in
+        warning = center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { [images] _ in
             images.removeAllObjects()
         }
     }
 
     deinit {
-        if let warning { NotificationCenter.default.removeObserver(warning) }
+        if let warning { center.removeObserver(warning) }
     }
 
     /// The decoded size in bytes, the cache's cost.
