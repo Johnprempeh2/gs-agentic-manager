@@ -106,7 +106,7 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
 const PLACES: Partial<Record<AgentGemShape, [y: number, width: number]>> = {
   brilliant: [50, 1], heart: [52, 1], oval: [54, 0.9], pear: [59, 0.95], trillion: [60, 1], crystal: [61, 0.85], pebble: [53, 1], stack: [55, 0.95],
 };
-const INK = "#1b1622", ROSE = "#ff6b85";
+const INK = "#1b1622", ROSE = "#ff6b85", LOVE = "#ff3b5f";
 const f = (n: number) => String(Math.round(n * 100) / 100);
 
 /** What is cut into the front. Empty for a plain stone. */
@@ -141,6 +141,19 @@ function front(appearance: GemAgentAppearance, pose: CharacterState, small: bool
   const faces: Record<AgentGemFace | "thinking" | "working" | "success", () => string> = {
     face: () => eye(left, y) + eye(right, y) + smile(),
     grin: () => eye(left, y - 0.5) + eye(right, y - 0.5) + laugh(6),
+    laughing: () => line(`M${f(left - 3.6)} ${f(y - 3.6)} L${f(left + 3.2)} ${f(y)} L${f(left - 3.6)} ${f(y + 3.6)}`, 2.3) + line(`M${f(right + 3.6)} ${f(y - 3.6)} L${f(right - 3.2)} ${f(y)} L${f(right + 3.6)} ${f(y + 3.6)}`, 2.3) + laugh(6.4),
+    cheeky: () => eye(left, y - 0.5) + eye(right, y - 0.5) + `<path d="M49.6 ${f(y + 8.2)} L55.2 ${f(y + 7)} V${f(y + 11)} a2.8 2.8 0 0 1 -5.6 0Z" fill="${ROSE}" stroke="${ink}" stroke-width="1.2" stroke-linejoin="round"/>` + curve(50, y + 6.2, 5.4, 4.4, 1.9),
+    wow: () => eye(left, y, 1.16, -1.1, 0.4) + eye(right, y, 1.16, -1.1, 0.4) + curve(left, y - 8.6, 3.8, -2.8, 1.8) + curve(right, y - 8.6, 3.8, -2.8, 1.8) + dot(50, y + 10, 3.1, 4, ink) + (glows ? "" : dot(50, y + 12.2, 1.9, 1.4, ROSE)),
+    love: () => [left, right].map(x => {
+      const d = `M${f(x)} ${f(y + 5.6)} C${f(x - 8)} ${f(y + 0.8)} ${f(x - 6)} ${f(y - 5.6)} ${f(x - 2.8)} ${f(y - 5.2)} C${f(x - 1.2)} ${f(y - 5)} ${f(x)} ${f(y - 3.8)} ${f(x)} ${f(y - 2.6)} C${f(x)} ${f(y - 3.8)} ${f(x + 1.2)} ${f(y - 5)} ${f(x + 2.8)} ${f(y - 5.2)} C${f(x + 6)} ${f(y - 5.6)} ${f(x + 8)} ${f(y + 0.8)} ${f(x)} ${f(y + 5.6)}Z`;
+      return `${line(d, 1.8)}<path d="${d}" fill="${glows ? ink : LOVE}"/>${dot(x + 2.5, y - 2.5, 1.2, 1.1, "#ffffff", 0.85)}`;
+    }).join("") + laugh(5),
+    monocle: () => eye(left, y) + eye(right, y, 0.9) + `<circle cx="${f(right)}" cy="${f(y)}" r="${f(7.4 * width)}" fill="#ffffff" fill-opacity="${glows ? 0.06 : 0.16}"/>` + line(`M${f(right - 7.4 * width)} ${f(y)} a${f(7.4 * width)} ${f(7.4 * width)} 0 1 1 ${f(14.8 * width)} 0 a${f(7.4 * width)} ${f(7.4 * width)} 0 1 1 ${f(-14.8 * width)} 0Z`, 1.7) + line(`M${f(right + 5.4 * width)} ${f(y + 5.2)} Q${f(right + 7)} ${f(y + 9)} ${f(right + 3.4)} ${f(y + 14)}`, 1.1) + curve(left - 0.4, y - 8.4, 3.8, -2.2, 1.8) + curve(49, y + 8.2, 3.4, 2.6, 1.9),
+    visor: () => {
+      const d = `M${f(left - 4.2)} ${f(y - 6)} H${f(right + 4.2)} a5.8 5.8 0 0 1 0 11.6 H${f(left - 4.2)} a5.8 5.8 0 0 1 0 -11.6Z`;
+      return `${line(d, 1.6)}<path d="${d}" fill="${glows ? "#0d0d0d" : INK}"/>` + [left, right].map(x => dot(x, y - 0.2, 4.4, 4, bright, 0.28) + dot(x, y - 0.2, 2.5, 2.7, bright)).join("") + `<path d="M${f(left - 4)} ${f(y - 4.2)} H${f(50 + gap * 0.3)}" stroke="#ffffff" stroke-opacity="0.3" stroke-width="1.1" stroke-linecap="round"/>` + curve(50, y + 10, 3.4, 2.8, 1.9);
+    },
+    moustache: () => eye(left, y - 1) + eye(right, y - 1) + `<path d="M50 ${f(y + 5.4)} C47.2 ${f(y + 3.2)} 43 ${f(y + 4)} 41 ${f(y + 7)} C40 ${f(y + 8.5)} 38.4 ${f(y + 8.8)} 37 ${f(y + 7.8)} C38.4 ${f(y + 12)} 45 ${f(y + 12.4)} 50 ${f(y + 8.6)} C55 ${f(y + 12.4)} 61.6 ${f(y + 12)} 63 ${f(y + 7.8)} C61.6 ${f(y + 8.8)} 60 ${f(y + 8.5)} 59 ${f(y + 7)} C57 ${f(y + 4)} 52.8 ${f(y + 3.2)} 50 ${f(y + 5.4)}Z" fill="${ink}" stroke="#ffffff" stroke-opacity="${glows ? 0 : 0.3}" stroke-width="0.7"/>`,
     wink: () => eye(left, y) + curve(right, y + 1, 4.4, -5, 2.3) + smile(4.2),
     calm: () => curve(left, y - 0.5, 4.4, 4.6, 2.3) + curve(right, y - 0.5, 4.4, 4.6, 2.3) + smile(),
     curious: () => eye(left, y - 0.5, 1.22, 0, -0.4) + eye(right, y - 0.5, 1.22, 0, -0.4) + curve(right, y - 9.5, 3.6, -2.4, 1.8) + dot(50, y + 8.6, 1.9, 2.3, ink),

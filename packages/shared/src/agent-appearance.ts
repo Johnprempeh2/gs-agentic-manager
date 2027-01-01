@@ -44,7 +44,7 @@ export type AgentGemCut = typeof AGENT_GEM_CUTS[number];
 export const AGENT_GEM_SHAPES = [...AGENT_GEM_CUTS, "pear", "trillion", "star", "crystal", "pebble", "stack"] as const;
 export type AgentGemShape = typeof AGENT_GEM_SHAPES[number];
 /** What is on a gem's front: one of these faces, nothing, or one of the agent icons. */
-export const AGENT_GEM_FACES = ["face", "grin", "wink", "calm", "curious", "focused", "shy", "glasses", "shades", "starry", "sleepy", "cat"] as const;
+export const AGENT_GEM_FACES = ["face", "grin", "laughing", "wink", "cheeky", "calm", "curious", "wow", "focused", "shy", "love", "starry", "glasses", "monocle", "shades", "visor", "moustache", "sleepy", "cat"] as const;
 export type AgentGemFace = typeof AGENT_GEM_FACES[number];
 export const AGENT_GEM_MARKS = [...AGENT_GEM_FACES, "none", ...AGENT_ICON_NAMES] as const;
 export type AgentGemMark = typeof AGENT_GEM_MARKS[number];
@@ -57,7 +57,7 @@ export const AGENT_GEM_CUT_LABELS: Record<AgentGemShape, string> = {
 };
 /** "glasses" is "Glasses", "git-branch" is "Git branch". */
 export function agentGemMarkLabel(mark: AgentGemMark): string {
-  const named: Partial<Record<AgentGemMark, string>> = { face: "Smile", none: "No face", shades: "Sunglasses", starry: "Star eyes", cpu: "Chip", zap: "Lightning", cog: "Gear" };
+  const named: Partial<Record<AgentGemMark, string>> = { face: "Smile", none: "No face", shades: "Sunglasses", starry: "Star eyes", love: "Heart eyes", cpu: "Chip", zap: "Lightning", cog: "Gear" };
   const words = mark.replaceAll("-", " ");
   return named[mark] ?? words.charAt(0).toUpperCase() + words.slice(1);
 }
