@@ -343,6 +343,10 @@ switch ($Step) {
 
   "stop" {
     # Stops GSAM and everything it started (Task Scheduler's own stop leaves the node tree).
+    # taskkill reports a process it cannot end (a postgres child already exiting) on stderr,
+    # and Windows PowerShell turns that into an error: under "Stop" it ended this step, and the
+    # uninstall that runs it, before anything was stopped or the tasks were removed (GRE-10571).
+    $ErrorActionPreference = "Continue"
     New-Item -ItemType File -Force -Path (Join-Path $AppHome "stopping") | Out-Null
     Stop-ScheduledTask -TaskName $Label -ErrorAction SilentlyContinue
     $pidFile = Join-Path $AppHome "run.pid"
@@ -351,8 +355,14 @@ switch ($Step) {
       Remove-Item $pidFile -Force
     }
     # Anything of this install still running (pnpm dev:once for this data folder, its PostgreSQL).
-    Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($Data) } |
-      ForEach-Object { & taskkill.exe /PID $_.ProcessId /T /F 2>&1 | Out-Null }
+    # Again until none is left: postgres can fork a child while its tree is ended.
+    for ($i = 0; $i -lt 5; $i++) {
+      $left = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($Data) })
+      if ($left.Count -eq 0) { break }
+      $left | ForEach-Object { & taskkill.exe /PID $_.ProcessId /T /F 2>&1 | Out-Null }
+      Start-Sleep -Seconds 1
+    }
+    if ($left.Count -gt 0) { Say "stop: still running: $(($left | ForEach-Object { $_.ProcessId }) -join ', ')" }
     Remove-Item (Join-Path $AppHome "stopping") -Force -ErrorAction SilentlyContinue
   }
 
@@ -522,9 +532,12 @@ switch ($Step) {
 
   "uninstall" {
     # Removes GSAM's background tasks. The data folder ($Data) stays: it is the customer's.
-    & $PSCommandPath stop | Out-Null
-    foreach ($t in $Label, "$Label.update", "$Label.tailscale") {
-      Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue
+    # The tasks go even if the stop fails: left behind, they start GSAM again at log-on.
+    try { & $PSCommandPath stop | Out-Null } finally {
+      foreach ($t in $Label, "$Label.update", "$Label.tailscale") {
+        Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue
+      }
+      Say "uninstall: done"
     }
   }
 
