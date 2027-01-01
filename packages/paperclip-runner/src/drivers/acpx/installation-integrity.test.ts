@@ -36,6 +36,7 @@ import {
   probeAcpxClaudeInstallation,
   type VerifiedAcpxProviderLifetime,
 } from "./installation-integrity.js";
+import { fixtureWithFreeLeasePorts } from "../../../test-support/credential-lease-ports.js";
 import { stageManagedCodexCredential } from "./codex-credentials.js";
 
 const temporaryDirectories: string[] = [];
@@ -1547,8 +1548,7 @@ describe("ACPX installation integrity", () => {
       const fixture = await persistentInstallationFixture();
       const ownerScript = join(fixture.root, "provider-owner.mjs");
       const pidFile = join(fixture.root, "provider.pid");
-      const credentialHome = join(fixture.root, "codex-home");
-      await mkdir(credentialHome, { mode: 0o700 });
+      const credentialHome = await credentialHomeFixture();
       const moduleUrl = new URL("./installation-integrity.ts", import.meta.url)
         .href;
       const credentialModuleUrl = new URL(
@@ -1646,8 +1646,7 @@ describe("ACPX installation integrity", () => {
       const fixture = await persistentInstallationFixture();
       const ownerScript = join(fixture.root, "guardian-owner.mjs");
       const pidFile = join(fixture.root, "guardian-provider.pid");
-      const credentialHome = join(fixture.root, "guardian-codex-home");
-      await mkdir(credentialHome, { mode: 0o700 });
+      const credentialHome = await credentialHomeFixture();
       const moduleUrl = new URL("./installation-integrity.ts", import.meta.url)
         .href;
       const credentialModuleUrl = new URL(
@@ -1921,6 +1920,19 @@ async function expectFailure(
   } else {
     expect(stderr).toContain(expected);
   }
+}
+
+async function credentialHomeFixture(): Promise<string> {
+  return fixtureWithFreeLeasePorts(
+    async () => {
+      const home = await realpath(
+        await mkdtemp(join(tmpdir(), "paperclip-acpx-credential-")),
+      );
+      temporaryDirectories.push(home);
+      return home;
+    },
+    (home) => [home],
+  );
 }
 
 async function persistentInstallationFixture() {
