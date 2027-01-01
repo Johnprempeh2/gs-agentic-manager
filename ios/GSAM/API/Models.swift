@@ -42,6 +42,8 @@ struct Company: Decodable, Equatable, Identifiable, Sendable {
     /// The agent new chats, Ask, the widget and Siri go to; nil means the
     /// team's lead. Older servers leave it out.
     var defaultChatAgentId: String? = nil
+    /// Where its own logo is, once somebody added one.
+    var logoUrl: String? = nil
 }
 
 /// A short reference to a task, an approval or another thing in GSAM.

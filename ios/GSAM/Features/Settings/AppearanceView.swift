@@ -33,6 +33,7 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
 
 /// Theme and background: the page itself is the preview.
 struct AppearanceSettingsView: View {
+    var company: Company?
     @AppStorage(ThemeChoice.key) private var theme = ThemeChoice.greatstone
     @AppStorage(ThemeChoice.colourKey) private var colour = Int(ThemeChoice.firstColour)
     @AppStorage(AppearanceChoice.key) private var appearance = AppearanceChoice.system.rawValue
@@ -69,7 +70,7 @@ struct AppearanceSettingsView: View {
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
-                    LogoColourRows()
+                    LogoColourRows(company: company)
                 }
             } header: {
                 Text("Theme")
