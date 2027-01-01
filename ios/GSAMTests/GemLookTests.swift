@@ -106,6 +106,11 @@ struct GemLookTests {
         let winking = GemLook(palette: "gs-lime", front: .face(.wink))
         #expect(shown(agent("running", winking.path)) == winking)
         #expect(shown(agent("error", winking.path))?.front == .face(.worried))
+        // Watching a run: glad when it is done, worried when it failed, as usual when someone stopped it.
+        func after(_ run: String, _ look: GemLook) -> GemLook? { agent("idle", look.path).picture(run).flatMap(GemLook.init(path:)) }
+        #expect(after("succeeded", smiling)?.front == .face(.grin) && after("succeeded", winking) == winking)
+        #expect(after("failed", winking)?.front == .face(.worried) && after("timed_out", smiling)?.front == .face(.worried))
+        #expect(after("cancelled", smiling) == smiling && after("queued", smiling) == smiling)
         #expect(!GemLook.Face.picks.contains(.worried) && !GemLook.surprises.contains(.worried))
         #expect(agent("paused", smiling.path).awakePath.flatMap(GemLook.init(path:)) == smiling)
         #expect(shown(agent("paused", mail.path)) == mail)

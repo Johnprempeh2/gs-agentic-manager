@@ -151,10 +151,14 @@ struct Agent: Decodable, Equatable, Identifiable, Sendable, OrgMember {
 
     /// The agent as it is now: a paused one's gem sleeps, and one that hit a problem looks worried.
     /// The plain smile concentrates while it works; a face someone chose stays, as on the website.
-    var avatarPath: String? {
-        let moods: [String: GemLook.Face] = ["paused": .sleepy, "error": .worried, "running": .focused]
-        guard let mood = moods[status ?? ""], var look = avatarUrl.flatMap(GemLook.init(path:)), case let .face(face) = look.front,
-              !isWorking || face == .smile else { return awakePath }
+    var avatarPath: String? { picture(status) }
+
+    /// Its picture in any state, its own or a run's: done is a grin, failed a worry.
+    func picture(_ state: String?) -> String? {
+        let moods: [String: GemLook.Face] = ["paused": .sleepy, "error": .worried, "failed": .worried, "timed_out": .worried,
+                                             "running": .focused, "succeeded": .grin]
+        guard let mood = moods[state ?? ""], var look = avatarUrl.flatMap(GemLook.init(path:)), case let .face(face) = look.front,
+              face == .smile || mood != .focused && mood != .grin else { return awakePath }
         look.front = .face(mood)
         return look.path
     }

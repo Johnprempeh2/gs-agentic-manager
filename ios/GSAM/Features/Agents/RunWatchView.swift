@@ -141,7 +141,7 @@ struct RunWatchView: View {
                 if run.isLive {
                     WorkingIndicator(text: run.statusMessage ?? run.toolName.map { "Using \($0)" } ?? "Working")
                 } else {
-                    FinishedBanner(run: run.run)
+                    FinishedBanner(run: run.run, agent: row.agent)
                 }
             }
         }
@@ -150,10 +150,15 @@ struct RunWatchView: View {
     private var footer: some View {
         HStack(spacing: 10) {
             NavigationLink(value: messages.conversation(for: row.agent, in: row.company)) {
-                Label("Message \(row.agent.name)", systemImage: "bubble.left.fill")
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .frame(maxWidth: .infinity)
+                // At the largest text the name does not fit; the page already shows whose it is.
+                ViewThatFits(in: .horizontal) {
+                    Label("Message \(row.agent.name)", systemImage: "bubble.left.fill")
+                    Label("Message", systemImage: "bubble.left.fill")
+                        .accessibilityLabel("Message \(row.agent.name)")
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity)
             }
             .buttonStyle(GSPrimaryButtonStyle())
             .accessibilityHint("Opens your chat with \(row.agent.name)")
@@ -203,13 +208,13 @@ private struct RunWatchHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 14) {
-                Avatar(name: row.agent.name, imagePath: row.agent.avatarPath, size: 60, live: run?.isLive ?? row.agent.isWorking)
+                Avatar(name: row.agent.name, imagePath: row.agent.picture(run?.run.status ?? row.agent.status), size: 60, live: run?.isLive ?? row.agent.isWorking)
                     .shadow(color: GS.primary.opacity(0.25), radius: 16, y: 6)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(row.agent.name)
                         .font(GS.font(.title2, .bold))
                         .foregroundStyle(GS.foreground)
-                    HStack(spacing: 8) {
+                    GSAdaptiveStack(spacing: 8) {
                         statusPill
                         if let started = run?.run.startedAt {
                             TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -273,7 +278,7 @@ private struct RunWatchHeader: View {
         return HStack(spacing: 5) {
             Circle().fill(tint).frame(width: 7, height: 7)
                 .shadow(color: tint, radius: live ? 4 : 0)
-            Text(text)
+            Text(text).lineLimit(1).minimumScaleFactor(0.7)
         }
         .font(GS.font(.caption, .bold))
         .foregroundStyle(live ? GS.live : GS.foreground)
@@ -455,6 +460,8 @@ private struct StatusRow: View {
             Text(at, format: .dateTime.hour().minute())
                 .font(GS.font(.caption2))
                 .foregroundStyle(GS.mutedForeground.opacity(0.8))
+                // Beside a long line it was squeezed to one digit a row.
+                .fixedSize()
             Rectangle().fill(GS.border).frame(height: 1)
         }
         .padding(.vertical, 4)
@@ -520,29 +527,36 @@ private struct WorkingIndicator: View {
     }
 }
 
-/// "Finished · 4m 12s", with the outcome.
+/// "Finished · 4m 12s", with the outcome, and the agent's face to match.
 private struct FinishedBanner: View {
     let run: AgentRun
+    let agent: Agent
+    @Environment(\.dynamicTypeSize.isAccessibilitySize) private var large
 
     var body: some View {
         let good = run.status == "succeeded"
         let tint = good ? GS.primary : GS.destructive
         HStack(spacing: 12) {
-            Image(systemName: run.outcomeSymbol)
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(good ? GS.primaryForeground : .white)
-                .frame(width: 34, height: 34)
-                .background(Circle().fill(tint))
+            // The page follows the log down, so the face at the top is out of sight by now.
+            Avatar(name: agent.name, imagePath: agent.picture(run.status), size: 48)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: run.outcomeSymbol)
+                        .font(.system(size: 9, weight: .heavy))
+                        .foregroundStyle(good ? GS.primaryForeground : .white)
+                        .frame(width: 20, height: 20)
+                        .background(Circle().fill(tint))
+                }
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(GS.font(.headline, .bold))
                     .foregroundStyle(GS.foreground)
-                if let error = run.error, !good {
-                    Text(error)
+                // Plain words where there are any, as on the agent's page.
+                if let why = run.reason ?? run.error, !good {
+                    Text(why)
                         .font(GS.font(.footnote))
                         .foregroundStyle(GS.mutedForeground)
-                        .lineLimit(3)
+                        .lineLimit(large ? nil : 3)
                 }
             }
             Spacer(minLength: 0)

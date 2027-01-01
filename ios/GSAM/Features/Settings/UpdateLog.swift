@@ -64,6 +64,20 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 245...245, date: "2027-01-01", headline: "An alert when an agent gets stuck",
+              changes: [
+                  "Ten minutes after an agent stops on a problem you get an alert, and the alert has Try again. It comes with the next update of your GSAM.",
+                  "You can turn it off under Notifications, and the same agent is not mentioned twice in twelve hours.",
+                  "On the Lock Screen and in the Dynamic Island, agents at work show their own picture instead of a letter.",
+              ],
+              tags: [.alerts, .team], tryIt: .open("gsam://settings/notifications")),
+        Build(builds: 244...244, date: "2027-01-01", headline: "See at a glance how the work went",
+              changes: [
+                  "While you watch an agent work, its face shows the end too: a grin when the work is done, worried when it failed.",
+                  "When it failed, the reason is in plain words there too.",
+                  "The time beside a long line no longer breaks into single digits, and the page fits the largest text size.",
+              ],
+              tags: [.team, .accessibility, .fixes]),
         Build(builds: 243...243, date: "2027-01-01", headline: "Your briefing says who is stuck",
               changes: [
                   "Your briefing names an agent that stopped on a problem, and no longer says that nothing needs you while one waits.",

@@ -14,9 +14,9 @@ enum DemoExtra {
         }
         if path.hasSuffix("/agents") {
             return #"""
-            [{"id":"ag1","name":"Everest","title":"Lead agent · Chief of staff","role":"ceo","status":"running","reportsTo":null,"budgetMonthlyCents":50000,"spentMonthlyCents":41850},
-             {"id":"ag2","name":"Mica","title":"Designer","role":"designer","status":"running","reportsTo":"ag1","budgetMonthlyCents":20000,"spentMonthlyCents":6400},
-             {"id":"ag3","name":"Ridge","title":"Operations","role":"engineer","status":"idle","reportsTo":"ag1"},
+            [{"id":"ag1","avatarUrl":"/api/agent-avatars/gem-v1/gs-emerald/refined.brilliant.rest.png","name":"Everest","title":"Lead agent · Chief of staff","role":"ceo","status":"running","reportsTo":null,"budgetMonthlyCents":50000,"spentMonthlyCents":41850},
+             {"id":"ag2","avatarUrl":"/api/agent-avatars/gem-v1/gs-orchid/refined.cushion.rest.png","name":"Mica","title":"Designer","role":"designer","status":"running","reportsTo":"ag1","budgetMonthlyCents":20000,"spentMonthlyCents":6400},
+             {"id":"ag3","avatarUrl":"/api/agent-avatars/gem-v1/gs-tide/refined.hexagon.rest.png","name":"Ridge","title":"Operations","role":"engineer","status":"idle","reportsTo":"ag1"},
              {"id":"ag4","name":"Summit","title":"Finance","role":"cfo","status":"running","reportsTo":"ag1"},
              {"id":"ag5","name":"Quill","title":"Writer","role":"general","status":"idle","reportsTo":"ag2"},
              {"id":"ag6","name":"Flint","title":"Engineer","role":"engineer","status":"idle","reportsTo":"ag3"}]
@@ -155,7 +155,7 @@ enum DemoExtra {
             return #"{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"}"#
         }
         if path.hasSuffix("/notification-preferences") {
-            return #"{"decisions":true,"assignedTasks":true,"teamChat":false,"finishedWork":true,"dealsClosed":true,"morningSummary":true,"morningSummaryHour":8,"eveningSummary":false,"eveningSummaryHour":18,"weeklyReport":true,"quietHoursStart":22,"quietHoursEnd":7,"quietWeekends":false,"pausedUntil":null}"#
+            return #"{"decisions":true,"assignedTasks":true,"teamChat":false,"finishedWork":true,"dealsClosed":true,"agentStuck":true,"morningSummary":true,"morningSummaryHour":8,"eveningSummary":false,"eveningSummaryHour":18,"weeklyReport":true,"quietHoursStart":22,"quietHoursEnd":7,"quietWeekends":false,"pausedUntil":null}"#
         }
         if path.hasPrefix("/api/cases/"), path.hasSuffix("/events") {
             return #"{"items":[{"id":"e1","type":"ingested","createdAt":"\#(ago(20 * 86_400))","toStage":null,"actorAgent":null},{"id":"e2","type":"transitioned","createdAt":"\#(ago(3 * 86_400))","toStage":{"name":"Proposal"},"actorAgent":{"name":"Everest"}}],"pagination":{"nextOffset":null}}"#
