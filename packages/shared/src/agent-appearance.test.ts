@@ -157,6 +157,11 @@ describe("gem avatars", () => {
     expect(lime[at + 1]).toBeGreaterThan(lime[at + 2]!);
     expect([lime[at + 3], lime.at(-1)]).toEqual([255, 0]);
     expect(colourGem(map, gemAppearance("gs-lime", "obsidian"))[at + 1]).toBeLessThan(lime[at + 1]!);
+    // Marble is white, opal is milky, and each new style is its own.
+    const [metal, marble, opal] = (["metal", "marble", "opal"] as const).map(style => colourGem(map, gemAppearance("gs-lime", style)));
+    expect(Math.min(...marble!.slice(at, at + 3))).toBeGreaterThan(150);
+    expect(Math.min(...opal!.slice(at, at + 3))).toBeGreaterThan(110);
+    expect(new Set([lime, metal!, marble!, opal!].map(stone => stone.slice(at, at + 4).join())).size).toBe(4);
     expect(() => colourGem(map.subarray(4), gemAppearance("gs-lime"))).toThrow("map size");
   });
   it("keeps the look when the colour changes and compares looks", () => {

@@ -35,7 +35,7 @@ export type AgentAvatarSize = typeof AGENT_AVATAR_SIZES[number];
 export const CHARACTER_STATES = ["rest", "idle", "listening", "thinking", "working", "success", "confused", "sleepy", "loading"] as const;
 export type CharacterState = typeof CHARACTER_STATES[number];
 /** Gem avatar styles, playful to grown-up. Order is the picker order. */
-export const AGENT_GEM_STYLES = ["refined", "playful", "glass", "obsidian", "flat", "badge"] as const;
+export const AGENT_GEM_STYLES = ["refined", "playful", "glass", "metal", "marble", "opal", "obsidian", "flat", "badge"] as const;
 export type AgentGemStyle = typeof AGENT_GEM_STYLES[number];
 /** Gem cuts: each agent can have its own silhouette as well as its colours. */
 export const AGENT_GEM_CUTS = ["brilliant", "round", "cushion", "emerald", "oval", "heart", "hexagon"] as const;
@@ -49,7 +49,7 @@ export type AgentGemFace = typeof AGENT_GEM_FACES[number];
 export const AGENT_GEM_MARKS = [...AGENT_GEM_FACES, "none", ...AGENT_ICON_NAMES] as const;
 export type AgentGemMark = typeof AGENT_GEM_MARKS[number];
 export const AGENT_GEM_STYLE_LABELS: Record<AgentGemStyle, string> = {
-  refined: "Refined", playful: "Playful", glass: "Glass", obsidian: "Obsidian", flat: "Flat cut", badge: "Badge",
+  refined: "Refined", playful: "Playful", glass: "Glass", metal: "Metal", marble: "Marble", opal: "Opal", obsidian: "Obsidian", flat: "Flat cut", badge: "Badge",
 };
 export const AGENT_GEM_CUT_LABELS: Record<AgentGemShape, string> = {
   brilliant: "Brilliant", round: "Round", cushion: "Cushion", emerald: "Emerald", oval: "Oval", heart: "Heart", hexagon: "Hexagon",

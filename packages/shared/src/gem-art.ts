@@ -24,6 +24,46 @@ function colours(appearance: GemAgentAppearance, muted: boolean) {
   return { a, b, bright: light(parse(a)) >= light(parse(b)) ? a : b };
 }
 
+/** 1 where the face is, 0 a little way from it. */
+const middleOf = (u: number, v: number) => 1 - ease(0.06, 0.3, Math.hypot(u - 0.5, (v - 0.56) * 1.15));
+const mix = (from: Colour, to: Colour, t: number): Colour => each(k => from[k] + (to[k] - from[k]) * t);
+
+/** Polished metal: bands of a bright room in it, lighter behind the face. */
+function metal(own: Colour, lit: number, lean: number, u: number, v: number): Colour {
+  let band = ease(0, 1, 0.5 + 0.5 * Math.cos(clamp(lit * 0.62 + lean * 1.5 + 0.28 - (v - 0.5) * 0.35) * 3 * Math.PI));
+  band += (1 - band) * middleOf(u, v) * 0.55;
+  const colour = saturate(own, 1.12);
+  return mix(mix(saturate(each(k => colour[k] * 0.34), 1.2), colour, ease(0, 0.55, band)), each(k => Math.min(1, colour[k] * 0.55 + 0.47)), ease(0.5, 1, band));
+}
+
+/** Each vein: its line across the stone (x, y, where), how much it wanders, how wide and how strong it is, and its own start. */
+const VEINS = [
+  [0.8, -0.6, 0.02, 0.055, 0.03, 1, 0.9], [0.7, -0.71, -0.27, 0.045, 0.016, 2.3, 0.6],
+  [0.86, -0.5, 0.33, 0.05, 0.02, 4.1, 0.7], [0.3, 0.95, 0.86, 0.05, 0.011, 5.2, 0.4],
+] as const;
+
+/** White stone with veins in the gem's colours. They run over its edges, for they go right through it. */
+function marble(own: Colour, lit: number, lean: number, u: number, v: number): Colour {
+  let line = 0;
+  for (const [x, y, at, wander, width, start, strength] of VEINS) {
+    const wave = Math.sin(u * 5.3 + v * 2.1 + start) + 0.55 * Math.sin(u * 3.1 - v * 12.7 + start * 2.1) + 0.3 * Math.sin(u * 23 + v * 19 + start * 3.3);
+    const away = Math.abs(x * u + y * v - at + wander * wave);
+    line = Math.max(line, Math.max(1 - ease(0, width, away), (1 - ease(0, width * 6, away)) * 0.38) * strength);
+  }
+  const shade = Math.min(1, Math.max(0.7, 0.9 + lean * 0.55 + (ease(0, 0.7, lit) - 0.6) * 0.14));
+  const stone = mix([0.985, 0.978, 0.965], saturate(each(k => own[k] * 0.85), 1.25), line * (1 - 0.5 * middleOf(u, v)));
+  return each(k => stone[k] * shade);
+}
+
+/** Milky, with every colour in it: which one depends on how each face leans. */
+function opal(own: Colour, lit: number, lean: number, across: number): Colour {
+  const hue = lean * 2.2 + lit * 1.3 + across * 0.9;
+  const rainbow: Colour = [0, 0.33, 0.67].map(step => 0.5 + 0.5 * Math.cos(2 * Math.PI * (hue + step))) as Colour;
+  const colour = each(k => own[k] * 0.38 + (rainbow[k] * 0.4 + 0.6) * 0.62);
+  const milky = mix(saturate(each(k => colour[k] * 0.55), 1.3), each(k => Math.min(1, colour[k] * 0.55 + 0.45)), ease(0, 0.55, lit));
+  return mix(milky, each(k => Math.min(1, rainbow[k] * 0.35 + 0.72)), ease(0.5, 1, lit) * 0.72);
+}
+
 /** The stone alone, as 512 x 512 RGBA. `map` has four planes: light through the stone, which way it leans, shine, and shape. */
 export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted = false): Uint8Array {
   const plane = GEM_MAP_SIDE * GEM_MAP_SIDE;
@@ -35,7 +75,7 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
   const shine: Colour = obsidian ? bright : [1, 1, 1];
   const blend = Array.from({ length: 256 }, (_, step) => {
     const c = each(k => a[k] + (b[k] - a[k]) * (step / 255));
-    return { deep: saturate(each(k => c[k] * 0.26), 1.35), lit: saturate(c, 1.12), glow: each(k => Math.min(1, c[k] * 0.35 + (obsidian ? bright[k] * 0.4 : 0.68))) };
+    return { own: c, deep: saturate(each(k => c[k] * 0.26), 1.35), lit: saturate(c, 1.12), glow: each(k => Math.min(1, c[k] * 0.35 + (obsidian ? bright[k] * 0.4 : 0.68))) };
   });
   const low = Array.from({ length: 256 }, (_, v) => ease(0.03, 0.5, v / 255)), high = Array.from({ length: 256 }, (_, v) => ease(0.5, 1, v / 255) * 0.72);
   let lean = 0, count = 0;
@@ -46,10 +86,14 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
     const alpha = map[3 * plane + i]!;
     if (!alpha) continue;
     const x = (i % GEM_MAP_SIDE) / GEM_MAP_SIDE, y = Math.floor(i / GEM_MAP_SIDE) / GEM_MAP_SIDE, top = (map[2 * plane + i]! / 255) * 0.85;
-    const across = ((x - 0.27) * 0.6 + y - 0.17) / 0.976, mix = blend[Math.floor(clamp(across * 0.92 + (map[plane + i]! / 255 - middle) * 0.7 + 0.04) * 255)]!;
+    const across = ((x - 0.27) * 0.6 + y - 0.17) / 0.976, lean = map[plane + i]! / 255, lit = map[i]! / 255, tint = blend[Math.floor(clamp(across * 0.92 + (lean - middle) * 0.7 + 0.04) * 255)]!;
+    const other = appearance.gemStyle === "metal" ? metal(tint.own, lit, lean - middle, x, y)
+      : appearance.gemStyle === "marble" ? marble(tint.own, lit, lean - middle, x, y)
+      : appearance.gemStyle === "opal" ? opal(tint.own, lit, lean, across) : null;
     for (const k of [0, 1, 2] as const) {
-      let v = mix.deep[k] + (mix.lit[k] - mix.deep[k]) * low[map[i]!]!;
-      v += (mix.glow[k] - v) * high[map[i]!]!;
+      let v = tint.deep[k] + (tint.lit[k] - tint.deep[k]) * low[map[i]!]!;
+      v += (tint.glow[k] - v) * high[map[i]!]!;
+      if (other) v = other[k];
       v += (shine[k] - v) * top;
       out[i * 4 + k] = Math.round(clamp(v) * 255);
     }
@@ -70,7 +114,7 @@ function front(appearance: GemAgentAppearance, pose: CharacterState, small: bool
   const mark = agentGemMark(appearance), [y, width] = PLACES[appearance.gemCut] ?? [54, 1], glows = appearance.gemStyle === "obsidian";
   if (mark === "none") return "";
   if (mark in GEM_SYMBOLS) {
-    const scale = ((appearance.gemCut === "stack" ? 17 : 27) * width) / 24, pale = light(parse(middle)) > 0.72;
+    const scale = ((appearance.gemCut === "stack" ? 17 : 27) * width) / 24, pale = light(parse(middle)) > 0.72 || appearance.gemStyle === "marble" || appearance.gemStyle === "opal";
     const draw = (colour: string, drop: number, opacity = 1) => `<g transform="translate(${f(50 - 12 * scale)} ${f(y + 1 - 12 * scale + drop)}) scale(${f(scale)})" fill="none" stroke="${colour}" stroke-opacity="${opacity}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${GEM_SYMBOLS[mark as keyof typeof GEM_SYMBOLS]}</g>`;
     if (glows) return draw(bright, 0);
     return draw(pale ? "#ffffff" : "#000000", 1, pale ? 0.5 : 0.35) + draw(pale ? INK : "#ffffff", 0);
