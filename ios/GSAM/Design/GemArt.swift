@@ -1,0 +1,325 @@
+import simd
+import UIKit
+
+/// Draws a `GemLook`. The light in each shape was traced once by `ios/scripts/bake-gems.swift`; here it only gets its colours.
+enum GemArt {
+    private static let full = 512
+
+    /// Four planes: light through the stone, which way it leans, the shine on top, and the shape.
+    private static func planes(_ shape: GemLook.Shape) -> [UInt8]? {
+        guard let url = Bundle.main.url(forResource: shape.rawValue, withExtension: "gem"), let packed = try? Data(contentsOf: url),
+              let data = try? (packed as NSData).decompressed(using: .zlib), data.length == full * full * 4 else { return nil }
+        return [UInt8](data as Data)
+    }
+
+    static func image(_ look: GemLook, side: Int) -> UIImage? {
+        guard let colours = GemLook.colours(look.palette), let stone = stone(look, a: colours.a, b: colours.b, half: side <= full / 2) else { return nil }
+        let bright = luminance(colours.a) >= luminance(colours.b) ? colours.a : colours.b
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { context in
+            let canvas = context.cgContext
+            canvas.scaleBy(x: CGFloat(side) / 100, y: CGFloat(side) / 100)
+            canvas.interpolationQuality = .high
+            let badge = look.style == .badge
+            if badge {
+                fill(canvas, CGRect(x: 2, y: 2, width: 96, height: 96), UIColor(white: 0.165, alpha: 1))
+                canvas.setStrokeColor(colour(bright, 0.75).cgColor)
+                canvas.setLineWidth(2.2)
+                canvas.strokeEllipse(in: CGRect(x: 4.5, y: 4.5, width: 91, height: 91))
+                canvas.translateBy(x: 50, y: 50)
+                canvas.scaleBy(x: 0.72, y: 0.72)
+                canvas.translateBy(x: -50, y: -53)
+            } else {
+                shadow(canvas)
+            }
+            UIImage(cgImage: stone).draw(in: CGRect(x: 0, y: 0, width: 100, height: 100))
+            switch look.front {
+            case let .face(chosen): face(canvas, chosen, look, bright: bright)
+            case let .symbol(name): symbol(canvas, name, look, on: (colours.a + colours.b) / 2, bright: bright)
+            case .plain: break
+            }
+            if !badge, look.style != .obsidian { twinkle(canvas, at: CGPoint(x: look.shape == .brilliant ? 76 : 80, y: 20)) }
+        }
+    }
+
+    // MARK: Stone
+
+    private static func stone(_ look: GemLook, a: SIMD3<Float>, b: SIMD3<Float>, half: Bool) -> CGImage? {
+        guard let source = planes(look.shape) else { return nil }
+        let step = half ? 2 : 1, side = full / step, plane = full * full
+        var (a, b) = (a, b)
+        let white = SIMD3<Float>(repeating: 1), obsidian = look.style == .obsidian
+        let bright = luminance(a) >= luminance(b) ? a : b
+        if look.style == .glass { a += (white - a) * 0.35; b += (white - b) * 0.2 }
+        if obsidian { a = SIMD3(repeating: 0.27); b = SIMD3(repeating: 0.11) }
+        let shine = obsidian ? bright : white
+
+        // Everything that depends on one value only is worked out once.
+        let low = (0..<256).map { ease(0.03, 0.50, Float($0) / 255) }, high = (0..<256).map { ease(0.50, 1, Float($0) / 255) * 0.72 }
+        let blend = (0..<256).map { step -> (deep: SIMD3<Float>, lit: SIMD3<Float>, glow: SIMD3<Float>) in
+            let colour = a + (b - a) * (Float(step) / 255)
+            return (saturate(colour * 0.26, 1.35), saturate(colour, 1.12), simd_min(colour * 0.35 + (obsidian ? bright * 0.4 : SIMD3(repeating: 0.68)), white))
+        }
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        source.withUnsafeBufferPointer { source in
+            var lean = 0, count = 0
+            for i in stride(from: 0, to: plane, by: 7) where source[3 * plane + i] > 200 { lean += Int(source[plane + i]); count += 1 }
+            let middle = Float(lean) / Float(max(count, 1)) / 255
+            func value(_ channel: Int, _ x: Int, _ y: Int) -> Int {
+                let i = channel * plane + y * step * full + x * step
+                return half ? (Int(source[i]) + Int(source[i + 1]) + Int(source[i + full]) + Int(source[i + full + 1])) / 4 : Int(source[i])
+            }
+            pixels.withUnsafeMutableBufferPointer { out in
+                for y in 0..<side {
+                    for x in 0..<side {
+                        let alpha = value(3, x, y)
+                        guard alpha > 0 else { continue }
+                        let light = value(0, x, y), turn = Float(value(1, x, y)) / 255, top = Float(value(2, x, y)) / 255 * 0.85
+                        let across = ((Float(x) / Float(side) - 0.27) * 0.6 + Float(y) / Float(side) - 0.17) / 0.976
+                        let mix = blend[Int(min(1, max(0, across * 0.92 + (turn - middle) * 0.7 + 0.04)) * 255)]
+                        var colour = mix.deep + (mix.lit - mix.deep) * low[light]
+                        colour += (mix.glow - colour) * high[light]
+                        colour += (shine - colour) * top
+                        let i = (y * side + x) * 4, strength = Float(alpha)
+                        out[i] = UInt8(min(1, max(0, colour.x)) * strength)
+                        out[i + 1] = UInt8(min(1, max(0, colour.y)) * strength)
+                        out[i + 2] = UInt8(min(1, max(0, colour.z)) * strength)
+                        out[i + 3] = UInt8(alpha)
+                    }
+                }
+            }
+        }
+        guard let data = CGDataProvider(data: Data(pixels) as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        return CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4, space: space,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: data, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
+    private static func luminance(_ c: SIMD3<Float>) -> Float { 0.3 * c.x + 0.59 * c.y + 0.11 * c.z }
+    private static func saturate(_ c: SIMD3<Float>, _ amount: Float) -> SIMD3<Float> {
+        let grey = SIMD3<Float>(repeating: luminance(c))
+        return simd_clamp(grey + (c - grey) * amount, SIMD3(repeating: 0), SIMD3(repeating: 1))
+    }
+    private static func ease(_ from: Float, _ to: Float, _ x: Float) -> Float {
+        let t = min(1, max(0, (x - from) / (to - from)))
+        return t * t * (3 - 2 * t)
+    }
+
+    // MARK: Front
+
+    private static let ink = UIColor(red: 0.106, green: 0.086, blue: 0.133, alpha: 1)
+
+    private static func colour(_ c: SIMD3<Float>, _ alpha: CGFloat = 1) -> UIColor {
+        UIColor(red: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: alpha)
+    }
+
+    /// Where the front's middle is, and how far apart the eyes can be.
+    private static func place(_ shape: GemLook.Shape) -> (y: CGFloat, width: CGFloat) {
+        switch shape {
+        case .brilliant: (50, 1)
+        case .heart: (52, 1)
+        case .pear: (59, 0.95)
+        case .trillion: (60, 1)
+        case .crystal: (61, 0.85)
+        case .pebble: (53, 1)
+        case .stack: (55, 0.95)
+        case .oval: (54, 0.9)
+        default: (54, 1)
+        }
+    }
+
+    private static func fill(_ canvas: CGContext, _ rect: CGRect, _ colour: UIColor) {
+        canvas.setFillColor(colour.cgColor)
+        canvas.fillEllipse(in: rect)
+    }
+
+    private static func around(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) -> CGRect {
+        CGRect(x: x - width, y: y - height, width: width * 2, height: height * 2)
+    }
+
+    private static func face(_ canvas: CGContext, _ face: GemLook.Face, _ look: GemLook, bright: SIMD3<Float>) {
+        let (y, width) = place(look.shape)
+        let glows = look.style == .obsidian, playful = look.style == .playful, size: CGFloat = playful ? 1.25 : 1
+        let gap = 11.5 * width, ink = glows ? colour(bright) : ink
+        canvas.setLineCap(.round)
+        canvas.setLineJoin(.round)
+
+        /// A line set into the stone: light under dark.
+        func line(_ thick: CGFloat = 2, _ draw: (CGMutablePath) -> Void) {
+            let path = CGMutablePath()
+            draw(path)
+            canvas.setLineWidth(playful ? thick * 1.2 : thick)
+            if !glows {
+                canvas.saveGState()
+                canvas.translateBy(x: 0, y: 0.8)
+                canvas.setStrokeColor(UIColor(white: 1, alpha: 0.35).cgColor)
+                canvas.addPath(path)
+                canvas.strokePath()
+                canvas.restoreGState()
+            }
+            canvas.setStrokeColor(ink.cgColor)
+            canvas.addPath(path)
+            canvas.strokePath()
+        }
+        func curve(_ x: CGFloat, _ y: CGFloat, _ reach: CGFloat, _ bend: CGFloat, _ thick: CGFloat = 2) {
+            line(thick) { $0.move(to: CGPoint(x: x - reach, y: y)); $0.addQuadCurve(to: CGPoint(x: x + reach, y: y), control: CGPoint(x: x, y: y + bend)) }
+        }
+        func eye(_ x: CGFloat, _ y: CGFloat, _ scale: CGFloat = 1, look: CGPoint = .zero) {
+            let size = size * scale
+            if glows {
+                fill(canvas, around(x, y, 3.7 * size + 3.2, 4.5 * size + 3.2), colour(bright, 0.22))
+                fill(canvas, around(x, y, 3.7 * size, 4.5 * size), ink)
+                fill(canvas, around(x, y - 1, 1.7, 1.8), UIColor(white: 1, alpha: 0.7))
+            } else {
+                // A dark glossy dome with a light lower lip.
+                fill(canvas, around(x, y + 1, 4.1 * size, 4.9 * size), UIColor(white: 1, alpha: 0.28))
+                fill(canvas, around(x, y, 3.7 * size, 4.5 * size), ink)
+                fill(canvas, around(x - 1, y + 2.4 * size, 1.5 * size, 0.8 * size), UIColor(white: 1, alpha: 0.28))
+                fill(canvas, around(x + 1.3 * size + look.x, y - 1.9 * size + look.y, 1.3 * size, 1.4 * size), .white)
+            }
+        }
+        func blush(_ strength: CGFloat = 0.5) {
+            for side in [-1, 1] as [CGFloat] { fill(canvas, around(50 + side * (gap + 6.5), y + 8, 4.6, 2.8), UIColor(red: 1, green: 0.42, blue: 0.52, alpha: strength)) }
+        }
+        func smile(_ reach: CGFloat = 3.7) { if look.style != .glass { curve(50, y + 7, playful ? reach * 1.2 : reach, reach * 0.9, 1.9) } }
+        /// An open laugh: the mouth itself, with a tongue.
+        func laugh(_ reach: CGFloat) {
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: 50 - reach, y: y + 6))
+            path.addQuadCurve(to: CGPoint(x: 50 + reach, y: y + 6), control: CGPoint(x: 50, y: y + 7.2))
+            path.addQuadCurve(to: CGPoint(x: 50 - reach, y: y + 6), control: CGPoint(x: 50, y: y + 6 + reach * 2.5))
+            canvas.setFillColor(ink.cgColor)
+            canvas.addPath(path)
+            canvas.fillPath()
+            guard !glows else { return }
+            canvas.saveGState()
+            canvas.addPath(path)
+            canvas.clip()
+            fill(canvas, around(50, y + 7 + reach * 1.25, reach * 0.6, reach * 0.45), UIColor(red: 1, green: 0.45, blue: 0.5, alpha: 1))
+            canvas.restoreGState()
+        }
+        func lens(_ x: CGFloat) -> CGPath { CGPath(roundedRect: around(x, y + 0.4, 7.6 * width, 6.4), cornerWidth: 4.2, cornerHeight: 4.2, transform: nil) }
+
+        if playful, face != .shy { blush() }
+        let left = 50 - gap, right = 50 + gap
+        switch face {
+        case .smile:
+            eye(left, y); eye(right, y); smile()
+        case .grin:
+            eye(left, y - 0.5); eye(right, y - 0.5); laugh(6)
+        case .wink:
+            eye(left, y); curve(right, y + 1, 4.4, -5, 2.3); smile(4.2)
+        case .calm:
+            curve(left, y - 0.5, 4.4, 4.6, 2.3); curve(right, y - 0.5, 4.4, 4.6, 2.3); smile()
+        case .curious:
+            eye(left, y - 0.5, 1.22, look: CGPoint(x: 0, y: -0.4)); eye(right, y - 0.5, 1.22, look: CGPoint(x: 0, y: -0.4))
+            curve(right, y - 9.5, 3.6, -2.4, 1.8)
+            canvas.setFillColor(ink.cgColor)
+            canvas.fillEllipse(in: around(50, y + 8.6, 1.9, 2.3))
+        case .focused:
+            eye(left, y + 0.6); eye(right, y + 0.6)
+            line(2.3) { $0.move(to: CGPoint(x: left - 4.4, y: y - 8)); $0.addLine(to: CGPoint(x: left + 4, y: y - 5.4)) }
+            line(2.3) { $0.move(to: CGPoint(x: right + 4.4, y: y - 8)); $0.addLine(to: CGPoint(x: right - 4, y: y - 5.4)) }
+            curve(50, y + 8.6, 3.2, 0.6, 1.9)
+        case .shy:
+            blush(0.75)
+            curve(left, y + 1.2, 4.2, -5.4, 2.3); curve(right, y + 1.2, 4.2, -5.4, 2.3); smile(3)
+        case .glasses:
+            eye(left, y + 0.4, 0.86); eye(right, y + 0.4, 0.86)
+            for x in [left, right] {
+                canvas.setFillColor(UIColor(white: 1, alpha: glows ? 0.06 : 0.16).cgColor)
+                canvas.addPath(lens(x))
+                canvas.fillPath()
+                line(1.7) { $0.addPath(lens(x)) }
+            }
+            curve(50, y - 0.6, max(gap - 7.6 * width, 1.6), -1.6, 1.7)
+            curve(50, y + 9.6, 3.4, 3, 1.9)
+        case .shades:
+            curve(50, y - 2.6, max(gap - 7.6 * width, 1.6) + 1, -0.8, 2.6)
+            for x in [left, right] {
+                let shape = CGMutablePath()
+                shape.move(to: CGPoint(x: x - 8 * width, y: y - 5))
+                shape.addLine(to: CGPoint(x: x + 8 * width, y: y - 5))
+                shape.addQuadCurve(to: CGPoint(x: x, y: y + 6.4), control: CGPoint(x: x + 7.6 * width, y: y + 6))
+                shape.addQuadCurve(to: CGPoint(x: x - 8 * width, y: y - 5), control: CGPoint(x: x - 7.6 * width, y: y + 6))
+                line(1.6) { $0.addPath(shape) }
+                canvas.saveGState()
+                canvas.setFillColor((glows ? UIColor(white: 0.05, alpha: 1) : self.ink).cgColor)
+                canvas.addPath(shape)
+                canvas.fillPath()
+                canvas.addPath(shape)
+                canvas.clip()
+                // The window, as on the stone.
+                canvas.setFillColor(UIColor(white: 1, alpha: 0.34).cgColor)
+                canvas.move(to: CGPoint(x: x - 5, y: y - 6)); canvas.addLine(to: CGPoint(x: x - 1, y: y - 6)); canvas.addLine(to: CGPoint(x: x - 5.4, y: y + 6)); canvas.addLine(to: CGPoint(x: x - 9.4, y: y + 6))
+                canvas.fillPath()
+                canvas.restoreGState()
+            }
+            line(1.9) { $0.move(to: CGPoint(x: 46.8, y: y + 9.6)); $0.addQuadCurve(to: CGPoint(x: 54, y: y + 8.4), control: CGPoint(x: 51.5, y: y + 11.4)) }
+        case .starry:
+            for x in [left, right] {
+                let star = CGMutablePath()
+                for i in 0..<10 {
+                    let angle = -CGFloat.pi / 2 + CGFloat(i) * .pi / 5, reach: CGFloat = i % 2 == 0 ? 6 * size : 2.9 * size
+                    let point = CGPoint(x: x + cos(angle) * reach, y: y + sin(angle) * reach)
+                    if i == 0 { star.move(to: point) } else { star.addLine(to: point) }
+                }
+                star.closeSubpath()
+                line(1.4) { $0.addPath(star) }
+                canvas.setFillColor(ink.cgColor)
+                canvas.addPath(star)
+                canvas.fillPath()
+                if !glows { fill(canvas, around(x + 1, y - 1.2, 1.2, 1.2), .white) }
+            }
+            laugh(5)
+        case .sleepy:
+            curve(left, y, 4.2, 2.2, 2.3); curve(right, y, 4.2, 2.2, 2.3)
+            canvas.setFillColor(ink.cgColor)
+            canvas.fillEllipse(in: around(50, y + 8.4, 2.1, 1.6))
+        case .cat:
+            eye(left, y); eye(right, y)
+            line(1.9) {
+                $0.move(to: CGPoint(x: 44.6, y: y + 6.6)); $0.addQuadCurve(to: CGPoint(x: 50, y: y + 6.6), control: CGPoint(x: 47.4, y: y + 11))
+                $0.addQuadCurve(to: CGPoint(x: 55.4, y: y + 6.6), control: CGPoint(x: 52.6, y: y + 11))
+            }
+            for side in [-1, 1] as [CGFloat] {
+                for (rise, slope) in [(4.6, -0.8), (7.6, 0.8)] as [(CGFloat, CGFloat)] {
+                    line(1.2) { $0.move(to: CGPoint(x: 50 + side * (gap + 5), y: y + rise)); $0.addLine(to: CGPoint(x: 50 + side * (gap + 10.5), y: y + rise + slope)) }
+                }
+            }
+        }
+    }
+
+    /// Cut into the stone: dark on a pale gem, white on the rest.
+    private static func symbol(_ canvas: CGContext, _ name: String, _ look: GemLook, on stone: SIMD3<Float>, bright: SIMD3<Float>) {
+        guard let image = UIImage(named: "GemSymbols/\(name)") else { return }
+        let (y, width) = place(look.shape), side: CGFloat = (look.shape == .stack ? 17 : 27) * width
+        func put(_ tint: UIColor, _ drop: CGFloat) {
+            image.withTintColor(tint, renderingMode: .alwaysOriginal).draw(in: CGRect(x: 50 - side / 2, y: y + 1 - side / 2 + drop, width: side, height: side))
+        }
+        if look.style == .obsidian { return put(colour(bright), 0) }
+        let pale = luminance(stone) > 0.72
+        put(pale ? UIColor(white: 1, alpha: 0.5) : UIColor(white: 0, alpha: 0.35), 1)
+        put(pale ? ink : .white, 0)
+    }
+
+    private static func shadow(_ canvas: CGContext) {
+        guard let gradient = CGGradient(colorsSpace: nil, colors: [UIColor(white: 0, alpha: 0.34).cgColor, UIColor(white: 0, alpha: 0).cgColor] as CFArray, locations: nil) else { return }
+        canvas.saveGState()
+        canvas.translateBy(x: 50, y: 94)
+        canvas.scaleBy(x: 27, y: 4.2)
+        canvas.drawRadialGradient(gradient, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: 1, options: [])
+        canvas.restoreGState()
+    }
+
+    private static func twinkle(_ canvas: CGContext, at c: CGPoint) {
+        let r: CGFloat = 5.5, path = CGMutablePath()
+        path.move(to: CGPoint(x: c.x, y: c.y - r))
+        for end in [CGPoint(x: c.x + r, y: c.y), CGPoint(x: c.x, y: c.y + r), CGPoint(x: c.x - r, y: c.y), CGPoint(x: c.x, y: c.y - r)] { path.addQuadCurve(to: end, control: c) }
+        canvas.addPath(path)
+        canvas.setFillColor(UIColor.white.cgColor)
+        canvas.setStrokeColor(UIColor(white: 0, alpha: 0.18).cgColor)
+        canvas.setLineWidth(0.5)
+        canvas.drawPath(using: .fillStroke)
+    }
+}
