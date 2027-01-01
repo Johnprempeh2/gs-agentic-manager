@@ -58,6 +58,8 @@ enum WhatsNew {
     /// The best of each build, in a line; the update log has everything. A test
     /// fails once this falls ten builds behind.
     static let all: [Entry] = [
+        Entry(build: 224, symbol: "switch.2", title: "Any page from Control Centre",
+              detail: "Add Open a page and choose where it goes: New task, Clients, Your sales and more.", link: .link(.open("gsam://settings/widgets"))),
         Entry(build: 223, symbol: "calendar.badge.clock", title: "Move a late deal in one tap",
               detail: "Give it a new closing date from the list. For a quiet one, write down the call there.", link: .link(.open("gsam://page/dealWatch"))),
         Entry(build: 222, symbol: "checkmark.circle", title: "Settle a late goal in one tap",

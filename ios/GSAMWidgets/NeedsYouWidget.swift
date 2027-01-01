@@ -15,6 +15,7 @@ struct GSAMWidgetBundle: WidgetBundle {
         NewsWidget()
         AskLeadControl()
         PlayBriefingControl()
+        OpenPageControl()
         AgentLiveActivity()
     }
 }
