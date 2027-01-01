@@ -161,6 +161,12 @@ or partial ports, so git cannot tell what we already have. Three records do:
   `Upstream-Commit: <sha> partial` (only some of it). Use the upstream sha, 9
   or more characters. When the rest of a partial commit is taken later, that
   commit says `taken`; if the rest is skipped, add a skip line.
+  When the rest is not in our tree, the port adds its skip line in the same
+  pull request. The pending list prints `Partial undecided: N, oldest X days.`
+  and shows each open rest with `partial since <date>`, the day our newest port
+  landed. A rest that misses 2 Monday syncs gets `[due for a decision]` and
+  goes back to Beacon once for take or skip. A skip gets a skip line; a take
+  gets a line in `doc/upstream-adapt.txt` and then follows the adapt rule.
   A port from an **open** upstream pull request uses
   `Upstream-PR: #<PR> taken|partial` instead: upstream merges the PR later as
   a new squash commit, and the script matches it by the `(#<PR>)` at the end

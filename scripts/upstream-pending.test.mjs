@@ -160,7 +160,11 @@ test("full list and --count give the same output as before the one-pass walk", (
     const names = Object.entries(up).map(([key, sha]) => [sha.slice(0, 7), key]);
     const tidy = (out) => {
       for (const [short, key] of names) out = out.replaceAll(short, `<${key}>`);
-      return out.replace(/^(<\w+>) \d{4}-\d{2}-\d{2} /gm, "$1 D ").replace(/^(Upstream) \S+ vs .*$|^(Synced to:) .*$/gm, "$1$2 ...");
+      return out
+        .replace(/^(<\w+>) \d{4}-\d{2}-\d{2} /gm, "$1 D ")
+        // The fixture's port has today's date, so its age against --today moves.
+        .replace(/^(Partial undecided: 1, oldest) -?\d+ days/m, "$1 N days").replace(/(partial since) \d{4}-\d{2}-\d{2}/g, "$1 D")
+        .replace(/^(Upstream) \S+ vs .*$|^(Synced to:) .*$/gm, "$1$2 ...");
     };
     const args = ["--base", base, "--main", "main", "--today", "2026-12-05"];
     const out = runEnv(dir, env, ...args, "--clash", "--advisories", "--sorted", sorted);
@@ -172,6 +176,7 @@ test("full list and --count give the same output as before the one-pass walk", (
         "Upstream commits: 12. Pending: 7. Partial: 1.",
         "Unsorted: 5.",
         "Carried adapt: 1, oldest 15 days.",
+        "Partial undecided: 1, oldest N days.",
         "",
         "## Security-looking (4)",
         "<security> D fix(tool-access): enforce stored grant restrictions (#6)  [clean]",
@@ -185,7 +190,7 @@ test("full list and --count give the same output as before the one-pass walk", (
         "<moved> D refactor: move h (no PR)  [conflict: k]",
         "",
         "## Partial (rest not yet taken or skipped) (1)",
-        "<partial> D fix(agents): partly taken (#2)  [clean]",
+        "<partial> D fix(agents): partly taken (#2)  partial since D  [clean]",
         "",
         "## Advisories (1 upstream: 0 new, 0 changed, 1 open)",
         "OPEN GHSA-gggg-gggg-gggg high 2026-04-16T00:00:00Z Named",
