@@ -2287,9 +2287,11 @@ describe.sequential("agent permission routes", () => {
       .send({ canCreateAgents: false, canAssignTasks: true, canConfigureAgents: true, canChangeSkills: false }));
 
     expect(res.status).toBe(200);
+    // canConfigureAgents is saved too, so startup reconcile honours it (upstream #28316).
     expect(mockAgentService.updatePermissions).toHaveBeenCalledWith(agentId, {
       canCreateAgents: false,
       canAssignTasks: true,
+      canConfigureAgents: true,
     });
     expect(mockAccessService.setPrincipalPermission).toHaveBeenCalledWith(
       companyId, "agent", agentId, "agents:configure", true, "board-user",

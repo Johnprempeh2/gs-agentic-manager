@@ -5325,8 +5325,9 @@ export function agentRoutes(
       await assertBoardCanManageAgentsForCompany(req, existing.companyId);
     }
 
+    // canConfigureAgents stays in permissionFlags so a revocation is saved on
+    // the agent and the root agent's default grants keep it off (upstream #28316).
     const {
-      canConfigureAgents,
       canChangeSkills,
       canContributeMemory,
       canApproveMemory,
@@ -5406,7 +5407,7 @@ export function agentRoutes(
     }
     const grantedByUserId = req.actor.type === "board" ? (req.actor.userId ?? null) : null;
     const changeGrants: Array<[PermissionKey, boolean | undefined]> = [
-      ["agents:configure", canConfigureAgents],
+      ["agents:configure", req.body.canConfigureAgents],
       ["skills:create", canChangeSkills],
     ];
     for (const [permissionKey, enabled] of changeGrants) {
@@ -5518,7 +5519,7 @@ export function agentRoutes(
         canCreateAgents: agent.permissions?.canCreateAgents ?? false,
         canCreateSkills: agent.permissions?.canCreateSkills ?? true,
         canAssignTasks: effectiveCanAssignTasks,
-        ...(typeof canConfigureAgents === "boolean" ? { canConfigureAgents } : {}),
+        ...(typeof req.body.canConfigureAgents === "boolean" ? { canConfigureAgents: req.body.canConfigureAgents } : {}),
         ...(typeof canChangeSkills === "boolean" ? { canChangeSkills } : {}),
         trustPreset: agent.permissions?.trustPreset ?? "standard",
       },

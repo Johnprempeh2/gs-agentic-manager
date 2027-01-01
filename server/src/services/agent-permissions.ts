@@ -3,6 +3,7 @@ import { LOW_TRUST_REVIEW_PRESET } from "@greatstone/shared";
 export type NormalizedAgentPermissions = Record<string, unknown> & {
   canCreateAgents: boolean;
   canCreateSkills: boolean;
+  canConfigureAgents: boolean;
 };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -47,6 +48,9 @@ export function defaultAgentPermissions(
     // authority, so reads report what enforcement allows.
     canCreateAgents: (options?.context === "create" || options?.role === "ceo") && options?.lowTrust !== true,
     canCreateSkills: true,
+    // A saved false is the board's revocation of agents:configure; the root
+    // agent's default grants must not put it back (upstream #28316).
+    canConfigureAgents: true,
   };
 }
 
@@ -112,5 +116,9 @@ export function normalizeAgentPermissions(
       typeof record.canCreateSkills === "boolean"
         ? record.canCreateSkills
         : defaults.canCreateSkills,
+    canConfigureAgents:
+      typeof record.canConfigureAgents === "boolean"
+        ? record.canConfigureAgents
+        : defaults.canConfigureAgents,
   };
 }
