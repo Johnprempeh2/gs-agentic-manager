@@ -185,11 +185,11 @@ extension PerfHarnessTests {
         let today = LaunchProbe.todayBodies
         try await Task.sleep(for: .seconds(1.5))
         // Alone this is 0. In the full run other tests poke shared state Home
-        // watches (settings, NotificationRouter), so a few redraws are noise;
-        // the hang was hundreds a second.
+        // watches (settings, NotificationRouter): 14 to 20 redraws with 1,215
+        // tests. The hang was hundreds a second.
         print("launchSettles: home \(LaunchProbe.homeBodies - settled), today \(LaunchProbe.todayBodies - today) more bodies in 1.5 s")
         #expect(settled > 0, "Home never drew")
-        #expect(LaunchProbe.homeBodies - settled < 20, "Home kept redrawing: \(LaunchProbe.homeBodies - settled) bodies in 1.5 s")
-        #expect(LaunchProbe.todayBodies - today < 20, "Today kept redrawing: \(LaunchProbe.todayBodies - today) bodies in 1.5 s")
+        #expect(LaunchProbe.homeBodies - settled < 60, "Home kept redrawing: \(LaunchProbe.homeBodies - settled) bodies in 1.5 s")
+        #expect(LaunchProbe.todayBodies - today < 60, "Today kept redrawing: \(LaunchProbe.todayBodies - today) bodies in 1.5 s")
     }
 }

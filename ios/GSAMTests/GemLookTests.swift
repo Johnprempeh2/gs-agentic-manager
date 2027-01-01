@@ -58,6 +58,18 @@ struct GemLookTests {
         #expect(Set(GemLook.palettes.map(\.id)).count == 25 && GemLook.symbols.count == 41)
     }
 
+    /// Only a face can sleep, and the look it was given is kept for the picker and for shared pictures.
+    @Test func aPausedAgentSleeps() {
+        func agent(_ status: String, _ url: String) -> Agent { Agent(id: "a", name: "A", title: nil, role: nil, status: status, reportsTo: nil, avatarUrl: url) }
+        func shown(_ agent: Agent) -> GemLook? { agent.avatarPath.flatMap(GemLook.init(path:)) }
+        let smiling = GemLook(palette: "gs-lime", shape: .heart), mail = GemLook(palette: "gs-lime", shape: .heart, front: .symbol("mail"))
+        #expect(shown(agent("idle", smiling.path)) == smiling)
+        #expect(shown(agent("paused", smiling.path)) == GemLook(palette: "gs-lime", shape: .heart, front: .face(.sleepy)))
+        #expect(agent("paused", smiling.path).awakePath.flatMap(GemLook.init(path:)) == smiling)
+        #expect(shown(agent("paused", mail.path)) == mail)
+        #expect(agent("paused", "/api/assets/1/content").avatarPath?.hasPrefix("/api/assets/1/content") == true)
+    }
+
     /// Two looks must not share a picture, and the same look is drawn once.
     @Test func eachLookIsKeptOnce() async {
         let cache = AvatarCache(), heart = GemLook(palette: "gs-lime", shape: .heart), oval = GemLook(palette: "gs-lime", shape: .oval)

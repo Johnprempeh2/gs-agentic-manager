@@ -147,8 +147,16 @@ struct Agent: Decodable, Equatable, Identifiable, Sendable, OrgMember {
     var pauseReason: String? = nil
     var lastHeartbeatAt: Date? = nil
 
-    /// The gem at a phone-friendly size; the API's URL asks for 512px.
+    /// The agent as it is now: a paused one's gem sleeps.
     var avatarPath: String? {
+        guard status == "paused", var look = avatarUrl.flatMap(GemLook.init(path:)), case .face = look.front else { return awakePath }
+        look.front = .face(.sleepy)
+        return look.path
+    }
+
+    /// The look it was given, for a picture that is kept or shared. The gem at
+    /// a phone-friendly size; the API's URL asks for 512px.
+    var awakePath: String? {
         guard let avatarUrl, var parts = URLComponents(string: avatarUrl) else { return nil }
         parts.queryItems = [URLQueryItem(name: "size", value: "96"), URLQueryItem(name: "scale", value: "2")]
         return parts.string
