@@ -201,7 +201,7 @@ struct SettingsView: View {
                 GSAdaptiveStack {
                     GSAdaptiveStack(spacing: GS.Space.s) {
                         if Faces.shared.path(company.id) == nil { Image(systemName: "building.2").accessibilityHidden(true) } else { CompanyLogo(id: company.id, name: company.name) }
-                        Text(company.name)
+                        Text(company.shownName)
                     }
                     .font(GS.font(.subheadline, .semibold))
                     .foregroundStyle(GS.foreground)

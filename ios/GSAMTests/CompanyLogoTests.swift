@@ -56,6 +56,31 @@ struct CompanyLogoTests {
         #expect(Faces.shared.path("logo-c1") == "/api/assets/l1/content")
         _ = try await client.companyDetail(id: "logo-c1")
         #expect(Faces.shared.path("logo-c1") == nil)
+        transport.on("PATCH /api/companies/logo-c1", json: #"{"id":"logo-c1","name":"Fernway Ltd","logoUrl":null}"#)
+        _ = try await client.updateCompany(id: "logo-c1", ["name": .string("Fernway Ltd")])
+        #expect(Faces.shared.name("logo-c1") == "Fernway Ltd")
+    }
+
+    @Test func aVisitorPutsTheirCompanyOnTheSample() async throws {
+        let sample = GSAMClient(baseURL: SampleCompany.address, token: "sample", transport: SampleServer(now: { .now }, logo: nil))
+        #expect(try await sample.companies().first?.logoUrl == nil)
+        let png = try #require(logo(0x12305C).pngData()), upload = try #require(ChatUpload.logo(png))
+        try await sample.setCompanyLogo(id: "harbour", upload)
+        let path = try #require(try await sample.companyDetail(id: "harbour").logoUrl)
+        #expect(try await sample.imageData(path: path) == upload.data)
+        #expect(try await sample.updateCompany(id: "harbour", ["name": .string("Fernway"), "logoAssetId": .null]).logoUrl == nil)
+        #expect(try await sample.companies().first?.name == "Fernway")
+        // The one from the first look is there from the start.
+        let worn = GSAMClient(baseURL: SampleCompany.address, token: "sample", transport: SampleServer(now: { .now }, logo: upload.data))
+        let first = try #require(try await worn.companies().first?.logoUrl)
+        #expect(try await worn.imageData(path: first) == upload.data)
+    }
+
+    @Test func aNewNameShowsBeforeTheListIsReadAgain() {
+        let company = Company(id: "logo-c2", name: "Old name", issuePrefix: "OLD")
+        #expect(company.shownName == "Old name")
+        Faces.shared.keep([("logo-c2", "New name", nil)])
+        #expect(company.shownName == "New name")
     }
 
     /// Both pictures people share, with the customer's own logo and without one.

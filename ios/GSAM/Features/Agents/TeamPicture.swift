@@ -131,7 +131,7 @@ struct TeamPictureSheet: View {
         self.client = client
         let first = rows.first?.company
         _companyId = State(initialValue: first?.id ?? "")
-        _picture = State(initialValue: TeamPicture(company: first?.name ?? "", members: TeamPicture.members(rows, companyId: first?.id ?? ""), logo: Faces.shared.path(first?.id)))
+        _picture = State(initialValue: TeamPicture(company: first?.shownName ?? "", members: TeamPicture.members(rows, companyId: first?.id ?? ""), logo: Faces.shared.path(first?.id)))
     }
 
     /// A team that is only an example: nothing to ask a server for.
@@ -191,7 +191,7 @@ struct TeamPictureSheet: View {
             if title.count > TeamPicture.longestTitle { picture.title = String(title.prefix(TeamPicture.longestTitle)) }
         }
         .onChange(of: companyId) { _, id in
-            picture.company = companies.first { $0.id == id }?.name ?? ""
+            picture.company = companies.first { $0.id == id }?.shownName ?? ""
             picture.members = TeamPicture.members(rows, companyId: id)
             picture.logo = Faces.shared.path(id)
             images = nil

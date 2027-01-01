@@ -9,11 +9,17 @@ enum SampleCompany {
     /// `.invalid` can never be a real address, so nothing could reach a server even by mistake.
     static let address = URL(string: "https://sample.gsam.invalid")!
 
+    /// Its one company, as in `SampleCompany.json`.
+    static let id = "harbour"
+
     /// Set by `SessionStore`, for the code that acts outside the app's own screens.
     nonisolated(unsafe) static var isOpen = false
 
+    /// The visitor's own logo, chosen in the first look: the sample opens with it, and it is forgotten on the way out.
+    nonisolated(unsafe) static var logo: Data?
+
     /// The settings that mean something with no server behind them (the tour asks for alerts, so not that one).
-    static let settings: Set<String> = ["appearance", "whatsnew", "lead", "updateLog", "about", "support"]
+    static let settings: Set<String> = ["appearance", "whatsnew", "company", "lead", "updateLog", "about", "support"]
 }
 
 extension Session {
@@ -56,13 +62,13 @@ actor SampleServer: HTTPTransport {
     /// When the person last read what the agents did: half a day ago when the sample opens.
     private var visited: Date
     private var made = 100
-    /// Photos chosen for agents.
+    /// Photos chosen for agents, and the company's logo.
     private var photos: [String: Data] = [:]
 
     private static let me = "sam"
     private static let missing = "This part is not in the sample company. It works in your own GSAM."
 
-    init(now: @escaping @Sendable () -> Date = { Date() }, did: @escaping @Sendable (SampleGuide.Step) -> Void = { _ in }) {
+    init(now: @escaping @Sendable () -> Date = { Date() }, did: @escaping @Sendable (SampleGuide.Step) -> Void = { _ in }, logo: Data? = SampleCompany.logo) {
         self.now = now
         self.did = did
         let start = now()
@@ -70,6 +76,11 @@ actor SampleServer: HTTPTransport {
         let file = Bundle.main.url(forResource: "SampleCompany", withExtension: "json").flatMap { try? Data(contentsOf: $0) } ?? Data("{}".utf8)
         data = Self.dated((try? JSONSerialization.jsonObject(with: file)) ?? [:], from: start) as? Row ?? [:]
         cards = data["cards"] as? [Row] ?? []
+        if let logo, var companies = data["companies"] as? [Row], !companies.isEmpty {
+            photos["logo"] = logo
+            companies[0]["logoUrl"] = "/api/assets/logo/content"
+            data["companies"] = companies
+        }
         for (index, row) in (data["finished"] as? [[Any]] ?? []).enumerated() {
             let at = Self.stamp(start.addingTimeInterval(-60 * ((row[3] as? NSNumber)?.doubleValue ?? 0)))
             tasks.append(Self.task(["n": 61 + index, "title": row[0], "status": "done", "agent": row[1], "project": row[2], "at": at, "completedAt": at, "priority": "medium"]))
@@ -95,11 +106,12 @@ actor SampleServer: HTTPTransport {
             return Self.reply(200, Data((file["body"] as? String ?? "").utf8), url, type: "text/markdown")
         }
         if call.id(0) == "assets", let photo = photos[call.id(1)] { return Self.reply(200, photo, url, type: "image/jpeg") }
-        // The one file in the form: a JPEG, from its first bytes to the line before the closing boundary.
-        if call.method == "POST", call.parts.suffix(2) == ["assets", "images"], let body = request.httpBody, let start = body.range(of: Data([0xFF, 0xD8, 0xFF])),
-           let end = body.range(of: Data("\r\n--".utf8), options: .backwards, in: start.lowerBound..<body.endIndex) {
+        // The one file in the form: a JPEG or a PNG, from its first bytes to the line before the closing boundary.
+        if call.method == "POST", call.parts.suffix(2) == ["assets", "images"] || call.parts.last == "logo", let body = request.httpBody,
+           let start = [Data([0xFF, 0xD8, 0xFF]), Data([0x89, 0x50, 0x4E, 0x47])].compactMap({ body.range(of: $0)?.lowerBound }).min(),
+           let end = body.range(of: Data("\r\n--".utf8), options: .backwards, in: start..<body.endIndex) {
             made += 1
-            photos["photo-\(made)"] = body[start.lowerBound..<end.lowerBound]
+            photos["photo-\(made)"] = body[start..<end.lowerBound]
             return Self.reply(201, Self.json(["assetId": "photo-\(made)"]), url)
         }
         guard let answer = answer(call) else { return Self.reply(404, Self.json(["error": Self.missing]), url) }
@@ -122,7 +134,13 @@ actor SampleServer: HTTPTransport {
         default: break
         }
         switch shape {
-        case "PATCH companies/*": set("companies", call.id(1), call.body); return row("companies", call.id(1))
+        case "GET companies/*": return row("companies", call.id(1))
+        case "PATCH companies/*":
+            var fields = call.body
+            if let logo = fields["logoAssetId"] { fields["logoUrl"] = (logo as? String).map { "/api/assets/\($0)/content" as Any } ?? NSNull() }
+            if fields["logoAssetId"] is String || fields["name"] is String { did(.brand) }
+            set("companies", call.id(1), fields)
+            return row("companies", call.id(1))
         case "GET companies/*/agents": return rows("agents")
         case "GET companies/*/default-chat-agent": return [:] as Row
         case "GET companies/*/user-directory":

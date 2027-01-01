@@ -73,7 +73,7 @@ final class SessionStore {
         outbox: Outbox? = nil,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         protectedDataAvailable: @escaping @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable },
-        sampleOpened: @escaping @MainActor (Bool) -> Void = { SampleCompany.isOpen = $0; SampleGuide.shared.reset() }
+        sampleOpened: @escaping @MainActor (Bool) -> Void = { SampleCompany.isOpen = $0; if !$0 { SampleCompany.logo = nil }; SampleGuide.shared.reset() }
     ) {
         self.sampleOpened = sampleOpened
         self.protectedDataAvailable = protectedDataAvailable

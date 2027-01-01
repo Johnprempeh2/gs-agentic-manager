@@ -25,14 +25,18 @@ struct CompanyDetail: Decodable, Equatable, Sendable {
 
 extension GSAMClient {
     func companyDetail(id: String) async throws -> CompanyDetail {
-        let company: CompanyDetail = try await send("GET", "/api/companies/\(id)")
+        await shown(try await send("GET", "/api/companies/\(id)"))
+    }
+
+    /// Its name and logo, as just read or saved, everywhere the app shows them.
+    private func shown(_ company: CompanyDetail) async -> CompanyDetail {
         await Faces.shared.keep([(company.id, company.name, company.logoUrl)])
         return company
     }
 
     /// Any of the fields the website's company page saves.
     func updateCompany(id: String, _ fields: [String: JSONValue]) async throws -> CompanyDetail {
-        try await change("PATCH", "/api/companies/\(id)", fields)
+        await shown(try await change("PATCH", "/api/companies/\(id)", fields))
     }
 
     /// The company's monthly budget, through the budget endpoint so the
@@ -189,6 +193,12 @@ private struct CompanyForm: View {
         }
         .settingsErrors(runner)
 
+        // The sample company has a name and a logo, and no rules of its own.
+        if !SampleCompany.isOpen { rules }
+    }
+
+    @ViewBuilder
+    private var rules: some View {
         SettingsSection {
             SettingsSwitch(title: "Board approves new hires", isOn: company.requireBoardApprovalForNewAgents ?? false, runner: runner) { on in
                 _ = try await client.updateCompany(id: company.id, ["requireBoardApprovalForNewAgents": .bool(on)])
