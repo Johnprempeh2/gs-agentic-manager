@@ -578,6 +578,18 @@ enum SharedKeychain {
     }
 }
 
+/// Small pictures for the Lock Screen activity, which cannot load any: by agent
+/// id, the lead's under "lead". The app keeps them beside the sign-in and
+/// removes them on sign out.
+enum WorkerFaces {
+    static let service = "com.greatstone.gsam.faces"
+    static let lead = "lead"
+
+    static func read() -> [String: Data] {
+        SharedKeychain.read(service).flatMap { try? JSONDecoder().decode([String: Data].self, from: $0) } ?? [:]
+    }
+}
+
 // MARK: Projects widget
 
 /// What the Projects widget shows: up to four projects the app picked when

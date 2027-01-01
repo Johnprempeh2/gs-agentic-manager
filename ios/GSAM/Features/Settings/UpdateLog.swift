@@ -68,6 +68,7 @@ enum UpdateLog {
               changes: [
                   "Ten minutes after an agent stops on a problem you get an alert, and the alert has Try again. It comes with the next update of your GSAM.",
                   "You can turn it off under Notifications, and the same agent is not mentioned twice in twelve hours.",
+                  "On the Lock Screen and in the Dynamic Island, agents at work show their own picture instead of a letter.",
               ],
               tags: [.alerts, .team], tryIt: .open("gsam://settings/notifications")),
         Build(builds: 244...244, date: "2027-01-01", headline: "See at a glance how the work went",

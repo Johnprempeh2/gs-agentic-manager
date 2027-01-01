@@ -74,9 +74,12 @@ import UserNotifications
 
     @Test func registersReplyAndServerDecisionCategories() {
         let categories = Dictionary(uniqueKeysWithValues: DecisionAlerts.allCategories.map { ($0.identifier, $0) })
-        #expect(Set(categories.keys) == ["DECISION:Approve", "GSAM_DECISION", "GSAM_DECISION_REVIEW", "GSAM_AGENT_MESSAGE", MeetingReminder.categoryId])
+        #expect(Set(categories.keys) == ["DECISION:Approve", "GSAM_DECISION", "GSAM_DECISION_REVIEW", "GSAM_AGENT_MESSAGE", "GSAM_AGENT_STUCK", MeetingReminder.categoryId])
         #expect(categories["GSAM_DECISION"]?.actions.map(\.identifier) == ["APPROVE", "NOT_NOW", "OPEN"])
         #expect(categories["GSAM_DECISION"]?.actions.first?.options.contains(.authenticationRequired) == true)
+        let stuck = categories["GSAM_AGENT_STUCK"]?.actions
+        #expect(stuck?.map(\.title) == ["Try again", "Open"])
+        #expect(stuck?.first?.options == .authenticationRequired)
         let reply = categories["GSAM_AGENT_MESSAGE"]?.actions.first as? UNTextInputNotificationAction
         #expect(reply?.identifier == RemotePush.replyAction)
         #expect(reply?.textInputPlaceholder == "Reply…")
