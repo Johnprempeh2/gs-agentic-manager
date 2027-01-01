@@ -24,9 +24,9 @@ struct TeamLooks: Hashable {
         while lap % palettes.count != 0 { lap += shapes.count }
         var looks: [String: GemLook] = [:]
         for (index, row) in team.enumerated() {
-            let old = GemLook(picture: row.agent.avatarUrl)?.front ?? .face(.smile)
+            let now = GemLook(picture: row.agent.avatarUrl), old = now?.front ?? .face(.smile)
             looks[row.id] = GemLook(palette: palettes[(index + index / lap) % palettes.count].id, style: styles[index % styles.count], shape: shapes[index % shapes.count],
-                                    front: newFaces ? GemLook.front(instead: old, newer: newer, face: faces[index % faces.count]) : old)
+                                    front: newFaces ? GemLook.front(instead: old, newer: newer, face: faces[index % faces.count]) : old, wears: now?.wears)
         }
         return looks
     }

@@ -6,9 +6,11 @@ enum GemArt {
     private static let full = 512
 
     /// Four planes: light through the stone, which way it leans, the shine on top, and the shape.
-    private static func planes(_ shape: GemLook.Shape) -> [UInt8]? {
-        guard let url = Bundle.main.url(forResource: shape.rawValue, withExtension: "gem"), let packed = try? Data(contentsOf: url),
-              let data = try? (packed as NSData).decompressed(using: .zlib), data.length == full * full * 4 else { return nil }
+    private static func planes(_ shape: GemLook.Shape) -> [UInt8]? { planes(shape.rawValue, "gem", count: 4) }
+
+    static func planes(_ name: String, _ kind: String, count: Int) -> [UInt8]? {
+        guard let url = Bundle.main.url(forResource: name, withExtension: kind), let packed = try? Data(contentsOf: url),
+              let data = try? (packed as NSData).decompressed(using: .zlib), data.length == full * full * count else { return nil }
         return [UInt8](data as Data)
     }
 
@@ -17,14 +19,16 @@ enum GemArt {
         guard let colours = GemLook.colours(look.palette), let planes = planes(look.shape),
               let stone = stone(look, a: colours.a, b: colours.b, planes: planes, full: full, half: side <= full / 2) else { return nil }
         let bright = luminance(colours.a) >= luminance(colours.b) ? colours.a : colours.b
+        let worn = look.wears.flatMap { Self.planes("wear-\($0)", "hat", count: 5) }.flatMap { Self.worn(look, planes: $0, full: full) }
         return draw(side) { canvas in
             behind(canvas, look, bright: bright)
             if look.style == .badge {
+                let (scale, middle) = badge(look)
                 canvas.translateBy(x: 50, y: 50)
-                canvas.scaleBy(x: 0.72, y: 0.72)
-                canvas.translateBy(x: -50, y: -53)
+                canvas.scaleBy(x: scale, y: scale)
+                canvas.translateBy(x: -50, y: -middle)
             }
-            UIImage(cgImage: stone).draw(in: CGRect(x: 0, y: 0, width: 100, height: 100))
+            dress(canvas, stone, look, worn)
             front(canvas, look, colours, bright: bright, blinks: blinks)
             twinkle(canvas, look)
         }
@@ -63,13 +67,16 @@ enum GemArt {
         }
     }
 
+    /// How much smaller a stone is in its badge, and what comes in the middle.
+    static func badge(_ look: GemLook) -> (scale: CGFloat, middle: CGFloat) { look.wears == nil ? (0.72, 53) : (0.8, 50) }
+
     static func front(_ look: GemLook) -> UIImage {
         let (a, b) = GemLook.colours(look.palette) ?? (.zero, .zero)
         return draw(full) { front($0, look, (a, b), bright: luminance(a) >= luminance(b) ? a : b) }
     }
 
     /// A square picture, 100 by 100 to draw on.
-    private static func draw(_ side: Int, _ work: (CGContext) -> Void) -> UIImage {
+    static func draw(_ side: Int, _ work: (CGContext) -> Void) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { context in
@@ -89,6 +96,12 @@ enum GemArt {
     }
 
     private static func front(_ canvas: CGContext, _ look: GemLook, _ colours: (a: SIMD3<Float>, b: SIMD3<Float>), bright: SIMD3<Float>, blinks: Bool = false) {
+        canvas.saveGState()
+        defer { canvas.restoreGState() }
+        if look.wears != nil {
+            canvas.translateBy(x: wearing.minX, y: wearing.minY)
+            canvas.scaleBy(x: wearing.width / 100, y: wearing.height / 100)
+        }
         switch look.front {
         case let .face(chosen): face(canvas, chosen, look, bright: bright, blinks: blinks)
         case let .symbol(name): symbol(canvas, name, look, on: (colours.a + colours.b) / 2, bright: bright)
@@ -162,6 +175,10 @@ enum GemArt {
                 }
             }
         }
+        return picture(pixels, side: side)
+    }
+
+    static func picture(_ pixels: [UInt8], side: Int) -> CGImage? {
         guard let data = CGDataProvider(data: Data(pixels) as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         return CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4, space: space,
                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: data, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
@@ -250,7 +267,7 @@ enum GemArt {
         return sky + (simd_mix(colour, white, half) - sky) * ease(0.6, 1, light) * 0.35
     }
 
-    private static func luminance(_ c: SIMD3<Float>) -> Float { 0.3 * c.x + 0.59 * c.y + 0.11 * c.z }
+    static func luminance(_ c: SIMD3<Float>) -> Float { 0.3 * c.x + 0.59 * c.y + 0.11 * c.z }
     private static func saturate(_ c: SIMD3<Float>, _ amount: Float) -> SIMD3<Float> {
         let grey = SIMD3<Float>(repeating: luminance(c))
         return simd_clamp(grey + (c - grey) * amount, SIMD3(repeating: 0), SIMD3(repeating: 1))
@@ -571,8 +588,9 @@ enum GemArt {
     }
 
     private static func twinkle(_ canvas: CGContext, _ look: GemLook) {
-        guard look.style != .badge, !look.style.glows else { return }
-        let c = switch look.shape { // clear of the stone's own corner, and inside a round frame
+        guard look.style != .badge, !look.style.glows, look.wears != .headphones else { return }
+        let c = switch look.shape { // clear of the stone's own corner and its hat, and inside a round frame
+        case _ where look.wears != nil && look.shape != .shield: CGPoint(x: 87, y: 30)
         case .brilliant: CGPoint(x: 76, y: 20)
         case .cat: CGPoint(x: 86, y: 25)
         case .shield: CGPoint(x: 80, y: 78)
