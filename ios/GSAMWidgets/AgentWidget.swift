@@ -47,6 +47,7 @@ struct AgentWidgetIntent: WidgetConfigurationIntent {
 struct AgentEntry: TimelineEntry {
     let date: Date
     let team: WTeam
+    var keptAt: Date?
     var member: WMember? { team.members.first }
 }
 
@@ -58,11 +59,16 @@ struct AgentProvider: AppIntentTimelineProvider {
     }
 
     func snapshot(for configuration: AgentWidgetIntent, in context: Context) async -> AgentEntry {
-        context.isPreview ? placeholder(in: context) : AgentEntry(date: Date(), team: await WidgetAPI.loadAgent(configuration.agent?.id))
+        context.isPreview ? placeholder(in: context) : await load(configuration.agent?.id, context.family)
     }
 
     func timeline(for configuration: AgentWidgetIntent, in context: Context) async -> Timeline<AgentEntry> {
-        Timeline(entries: [AgentEntry(date: Date(), team: await WidgetAPI.loadAgent(configuration.agent?.id))], policy: W.refresh)
+        Timeline(entries: [await load(configuration.agent?.id, context.family)], policy: W.refresh)
+    }
+
+    private func load(_ agentId: String?, _ family: WidgetFamily) async -> AgentEntry {
+        let (team, keptAt) = await WidgetAPI.kept(family) { await WidgetAPI.loadAgent(agentId) }
+        return AgentEntry(date: Date(), team: team, keptAt: keptAt)
     }
 }
 
@@ -145,7 +151,7 @@ struct AgentView: View {
 
     @ViewBuilder private func content(_ member: WMember) -> some View {
         let agent = member.agent
-        let status = agent.statusLine(task: member.task)
+        let status = W.at(entry.keptAt) + agent.statusLine(task: member.task)
         let label = "\(agent.name). \(status)" + (member.lastMessage.map { ". Last said: \($0)" } ?? "")
         switch family {
         case .accessoryCircular:

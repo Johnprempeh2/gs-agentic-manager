@@ -8,14 +8,21 @@ struct NewsProvider: TimelineProvider {
 
     func getSnapshot(in context: Context, completion: @escaping (NewsEntry) -> Void) {
         if context.isPreview { completion(.sample); return }
-        Task { completion(NewsEntry(date: .now, state: await WidgetAPI.loadNews())) }
+        let family = context.family
+        Task { completion(await load(family)) }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<NewsEntry>) -> Void) {
+        let family = context.family
         Task {
             // News changes about once a day: an hour is often enough.
-            completion(Timeline(entries: [NewsEntry(date: .now, state: await WidgetAPI.loadNews())], policy: .after(.now.addingTimeInterval(3600))))
+            completion(Timeline(entries: [await load(family)], policy: .after(.now.addingTimeInterval(3600))))
         }
+    }
+
+    private func load(_ family: WidgetFamily) async -> NewsEntry {
+        let (state, keptAt) = await WidgetAPI.kept(family) { await WidgetAPI.loadNews() }
+        return NewsEntry(date: .now, state: state, keptAt: keptAt)
     }
 }
 
@@ -41,7 +48,7 @@ extension WidgetAPI {
                 do {
                     let body: Body = try await get("/api/companies/\(company.id)/intelligence/reports", credential, query: ["limit": "6"])
                     if let headline = IntelReportSummary.headline(body.reports ?? [], since: IntelReportSummary.yesterday(now)) { return .news(headline) }
-                } catch let error as URLError where error.code == .badServerResponse { continue }
+                } catch let error as URLError where error.code == .resourceUnavailable { continue }
             }
             return .none
         } catch {
