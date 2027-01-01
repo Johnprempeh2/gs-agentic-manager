@@ -150,7 +150,7 @@ private struct ProfileForm: View {
         .sheet(isPresented: $makingGem) {
             if let companyId {
                 // The phone draws it and keeps it as a photo, so it can be any gem on any server.
-                LookSheet(name: profile.name ?? "You", title: "Your gem", start: .random(shapes: GemLook.Shape.allCases, not: nil), knowsNewer: true, isPerson: true) { look, _ in
+                LookSheet(name: profile.name ?? "You", title: "Your gem", start: .random(newer: true, not: nil), knowsNewer: true, isPerson: true) { look, _ in
                     guard let gem = GemArt.portrait(look)?.jpegData(compressionQuality: 0.9) else { throw GSAMError.unreadableResponse }
                     try await client.setProfilePhoto(profile, companyId: companyId, ChatUpload(data: gem, filename: "gem.jpg", contentType: "image/jpeg"))
                     await reload()

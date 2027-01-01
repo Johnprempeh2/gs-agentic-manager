@@ -10,8 +10,10 @@ struct GemLook: Hashable, Sendable {
 
     /// "Flat" stays the server's drawing: it is meant to be flat.
     enum Style: String, CaseIterable, Sendable {
-        case refined, playful, glass, obsidian, badge
+        case refined, playful, glass, metal, marble, opal, obsidian, badge
         var title: String { self == .refined ? "Classic" : rawValue.capitalized }
+        /// The ones every GSAM server knows.
+        static let first: [Style] = [.refined, .playful, .glass, .obsidian, .badge]
     }
 
     enum Shape: String, CaseIterable, Sendable {
@@ -148,11 +150,12 @@ extension GemLook {
         "/api/agent-avatars/gem-\(isNew ? "v2" : "v1")/\(palette)/\(style.rawValue).\(shape.rawValue)\(isNew ? ".\(front.mark)" : "").rest.png"
     }
 
-    /// Greatstone's own colours, and a shape the agent's server knows.
-    static func random(shapes: [Shape], not old: GemLook?) -> GemLook {
+    /// Greatstone's own colours, and only what the agent's server knows. A first look is a classic one; after that every style comes up.
+    static func random(newer: Bool, not old: GemLook?) -> GemLook {
+        let shapes = newer ? Shape.allCases : Shape.first, styles = old == nil ? [.refined] : newer ? Style.allCases : Style.first
         var look: GemLook
         repeat {
-            look = GemLook(palette: palettes.filter(\.isBrand).randomElement()!.id, style: old?.style ?? .refined, shape: shapes.randomElement()!, front: old?.front ?? .face(.smile))
+            look = GemLook(palette: palettes.filter(\.isBrand).randomElement()!.id, style: styles.randomElement()!, shape: shapes.randomElement()!, front: old?.front ?? .face(.smile))
         } while look == old
         return look
     }

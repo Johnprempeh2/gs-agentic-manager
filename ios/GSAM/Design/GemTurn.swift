@@ -119,7 +119,8 @@ extension GemArt {
                 let start: Int = row * width + view * side
                 planes += grey[start..<start + side]
             }
-            return stone(look, a: colours.a, b: colours.b, planes: planes, full: side, half: false)
+            let degrees = Double(view) * Turned.step - Turned.limit
+            return stone(look, a: colours.a, b: colours.b, planes: planes, full: side, half: false, turned: Float(degrees * .pi / 180))
         }
         guard stones.count == count else { return nil }
         return Turned(look: look, behind: behind(look), stones: stones, front: front(look))

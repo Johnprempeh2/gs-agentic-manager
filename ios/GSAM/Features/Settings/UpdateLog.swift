@@ -64,6 +64,12 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 234...234, date: "2027-01-01", headline: "Gems in metal, marble and opal",
+              changes: [
+                  "Three new styles for an agent's gem, and for your own: polished metal, white marble with veins in your colours, and opal with every colour in it. They go with every shape, colour and face.",
+                  "Surprise me tries other styles too.",
+              ],
+              tags: [.team], tryIt: .open("gsam://page/agents")),
         Build(builds: 233...233, date: "2027-01-01", headline: "Pictures in alerts and in search",
               changes: [
                   "A message alert shows who wrote it: an agent's gem or photo, or your colleague's own picture.",
