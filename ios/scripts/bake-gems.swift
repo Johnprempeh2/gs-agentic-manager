@@ -18,6 +18,9 @@ func outline(_ cut: String) -> [P2] { var p: [P2] = []
     case "pear": p = [[50,13],[59,24],[70,37],[79,52],[78,69],[67,82],[50,87],[33,82],[22,69],[21,52],[30,37],[41,24]]
     case "trillion": p = [[41,16],[59,16],[70,34],[88,68],[80,82],[60,84.5],[40,84.5],[20,82],[12,68],[30,34]]
     case "star": for i in 0..<10 { let a = -Float.pi/2 + Float(i)/10*2 * .pi, k: Float = i % 2 == 0 ? 42 : 27; p.append([50+cos(a)*k, 54+sin(a)*k]) }
+    case "cat": p = [[25,12],[40,25],[60,25],[75,12],[83,35],[86,56],[78,77],[62,88],[38,88],[22,77],[14,56],[17,35]]
+    case "shield": p = [[17,21],[34,19],[50,13],[66,19],[83,21],[84,47],[74,70],[50,91],[26,70],[16,47]]
+    case "flower": for i in 0..<36 { let a = Float(i)/36*2 * .pi - .pi/2, k: Float = 26+12*sqrt(abs(cos(3*(a + .pi/2)))); p.append([50+cos(a)*k, 53+sin(a)*k]) }
     default: p = [[32,18],[68,18],[86,40],[50,90],[14,40]] }
     return p }
 func inTri(_ q: P2, _ a: P2, _ b: P2, _ c: P2) -> V? { let d = (b.x-a.x)*(c.y-a.y)-(c.x-a.x)*(b.y-a.y); if abs(d) < 1e-6 { return nil }
@@ -30,7 +33,11 @@ func faces(_ cut: String, back: Bool) -> [T3] {
     if cut == "crystal" { let z: Float = back ? -1 : 1 // a quartz point: six tall sides under a pointed cap
         let t = V(47,9,2*z), a = V(25,33,0), b = V(40,41,20*z), c = V(62,40,20*z), d = V(75,31,0), e = V(25,76,0), f = V(40,86,18*z), g = V(62,85,18*z), h = V(75,74,0), u = V(48,92,2*z)
         return [(t,a,b),(t,b,c),(t,c,d),(a,e,f),(a,f,b),(b,f,g),(b,g,c),(c,g,h),(c,h,d),(e,u,f),(f,u,g),(g,u,h)] }
-    let P = outline(cut), n = P.count, c: P2 = [50, cut == "heart" ? 50 : cut == "pear" ? 57 : cut == "trillion" ? 58 : cut == "star" ? 55 : 53], up: Float = back ? -30 : 17, k: Float = back ? 0.30 : 0.56, lift: Float = back ? 0 : 3
+    if cut == "mountain" { let z: Float = back ? -1 : 1 // three peaks, with a quiet face in the middle
+        let l = V(8,80,0), p = V(25,44,0), v = V(36,56,0), m = V(51,10,0), w = V(67,47,0), q = V(78,37,0), r = V(93,80,0), i = V(33,90,0), j = V(68,90,0)
+        let a = V(28,66,13*z), t = V(51,38,19*z), b = V(77,62,13*z), c = V(33,79,19*z), d = V(68,79,19*z)
+        return [(l,p,a),(p,v,a),(v,t,a),(m,v,t),(m,t,w),(w,t,b),(w,q,b),(q,r,b),(a,t,c),(c,t,d),(d,t,b),(b,r,d),(r,j,d),(c,d,j),(c,j,i),(l,c,i),(l,a,c)] }
+    let P = outline(cut), n = P.count, c: P2 = [50, cut == "heart" ? 50 : cut == "pear" ? 57 : cut == "trillion" ? 58 : cut == "star" ? 55 : cut == "cat" ? 57 : cut == "shield" ? 48 : cut == "flower" ? 54 : 53], up: Float = back ? -30 : 17, k: Float = back ? 0.30 : 0.56, lift: Float = back ? 0 : 3
     let T = P.map { q in let w = P2(c.x+(q.x-c.x)*k, c.y-lift+(q.y-c.y)*k); return V(w.x, w.y, up) }
     var f: [T3] = []; for i in 0..<n { let j = (i+1)%n, a = V(P[i].x,P[i].y,0), b = V(P[j].x,P[j].y,0); f.append((a,b,T[j])); f.append((a,T[j],T[i])); f.append((T[i],T[j],V(c.x,c.y-lift,up))) }
     return f }
@@ -47,16 +54,17 @@ func blur(_ s: [Float], _ sigma: Float) -> [Float] { let r = Int(ceil(sigma*3));
 func stones(_ cut: String) -> [(P2, P2, Float, Float)]? {
     switch cut { case "pebble": return [([50,54],[38,32],26,2.35)]
     case "stack": return [([50,79],[36,12.5],17,2.5),([48,56.5],[29,12],16,2.45),([52,35],[22,11],14,2.4),([49,17],[13,8],10,2.2)]
+    case "cloud": return [([50,65],[40,20],20,2.7),([31,52],[19,18],19,2.15),([54,41],[24,23],25,2.1),([74,54],[17,16],18,2.1)]
     default: return nil } }
 func height(_ cut: String, back: Bool) -> ([Float],[Float]) { var h = [Float](repeating: 0, count: N*N), m = h
     if let all = stones(cut) { for (c0, r0, d0, k) in all {
         // A ball that is wider than it is deep, seen from the side: narrower, and its surface leans.
         let co = cos(turn), si = sin(turn), wide = sqrt(r0.x*r0.x*co*co + d0*d0*si*si), c = P2(50+(c0.x-50)*co, c0.y), r = P2(wide, r0.y), d = r0.x*d0/wide, slope = (d0*d0-r0.x*r0.x)*si*co/wide
-        for y in 0..<N { for x in 0..<N { let q = (P2((Float(x)+0.5)*scale,(Float(y)+0.5)*scale)-c)/r; let e = pow(abs(q.x),k)+pow(abs(q.y),k); if e < 1 { let z = d*pow(1-e,0.5)*(back ? -1 : 1) + slope*q.x; if m[y*N+x] == 0 || (back ? z < h[y*N+x] : z > h[y*N+x]) { h[y*N+x] = z }; m[y*N+x] = 1 } } } }; return (h,m) }
+        for y in 0..<N { for x in 0..<N { let q = (P2((Float(x)+0.5)*scale,(Float(y)+0.5)*scale)-c)/r; let e = pow(abs(q.x),k)+pow(abs(q.y),k); if e < 1 { let z = d*pow(1-e,0.5)*(back ? -1 : 1) + slope*q.x - (c0.x-50)*si; if m[y*N+x] == 0 || (back ? z < h[y*N+x] : z > h[y*N+x]) { h[y*N+x] = z }; m[y*N+x] = 1 } } } }; return (h,m) }
     for (a,b,c) in solid(cut) { let A = P2(a.x,a.y), B = P2(b.x,b.y), C = P2(c.x,c.y), lo = simd_min(A,simd_min(B,C)), hi = simd_max(A,simd_max(B,C))
         for y in max(0,Int(lo.y/scale)-1)...min(N-1,Int(hi.y/scale)+1) { for x in max(0,Int(lo.x/scale)-1)...min(N-1,Int(hi.x/scale)+1) { if let w = inTri(P2((Float(x)+0.5)*scale,(Float(y)+0.5)*scale), A,B,C) { let z = w.x*a.z+w.y*b.z+w.z*c.z; if m[y*N+x] == 0 || (back ? z < h[y*N+x] : z > h[y*N+x]) { h[y*N+x] = z }; m[y*N+x] = 1 } } } }
     return (h,m) }
-func faceY(_ cut: String) -> Float { cut == "brilliant" ? 0.02 : cut == "heart" ? 0.0 : cut == "pear" ? 0.14 : cut == "trillion" ? 0.16 : cut == "crystal" ? 0.2 : 0.03 }
+func faceY(_ cut: String) -> Float { cut == "brilliant" ? 0.02 : cut == "heart" ? 0.0 : cut == "pear" ? 0.14 : cut == "trillion" ? 0.16 : cut == "crystal" ? 0.2 : cut == "mountain" ? 0.34 : cut == "cat" ? 0.1 : 0.03 }
 func sm(_ a: Float, _ b: Float, _ x: Float) -> Float { let t = min(1,max(0,(x-a)/(b-a))); return t*t*(3-2*t) }
 func coat(_ d: V) -> Float { // what the polished surface mirrors: a window up left, a strip right, a low bounce
     let q = P2(d.x,d.y)/max(0.25,d.z+1); let win = sm(0.30,0.20,abs(q.x+0.36))*sm(0.24,0.16,abs(q.y+0.44)); let strip = sm(0.09,0.05,abs(q.x-0.66))*sm(0.55,0.4,abs(q.y+0.05)); let low = sm(0.5,0.9,d.y)*0.16
@@ -141,7 +149,7 @@ let keep: [UInt8] = [0xFE, 0xF8, 0xFC, 0xFF]
 let folder = URL(fileURLWithPath: CommandLine.arguments[1])
 let named = CommandLine.arguments.dropFirst(2).filter { $0 != "--turn" }
 let chosen = !named.isEmpty ? Array(named)
-    : ["brilliant", "round", "cushion", "emerald", "oval", "heart", "hexagon", "pear", "trillion", "star", "crystal", "pebble", "stack"]
+    : ["brilliant", "round", "cushion", "emerald", "oval", "heart", "hexagon", "pear", "trillion", "star", "crystal", "pebble", "stack", "cat", "cloud", "flower", "mountain", "shield"]
 for cut in chosen where turning {
     let turns = stride(from: -32, through: 32, by: 4).map { Float($0) }, wide = out*turns.count
     var sheet = [UInt8](repeating: 0, count: wide*out*4)

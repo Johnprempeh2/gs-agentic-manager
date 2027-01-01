@@ -279,6 +279,10 @@ enum GemArt {
         case .pebble: (53, 1)
         case .stack: (55, 0.95)
         case .oval: (54, 0.9)
+        case .cat: (58, 1)
+        case .cloud: (60, 1)
+        case .flower: (53, 1)
+        case .mountain: (67, 0.85)
         default: (54, 1)
         }
     }
@@ -568,7 +572,13 @@ enum GemArt {
 
     private static func twinkle(_ canvas: CGContext, _ look: GemLook) {
         guard look.style != .badge, !look.style.glows else { return }
-        let c = CGPoint(x: look.shape == .brilliant ? 76 : 80, y: 20), r: CGFloat = 5.5, path = CGMutablePath()
+        let c = switch look.shape { // clear of the stone's own corner, and inside a round frame
+        case .brilliant: CGPoint(x: 76, y: 20)
+        case .cat: CGPoint(x: 86, y: 25)
+        case .shield: CGPoint(x: 80, y: 78)
+        default: CGPoint(x: 80, y: 20)
+        }
+        let r: CGFloat = 5.5, path = CGMutablePath()
         path.move(to: CGPoint(x: c.x, y: c.y - r))
         for end in [CGPoint(x: c.x + r, y: c.y), CGPoint(x: c.x, y: c.y + r), CGPoint(x: c.x - r, y: c.y), CGPoint(x: c.x, y: c.y - r)] { path.addQuadCurve(to: end, control: c) }
         canvas.addPath(path)
