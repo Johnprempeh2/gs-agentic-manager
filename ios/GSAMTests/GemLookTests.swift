@@ -34,7 +34,11 @@ struct GemLookTests {
             #expect(look != old && GemLook.Shape.first.contains(look.shape) && GemLook.Style.first.contains(look.style))
             #expect(GemLook.random(newer: true, not: nil).style == .refined)
         }
-        #expect(Set((0..<200).map { _ in GemLook.random(newer: true, not: old).style }).count > GemLook.Style.first.count)
+        let surprises = (0..<300).map { _ in GemLook.random(newer: true, not: old) }
+        #expect(Set(surprises.map(\.style)).count > GemLook.Style.first.count && Set(surprises.map(\.front)).count > 12)
+        #expect(GemLook.random(newer: false, not: old).front == old.front)
+        let marked = GemLook(palette: "gs-lime", front: .symbol("brain"))
+        #expect(GemLook.random(newer: true, not: marked).front == marked.front)
     }
 
     @Test func everyShapeTurns() throws {
@@ -70,6 +74,12 @@ struct GemLookTests {
             #expect(GemArt.image(GemLook(palette: "gs-tide", front: .face(face)), side: 96) != nil, "\(face)")
             #expect(GemLook.Front(mark: face.rawValue) == .face(face))
         }
+        // A blink changes every face with open eyes, and no other.
+        for face in GemLook.Face.allCases {
+            let look = GemLook(palette: "gs-tide", front: .face(face))
+            #expect((GemArt.image(look, side: 96)?.pngData() != GemArt.image(look, side: 96, blinks: true)?.pngData()) == look.canBlink, "\(face)")
+        }
+        #expect(!GemLook(palette: "gs-tide", front: .symbol("brain")).canBlink && !GemLook(palette: "gs-tide", front: .plain).canBlink)
         for symbol in GemLook.symbols { #expect(UIImage(named: "GemSymbols/\(symbol)") != nil, "\(symbol)") }
         #expect(Set(GemLook.palettes.map(\.id)).count == 25 && GemLook.symbols.count == 41)
     }
