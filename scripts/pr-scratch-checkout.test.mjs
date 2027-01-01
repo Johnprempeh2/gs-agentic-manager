@@ -134,7 +134,7 @@ test("prNumber reads 1530 and #1530, and nothing else", () => {
   assert.equal(prNumber(HEAD), null);
 });
 
-test("resolves a pull request number to its head commit and checks it out detached, then installs", withDirs(({ scratch, home, env }) => {
+test("resolves a pull request number to its head commit and checks it out detached, then installs and builds plugin-sdk", withDirs(({ scratch, home, env }) => {
   const dest = join(scratch, "check");
   const { calls, run } = recorder({
     "gh pr view 1530": HEAD,
@@ -151,8 +151,10 @@ test("resolves a pull request number to its head commit and checks it out detach
       "git rev-parse FETCH_HEAD^{commit}",
       `git worktree add --detach ${result.dest} ${HEAD}`,
       "pnpm install --frozen-lockfile",
+      "pnpm --filter @greatstone/plugin-sdk ensure-build-deps",
     ],
   );
+  assert.equal(calls.at(-2).cwd, result.dest);
   assert.equal(calls.at(-1).cwd, result.dest);
   const out = lines.join("\n");
   assert.match(out, new RegExp(`path +${result.dest.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
@@ -170,7 +172,7 @@ test("refuses when gh gives no commit", () => {
   assert.throws(() => resolveRef("1530", run), /no head commit/);
 });
 
-test("a branch or tag is fetched from origin; --no-install skips pnpm", withDirs(({ scratch, home, env }) => {
+test("a branch or tag is fetched from origin; --no-install skips pnpm install and the build", withDirs(({ scratch, home, env }) => {
   const { calls, run } = recorder({ "git rev-parse FETCH_HEAD": HEAD });
   main(["v2026.12.1", join(scratch, "tag"), "--no-install"], { env, home, run, log: quiet });
   assert.deepEqual(calls.map((c) => c.cmd), ["git", "git", "git"]);
