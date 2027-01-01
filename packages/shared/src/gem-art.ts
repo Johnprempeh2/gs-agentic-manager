@@ -159,11 +159,11 @@ export function wearBox(appearance: GemAgentAppearance): Box | null {
   return { x: 50 - width / 2, y: wears === "headphones" ? on(ears) - 0.646 * height : on(hat) - 0.78 * height, width, height };
 }
 
-const GOLD: Colour = [1, 0.76, 0.3], CREAM: Colour = [0.96, 0.93, 0.85], DARK: Colour = [0.17, 0.18, 0.2];
-/** What each thing is made of: its own colour and its second one. */
+const GOLD: Colour = [1, 0.76, 0.3], CREAM: Colour = [0.96, 0.93, 0.85], DARK: Colour = [0.24, 0.25, 0.28];
+/** What each thing is made of: its own colour and its second one. Dark things are graphite, or they are lost on a dark page. */
 const MADE: Record<AgentGemWear, (bright: Colour, deep: Colour) => [Colour, Colour]> = {
-  headphones: bright => [[0.22, 0.23, 0.25], bright], beanie: (_, deep) => [deep, CREAM], cap: (bright, deep) => [deep, bright], hardhat: () => [[1, 0.75, 0.1], DARK],
-  graduation: () => [[0.18, 0.23, 0.37], GOLD], tophat: bright => [[0.17, 0.17, 0.19], bright], crown: bright => [GOLD, bright], party: bright => [bright, CREAM],
+  headphones: bright => [[0.38, 0.4, 0.44], bright], beanie: (_, deep) => [deep, CREAM], cap: (bright, deep) => [deep, bright], hardhat: () => [[1, 0.75, 0.1], DARK],
+  graduation: () => [[0.25, 0.32, 0.52], GOLD], tophat: bright => [[0.28, 0.29, 0.33], bright], crown: bright => [GOLD, bright], party: bright => [bright, CREAM],
 };
 
 /** What the gem wears, and its shadow on the stone, as 512 x 512 RGBA. `map` has five planes: light, what it is made of, shine, shape, and shadow. */
