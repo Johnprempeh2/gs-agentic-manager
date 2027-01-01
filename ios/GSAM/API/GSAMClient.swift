@@ -245,6 +245,7 @@ struct GSAMClient: Sendable {
     func companies() async throws -> [Company] {
         let companies: [Company] = try await send("GET", "/api/companies", query: ["scope": "accessible"])
         taskTitles.know(companies)
+        await Faces.shared.keep(companies.map { ($0.id, $0.name, $0.logoUrl) })
         return companies
     }
 

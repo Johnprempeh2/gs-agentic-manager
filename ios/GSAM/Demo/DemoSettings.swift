@@ -34,7 +34,7 @@ enum DemoSettings {
         case ("GET", "/api/cli-auth/me"):
             return #"{"user":{"id":"u1","name":"John","email":"john@example.com","twoFactorEnabled":true},"userId":"u1","companyIds":["c1"],"isInstanceAdmin":\#(DemoSettingsPages.role == "owner"),"memberships":[{"companyId":"c1","membershipRole":"\#(DemoSettingsPages.role)","status":"active"}],"source":"board_key","keyId":"k1"}"#
         case ("GET", "/api/companies/c1"):
-            return #"{"id":"c1","name":"Greatstone International","description":"AI-run consultancy for digital transformation.","issuePrefix":"GRE","status":"active","requireBoardApprovalForNewAgents":true,"budgetMonthlyCents":250000,"spentMonthlyCents":168400}"#
+            return #"{"id":"c1","name":"Greatstone International","description":"AI-run consultancy for digital transformation.","issuePrefix":"GRE"\#(logoField),"status":"active","requireBoardApprovalForNewAgents":true,"budgetMonthlyCents":250000,"spentMonthlyCents":168400}"#
         case ("GET", "/api/companies/c1/tools/connections"):
             return #"{"connections":[\#(connectors.joined(separator: ","))]}"#
         case ("GET", "/api/companies/c1/tools/gallery"):
@@ -179,6 +179,19 @@ enum DemoSettings {
 
     private static func connector(_ id: String) -> String? {
         connectors.first { $0.contains(#""id":"\#(id)""#) }
+    }
+
+    /// `-GSAMLogo YES`: the demo company has a logo, wide and light on a clear background. `-GSAMLogo dark`: with dark ink.
+    static var logoField: String { UserDefaults.standard.string(forKey: "GSAMLogo") == nil ? "" : #","logoUrl":"\#(companyLogoPath)""# }
+    static let companyLogoPath = "/api/assets/demo-logo/content"
+    static var companyLogo: Data {
+        let isDark = UserDefaults.standard.string(forKey: "GSAMLogo") == "dark"
+        let words = NSAttributedString(string: "northwind", attributes: [.font: UIFont.systemFont(ofSize: 72, weight: .black), .foregroundColor: isDark ? UIColor(rgb: 0x12305C) : UIColor(rgb: 0xFFE8A3)])
+        return UIGraphicsImageRenderer(size: CGSize(width: words.size().width + 90, height: 90)).pngData { _ in
+            (isDark ? UIColor(rgb: 0xE4572E) : UIColor(rgb: 0xC8FF00)).setFill()
+            UIBezierPath(ovalIn: CGRect(x: 4, y: 12, width: 66, height: 66)).fill()
+            words.draw(at: CGPoint(x: 84, y: 0))
+        }
     }
 
     /// Served by `DemoTransport`: a made-up brand mark, a lime leaf on green.

@@ -199,9 +199,12 @@ struct SettingsView: View {
 
             if let company = context.company {
                 GSAdaptiveStack {
-                    Label(company.name, systemImage: "building.2")
-                        .font(GS.font(.subheadline, .semibold))
-                        .foregroundStyle(GS.foreground)
+                    GSAdaptiveStack(spacing: GS.Space.s) {
+                        if Faces.shared.path(company.id) == nil { Image(systemName: "building.2").accessibilityHidden(true) } else { CompanyLogo(id: company.id, name: company.name) }
+                        Text(company.name)
+                    }
+                    .font(GS.font(.subheadline, .semibold))
+                    .foregroundStyle(GS.foreground)
                     Spacer()
                     if let role = access.role(in: company.id) ?? (access.instanceAdmin ? "operator" : nil) {
                         Text(access.instanceAdmin && role != "owner" ? "Instance admin" : role.capitalized)
@@ -385,7 +388,7 @@ struct SettingsView: View {
         switch route {
         case .profile: ProfileSettingsView(context: context)
         case .notifications: NotificationSettingsView()
-        case .appearance: AppearanceSettingsView()
+        case .appearance: AppearanceSettingsView(company: context.company)
         case .shareLook: ShareLookView()
         case .widgets: WidgetsSettingsView()
         case .siri: SiriSettingsView()

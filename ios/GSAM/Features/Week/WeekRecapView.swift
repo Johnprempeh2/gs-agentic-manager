@@ -16,6 +16,8 @@ struct WeekRecapView: View {
     @GestureState private var holding = false
     @State private var plan: Conversation?
     @State private var shareImage: Image?
+    /// The company's own logo for the shared picture, with one company.
+    @State private var logo: UIImage?
     /// The share menu was opened on this card: it waits here until the story is touched again.
     @State private var sharing = false
     @Environment(\.dismiss) private var dismiss
@@ -51,6 +53,9 @@ struct WeekRecapView: View {
         }
         .environment(\.colorScheme, .dark)
         .statusBarHidden()
+        .task {
+            if session.companies.count == 1 { logo = await CompanyLogo.image(Faces.shared.path(session.companies[0].id), client: session.client) }
+        }
         .task {
             await model.load()
             #if DEBUG
@@ -126,10 +131,11 @@ struct WeekRecapView: View {
                     .padding(.bottom, 12)
             }
         }
-        .task(id: index) { shareImage = render(card, stats) }
+        .task(id: ShareKey(index: index, logo: logo != nil)) { shareImage = render(card, stats) }
         .task(id: TimerKey(index: index, holding: holding || sharing || plan != nil, voiceOver: voiceOver)) { await tick(cards: cards) }
     }
 
+    private struct ShareKey: Hashable { let index: Int; let logo: Bool }
     private struct TimerKey: Hashable { let index: Int; let holding: Bool; let voiceOver: Bool }
 
     /// Fills the bar over six seconds, then moves on. Paused while held, while
@@ -213,7 +219,7 @@ struct WeekRecapView: View {
     /// The card as a picture: a clean branded layout, no controls.
     @MainActor
     private func render(_ card: RecapCard, _ stats: WeekStats) -> Image? {
-        let renderer = ImageRenderer(content: WeekShareCard(card: card, stats: stats))
+        let renderer = ImageRenderer(content: WeekShareCard(card: card, stats: stats, logo: logo))
         renderer.scale = 3
         return renderer.uiImage.map { Image(uiImage: $0) }
     }
@@ -635,20 +641,25 @@ struct WeekCardView: View {
 struct WeekShareCard: View {
     let card: RecapCard
     let stats: WeekStats
+    var logo: UIImage?
 
     var body: some View {
         ZStack {
             WeekBackdrop(still: true)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
-                    GreatstoneMark(height: 24)
+                    if let logo { LogoPicture(image: logo, height: 30) } else { GreatstoneMark(height: 24) }
                     Text("\(stats.title) at \(stats.company)").font(GS.font(.subheadline, .bold)).foregroundStyle(GS.foreground)
                     Spacer()
                 }
                 WeekCardView(card: card, stats: stats, animates: false)
-                Text(WeekRecap.range(stats, calendar: .current))
-                    .font(GS.font(.footnote, .semibold))
-                    .foregroundStyle(GS.mutedForeground)
+                HStack(spacing: 6) {
+                    Text(WeekRecap.range(stats, calendar: .current))
+                        .font(GS.font(.footnote, .semibold))
+                        .foregroundStyle(GS.mutedForeground)
+                    Spacer()
+                    if logo != nil { GreatstoneMark(height: 16) }
+                }
             }
             .padding(28)
         }

@@ -57,26 +57,40 @@ extension UIImage {
 }
 
 /// "Take it from your logo": GSAM wears the logo's main colour at once, and
-/// offers the others. A black and white logo gets Mono. The picture is not kept.
+/// offers the others. A black and white logo gets Mono. A picture chosen here is not kept.
 struct LogoColourRows: View {
     var title = "Take it from your logo"
+    /// Its logo on the server saves choosing a picture.
+    var company: Company?
     @AppStorage(ThemeChoice.key) private var theme = ThemeChoice.greatstone
     @AppStorage(ThemeChoice.colourKey) private var colour = Int(ThemeChoice.firstColour)
     @State private var found: [UInt32] = []
     @State private var picking = false
     @State private var picked: PhotosPickerItem?
     @State private var problem: String?
+    @Environment(\.gsamClient) private var client
 
     var body: some View {
+        let saved = Faces.shared.path(company?.id)
+        if let company, let saved, let client {
+            Button { Task { await wear(from: try? await client.imageData(path: saved)) } } label: {
+                HStack {
+                    SettingsLabel(title: "Take it from your logo", symbol: "building.2", subtitle: "It is already on GSAM.")
+                    CompanyLogo(id: company.id, name: company.name)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+        }
         Button { picking = true } label: {
-            SettingsLabel(title: title, symbol: "photo", subtitle: problem ?? "Choose a picture of it. It stays on this device.")
+            SettingsLabel(title: saved == nil ? title : "Take it from a picture", symbol: "photo", subtitle: problem ?? "Choose a picture of it. It stays on this device.")
         }
         .buttonStyle(.plain)
         .photosPicker(isPresented: $picking, selection: $picked, matching: .images)
         .onChange(of: picked) { _, item in
             guard let item else { return }
             picked = nil
-            Task { await read(item) }
+            Task { await wear(from: try? await item.loadTransferable(type: Data.self)) }
         }
         if found.count > 1 {
             HStack(spacing: GS.Space.xs) {
@@ -108,8 +122,7 @@ struct LogoColourRows: View {
         theme = .own
     }
 
-    private func read(_ item: PhotosPickerItem) async {
-        let data = try? await item.loadTransferable(type: Data.self)
+    private func wear(from data: Data?) async {
         let colours = await Task.detached { data.flatMap(LogoColours.find) }.value
         found = colours ?? []
         problem = colours == nil ? "That picture could not be opened. Try another one."
