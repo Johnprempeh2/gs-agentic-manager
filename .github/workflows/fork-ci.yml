@@ -250,6 +250,11 @@ jobs:
       - name: Mac installer release tag
         run: node --test scripts/install-sh.test.mjs
 
+      # GRE-10588: the Windows stop ends what the tree forks while it ends
+      # (a postgres child taskkill /T /F missed). Pure logic, so it runs here too.
+      - name: Windows stop-tree script tests
+        run: node --test scripts/windows/stop-tree.test.mjs
+
       # GRE-7851: the slowest-tests table the test jobs add to their summary.
       - name: Slowest tests table script
         run: node --test scripts/vitest-slowest.test.mjs

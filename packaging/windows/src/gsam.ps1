@@ -90,6 +90,44 @@ function Healthy {
   try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:$Port/api/health").StatusCode -eq 200 } catch { $false }
 }
 
+# Ends a process and everything it started, including what it starts while it ends, and
+# returns what is still running after 10 passes. Not taskkill /T /F: it lists the tree once
+# and ends it children first, so the PostgreSQL postmaster, still alive, forks a child
+# ("startup", "io_worker") that is not in the list. That child outlives the stop and keeps
+# the port and the shared memory the next start needs (GRE-10588). Each pass lists every
+# process again; Windows does not re-parent an orphan, so a child of a member that has
+# already ended is still found. A member is its PID and its start time: a later process
+# that gets a member's PID is not a member. scripts/windows/stop-tree.mjs does the same.
+function Stop-Tree([int]$RootId) {
+  $tree = @{}
+  for ($i = 0; $i -le 10; $i++) {
+    $all = @(Get-CimInstance Win32_Process)
+    $byPid = @{}
+    foreach ($p in $all) { $byPid[[int]$p.ProcessId] = $p }
+    if ($tree.Count -eq 0) {
+      if (-not $byPid.ContainsKey($RootId)) { return }
+      $tree[$RootId] = $byPid[$RootId].CreationDate
+    }
+    do {
+      $grew = $false
+      foreach ($p in $all) {
+        $id = [int]$p.ProcessId; $parent = [int]$p.ParentProcessId
+        if ($tree.ContainsKey($id) -or -not $tree.ContainsKey($parent) -or $null -eq $p.CreationDate) { continue }
+        if ($p.CreationDate -lt $tree[$parent]) { continue }
+        # A process now holding the parent's PID that is not the member started this one.
+        $holder = $byPid[$parent]
+        if ($holder -and $holder.CreationDate -ne $tree[$parent] -and $holder.CreationDate -le $p.CreationDate) { continue }
+        $tree[$id] = $p.CreationDate
+        $grew = $true
+      }
+    } while ($grew)
+    $alive = @($all | Where-Object { $tree.ContainsKey([int]$_.ProcessId) -and $_.CreationDate -eq $tree[[int]$_.ProcessId] })
+    if ($alive.Count -eq 0 -or $i -eq 10) { return $alive }
+    $alive | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Seconds 1
+  }
+}
+
 function Download([string]$Url, [string]$File, [string]$Sha256) {
   Say "download $Url"
   Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $File
@@ -343,25 +381,25 @@ switch ($Step) {
 
   "stop" {
     # Stops GSAM and everything it started (Task Scheduler's own stop leaves the node tree).
-    # taskkill reports a process it cannot end (a postgres child already exiting) on stderr,
-    # and Windows PowerShell turns that into an error: under "Stop" it ended this step, and the
-    # uninstall that runs it, before anything was stopped or the tasks were removed (GRE-10571).
+    # Nothing here may end this step early: under "Stop" an error ended it, and the uninstall
+    # that runs it, before anything was stopped or the tasks were removed (GRE-10571).
     $ErrorActionPreference = "Continue"
     New-Item -ItemType File -Force -Path (Join-Path $AppHome "stopping") | Out-Null
     Stop-ScheduledTask -TaskName $Label -ErrorAction SilentlyContinue
     $pidFile = Join-Path $AppHome "run.pid"
     if (Test-Path $pidFile) {
-      & taskkill.exe /PID ((Get-Content $pidFile -Raw).Trim()) /T /F 2>&1 | Out-Null
+      $null = Stop-Tree ([int]((Get-Content $pidFile -Raw).Trim()))
       Remove-Item $pidFile -Force
     }
-    # Anything of this install still running (pnpm dev:once for this data folder, its PostgreSQL).
-    # Again until none is left: postgres can fork a child while its tree is ended.
+    # Anything else of this install still running (pnpm dev:once for this data folder, its
+    # PostgreSQL), with everything it started.
+    $mine = { @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($Data) }) }
     for ($i = 0; $i -lt 5; $i++) {
-      $left = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($Data) })
+      $left = @(& $mine)
       if ($left.Count -eq 0) { break }
-      $left | ForEach-Object { & taskkill.exe /PID $_.ProcessId /T /F 2>&1 | Out-Null }
-      Start-Sleep -Seconds 1
+      $left | ForEach-Object { $null = Stop-Tree ([int]$_.ProcessId) }
     }
+    $left = @(& $mine)
     if ($left.Count -gt 0) { Say "stop: still running: $(($left | ForEach-Object { $_.ProcessId }) -join ', ')" }
     Remove-Item (Join-Path $AppHome "stopping") -Force -ErrorAction SilentlyContinue
   }
