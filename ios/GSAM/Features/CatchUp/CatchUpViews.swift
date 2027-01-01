@@ -163,17 +163,18 @@ struct CatchUpQuietFailure: View {
 /// Catch me up at the top of the Inbox: one paragraph over the unread items,
 /// and the three to look at first, each opening its task.
 struct InboxCatchUp: View {
-    let rows: [TaskRow]
-    let open: (TaskRow) -> Void
-    /// The rows as they were read: the summary names tasks by their place in
+    let count: Int
+    let unread: () -> [UpdateStack]
+    let open: (UpdateStack) -> Void
+    /// The cards as they were read: the summary names tasks by their place in
     /// this list, and reading or archiving one moves the rest up.
-    @State private var summarised: [TaskRow] = []
+    @State private var summarised: [UpdateStack] = []
     @State private var catchUp = CatchUpModel<InboxSummary>()
     @State private var summariser = CatchUp.summariser
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if summariser != nil, CatchUp.offers(available: true, count: rows.count) || catchUp.phase != .idle {
+        if summariser != nil, CatchUp.offers(available: true, count: count) || catchUp.phase != .idle {
             Section {
                 content
                     .listRowSeparator(.hidden)
@@ -188,7 +189,7 @@ struct InboxCatchUp: View {
     /// the card, or scrolls away, so the summary was cancelled and begun again for ever.
     private func start() {
         guard let summariser else { return }
-        summarised = Array(rows.prefix(CatchUp.maxItems))
+        summarised = Array(unread().prefix(CatchUp.maxItems))
         let summary = summariser.inbox(CatchUp.inboxInput(Self.items(summarised), wordCap: summariser.wordCap))
         Task { await catchUp.run(summary) }
     }
@@ -234,10 +235,10 @@ struct InboxCatchUp: View {
             }
             // Each is 44 points tall to tap, so no space between them.
             VStack(spacing: 0) {
-                ForEach(CatchUp.topItems(summary?.top ?? [], from: summarised)) { row in
-                    Button { open(row) } label: {
+                ForEach(CatchUp.topItems(summary?.top ?? [], from: summarised)) { stack in
+                    Button { open(stack) } label: {
                         HStack(spacing: GS.Space.s) {
-                            Text(row.task.title)
+                            Text(stack.subject.task.title)
                                 .font(GS.font(.subheadline, .semibold))
                                 .foregroundStyle(GS.foreground)
                                 .multilineTextAlignment(.leading)
@@ -260,9 +261,16 @@ struct InboxCatchUp: View {
         .accessibilityLabel("Catch me up")
     }
 
-    static func items(_ rows: [TaskRow]) -> [CatchUp.Item] {
-        rows.map {
-            CatchUp.Item(title: $0.task.title, status: $0.task.status.replacingOccurrences(of: "_", with: " "), who: $0.assigneeName, detail: $0.task.description)
+    /// What people did and wrote, newest first. The task's own text is what was asked for: the
+    /// model told it as news, so it goes in only when there is no news (an older server).
+    static func items(_ stacks: [UpdateStack]) -> [CatchUp.Item] {
+        stacks.map { stack in
+            let row = stack.subject
+            let news = stack.events.prefix(3).map { event in
+                "\(event.update.who) \(event.update.did)" + (event.update.said.map { ": \($0)" } ?? "")
+            }
+            return CatchUp.Item(title: row.task.title, status: row.task.status.replacingOccurrences(of: "_", with: " "), who: row.assigneeName,
+                                detail: news.isEmpty ? row.task.description : news.joined(separator: " / "))
         }
     }
 }

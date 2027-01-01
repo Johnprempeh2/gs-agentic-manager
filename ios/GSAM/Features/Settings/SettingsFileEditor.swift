@@ -62,9 +62,10 @@ private struct FileForm: View {
                         Button("Save mine over it", role: .destructive) { Task { await editor.save { try await save($0, overwrite: true) } } }
                         Button("Drop mine and load the new one") {
                             Task {
-                                guard let text = try? await read() else { return }
-                                editor.reset(to: text)
-                                conflicted = false
+                                do {
+                                    editor.reset(to: try await read())
+                                    conflicted = false
+                                } catch { editor.fail(error) }
                             }
                         }
                     }
