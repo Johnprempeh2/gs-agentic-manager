@@ -64,6 +64,12 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 243...243, date: "2027-01-01", headline: "Your briefing says who is stuck",
+              changes: [
+                  "Your briefing names an agent that stopped on a problem, and no longer says that nothing needs you while one waits.",
+                  "Siri says it too, when you ask for your GSAM status or what's happening.",
+              ],
+              tags: [.today, .team, .siri, .voice]),
         Build(builds: 242...242, date: "2027-01-01", headline: "Agents concentrate while they work",
               changes: [
                   "An agent with the plain smile looks focused while it works, and smiles again when it is done.",
