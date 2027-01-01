@@ -106,13 +106,8 @@ struct ProjectsWidgetView: View {
     // MARK: Home Screen
 
     private var header: some View {
-        HStack(spacing: 6) {
-            Image("GreatstoneMark").renderingMode(.template).resizable().scaledToFit()
-                .frame(height: 14).foregroundStyle(accent)
-            Text("PROJECTS").font(W.font(10, "Montserrat-SemiBold")).kerning(1).foregroundStyle(.soft)
-            Spacer(minLength: 0)
-        }
-        .accessibilityHidden(true)
+        WidgetHeader(title: "PROJECTS")
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder private var messageView: some View {

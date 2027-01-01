@@ -8,22 +8,27 @@ struct SalesProvider: TimelineProvider {
 
     func getSnapshot(in context: Context, completion: @escaping (SalesEntry) -> Void) {
         if context.isPreview { completion(.sample); return }
-        Task { completion(await load()) }
+        let family = context.family
+        Task { completion(await load(family)) }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<SalesEntry>) -> Void) {
+        let family = context.family
         Task {
-            var entry = await load()
+            var entry = await load(family)
             #if DEBUG && targetEnvironment(simulator)
             // As NeedsYouProvider: a simulator shows the sample.
             if entry.state == .signedOut { entry = .sample }
             #endif
             // Deals move slowly: once an hour is enough, and every 15 minutes after a failure.
-            completion(Timeline(entries: [entry], policy: entry.state == .failed ? W.refresh : .after(Date().addingTimeInterval(60 * 60))))
+            completion(Timeline(entries: [entry], policy: entry.state == .failed || entry.keptAt != nil ? W.refresh : .after(Date().addingTimeInterval(60 * 60))))
         }
     }
 
-    private func load() async -> SalesEntry { SalesEntry(date: Date(), state: await WidgetAPI.loadSales()) }
+    private func load(_ family: WidgetFamily) async -> SalesEntry {
+        let (state, keptAt) = await WidgetAPI.kept(family) { await WidgetAPI.loadSales() }
+        return SalesEntry(date: Date(), state: state, keptAt: keptAt)
+    }
 }
 
 struct SalesWidget: Widget {

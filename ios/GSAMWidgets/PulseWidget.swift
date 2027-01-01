@@ -8,6 +8,7 @@ struct PulseEntry: TimelineEntry {
     let needsYou: NeedsYou
     let working: Int
     let blocked: Int
+    var keptAt: Date?
 }
 
 struct PulseProvider: TimelineProvider {
@@ -17,16 +18,18 @@ struct PulseProvider: TimelineProvider {
 
     func getSnapshot(in context: Context, completion: @escaping (PulseEntry) -> Void) {
         if context.isPreview { completion(placeholder(in: context)); return }
-        Task { completion(await load()) }
+        let family = context.family
+        Task { completion(await load(family)) }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<PulseEntry>) -> Void) {
-        Task { completion(Timeline(entries: [await load()], policy: W.refresh)) }
+        let family = context.family
+        Task { completion(Timeline(entries: [await load(family)], policy: W.refresh)) }
     }
 
-    private func load() async -> PulseEntry {
-        let pulse = await WidgetAPI.loadPulse()
-        return PulseEntry(date: Date(), needsYou: pulse.needsYou, working: pulse.working, blocked: pulse.blocked)
+    private func load(_ family: WidgetFamily) async -> PulseEntry {
+        let (pulse, keptAt) = await WidgetAPI.kept(family) { await WidgetAPI.loadPulse() }
+        return PulseEntry(date: Date(), needsYou: pulse.needsYou, working: pulse.working, blocked: pulse.blocked, keptAt: keptAt)
     }
 }
 
@@ -50,7 +53,7 @@ struct PulseView: View {
     private let accent = W.accent
     private var data: NeedsYou { entry.needsYou }
     private var summary: String {
-        "\(data.count) to decide, \(entry.working) agents working, \(entry.blocked) tasks blocked"
+        W.at(entry.keptAt) + "\(data.count) to decide, \(entry.working) agents working, \(entry.blocked) tasks blocked"
     }
     private var problem: String? {
         if !data.signedIn { return "Open GSAM to sign in." }
@@ -98,12 +101,7 @@ struct PulseView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 6) {
-            Image("GreatstoneMark").renderingMode(.template).resizable().scaledToFit()
-                .frame(height: 14).foregroundStyle(accent)
-            Text("TODAY").font(W.font(10, "Montserrat-SemiBold")).kerning(1).foregroundStyle(.soft)
-            Spacer(minLength: 0)
-        }
+        WidgetHeader(title: "TODAY", keptAt: entry.keptAt)
     }
 
     @ViewBuilder private var tiles: some View {
@@ -136,6 +134,7 @@ struct PulseView: View {
 struct TeamEntry: TimelineEntry {
     let date: Date
     let team: WTeam
+    var keptAt: Date?
 }
 
 struct TeamProvider: TimelineProvider {
@@ -152,16 +151,18 @@ struct TeamProvider: TimelineProvider {
 
     func getSnapshot(in context: Context, completion: @escaping (TeamEntry) -> Void) {
         if context.isPreview { completion(placeholder(in: context)); return }
-        let faces = Self.faces(context.family)
-        Task { completion(TeamEntry(date: Date(), team: await WidgetAPI.loadTeam(faces: faces))) }
+        let family = context.family
+        Task { completion(await Self.load(family)) }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<TeamEntry>) -> Void) {
-        let faces = Self.faces(context.family)
-        Task {
-            let entry = TeamEntry(date: Date(), team: await WidgetAPI.loadTeam(faces: faces))
-            completion(Timeline(entries: [entry], policy: W.refresh))
-        }
+        let family = context.family
+        Task { completion(Timeline(entries: [await Self.load(family)], policy: W.refresh)) }
+    }
+
+    private static func load(_ family: WidgetFamily) async -> TeamEntry {
+        let (team, keptAt) = await WidgetAPI.kept(family) { await WidgetAPI.loadTeam(faces: faces(family)) }
+        return TeamEntry(date: Date(), team: team, keptAt: keptAt)
     }
 
     static func faces(_ family: WidgetFamily) -> Int { family == .systemLarge ? 6 : 3 }
@@ -190,16 +191,13 @@ struct TeamView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Image("GreatstoneMark").renderingMode(.template).resizable().scaledToFit()
-                    .frame(height: 14).foregroundStyle(accent)
-                Text("WORKING NOW").font(W.font(10, "Montserrat-SemiBold")).kerning(1).foregroundStyle(.soft)
-                Spacer(minLength: 0)
+                WidgetHeader(title: "WORKING NOW", keptAt: entry.keptAt)
                 if !working.isEmpty {
                     Text("\(working.count)").font(W.font(13)).foregroundStyle(accent)
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(message == nil ? "\(working.count) agents working now" : "Working now")
+            .accessibilityLabel(message == nil ? W.at(entry.keptAt) + "\(working.count) agents working\(entry.keptAt == nil ? " now" : "")" : "Working now")
             if let message {
                 Spacer(minLength: 0)
                 Text(message).font(W.font(13, "Montserrat-Medium")).foregroundStyle(.soft)

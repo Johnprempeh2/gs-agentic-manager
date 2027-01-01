@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -316,6 +317,106 @@ extension WidgetActionRunner {
               let feed = try? JSONDecoder().decode(WFeed.self, from: data)
         else { return nil }
         return feed.cards.first { $0.id == cardId }
+    }
+}
+
+/// The last answers, kept on this device so a Home Screen widget still has its numbers while
+/// GSAM cannot be reached. Gone when nobody is signed in, or when somebody else is.
+enum WidgetKept {
+    static let hours = 12.0
+    static let folder = URL.cachesDirectory.appending(path: "widget-answers")
+
+    /// What one widget's load used. Once GSAM could not be reached, the rest of it does not wait again.
+    actor Load {
+        private(set) var oldest: Date?
+        private(set) var isOffline = false
+        func use(_ date: Date) { oldest = min(oldest ?? date, date) }
+        func goOffline() { isOffline = true }
+    }
+
+    @TaskLocal static var load: Load?
+
+    /// Runs a widget's load. The date says how old its oldest kept answer is; nil when all of it is fresh.
+    static func loading<Value: Sendable>(token: String?, in folder: URL = folder, _ work: @Sendable () async -> Value) async -> (Value, Date?) {
+        let mine = token.map(name)
+        for other in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        where other.lastPathComponent != mine {
+            try? FileManager.default.removeItem(at: other)
+        }
+        let load = Load()
+        let value = await $load.withValue(load) { await work() }
+        return (value, await load.oldest)
+    }
+
+    /// The answer to a widget's request, or the kept one when GSAM does not answer.
+    static func answer(_ path: String, query: [String: String] = [:], _ credential: WidgetCredential, in folder: URL = folder,
+                       now: Date = Date(), send: WidgetActionRunner.Send = { try await URLSession.shared.data(for: $0) }) async throws -> Data {
+        var url = credential.server.appending(path: path)
+        if !query.isEmpty { url.append(queryItems: query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }) }
+        return try await answer(url, credential, in: folder, now: now, send: send)
+    }
+
+    static func answer(_ url: URL, _ credential: WidgetCredential, in folder: URL = folder,
+                       now: Date = Date(), send: WidgetActionRunner.Send = { try await URLSession.shared.data(for: $0) }) async throws -> Data {
+        let mine = folder.appending(path: name(credential.token))
+        let file = mine.appending(path: name(url.absoluteString))
+        var failure = URLError(.notConnectedToInternet)
+        if await load?.isOffline != true {
+            do {
+                var request = URLRequest(url: url, timeoutInterval: 15)
+                request.setValue("Bearer \(credential.token)", forHTTPHeaderField: "Authorization")
+                let (data, response) = try await send(request)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                // An older server, or a login that may not see it. Kept too, as nothing: without a
+                // connection the company that does not offer it is passed over just the same.
+                let refused = [403, 404].contains(status)
+                if status == 200 || refused, load != nil {
+                    try? FileManager.default.createDirectory(at: mine, withIntermediateDirectories: true)
+                    try? (refused ? Data() : data).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                }
+                if status == 200 { return data }
+                if refused { throw URLError(.resourceUnavailable) }
+                if status == 401 {
+                    try? FileManager.default.removeItem(at: mine)
+                    throw URLError(.userAuthenticationRequired)
+                }
+                failure = URLError(.badServerResponse)
+            } catch let error as URLError {
+                if [.userAuthenticationRequired, .resourceUnavailable].contains(error.code) { throw error }
+                failure = error
+                await load?.goOffline()
+            }
+        }
+        guard let load, let kept = try? Data(contentsOf: file),
+              let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+              now.timeIntervalSince(date) < hours * 3600
+        else { throw failure }
+        if kept.isEmpty { throw URLError(.resourceUnavailable) }
+        await load.use(date)
+        return kept
+    }
+
+    private static func name(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// How the last press of a widget button went, so the next timeline can say so for a moment.
+enum WidgetPress {
+    private static let key = "widgetPress"
+
+    /// A failure stays longer: there is more to read.
+    static func shows(_ worked: Bool) -> TimeInterval { worked ? 4 : 10 }
+
+    static func mark(worked: Bool, at date: Date = Date(), in store: UserDefaults = .standard) {
+        store.set(["worked": worked, "at": date], forKey: key)
+    }
+
+    /// Nil unless a button was pressed just now. Ask before loading: a slow answer must not use up the moment.
+    static func recent(now: Date = Date(), in store: UserDefaults = .standard) -> Bool? {
+        guard let press = store.dictionary(forKey: key), let at = press["at"] as? Date,
+              (0 ..< 10).contains(now.timeIntervalSince(at)) else { return nil }
+        return press["worked"] as? Bool
     }
 }
 
