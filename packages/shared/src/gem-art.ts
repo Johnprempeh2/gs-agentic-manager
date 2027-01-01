@@ -64,6 +64,39 @@ function opal(own: Colour, lit: number, lean: number, across: number): Colour {
   return mix(milky, each(k => Math.min(1, rainbow[k] * 0.35 + 0.72)), ease(0.5, 1, lit) * 0.72);
 }
 
+/** Cut through a geode: rings in light and dark of the gem's colours, pale in the middle, where the face is. */
+function agate(own: Colour, lit: number, lean: number, u: number, v: number): Colour {
+  const x = u - 0.5, y = (v - 0.56) * 1.12, turn = Math.atan2(y, x);
+  const out = Math.hypot(x, y) + 0.016 * Math.sin(3 * turn + 1) + 0.007 * Math.sin(5 * turn + 2);
+  const ring = out * 104 + 1.3 * Math.sin(out * 21), strong = saturate(own, 1.35);
+  const pale = mix(strong, [1, 1, 1], 0.76), deep = saturate(each(k => strong[k] * 0.6), 1.3);
+  let colour = mix(pale, strong, ease(0.15, 0.85, 0.5 + 0.5 * Math.sin(ring)));
+  colour = mix(colour, deep, ease(0.1, 0.8, Math.sin(ring * 0.29 + 4.4)) * 0.85);
+  colour = mix(colour, [1, 1, 1], ease(0.75, 1, Math.sin(ring * 0.43 + 5.2)) * 0.9);
+  colour = mix(colour, pale, 1 - ease(0.185, 0.2, out));
+  const shade = Math.min(1.06, Math.max(0.8, 0.97 + lean * 0.36 + (ease(0, 0.7, lit) - 0.6) * 0.16));
+  return each(k => Math.min(1, colour[k] * shade));
+}
+
+/** A night sky inside the stone: a bright band of the gem's colours across it, and stars. */
+function galaxy(own: Colour, lit: number, lean: number, u: number, v: number): Colour {
+  const swirl = Math.sin(u * 7.1 + 1.9 * Math.sin(v * 5.3 + 0.8 * Math.sin(u * 9.7 - v * 4.1))) + 0.5 * Math.sin(u * 17 - v * 13 + 1.4 * Math.sin(u * 11 + v * 8));
+  const away = Math.abs(0.62 * u + 0.78 * v - 0.70 + 0.05 * swirl), band = (1 - ease(0, 0.34, away)) * (0.62 + 0.25 * swirl);
+  const colour = saturate(own, 1.4);
+  let sky = mix([0.035, 0.035, 0.085], colour, clamp(band) * 0.85 + 0.08);
+  sky = mix(sky, mix(colour, [1, 1, 1], 0.6), ease(0.55, 1, band) * 0.55);
+  sky = each(k => sky[k] * (0.62 + 0.75 * ease(0, 0.8, lit) + lean * 0.5));
+  // One star at most in each square of a grid, and none over the face.
+  const across = u * 17, down = v * 17, column = Math.floor(across), row = Math.floor(down);
+  const n = (column * column * 131 + column * 977 + row * row * 211 + row * 523 + column * row * 67) % 1009;
+  if (n % 7 < 4) {
+    const size = 0.07 + 0.2 * ((((n * 71) % 1009) / 1009) ** 3);
+    const d = Math.hypot(across - column - 0.12 - 0.76 * (n / 1009), down - row - 0.12 - 0.76 * (((n * 37) % 1009) / 1009));
+    sky = mix(sky, [1, 1, 1], (1 - ease(size * 0.4, size, d)) * (1 - 0.85 * middleOf(u, v)));
+  }
+  return mix(sky, mix(colour, [1, 1, 1], 0.5), ease(0.6, 1, lit) * 0.35);
+}
+
 /** The stone alone, as 512 x 512 RGBA. `map` has four planes: light through the stone, which way it leans, shine, and shape. */
 export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted = false): Uint8Array {
   const plane = GEM_MAP_SIDE * GEM_MAP_SIDE;
@@ -89,7 +122,9 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
     const across = ((x - 0.27) * 0.6 + y - 0.17) / 0.976, lean = map[plane + i]! / 255, lit = map[i]! / 255, tint = blend[Math.floor(clamp(across * 0.92 + (lean - middle) * 0.7 + 0.04) * 255)]!;
     const other = appearance.gemStyle === "metal" ? metal(tint.own, lit, lean - middle, x, y)
       : appearance.gemStyle === "marble" ? marble(tint.own, lit, lean - middle, x, y)
-      : appearance.gemStyle === "opal" ? opal(tint.own, lit, lean, across) : null;
+      : appearance.gemStyle === "opal" ? opal(tint.own, lit, lean, across)
+      : appearance.gemStyle === "agate" ? agate(tint.own, lit, lean - middle, x, y)
+      : appearance.gemStyle === "galaxy" ? galaxy(tint.own, lit, lean - middle, x, y) : null;
     for (const k of [0, 1, 2] as const) {
       let v = tint.deep[k] + (tint.lit[k] - tint.deep[k]) * low[map[i]!]!;
       v += (tint.glow[k] - v) * high[map[i]!]!;
@@ -111,7 +146,7 @@ const f = (n: number) => String(Math.round(n * 100) / 100);
 
 /** What is cut into the front. Empty for a plain stone. */
 function front(appearance: GemAgentAppearance, pose: CharacterState, small: boolean, bright: string, middle: string): string {
-  const mark = agentGemMark(appearance), [y, width] = PLACES[appearance.gemCut] ?? [54, 1], glows = appearance.gemStyle === "obsidian";
+  const mark = agentGemMark(appearance), [y, width] = PLACES[appearance.gemCut] ?? [54, 1], glows = GEM_STYLE_SPECS[appearance.gemStyle].face === "glow";
   if (mark === "none") return "";
   if (mark in GEM_SYMBOLS) {
     const scale = ((appearance.gemCut === "stack" ? 17 : 27) * width) / 24, pale = light(parse(middle)) > 0.72 || appearance.gemStyle === "marble" || appearance.gemStyle === "opal";
@@ -199,7 +234,7 @@ const parts = (appearance: GemAgentAppearance, size: AgentAvatarSize, pose: Char
 export function renderGem3dSvg(appearance: GemAgentAppearance, size: AgentAvatarSize, scale: 1 | 2, pose: CharacterState, muted: boolean, stone: string): string {
   const { bright, small, mood, badge, face, extras } = parts(appearance, size, pose, muted), px = size * scale;
   const picture = `<image x="0" y="0" width="100" height="100" href="${stone}"/>`;
-  const twinkle = !badge && !small && appearance.gemStyle !== "obsidian" && mood !== "sleepy" ? star(appearance.gemCut === "brilliant" ? 76 : 80, 20, 5.5, "#ffffff", "rgba(0,0,0,0.18)") : "";
+  const twinkle = !badge && !small && GEM_STYLE_SPECS[appearance.gemStyle].twinkle && mood !== "sleepy" ? star(appearance.gemCut === "brilliant" ? 76 : 80, 20, 5.5, "#ffffff", "rgba(0,0,0,0.18)") : "";
   const body = badge
     ? `<circle cx="50" cy="50" r="48" fill="#2a2a2a"/><circle cx="50" cy="50" r="45.5" fill="none" stroke="${bright}" stroke-width="2.2" stroke-opacity="0.75"/><g transform="${SHRINK}">${picture}${face}</g>`
     : `<ellipse cx="50" cy="94" rx="27" ry="4.2" fill="url(#shadow)"/>${picture}${face}`;

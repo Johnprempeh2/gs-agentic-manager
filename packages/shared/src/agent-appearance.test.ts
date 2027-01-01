@@ -174,6 +174,15 @@ describe("gem avatars", () => {
     expect(Math.min(...marble!.slice(at, at + 3))).toBeGreaterThan(150);
     expect(Math.min(...opal!.slice(at, at + 3))).toBeGreaterThan(110);
     expect(new Set([lime, metal!, marble!, opal!].map(stone => stone.slice(at, at + 4).join())).size).toBe(4);
+    // Agate has rings, and is pale where the face is. A galaxy is dark, with white stars.
+    const [agate, galaxy] = (["agate", "galaxy"] as const).map(style => colourGem(map, gemAppearance("gs-lime", style)));
+    const row = Array.from({ length: 200 }, (_, x) => agate![(250 * GEM_MAP_SIDE + x) * 4]!), mean = row.reduce((sum, red) => sum + red, 0) / row.length;
+    expect(row.filter((red, x) => x > 0 && (red - mean) * (row[x - 1]! - mean) < 0).length).toBeGreaterThan(5);
+    const face = (250 * GEM_MAP_SIDE + 256) * 4;
+    expect(Math.min(...agate!.slice(face, face + 3))).toBeGreaterThan(150);
+    const blue = Array.from({ length: plane / 2 }, (_, i) => galaxy![i * 4 + 2]!);
+    expect(blue.reduce((sum, value) => sum + value, 0) / blue.length).toBeLessThan(60);
+    expect(blue.reduce((most, value) => Math.max(most, value), 0)).toBeGreaterThan(200);
     expect(() => colourGem(map.subarray(4), gemAppearance("gs-lime"))).toThrow("map size");
   });
   it("keeps the look when the colour changes and compares looks", () => {

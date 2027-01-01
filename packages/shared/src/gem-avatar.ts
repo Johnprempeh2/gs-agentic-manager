@@ -21,10 +21,12 @@ export const GEM_STYLE_SPECS: Record<AgentGemStyle, Style> = {
   playful: { fill: "gradient", face: "cute", props: "colour", outline: 2.6, twinkle: true, shadow: true },
   refined: { fill: "gradient", face: "refined", props: "subtle", outline: 1.6, twinkle: true, shadow: true },
   glass: { fill: "glass", face: "eyes", props: "subtle", outline: 1.4, twinkle: true, shadow: true },
-  // Drawn flat, for places without the traced stones, these three are plain gems.
+  // Drawn flat, for places without the traced stones, these five are plain gems.
   metal: { fill: "gradient", face: "refined", props: "subtle", outline: 1.6, twinkle: true, shadow: true },
   marble: { fill: "gradient", face: "refined", props: "subtle", outline: 1.6, twinkle: true, shadow: true },
   opal: { fill: "glass", face: "refined", props: "subtle", outline: 1.4, twinkle: true, shadow: true },
+  agate: { fill: "gradient", face: "refined", props: "subtle", outline: 1.6, twinkle: true, shadow: true },
+  galaxy: { fill: "obsidian", face: "glow", props: "glow", outline: 0, twinkle: false, shadow: true },
   obsidian: { fill: "obsidian", face: "glow", props: "glow", outline: 0, twinkle: false, shadow: true },
   flat: { fill: "flat", face: "refined", props: "subtle", outline: 0, twinkle: false, shadow: false },
   badge: { fill: "gradient", face: "refined", props: "subtle", outline: 1.4, twinkle: true, shadow: false, badge: true },
