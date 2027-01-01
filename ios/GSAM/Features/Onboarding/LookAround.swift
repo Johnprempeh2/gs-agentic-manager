@@ -101,6 +101,7 @@ struct LookAroundView: View {
     @State private var asked: [LookAround.Question] = []
     @State private var answered = 0
     @State private var agent: String?
+    @State private var hasLogo = SampleCompany.logo != nil
     @AppStorage(ThemeChoice.key) private var theme = ThemeChoice.greatstone
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -354,7 +355,8 @@ struct LookAroundView: View {
     @ViewBuilder
     private var result: some View {
         SettingsSection("Make it yours") {
-            LogoColourRows(title: "See it in your logo's colour")
+            LogoColourRows(title: "See it in your logo's colour") { SampleCompany.logo = ChatUpload.logo($0)?.data; hasLogo = SampleCompany.logo != nil }
+            if hasLogo { SettingsLabel(title: "Your logo is on the sample company too", symbol: "building.2", subtitle: "It is gone when you leave it.") }
             if theme != .greatstone {
                 Button { theme = .greatstone } label: { SettingsLabel(title: "Go back to GSAM's green", symbol: "arrow.uturn.backward") }.buttonStyle(.plain)
             }

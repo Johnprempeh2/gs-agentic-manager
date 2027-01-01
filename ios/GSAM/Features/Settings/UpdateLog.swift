@@ -64,6 +64,12 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 238...238, date: "2027-01-01", headline: "See GSAM with your own logo first",
+              changes: [
+                  "Looking around the sample company, you can now put your own logo and name on it. Both stay on this device and are gone when you leave.",
+                  "After a company gets a new name, Settings, the team picture and your week show it at once.",
+              ],
+              tags: [.settings, .team, .fixes]),
         Build(builds: 237...237, date: "2027-01-01", headline: "Your company's own logo",
               changes: [
                   "The logo you add under Settings, Company now shows in Settings, on the team picture and on the picture of your week.",

@@ -62,6 +62,8 @@ struct LogoColourRows: View {
     var title = "Take it from your logo"
     /// Its logo on the server saves choosing a picture.
     var company: Company?
+    /// A picture that could be opened, for more than its colours.
+    var onPicture: (Data) -> Void = { _ in }
     @AppStorage(ThemeChoice.key) private var theme = ThemeChoice.greatstone
     @AppStorage(ThemeChoice.colourKey) private var colour = Int(ThemeChoice.firstColour)
     @State private var found: [UInt32] = []
@@ -90,7 +92,11 @@ struct LogoColourRows: View {
         .onChange(of: picked) { _, item in
             guard let item else { return }
             picked = nil
-            Task { await wear(from: try? await item.loadTransferable(type: Data.self)) }
+            Task {
+                let data = try? await item.loadTransferable(type: Data.self)
+                await wear(from: data)
+                if let data, UIImage(data: data) != nil { onPicture(data) }
+            }
         }
         if found.count > 1 {
             HStack(spacing: GS.Space.xs) {

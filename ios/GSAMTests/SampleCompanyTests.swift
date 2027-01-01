@@ -119,6 +119,11 @@ struct SampleCompanyTests {
         _ = try await client.postComment(issueId: "t41", body: "Thanks", clientRequestId: "a")
         _ = try await client.postComment(issueId: "chat-ada", body: "Who is free?", clientRequestId: "b")
         guide.did(try #require(await told.next()))
+        #expect(guide.next == .brand)
+        // The description alone puts no company on it.
+        _ = try await client.updateCompany(id: id, ["description": .string("A studio")])
+        _ = try await client.updateCompany(id: id, ["name": .string("Fernway")])
+        guide.did(try #require(await told.next()))
         #expect(guide.next == nil)
         guide.reset()
         #expect(guide.next == .decide && !guide.asksForOwn)
