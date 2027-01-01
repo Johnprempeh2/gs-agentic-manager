@@ -1,4 +1,4 @@
-import { agentGemMark, type AgentAvatarSize, type AgentGemFace, type AgentGemShape, type CharacterState, type GemAgentAppearance } from "./agent-appearance.js";
+import { agentGemMark, agentGemWear, type AgentAvatarSize, type AgentGemFace, type AgentGemShape, type AgentGemWear, type CharacterState, type GemAgentAppearance } from "./agent-appearance.js";
 import { CAP_V1_COLORS } from "./cliplab/palette-tokens.js";
 import { GEM_STYLE_SPECS, gemMood, mixHex, props, star } from "./gem-avatar.js";
 import { GEM_SYMBOLS } from "./gem-symbols.js";
@@ -137,6 +137,53 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
   return out;
 }
 
+/**
+ * Where a shape wears things: how high a hat sits and its size, then how high
+ * the ears are and how wide and high headphones are there.
+ */
+const SEATS: Record<AgentGemShape, readonly [hat: number, size: number, ears: number, wide: number, high: number]> = {
+  brilliant: [21, 1.1, 48, 0.95, 0.87], round: [22.5, 1.1, 54, 1.07, 0.99], cushion: [22.5, 1.1, 54, 1.09, 1.01], emerald: [23, 1.1, 54, 1.07, 0.98],
+  oval: [21.5, 1, 54, 0.86, 0.9], heart: [30, 1.1, 50, 0.99, 0.91], hexagon: [24, 1.1, 54, 1.17, 1.08], pear: [26.5, 0.9, 58, 0.9, 1.05],
+  trillion: [25, 0.95, 58, 1.02, 1.01], star: [26.5, 0.9, 50, 1.04, 0.96], crystal: [20.5, 0.9, 58, 0.82, 0.98], pebble: [25.5, 1.1, 54, 1.19, 1.1],
+  stack: [16, 0.8, 56, 0.9, 1.08], cat: [28, 0.95, 56, 1.12, 1.03], cloud: [25, 1, 58, 1.25, 1.15], flower: [21.5, 0.9, 50, 0.93, 0.86],
+  mountain: [24, 0.8, 62, 1.11, 1.18], shield: [20, 1.1, 50, 1.02, 0.94],
+};
+type Box = { x: number; y: number; width: number; height: number };
+/** The stone is a little smaller under a hat, so that both fit. All in hundredths of the picture. */
+export const WEARING_STONE: Box = { x: 5, y: 9, width: 90, height: 90 };
+export function wearBox(appearance: GemAgentAppearance): Box | null {
+  const wears = agentGemWear(appearance);
+  if (!wears) return null;
+  const [hat, size, ears, wide, high] = SEATS[appearance.gemCut], on = (y: number) => 9 + 0.9 * y;
+  const width = wears === "headphones" ? 78 * wide : 45 * size, height = wears === "headphones" ? 78 * high : width;
+  return { x: 50 - width / 2, y: wears === "headphones" ? on(ears) - 0.646 * height : on(hat) - 0.78 * height, width, height };
+}
+
+const GOLD: Colour = [1, 0.76, 0.3], CREAM: Colour = [0.96, 0.93, 0.85], DARK: Colour = [0.17, 0.18, 0.2];
+/** What each thing is made of: its own colour and its second one. */
+const MADE: Record<AgentGemWear, (bright: Colour, deep: Colour) => [Colour, Colour]> = {
+  headphones: bright => [[0.22, 0.23, 0.25], bright], beanie: (_, deep) => [deep, CREAM], cap: (bright, deep) => [deep, bright], hardhat: () => [[1, 0.75, 0.1], DARK],
+  graduation: () => [[0.18, 0.23, 0.37], GOLD], tophat: bright => [[0.17, 0.17, 0.19], bright], crown: bright => [GOLD, bright], party: bright => [bright, CREAM],
+};
+
+/** What the gem wears, and its shadow on the stone, as 512 x 512 RGBA. `map` has five planes: light, what it is made of, shine, shape, and shadow. */
+export function colourWear(map: Uint8Array, appearance: GemAgentAppearance, muted = false): { wear: Uint8Array; shadow: Uint8Array } {
+  const plane = GEM_MAP_SIDE * GEM_MAP_SIDE, wears = agentGemWear(appearance);
+  if (!wears || map.length !== plane * 5) throw new Error("Unexpected gem map size");
+  const named = colours(appearance, muted), bright = parse(named.bright), deep = parse(named.bright === named.a ? named.b : named.a), [own, second] = MADE[wears](bright, deep);
+  const made = Array.from({ length: 256 }, (_, v) => v < 128 ? mix(own, DARK, v / 128) : mix(DARK, second, (v - 128) / 127));
+  const wear = new Uint8Array(plane * 4), shadow = new Uint8Array(plane * 4);
+  for (let i = 0; i < plane; i++) {
+    shadow[i * 4 + 3] = map[4 * plane + i]! * 0.5;
+    const alpha = map[3 * plane + i]!;
+    if (!alpha) continue;
+    const c = made[map[plane + i]!]!, lit = (map[i]! / 255) * 1.5, shine = map[2 * plane + i]! / 255;
+    for (const k of [0, 1, 2] as const) { const v = Math.min(1, c[k] * lit); wear[i * 4 + k] = Math.round((v + (1 - v) * shine) * 255); }
+    wear[i * 4 + 3] = alpha;
+  }
+  return { wear, shadow };
+}
+
 /** Where the front's middle is, and how wide it may be. */
 const PLACES: Partial<Record<AgentGemShape, [y: number, width: number]>> = {
   brilliant: [50, 1], heart: [52, 1], oval: [54, 0.9], pear: [59, 0.95], trillion: [60, 1], crystal: [61, 0.85], pebble: [53, 1], stack: [55, 0.95],
@@ -144,6 +191,11 @@ const PLACES: Partial<Record<AgentGemShape, [y: number, width: number]>> = {
 };
 /** Where a clear stone sparkles, when its corner is in the usual place: still inside a round frame. */
 const SPARKS: Partial<Record<AgentGemShape, readonly [x: number, y: number]>> = { brilliant: [76, 20], cat: [86, 25], shield: [80, 78] };
+/** And next to a hat. Headphones leave no room for it. */
+const sparkOf = (appearance: GemAgentAppearance): readonly [x: number, y: number] | null => {
+  const wears = agentGemWear(appearance), usual = SPARKS[appearance.gemCut] ?? [80, 20];
+  return wears === "headphones" ? null : wears && usual[1] < 50 ? [87, 30] : usual;
+};
 const INK = "#1b1622", ROSE = "#ff6b85", LOVE = "#ff3b5f";
 const f = (n: number) => String(Math.round(n * 100) / 100);
 
@@ -227,19 +279,20 @@ function front(appearance: GemAgentAppearance, pose: CharacterState, small: bool
   return small ? `<g transform="translate(50 ${y}) scale(1.25) translate(-50 ${-y})">${drawn}</g>` : drawn;
 }
 
-const SHRINK = "translate(50 50) scale(0.72) translate(-50 -53)";
+const shrink = (appearance: GemAgentAppearance) => agentGemWear(appearance) ? "translate(50 50) scale(0.8) translate(-50 -50)" : "translate(50 50) scale(0.72) translate(-50 -53)";
 const parts = (appearance: GemAgentAppearance, size: AgentAvatarSize, pose: CharacterState, muted: boolean) => {
   const { a, b, bright } = colours(appearance, muted), small = size <= 24, mood = gemMood(pose);
-  return { bright, small, mood, badge: appearance.gemStyle === "badge", face: front(appearance, pose, small, bright, mixHex(a, b, 0.5)), extras: props(mood, small, GEM_STYLE_SPECS[appearance.gemStyle], bright) };
+  const face = front(appearance, pose, small, bright, mixHex(a, b, 0.5)), stone = agentGemWear(appearance) ? WEARING_STONE : null;
+  return { bright, small, mood, badge: appearance.gemStyle === "badge", face: stone ? `<g transform="translate(${stone.x} ${stone.y}) scale(${stone.width / 100})">${face}</g>` : face, extras: props(mood, small, GEM_STYLE_SPECS[appearance.gemStyle], bright) };
 };
 
-/** A 3D gem as SVG, `size * scale` pixels square. `stone` is the address of `colourGem`'s picture, usually a data address. */
+/** A 3D gem as SVG, `size * scale` pixels square. `stone` is the address of `colourGem`'s picture with what it wears on it, usually a data address. */
 export function renderGem3dSvg(appearance: GemAgentAppearance, size: AgentAvatarSize, scale: 1 | 2, pose: CharacterState, muted: boolean, stone: string): string {
   const { bright, small, mood, badge, face, extras } = parts(appearance, size, pose, muted), px = size * scale;
   const picture = `<image x="0" y="0" width="100" height="100" href="${stone}"/>`;
-  const twinkle = !badge && !small && GEM_STYLE_SPECS[appearance.gemStyle].twinkle && mood !== "sleepy" ? star(...(SPARKS[appearance.gemCut] ?? [80, 20] as const), 5.5, "#ffffff", "rgba(0,0,0,0.18)") : "";
+  const spark = sparkOf(appearance), twinkle = !badge && !small && GEM_STYLE_SPECS[appearance.gemStyle].twinkle && mood !== "sleepy" && spark ? star(...spark, 5.5, "#ffffff", "rgba(0,0,0,0.18)") : "";
   const body = badge
-    ? `<circle cx="50" cy="50" r="48" fill="#2a2a2a"/><circle cx="50" cy="50" r="45.5" fill="none" stroke="${bright}" stroke-width="2.2" stroke-opacity="0.75"/><g transform="${SHRINK}">${picture}${face}</g>`
+    ? `<circle cx="50" cy="50" r="48" fill="#2a2a2a"/><circle cx="50" cy="50" r="45.5" fill="none" stroke="${bright}" stroke-width="2.2" stroke-opacity="0.75"/><g transform="${shrink(appearance)}">${picture}${face}</g>`
     : `<ellipse cx="50" cy="94" rx="27" ry="4.2" fill="url(#shadow)"/>${picture}${face}`;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="0 0 100 100" role="img"><title>Agent: ${appearance.gemCut} gem</title><defs><radialGradient id="shadow"><stop offset="0" stop-color="#000000" stop-opacity="0.34"/><stop offset="1" stop-color="#000000" stop-opacity="0"/></radialGradient></defs>${body}${twinkle}${extras}</svg>`;
 }
@@ -251,5 +304,5 @@ export function renderGem3dSvg(appearance: GemAgentAppearance, size: AgentAvatar
  */
 export function renderGemFrontSvg(appearance: GemAgentAppearance, size: AgentAvatarSize, pose: CharacterState, muted: boolean): string {
   const { badge, face, extras } = parts(appearance, size, pose, muted);
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><g style="transform:translate(var(--gem-gx,0px),var(--gem-gy,0px));transition:transform .2s ease-out">${badge ? `<g transform="${SHRINK}">${face}</g>` : face}</g>${extras}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><g style="transform:translate(var(--gem-gx,0px),var(--gem-gy,0px));transition:transform .2s ease-out">${badge ? `<g transform="${shrink(appearance)}">${face}</g>` : face}</g>${extras}</svg>`;
 }

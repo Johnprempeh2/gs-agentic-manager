@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { agentGemMark, isGemAppearance, type AgentAppearance, type AgentAvatarSize, type CharacterState } from "@greatstone/shared";
+import { agentGemMark, agentGemWear, isGemAppearance, type AgentAppearance, type AgentAvatarSize, type CharacterState } from "@greatstone/shared";
 import type { StorageProvider } from "../storage/types.js";
 import { createInviteRateLimiter } from "./invite-rate-limit.js";
 import { createAgentAvatarPool } from "./agent-avatar-pool.js";
@@ -14,7 +14,8 @@ export interface AgentAvatarRequest {
 export function avatarCacheKey(request: AgentAvatarRequest) {
   const { appearance, size, scale, pose, muted } = request;
   const palette = muted ? "muted-dream" : appearance.paletteId;
-  const look = isGemAppearance(appearance) ? `${appearance.gemStyle}/${appearance.gemCut}/${appearance.characterVersion === "gem-v2" ? `${agentGemMark(appearance)}/` : ""}` : "";
+  const wears = agentGemWear(appearance);
+  const look = isGemAppearance(appearance) ? `${appearance.gemStyle}/${appearance.gemCut}/${appearance.characterVersion === "gem-v2" ? `${agentGemMark(appearance)}/` : ""}${wears ? `${wears}/` : ""}` : "";
   return `generated-agent-avatars/${appearance.characterVersion}/${palette}/${look}${pose}-${size}-${scale}.png`;
 }
 export class AvatarAdmissionError extends Error {

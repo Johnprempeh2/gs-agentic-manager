@@ -2,17 +2,30 @@ import { readFile } from "node:fs/promises";
 import { parentPort } from "node:worker_threads";
 import sharp from "sharp";
 import { renderAgentSvg } from "@greatstone/shared/cliplab/static";
-import { GEM_MAP_SIDE, colourGem, renderGem3dSvg } from "@greatstone/shared/gem-art";
+import { GEM_MAP_SIDE, WEARING_STONE, colourGem, colourWear, renderGem3dSvg, wearBox } from "@greatstone/shared/gem-art";
 import { renderGemSvg } from "@greatstone/shared/gem-avatar";
-import type { GemAgentAppearance } from "@greatstone/shared";
+import { agentGemWear, type GemAgentAppearance } from "@greatstone/shared";
 import { inflateRawSync } from "node:zlib";
 import type { AgentAvatarRequest } from "./agent-avatars.js";
 
-/** The stone in its colours, made the picture's own size before the SVG places it: librsvg shrinks less smoothly. */
+const SIDE = { width: GEM_MAP_SIDE, height: GEM_MAP_SIDE, channels: 4 as const };
+const map = async (file: string) => inflateRawSync(await readFile(new URL(`../gem-assets/${file}`, import.meta.url)));
+
+/** The stone in its colours with what it wears, made the picture's own size before the SVG places it: librsvg shrinks less smoothly. */
 async function stone({ appearance, size, scale, muted }: AgentAvatarRequest & { appearance: GemAgentAppearance }) {
-  const map = inflateRawSync(await readFile(new URL(`../gem-assets/${appearance.gemCut}.gem`, import.meta.url)));
-  const png = await sharp(colourGem(map, appearance, muted), { raw: { width: GEM_MAP_SIDE, height: GEM_MAP_SIDE, channels: 4 } })
-    .resize(Math.min(GEM_MAP_SIDE, size * scale)).png().toBuffer();
+  let picture = sharp(colourGem(await map(`${appearance.gemCut}.gem`), appearance, muted), { raw: SIDE });
+  const box = wearBox(appearance);
+  if (box) {
+    const { wear, shadow } = colourWear(await map(`wear-${agentGemWear(appearance)}.hat`), appearance, muted), px = (part: number) => Math.round((part / 100) * GEM_MAP_SIDE);
+    const placed = async (pixels: ReturnType<typeof sharp>, { x, y, width, height }: typeof WEARING_STONE) =>
+      ({ input: await pixels.resize(px(width), px(height), { fit: "fill" }).png().toBuffer(), left: px(x), top: px(y) });
+    picture = sharp(await sharp({ create: { ...SIDE, background: "#00000000" } }).composite([
+      await placed(picture, WEARING_STONE),
+      { ...await placed(sharp(shadow, { raw: SIDE }), box), blend: "atop" },
+      await placed(sharp(wear, { raw: SIDE }), box),
+    ]).png().toBuffer());
+  }
+  const png = await picture.resize(Math.min(GEM_MAP_SIDE, size * scale)).png().toBuffer();
   return `data:image/png;base64,${png.toString("base64")}`;
 }
 
