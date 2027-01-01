@@ -530,7 +530,8 @@ struct ChatView: View {
                 name: model.conversation.name,
                 symbol: model.conversation.kind == .group ? "person.2" : nil,
                 imagePath: model.conversation.avatarPath,
-                size: 80
+                size: 104,
+                turns: true
             )
             Text(model.conversation.name)
                 .font(GS.font(.title3, .bold))

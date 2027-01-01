@@ -84,7 +84,7 @@ struct AgentDetailView: View {
             if open == nil { Task { await model.load() } }
         }
         .sheet(isPresented: $changingLook) {
-            AgentLookSheet(agentId: row.id, companyId: row.company.id, name: row.agent.name, picture: row.agent.avatarUrl, client: session.client) { await model.load() }
+            LookSheet(agentId: row.id, companyId: row.company.id, name: row.agent.name, picture: row.agent.avatarUrl, client: session.client) { await model.load() }
         }
         .sheet(isPresented: $giving) {
             NewTaskSheet(model: tasks, session: session, to: current) { giving = false; given = $0 }
