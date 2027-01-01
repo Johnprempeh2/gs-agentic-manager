@@ -1,3 +1,4 @@
+import { buffer } from "node:stream/consumers";
 import { Router, type Request, type Response } from "express";
 import multer from "multer";
 import createDOMPurify from "dompurify";
@@ -15,7 +16,10 @@ import {
 } from "../attachment-types.js";
 import { assertCompanyAccess, getAccessibleResource, getActorInfo } from "./authz.js";
 import { parseByteRangeHeader } from "./byte-range.js";
+import { logger } from "../middleware/logger.js";
 const SVG_CONTENT_TYPE = "image/svg+xml";
+/** A larger SVG is a drawing, not a logo: it stays a download. */
+const SVG_PICTURE_SOURCE_LIMIT_BYTES = 2 * 1024 * 1024;
 const ALLOWED_COMPANY_LOGO_CONTENT_TYPES = new Set([
   "image/png",
   "image/jpeg",
@@ -329,6 +333,30 @@ export function assetRoutes(db: Db, storage: StorageService) {
     const assetId = req.params.assetId as string;
     const asset = await getAccessibleResource(req, res, svc.getById(assetId), "Asset not found");
     if (!asset) return;
+
+    // The phone apps cannot draw SVG: `?as=png` gives them the same picture. Any other type comes as it is.
+    if (
+      req.query.as === "png"
+      && asset.contentType.split(";", 1)[0]!.trim().toLowerCase() === SVG_CONTENT_TYPE
+      && asset.byteSize <= SVG_PICTURE_SOURCE_LIMIT_BYTES
+    ) {
+      try {
+        const { default: sharp } = await import("sharp");
+        const source = await storage.getObject(asset.companyId, asset.objectKey);
+        const picture = await sharp(await buffer(source.stream), { limitInputPixels: 50_000_000 })
+          .resize({ width: 1200, height: 600, fit: "inside" })
+          .png()
+          .toBuffer();
+        res.setHeader("Content-Type", "image/png");
+        res.setHeader("Content-Length", String(picture.length));
+        res.setHeader("Cache-Control", "private, max-age=60");
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.status(200).end(picture);
+        return;
+      } catch (err) {
+        logger.warn({ err, assetId }, "SVG could not be drawn as a picture; serving the original");
+      }
+    }
 
     // Video players (Safari above all) ask for byte ranges; a full read stays the default.
     const range = asset.byteSize > 0

@@ -497,6 +497,40 @@ describe("GET /api/assets/:assetId/content", () => {
     expect(res.headers["content-security-policy"]).toBe("sandbox; default-src 'none'");
   });
 
+  it("gives an SVG as a PNG to an app that cannot draw it, sharp at any size", async () => {
+    const serve = async (svg: string, query = "?as=png") => {
+      const body = Buffer.from(svg);
+      const storage = createStorageService("image/svg+xml");
+      getAssetByIdMock.mockResolvedValue({ ...createAsset(), contentType: "image/svg+xml", byteSize: body.byteLength, originalFilename: "logo.svg" });
+      vi.mocked(storage.getObject).mockImplementation(async () => ({ stream: Readable.from([body]), contentType: "image/svg+xml", contentLength: body.byteLength }));
+      return requestApp(await createApp(storage), (baseUrl) => request(baseUrl).get(`/api/assets/asset-1/content${query}`).buffer(true).parse((res, done) => {
+        const parts: Buffer[] = [];
+        res.on("data", (part: Buffer) => parts.push(part));
+        res.on("end", () => done(null, Buffer.concat(parts)));
+      }));
+    };
+    const logo = "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='10'><rect width='20' height='10' fill='#c8ff00'/></svg>";
+
+    const res = await serve(logo);
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toBe("image/png");
+    expect(res.headers["x-content-type-options"]).toBe("nosniff");
+    const { default: sharp } = await vi.importActual<typeof import("sharp")>("sharp");
+    const { data, info } = await sharp(res.body).raw().toBuffer({ resolveWithObject: true });
+    expect([info.width, info.height, info.channels]).toEqual([1200, 300, 4]);
+    const pixel = (x: number) => [...data.subarray((150 * info.width + x) * 4, (150 * info.width + x) * 4 + 4)];
+    // Drawn at this size, not a small picture made larger: the edge is one pixel wide.
+    expect(pixel(597)).toEqual([0xc8, 0xff, 0x00, 255]);
+    expect(pixel(602)[3]).toBe(0);
+
+    // One that cannot be drawn, and one nobody asked for as a PNG, stay a download.
+    for (const other of [await serve("<svg xmlns='http://www.w3.org/2000/svg' width='90000' height='90000'/>"), await serve(logo, "")]) {
+      expect(other.status).toBe(200);
+      expect(other.headers["content-type"]).toBe("image/svg+xml");
+      expect(other.headers["content-security-policy"]).toBe("sandbox; default-src 'none'");
+    }
+  });
+
   it("serves screenshots with Unicode filenames inline", async () => {
     const bytes = Buffer.from("png-bytes");
     const filename = "Screenshot 10.32.55\u202fPM.png";

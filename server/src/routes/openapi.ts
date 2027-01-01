@@ -11952,7 +11952,12 @@ registry.registerPath({
   path: "/api/assets/{assetId}/content",
   tags: ["assets"],
   summary: "Download asset content",
-  request: { params: z.object({ assetId: z.string() }) },
+  request: {
+    params: z.object({ assetId: z.string() }),
+    query: z.object({
+      as: z.literal("png").optional().describe("Gives an SVG as a PNG, for apps that cannot draw SVG. Other types come as they are."),
+    }),
+  },
   responses: {
     200: { description: "File content" },
     401: r.unauthorized,
