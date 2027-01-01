@@ -13,6 +13,11 @@ import {
   type NativeRuntimeContextSnapshot,
 } from "../../contracts/runtime-context.js";
 import { releaseMaterializedNativeRuntimeSkills } from "../runtime-context-materializer.js";
+import {
+  credentialLeasePorts,
+  fixtureWithFreeLeasePorts,
+  listenSilently,
+} from "../../../test-support/credential-lease-ports.js";
 import { openCodexAcpxRuntime } from "./codex-runtime-adapter.js";
 import { stageManagedCodexCredential } from "./codex-credentials.js";
 import type {
@@ -20,6 +25,7 @@ import type {
   VerifiedAcpxInstallation,
 } from "./installation-integrity.js";
 import { resolveQualifiedAcpxProfile } from "./qualified-profiles.js";
+import { resolveAcpxRuntimeRoot } from "./recovery-identity.js";
 import {
   prepareAcpxRuntimeSandbox,
   type AcpxRuntimeSandbox,
@@ -736,6 +742,48 @@ describe("ACPX runtime host", () => {
         headers: { Authorization: `Bearer ${bridge!.bearerToken}` },
       }),
     ).rejects.toThrow();
+  });
+
+  it("prepares another home when foreign listeners hold a lease quorum", async () => {
+    let collision!: Awaited<ReturnType<typeof hostDirectories>>;
+    const collisionFixture = await hostFixture(
+      async () => (collision = await hostDirectories()),
+    );
+    const openCodexHost = (fixture: Awaited<ReturnType<typeof hostFixture>>) =>
+      AcpxRuntimeHost.open(
+        {
+          ...fixture.options,
+          agent: "codex",
+          model: "gpt-5.6-sol",
+          permissionMode: "deny-all",
+          environment: { GSAM_ACPX_CODEX_AUTH_JSON_SECRET: "{}" },
+        },
+        fixture.dependencies({ openRuntime: async () => runtimePort() }),
+      );
+    const foreign = await Promise.all(
+      credentialLeasePorts(collision.codexHome).slice(0, 2).map(listenSilently),
+    );
+    try {
+      // Without a move to another home, the production call fails.
+      await expect(openCodexHost(collisionFixture)).rejects.toThrow(
+        "already has an active lease",
+      );
+
+      const nextDirectories = vi
+        .fn(hostDirectories)
+        .mockResolvedValueOnce(collision);
+      const fixture = await hostFixture(nextDirectories);
+      expect(nextDirectories.mock.calls.length).toBeGreaterThanOrEqual(2);
+      expect(fixture.codexHome).not.toBe(collision.codexHome);
+      const host = await openCodexHost(fixture);
+      expect(join(host.runtimeRoot(), "codex-home")).toBe(fixture.codexHome);
+      expect(host.identity().providerLifetimeFenceCandidates).toEqual(
+        credentialLeasePorts(fixture.codexHome),
+      );
+      await host.close({ reason: "complete" });
+    } finally {
+      await Promise.all(foreign.map((listener) => listener.close()));
+    }
   });
 
   it("rejects Pi before installation or runtime launch", async () => {
@@ -1715,12 +1763,35 @@ function runtimeTurn(): AcpxRuntimeTurn & {
   };
 }
 
-async function hostFixture() {
+const NORMALIZED_SESSION_ID = "normalized-session-1";
+
+async function hostDirectories() {
   const root = await mkdtemp(join(tmpdir(), "paperclip-acpx-host-"));
   temporaryDirectories.push(root);
   const runtimeDirectory = join(root, "runtime");
   const workingDirectory = join(root, "workspace");
   await Promise.all([mkdir(runtimeDirectory), mkdir(workingDirectory)]);
+  const runtimeRoot = await resolveAcpxRuntimeRoot(
+    runtimeDirectory,
+    NORMALIZED_SESSION_ID,
+  );
+  return {
+    root,
+    runtimeDirectory,
+    workingDirectory,
+    codexHome: join(runtimeRoot, "codex-home"),
+    claudeHome: join(runtimeRoot, "claude-home"),
+  };
+}
+
+// A Claude host takes the same kernel lease on its own home, so both homes
+// need free ports.
+async function hostFixture(nextDirectories = hostDirectories) {
+  const { root, runtimeDirectory, workingDirectory, codexHome } =
+    await fixtureWithFreeLeasePorts(
+      nextDirectories,
+      ({ codexHome, claudeHome }) => [codexHome, claudeHome],
+    );
   const commandClose = vi.fn(async () => undefined);
   const command: VerifiedAcpxCommandLease = {
     spawn: () => {
@@ -1730,10 +1801,11 @@ async function hostFixture() {
   };
   return {
     root,
+    codexHome,
     commandClose,
     options: {
       runtimeDirectory,
-      normalizedSessionId: "normalized-session-1",
+      normalizedSessionId: NORMALIZED_SESSION_ID,
       workingDirectory,
     },
     dependencies(

@@ -1,5 +1,4 @@
 import { fork, type ChildProcess } from "node:child_process";
-import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
   chmod,
@@ -16,12 +15,17 @@ import {
   type FileHandle,
 } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import {
+  credentialLeasePorts,
+  credentialLeasePortsForScope,
+  fixtureWithFreeLeasePorts,
+  listenSilently,
+} from "../../../test-support/credential-lease-ports.js";
 import { stageManagedCodexCredential } from "./codex-credentials.js";
 
 const temporaryDirectories: string[] = [];
@@ -1644,6 +1648,10 @@ describe("managed Codex credentials", () => {
 });
 
 async function credentialFixture(): Promise<{ root: string; home: string }> {
+  return fixtureWithFreeLeasePorts(credentialHome, ({ home }) => [home]);
+}
+
+async function credentialHome(): Promise<{ root: string; home: string }> {
   const root = await mkdtemp(join(tmpdir(), "paperclip-acpx-credential-"));
   temporaryDirectories.push(root);
   const home = join(root, "codex-home");
@@ -1713,63 +1721,6 @@ async function occupiedQuorumFixture(count: number) {
     }
   }
   throw new Error("Occupied credential fixture reservation exhausted.");
-}
-
-function credentialLeasePorts(home: string): readonly number[] {
-  const userScope =
-    typeof process.getuid === "function" ? String(process.getuid()) : "win32";
-  return credentialLeasePortsForScope(userScope, home);
-}
-
-function credentialLeasePortsForScope(
-  userScope: string,
-  home: string,
-): readonly number[] {
-  const digest = createHash("sha256")
-    .update("paperclip-managed-codex-lease-v2:")
-    .update(userScope)
-    .update("\0")
-    .update(home)
-    .digest();
-  const start = digest.readUInt16BE(0) % 16_384;
-  const step = (digest.readUInt16BE(2) | 1) % 16_384;
-  return Array.from(
-    { length: 3 },
-    (_, index) => 49_152 + ((start + index * step) % 16_384),
-  );
-}
-
-async function listenSilently(
-  port: number,
-): Promise<{ close(): Promise<void> }> {
-  const sockets = new Set<Socket>();
-  const server: Server = createServer((socket) => {
-    sockets.add(socket);
-    socket.once("close", () => sockets.delete(socket));
-    socket.pause();
-  });
-  await new Promise<void>((resolveListen, rejectListen) => {
-    server.once("error", rejectListen);
-    server.listen(
-      {
-        exclusive: true,
-        host: "127.0.0.1",
-        port,
-      },
-      resolveListen,
-    );
-  });
-  return {
-    async close(): Promise<void> {
-      for (const socket of sockets) socket.destroy();
-      await new Promise<void>((resolveClose, rejectClose) => {
-        server.close((error) => {
-          if (error) rejectClose(error);
-          else resolveClose();
-        });
-      });
-    },
-  };
 }
 
 async function waitForChildMessage(
