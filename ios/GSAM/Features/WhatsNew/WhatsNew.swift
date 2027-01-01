@@ -58,6 +58,8 @@ enum WhatsNew {
     /// The best of each build, in a line; the update log has everything. A test
     /// fails once this falls ten builds behind.
     static let all: [Entry] = [
+        Entry(build: 230, symbol: "photo.on.rectangle.angled", title: "A picture of your whole team",
+              detail: "At the end of Agents, tap Make a team picture. Give it a title, then share it.", link: .link(.open("gsam://page/agents"))),
         Entry(build: 229, symbol: "person.crop.circle", title: "A gem of your own",
               detail: "Your profile has Make a gem: pick any shape, colour and face, and your team sees it.", link: .link(.open("gsam://settings/profile"))),
         Entry(build: 229, symbol: "person.badge.plus", title: "Dress a new agent before it starts",
