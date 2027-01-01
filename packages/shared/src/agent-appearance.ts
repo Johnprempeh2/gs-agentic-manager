@@ -41,7 +41,7 @@ export type AgentGemStyle = typeof AGENT_GEM_STYLES[number];
 export const AGENT_GEM_CUTS = ["brilliant", "round", "cushion", "emerald", "oval", "heart", "hexagon"] as const;
 export type AgentGemCut = typeof AGENT_GEM_CUTS[number];
 /** Every shape: the cuts above, which also give agents without a saved look theirs, and the newer ones. */
-export const AGENT_GEM_SHAPES = [...AGENT_GEM_CUTS, "pear", "trillion", "star", "crystal", "pebble", "stack"] as const;
+export const AGENT_GEM_SHAPES = [...AGENT_GEM_CUTS, "pear", "trillion", "star", "crystal", "pebble", "stack", "cat", "cloud", "flower", "mountain", "shield"] as const;
 export type AgentGemShape = typeof AGENT_GEM_SHAPES[number];
 /** What is on a gem's front: one of these faces, nothing, or one of the agent icons. */
 export const AGENT_GEM_FACES = ["face", "grin", "laughing", "wink", "cheeky", "calm", "curious", "wow", "focused", "shy", "love", "starry", "glasses", "monocle", "shades", "visor", "moustache", "sleepy", "cat"] as const;
@@ -54,6 +54,7 @@ export const AGENT_GEM_STYLE_LABELS: Record<AgentGemStyle, string> = {
 export const AGENT_GEM_CUT_LABELS: Record<AgentGemShape, string> = {
   brilliant: "Brilliant", round: "Round", cushion: "Cushion", emerald: "Emerald", oval: "Oval", heart: "Heart", hexagon: "Hexagon",
   pear: "Pear", trillion: "Triangle", star: "Star", crystal: "Crystal", pebble: "Pebble", stack: "Stacked stones",
+  cat: "Cat", cloud: "Cloud", flower: "Flower", mountain: "Mountain", shield: "Shield",
 };
 /** "glasses" is "Glasses", "git-branch" is "Git branch". */
 export function agentGemMarkLabel(mark: AgentGemMark): string {

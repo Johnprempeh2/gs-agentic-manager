@@ -126,7 +126,7 @@ describe("gem avatars", () => {
     expect(resolveAgentAppearance(look, "x")).toEqual(look);
     expect(agentAvatarUrl(look, 96, 2)).toBe("/api/agent-avatars/gem-v2/gs-tide/glass.pebble.microscope.rest.png?size=96&scale=2");
     expect(gemLook("gs-tide", "glass", "oval", "face")).toEqual(gemAppearance("gs-tide", "glass", "oval"));
-    for (const wrong of [{ gemStyle: "flat" }, { mark: "skull" }, { gemCut: "shield" }, { paletteId: "muted-dream" }]) {
+    for (const wrong of [{ gemStyle: "flat" }, { mark: "skull" }, { gemCut: "teapot" }, { paletteId: "muted-dream" }]) {
       expect(agentAppearanceSchema.safeParse({ ...look, ...wrong }).success, JSON.stringify(wrong)).toBe(false);
     }
     // The same gem stored both ways is the same look.
