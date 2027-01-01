@@ -199,7 +199,7 @@ struct ChatDetailsView: View {
 
     private func row(_ member: TeamChatMember) -> some View {
         HStack(spacing: 12) {
-            Avatar(name: member.name, size: 36)
+            Avatar(name: member.name, who: member.id, size: 40)
             Text(member.id == model.me ? "\(member.name) (you)" : member.name).font(GS.font(.body)).foregroundStyle(GS.foreground)
             Spacer()
             if model.isGroup, member.id != model.me {
@@ -231,12 +231,12 @@ private struct AddToChatView: View {
             }
             SettingsSection("People") {
                 ForEach(model.addablePeople) { person in
-                    ChatPickRow(name: person.name, picked: people.contains(person.id)) { people.formSymmetricDifference([person.id]) }
+                    ChatPickRow(name: person.name, who: person.id, picked: people.contains(person.id)) { people.formSymmetricDifference([person.id]) }
                 }
             }
             SettingsSection("Agents") {
                 ForEach(model.addableAgents) { agent in
-                    ChatPickRow(name: agent.name, picked: agents.contains(agent.id)) { agents.formSymmetricDifference([agent.id]) }
+                    ChatPickRow(name: agent.name, who: agent.id, picked: agents.contains(agent.id)) { agents.formSymmetricDifference([agent.id]) }
                 }
             }
             if let error = model.error {
@@ -260,13 +260,14 @@ private struct AddToChatView: View {
 /// A person or agent to tick, for a new group or an existing one.
 struct ChatPickRow: View {
     let name: String
+    let who: String
     let picked: Bool
     let toggle: () -> Void
 
     var body: some View {
         Button(action: toggle) {
             HStack(spacing: 12) {
-                Avatar(name: name, size: 36)
+                Avatar(name: name, who: who, size: 40)
                 Text(name).font(GS.font(.body)).foregroundStyle(GS.foreground)
                 Spacer()
                 Image(systemName: picked ? "checkmark.circle.fill" : "circle")

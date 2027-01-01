@@ -1,6 +1,7 @@
 import CoreSpotlight
 import Foundation
 import Testing
+import UIKit
 @testable import GSAM
 
 /// GSAM in iPhone search: what is indexed, and where a tapped result opens.
@@ -50,6 +51,20 @@ import Testing
         #expect(item.domainIdentifier == "tasks")
         #expect(item.attributeSet.title == "Innovation Day deck")
         #expect(item.attributeSet.keywords?.contains("Everest") == true)
+        #expect(item.attributeSet.thumbnailData == nil)
+    }
+
+    @Test func anAgentAndItsChatCarryItsGem() async throws {
+        let look = "/api/agent-avatars/gem-v2/gs-tide/refined.heart.smile.rest.png"
+        var agent = everest
+        agent.avatarUrl = look
+        let entry = try #require(Spotlight.agents([AgentRow(company: gre, agent: agent, tasks: [], isLead: false)]).first)
+        #expect(entry.picture == agent.avatarPath)
+        let png = try #require(await Spotlight.thumbnail(entry.picture, client: nil))
+        #expect(UIImage(data: png) != nil)
+        #expect(Spotlight.item(entry, domain: .agents, thumbnail: png).attributeSet.thumbnailData == png)
+        // A photo needs the sign-in; without one there is no picture, not a wrong one.
+        #expect(await Spotlight.thumbnail("/api/assets/p1/content", client: nil) == nil)
     }
 
     @Test func clientsAreFoundByNameAndByTheirPeopleAndPagesByTheirOwnLinks() throws {

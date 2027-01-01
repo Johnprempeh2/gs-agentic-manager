@@ -36,7 +36,7 @@ struct NewMessageSheet: View {
                                     start(person, in: entry.company)
                                 } label: {
                                     HStack(spacing: 12) {
-                                        Avatar(name: person.name, size: 40)
+                                        Avatar(name: person.name, who: person.id, size: 40)
                                         Text(person.name)
                                             .font(GS.font(.body, .semibold))
                                             .foregroundStyle(GS.foreground)
@@ -166,13 +166,13 @@ struct NewGroupView: View {
             if !everyone.isEmpty {
                 SettingsSection("People") {
                     ForEach(everyone) { person in
-                        ChatPickRow(name: person.name, picked: people.contains(person.id)) { people.formSymmetricDifference([person.id]) }
+                        ChatPickRow(name: person.name, who: person.id, picked: people.contains(person.id)) { people.formSymmetricDifference([person.id]) }
                     }
                 }
             }
             SettingsSection("Agents") {
                 ForEach(agents.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { agent in
-                    ChatPickRow(name: agent.name, picked: chosenAgents.contains(agent.id)) { chosenAgents.formSymmetricDifference([agent.id]) }
+                    ChatPickRow(name: agent.name, who: agent.id, picked: chosenAgents.contains(agent.id)) { chosenAgents.formSymmetricDifference([agent.id]) }
                 }
             }
         }

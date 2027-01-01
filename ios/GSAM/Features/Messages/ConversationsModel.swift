@@ -26,6 +26,10 @@ struct Conversation: Equatable, Identifiable, Sendable {
     var muted: Bool
     /// Who wrote what: agent and user ids to names, for group messages.
     var names: [String: String]
+    /// The other person in a direct chat.
+    var personId: String? = nil
+    /// Who else is in a group, agents first: two of them are its picture.
+    var faces: [String] = []
     /// The agent's gem (agent chats).
     var avatarPath: String? = nil
     /// The agent is running right now: the live dot.
@@ -152,7 +156,7 @@ final class ConversationsModel: FreshLoading {
             pins.chats = (await layout)?.pinnedChats ?? []
             state = .loaded(pins.arrange(perCompany.flatMap(\.1)))
             freshness.mark()
-            Spotlight.replace(.chats, with: Spotlight.chats(perCompany.flatMap(\.1)))
+            Spotlight.replace(.chats, with: Spotlight.chats(perCompany.flatMap(\.1)), client: session.client)
         } catch is CancellationError {
             return
         } catch GSAMError.signedOut {
@@ -365,8 +369,15 @@ final class ConversationsModel: FreshLoading {
             name: ChatName.team(chat, prefix: company.issuePrefix, me: me, titles: titles), agentId: nil, issueId: chat.id, lastMessageAt: chat.lastMessageAt,
             lastMessagePreview: chat.lastMessagePreview, lastMessageFromMe: chat.lastMessageFromMe ?? false,
             unreadCount: chat.unreadCount, muted: chat.muted,
-            names: Dictionary(chat.members.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+            names: Dictionary(chat.members.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }),
+            personId: chat.kind == "direct" ? chat.members.first { $0.id != me }?.id : nil,
+            faces: faces(in: chat, me: me)
         )
+    }
+
+    nonisolated static func faces(in chat: TeamChatSummary, me: String?) -> [String] {
+        let others = chat.members.filter { $0.id != me }
+        return (others.filter { $0.type == "agent" } + others.filter { $0.type != "agent" }).map(\.id)
     }
 
     /// Newest message first; chats with no message yet at the end, by name.

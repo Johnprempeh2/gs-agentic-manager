@@ -612,6 +612,7 @@ struct TaskDetailView: View {
             unreadCount: 0,
             muted: false,
             names: row.names,
+            personId: row.task.assigneeUserId,
             // The header shows who holds the task.
             avatarPath: row.agent?.avatarPath,
             isWorking: row.isWorking
@@ -710,7 +711,7 @@ struct TaskCard: View {
                     } label: {
                         HStack(spacing: 6) {
                             if let name = row.assigneeName {
-                                Avatar(name: name, imagePath: row.agent?.avatarPath, size: 24, live: row.isWorking)
+                                Avatar(name: name, who: row.task.assigneeUserId, imagePath: row.agent?.avatarPath, size: 24, live: row.isWorking)
                                 Text(row.isWorking ? "\(name) is working" : name).lineLimit(1)
                             } else {
                                 Text("Nobody has it").foregroundStyle(GS.mutedForeground)

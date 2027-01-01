@@ -418,7 +418,7 @@ struct DemoTransport: HTTPTransport {
         if request.httpMethod ?? "GET" == "GET", let data = DemoFocus.workItem(path: path) {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
-        if DemoFirstRun.covers(screen), let data = DemoFirstRun.response(screen: screen, path: path, method: request.httpMethod ?? "GET", query: request.url?.query() ?? "") {
+        if DemoFirstRun.covers(screen), let data = DemoFirstRun.response(screen: screen, path: path, method: request.httpMethod ?? "GET", query: request.url?.query() ?? "", sent: request.httpBody) {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if DemoSettingsPages.refuses(path: path) {

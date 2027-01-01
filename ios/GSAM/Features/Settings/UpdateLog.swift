@@ -64,6 +64,23 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 233...233, date: "2027-01-01", headline: "Pictures in alerts and in search",
+              changes: [
+                  "A message alert shows who wrote it: an agent's gem or photo, or your colleague's own picture.",
+                  "In a group, the alert also says which group it is from.",
+                  "Agents and chats have their picture when you search your phone.",
+              ],
+              tags: [.alerts, .chat, .team], tryIt: .open("gsam://settings/notifications")),
+        Build(builds: 232...232, date: "2027-01-01", headline: "Pictures instead of letters",
+              changes: [
+                  "People show their own photo or gem in chats, tasks, updates, Members and Settings. A letter only stands in for someone with no picture.",
+                  "A group's picture is two of those in it, and each agent's gem is beside what it says.",
+                  "A decision shows the gem of the agent that waits for your answer.",
+                  "Get started shows your lead once you have one. Tap it to choose how it looks.",
+                  "Siri's answers and the agents in Shortcuts show their gem.",
+                  "In the sample company, a group opens: see who is in it, mute it, or add an agent.",
+              ],
+              tags: [.chat, .team, .tasks, .siri], tryIt: .open("gsam://settings/profile")),
         Build(builds: 231...231, date: "2027-01-01", headline: "Gems for people who are new",
               changes: [
                   "Look around first and Your own digital office show each agent with its own gem.",
