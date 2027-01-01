@@ -1,0 +1,164 @@
+import SwiftUI
+
+/// How an agent looks: a gem's shape, colours and style, and what is on its front. Read from
+/// the picture's address, so every place that shows an agent's picture can draw it here.
+struct GemLook: Hashable, Sendable {
+    var palette: String
+    var style = Style.refined
+    var shape = Shape.brilliant
+    var front = Front.face(.smile)
+
+    /// "Flat" stays the server's drawing: it is meant to be flat.
+    enum Style: String, CaseIterable, Sendable {
+        case refined, playful, glass, obsidian, badge
+        var title: String { self == .refined ? "Classic" : rawValue.capitalized }
+    }
+
+    enum Shape: String, CaseIterable, Sendable {
+        case brilliant, round, cushion, emerald, oval, heart, hexagon
+        case pear, trillion, star, crystal, pebble, stack
+        var title: String {
+            switch self {
+            case .brilliant: "Diamond"
+            case .emerald: "Square"
+            case .trillion: "Triangle"
+            case .stack: "Stacked stones"
+            default: rawValue.capitalized
+            }
+        }
+        /// The ones every GSAM server knows.
+        static let first: [Shape] = [.brilliant, .round, .cushion, .emerald, .oval, .heart, .hexagon]
+    }
+
+    enum Face: String, CaseIterable, Sendable {
+        case smile = "face", grin, wink, calm, curious, focused, shy, glasses, shades, starry, sleepy, cat
+        var title: String {
+            switch self {
+            case .smile: "Smile"
+            case .shades: "Sunglasses"
+            case .starry: "Star eyes"
+            default: rawValue.capitalized
+            }
+        }
+    }
+
+    enum Front: Hashable, Sendable {
+        case face(Face), plain
+        /// One of the server's agent icons.
+        case symbol(String)
+
+        init(mark: String) { self = Face(rawValue: mark).map(Front.face) ?? (mark == "none" ? .plain : .symbol(mark)) }
+        var mark: String {
+            switch self {
+            case let .face(face): face.rawValue
+            case .plain: "none"
+            case let .symbol(name): name
+            }
+        }
+        var title: String {
+            switch self {
+            case let .face(face): face.title
+            case .plain: "No face"
+            case .symbol("cpu"): "Chip"
+            case .symbol("zap"): "Lightning"
+            case .symbol("cog"): "Gear"
+            case let .symbol(name): name.prefix(1).uppercased() + name.dropFirst().replacing("-", with: " ")
+            }
+        }
+    }
+
+    struct Palette: Identifiable, Sendable {
+        let id: String
+        let a: UInt32
+        let b: UInt32
+        var title: String {
+            let words = id.replacing("gs-", with: "").replacing("-", with: " ")
+            return words.prefix(1).uppercased() + words.dropFirst()
+        }
+        var isBrand: Bool { id.hasPrefix("gs-") }
+    }
+
+    static let palettes: [Palette] = [
+        .init(id: "gs-lime", a: 0xC8FF00, b: 0x26724F),
+        .init(id: "gs-emerald", a: 0x1B5039, b: 0x8FE8BC),
+        .init(id: "gs-void", a: 0x3A4A40, b: 0xC8FF00),
+        .init(id: "gs-tide", a: 0x1F6F78, b: 0x6FF0E4),
+        .init(id: "gs-lagoon", a: 0xC8FF00, b: 0x4ECDC4),
+        .init(id: "gs-paper", a: 0xF7F8F4, b: 0x4ECDC4),
+        .init(id: "gs-orchid", a: 0xB197FC, b: 0x4ECDC4),
+        .init(id: "gs-sunrise", a: 0xFFC857, b: 0xC8FF00),
+        .init(id: "bubblegum-sky", a: 0x8BD4FF, b: 0xFF51BF),
+        .init(id: "pink-lemonade", a: 0xFF26A8, b: 0xFFF78A),
+        .init(id: "orchid-peach", a: 0xE771FF, b: 0xFFD87C),
+        .init(id: "coral-mint", a: 0xBEFFE8, b: 0xFF797B),
+        .init(id: "lime-lagoon", a: 0xB4FFA4, b: 0x26DFFF),
+        .init(id: "arctic-blue", a: 0x97FFF3, b: 0x0084FF),
+        .init(id: "solar-flare", a: 0xECCA5C, b: 0xFE3C3F),
+        .init(id: "violet-ember", a: 0xFF5C43, b: 0x6262FF),
+        .init(id: "deep-tide", a: 0x003D60, b: 0x32FFFC),
+        .init(id: "coral-current", a: 0x26E2FF, b: 0xFF6666),
+        .init(id: "golden-hour", a: 0xFFCD4F, b: 0xFDE5BA),
+        .init(id: "tangerine-cobalt", a: 0xFFAD32, b: 0x4169FF),
+        .init(id: "electric-grove", a: 0xB4FF32, b: 0x008D58),
+        .init(id: "flamingo-jade", a: 0xFF4F9A, b: 0x36EDAA),
+        .init(id: "cherry-pop", a: 0xFF69DB, b: 0xD51C46),
+        .init(id: "turquoise-cherry", a: 0x37F0DB, b: 0xFF4F64),
+        .init(id: "ultraviolet-tide", a: 0x7516CF, b: 0x00E8D1),
+    ]
+
+    /// Names as the server keeps them, in its order. The drawings in GemSymbols come from there too: see scripts/gem-symbols.mjs.
+    static let symbols = [
+        "bot", "cpu", "brain", "zap", "rocket", "code", "terminal", "shield", "eye", "search", "wrench",
+        "hammer", "lightbulb", "sparkles", "star", "heart", "flame", "bug", "cog", "database", "globe", "lock",
+        "mail", "message-square", "file-code", "git-branch", "package", "puzzle", "target", "wand", "atom", "circuit-board", "radar",
+        "swords", "telescope", "microscope", "crown", "gem", "hexagon", "pentagon", "fingerprint",
+    ]
+}
+
+extension GemLook {
+    /// `/api/agent-avatars/gem-v1/<palette>/<style>.<shape>.<pose>.png`; gem-v2 has the front before the pose.
+    init?(path: String) {
+        let parts = path.prefix { $0 != "?" }.split(separator: "/").map(String.init)
+        guard parts.count == 5, parts[0] == "api", parts[1] == "agent-avatars", ["gem-v1", "gem-v2"].contains(parts[2]),
+              Self.colours(parts[3]) != nil else { return nil }
+        let names = parts[4].split(separator: ".").map(String.init)
+        guard names.count == (parts[2] == "gem-v1" ? 4 : 5), let style = Style(rawValue: names[0]), let shape = Shape(rawValue: names[1]) else { return nil }
+        self.init(palette: parts[3], style: style, shape: shape, front: parts[2] == "gem-v1" ? .face(.smile) : Front(mark: names[2]))
+    }
+
+    /// Needs a server that knows the newer shapes and fronts.
+    var isNew: Bool { front != .face(.smile) || !Shape.first.contains(shape) }
+
+    /// What `PATCH /api/agents/:id` takes. The older form whenever it can say it, for older servers.
+    var saved: JSONValue {
+        var fields: [String: JSONValue] = [
+            "schemaVersion": .number(1), "characterVersion": .string(isNew ? "gem-v2" : "gem-v1"), "paletteId": .string(palette),
+            "gemStyle": .string(style.rawValue), "gemCut": .string(shape.rawValue),
+        ]
+        if isNew { fields["mark"] = .string(front.mark) }
+        return .object(fields)
+    }
+
+    var path: String {
+        "/api/agent-avatars/gem-\(isNew ? "v2" : "v1")/\(palette)/\(style.rawValue).\(shape.rawValue)\(isNew ? ".\(front.mark)" : "").rest.png"
+    }
+
+    /// Greatstone's own colours, and a shape the agent's server knows.
+    static func random(shapes: [Shape], not old: GemLook?) -> GemLook {
+        var look: GemLook
+        repeat {
+            look = GemLook(palette: palettes.filter(\.isBrand).randomElement()!.id, style: old?.style ?? .refined, shape: shapes.randomElement()!, front: old?.front ?? .face(.smile))
+        } while look == old
+        return look
+    }
+
+    static func colours(_ palette: String) -> (a: SIMD3<Float>, b: SIMD3<Float>)? {
+        // The server's grey for an agent that has left.
+        let found = palette == "muted-dream" ? Palette(id: palette, a: 0xA6AAAD, b: 0x44464A) : palettes.first { $0.id == palette }
+        return found.map { (rgb($0.a), rgb($0.b)) }
+    }
+
+    fileprivate static func rgb(_ hex: UInt32) -> SIMD3<Float> {
+        SIMD3(Float(hex >> 16 & 255), Float(hex >> 8 & 255), Float(hex & 255)) / 255
+    }
+}

@@ -17,6 +17,7 @@ struct AgentDetailView: View {
     @State private var watching: RunWatchRoute?
     @State private var tasks: TasksModel
     @State private var giving = false
+    @State private var changingLook = false
     /// The task just given, opened.
     @State private var given: TaskRow?
     @Environment(\.motion) private var motion
@@ -81,6 +82,9 @@ struct AgentDetailView: View {
         .onChange(of: given) { _, open in
             if open == nil { Task { await model.load() } }
         }
+        .sheet(isPresented: $changingLook) {
+            AgentLookSheet(agentId: row.id, name: row.agent.name, picture: row.agent.avatarUrl, client: session.client) { await model.load() }
+        }
         .sheet(isPresented: $giving) {
             NewTaskSheet(model: tasks, session: session, to: current) { giving = false; given = $0 }
         }
@@ -109,9 +113,24 @@ struct AgentDetailView: View {
         let manager = row.agent.reportsTo.flatMap { id in team.first { $0.id == id } }
         let reports = team.filter { $0.agent.reportsTo == row.id && $0.id != row.id }
         return VStack(spacing: 10) {
-            Avatar(name: row.agent.name, imagePath: row.agent.avatarPath, size: 116, live: row.agent.isWorking)
-                .shadow(color: GS.primary.opacity(0.25), radius: 24, y: 8)
-                .padding(.bottom, 4)
+            Button { changingLook = true } label: {
+                Avatar(name: row.agent.name, imagePath: row.agent.avatarPath, size: 116, live: row.agent.isWorking)
+                    .shadow(color: GS.primary.opacity(0.25), radius: 24, y: 8)
+                    .overlay(alignment: .topTrailing) {
+                        Image(systemName: "paintbrush.fill")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(GS.foreground)
+                            .frame(width: 32, height: 32)
+                            .gsGlass(cornerRadius: 999, interactive: true)
+                            .offset(x: 6, y: -2)
+                    }
+                    .dynamicTypeSize(.large)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.gsTap)
+            .accessibilityLabel(row.agent.isWorking ? "Change look, working now" : "Change look")
+            .accessibilityHint("Pick \(row.agent.name)'s shape and colours")
+            .padding(.bottom, 4)
             VStack(spacing: 4) {
                 Text(row.agent.name)
                     .font(GS.font(.largeTitle, .bold))

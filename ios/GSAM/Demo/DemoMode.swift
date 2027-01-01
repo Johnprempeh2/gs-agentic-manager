@@ -704,9 +704,9 @@ struct DemoTransport: HTTPTransport {
     }
 
     private static let agents = """
-    [{"id":"ag1","name":"Everest","title":"Lead agent","role":"ceo","status":"idle","reportsTo":null,"budgetMonthlyCents":50000,"spentMonthlyCents":31200},
-     {"id":"ag2","name":"Mica","title":"Designer","role":"designer","status":"running","reportsTo":"ag1"},
-     {"id":"ag3","name":"Ridge","title":"Operations","role":"engineer","status":"idle","reportsTo":"ag1"}]
+    [{"id":"ag1","avatarUrl":"/api/agent-avatars/gem-v1/gs-emerald/refined.brilliant.rest.png","name":"Everest","title":"Lead agent","role":"ceo","status":"idle","reportsTo":null,"budgetMonthlyCents":50000,"spentMonthlyCents":31200},
+     {"id":"ag2","avatarUrl":"/api/agent-avatars/gem-v1/gs-orchid/refined.cushion.rest.png","name":"Mica","title":"Designer","role":"designer","status":"running","reportsTo":"ag1"},
+     {"id":"ag3","avatarUrl":"/api/agent-avatars/gem-v1/gs-tide/refined.hexagon.rest.png","name":"Ridge","title":"Operations","role":"engineer","status":"idle","reportsTo":"ag1"}]
     """
 
     private static var agentChats: String {

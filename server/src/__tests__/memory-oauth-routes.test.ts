@@ -93,13 +93,17 @@ describeEmbeddedPostgres("memory sign-in for ChatGPT and Claude.ai", () => {
   async function setup(name: string, settings: { enabled: boolean; appSignIn: boolean }, now = () => Date.now()) {
     const seeded = await seedCompanyWithBoardAccess(ctx.db, name);
     await ctx.db.insert(memorySettings).values({ companyId: seeded.companyId, ...settings });
-    const options = { engine, publicBaseUrl: PUBLIC, consentBaseUrl: CONSENT, signingKey, now };
+    const alerts: Array<{ userId: string; app: string; expiresAt: Date }> = [];
+    const options = {
+      engine, publicBaseUrl: PUBLIC, consentBaseUrl: CONSENT, signingKey, now,
+      notifyNewApp: async (input: { userId: string; app: string; expiresAt: Date }) => { alerts.push(input); },
+    };
     const publicApp = express();
     publicApp.use(express.json());
     publicApp.use(memoryOAuthRoutes(ctx.db, options));
     publicApp.use(errorHandler);
     const board = routeApp(ctx.db, seeded.actor, (db) => memoryOAuthConsentRoutes(db, options), (db) => memoryConnectionRoutes(db, { engine }));
-    return { ...seeded, publicApp, board };
+    return { alerts, ...seeded, publicApp, board };
   }
 
   async function register(publicApp: express.Express, clientName = "ChatGPT") {
@@ -120,7 +124,7 @@ describeEmbeddedPostgres("memory sign-in for ChatGPT and Claude.ai", () => {
   }
 
   it("signs ChatGPT in end to end and hands it a memory-only key the Memory page can cut off", async () => {
-    const { publicApp, board, companyId } = await setup("Sign in", { enabled: true, appSignIn: true });
+    const { publicApp, board, companyId, alerts } = await setup("Sign in", { enabled: true, appSignIn: true });
 
     const resource = await request(publicApp).get("/.well-known/oauth-protected-resource/api/mcp/memory-tools");
     expect(resource.body).toMatchObject({ resource: `${PUBLIC}/api/mcp/memory-tools`, authorization_servers: [PUBLIC] });
@@ -159,13 +163,15 @@ describeEmbeddedPostgres("memory sign-in for ChatGPT and Claude.ai", () => {
 
     const token = await exchange(publicApp, clientId, code);
     expect(token.status).toBe(200);
-    expect(token.body).toMatchObject({ token_type: "Bearer", scope: "memory" });
+    expect(token.body).toMatchObject({ token_type: "Bearer", scope: "memory", expires_in: 90 * 24 * 60 * 60 });
     expect(token.headers["cache-control"]).toBe("no-store");
+    // The person who pressed Allow hears that an app signed in.
+    expect(alerts).toEqual([expect.objectContaining({ app: "chatgpt" })]);
 
     const [agent] = await ctx.db.select().from(agents);
     expect(agent).toMatchObject({ companyId, status: "paused" });
     const [key] = await ctx.db.select().from(agentApiKeys).where(eq(agentApiKeys.agentId, agent.id));
-    expect(normalizeAgentApiKeyScope(key.scopeConfig).kind).toBe("memory_only");
+    expect(normalizeAgentApiKeyScope(key.scopeConfig)).toMatchObject({ kind: "memory_only", via: "app_sign_in" });
 
     // A code works once.
     expect((await exchange(publicApp, clientId, code)).body.error).toBe("invalid_grant");

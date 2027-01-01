@@ -283,6 +283,7 @@ private struct AgentSetupForm: View {
     let context: SettingsContext
     let loaded: AgentSetupView.Loaded
     let reload: () async -> Void
+    @State private var changingLook = false
     @State private var details: SettingsEditor<Details>
     @State private var model: SettingsEditor<Model>
     @State private var models: [AIModel]?
@@ -318,6 +319,12 @@ private struct AgentSetupForm: View {
                 }
             }
             .buttonStyle(.plain)
+            if canEdit {
+                Button { changingLook = true } label: {
+                    SettingsChevron { SettingsLabel(title: "Look", symbol: "paintbrush", subtitle: "Its shape, colours and style") }
+                }
+                .buttonStyle(.plain)
+            }
             SettingsLink(value: .agentInstructions(agent.id)) {
                 SettingsLabel(title: "Instructions", symbol: "doc.text", subtitle: "What it does and how")
             }
@@ -336,6 +343,9 @@ private struct AgentSetupForm: View {
             if !canEdit { Text("Only owners and admins can change an agent's setup.") }
         }
         .settingsErrors(runner)
+        .sheet(isPresented: $changingLook) {
+            AgentLookSheet(agentId: agent.id, name: agent.name, picture: agent.avatarUrl, client: client, onSaved: reload)
+        }
 
         SettingsSection("About") {
             SettingsField(title: "Name", text: $details.draft.name)
