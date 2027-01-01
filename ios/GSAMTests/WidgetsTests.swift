@@ -83,13 +83,15 @@ import WidgetKit
         #expect(plain.lead?.name == "Everest")
     }
 
-    @Test func aPausedAgentSleepsInTheWidgetsToo() {
+    @Test func widgetsShowHowAnAgentIs() {
         func path(_ status: String, _ url: String) -> String? {
             WAgent(id: "a", name: "A", title: nil, status: status, reportsTo: nil, avatarUrl: url).avatarPath
         }
         let gem = "/api/agent-avatars/gem-v1/gs-lime/refined.round.rest.png"
         #expect(path("idle", gem) == gem + "?size=96&scale=2")
         #expect(path("paused", gem) == "/api/agent-avatars/gem-v1/gs-lime/refined.round.sleepy.png?size=96&scale=2")
+        #expect(path("error", gem)?.contains("refined.round.confused.png?") == true)
+        #expect(path("running", gem)?.contains("refined.round.working.png?") == true)
         #expect(path("paused", "/api/assets/p1/content")?.hasPrefix("/api/assets/p1/content?") == true)
     }
 

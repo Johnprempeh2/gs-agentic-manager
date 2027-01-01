@@ -64,6 +64,14 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 242...242, date: "2027-01-01", headline: "Agents concentrate while they work",
+              changes: [
+                  "An agent with the plain smile looks focused while it works, and smiles again when it is done.",
+                  "A face you picked yourself stays, so a wink is still a wink.",
+                  "Widgets show how an agent is too: at work, asleep or in need of help.",
+                  "The page you have open no longer closes when your company gets a new logo.",
+              ],
+              tags: [.team, .widgets, .workspace, .fixes]),
         Build(builds: 241...241, date: "2027-01-01", headline: "Today tells you who needs help",
               changes: [
                   "When an agent has stopped on a problem, Today says so by name. Tap it for the reason.",
