@@ -149,6 +149,10 @@ describe("gem avatars", () => {
     const front = (mark: typeof AGENT_GEM_FACES[number], pose: typeof CHARACTER_STATES[number]) => renderGemFrontSvg(gemLook("gs-lime", "refined", "round", mark), 48, pose, false).replace(/<\/g><\/g>.*|<\/g>(?!.*<\/g>).*/, "");
     expect(front("face", "working")).not.toBe(front("face", "rest"));
     expect(front("glasses", "working")).toBe(front("glasses", "rest"));
+    // But any face sleeps, and any face shows trouble; a symbol has no face to change.
+    expect(front("glasses", "confused")).toBe(front("face", "confused"));
+    expect(front("glasses", "confused")).not.toBe(front("glasses", "rest"));
+    expect(front("wink", "sleepy")).toBe(front("sleepy", "rest"));
   });
   it("colours a traced stone", () => {
     const plane = GEM_MAP_SIDE ** 2, map = new Uint8Array(plane * 4);

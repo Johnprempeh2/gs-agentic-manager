@@ -11,7 +11,7 @@ import { CAP_V1_COLORS } from "./cliplab/palette-tokens.js";
 type Point = readonly [number, number];
 type Facet = { p: Point[]; l: number };
 type Geometry = { P: Point[]; facets: Facet[]; T: Point[] | null; fy: number };
-type Mood = "rest" | "thinking" | "working" | "success" | "sleepy";
+type Mood = "rest" | "thinking" | "working" | "success" | "sleepy" | "worried";
 type Fill = "gradient" | "glass" | "obsidian" | "flat";
 type Face = "cute" | "refined" | "eyes" | "glow";
 type Props = "colour" | "subtle" | "glow";
@@ -49,7 +49,8 @@ const path = (P: readonly Point[]) => "M" + P.map(p => `${f(p[0])} ${f(p[1])}`).
 
 /** Mood for each app character state. */
 export function gemMood(state: CharacterState): Mood {
-  if (state === "thinking" || state === "confused") return "thinking";
+  if (state === "thinking") return "thinking";
+  if (state === "confused") return "worried";
   if (state === "working" || state === "loading") return "working";
   if (state === "success") return "success";
   if (state === "sleepy") return "sleepy";
@@ -106,7 +107,7 @@ export function star(x: number, y: number, r: number, fill: string, edge?: strin
 }
 
 export function props(mood: Mood, small: boolean, S: Style, bright: string) {
-  if (small || mood === "rest" || mood === "working") return "";
+  if (small || mood === "rest" || mood === "working" || mood === "worried") return "";
   const c = S.props === "colour" ? { q: "#ffc857", z: "#b197fc", s: TWINKLE } : S.props === "glow" ? { q: bright, z: bright, s: bright } : { q: SUBTLE, z: SUBTLE, s: SUBTLE };
   const edge = c.s === TWINKLE ? TWINKLE_EDGE : undefined;
   if (mood === "thinking") {
@@ -154,6 +155,11 @@ function face(x: number, y: number, small: boolean, mood: Mood, S: Style, bright
   } else if (mood === "sleepy") {
     s += arc(x - ex, y, false) + arc(x + ex, y, false);
     if (mouth && cute) s += `<ellipse cx="${f(x)}" cy="${f(y + 9)}" rx="2" ry="1.4" fill="${ink}"/>`;
+  } else if (mood === "worried") {
+    const stroke = (d: string) => `<path d="${d}" fill="none" stroke="${ink}" stroke-width="${sw}" stroke-linecap="round"/>`;
+    s += eye(x - ex, y + 0.8) + eye(x + ex, y + 0.8);
+    if (!small) s += stroke(`M${f(x - ex - 4.6)} ${f(y - 6)} L${f(x - ex + 3.4)} ${f(y - 9)}`) + stroke(`M${f(x + ex + 4.6)} ${f(y - 6)} L${f(x + ex - 3.4)} ${f(y - 9)}`);
+    if (mouth) s += stroke(`M${f(x - 3.9)} ${f(y + 10.4)} Q${f(x)} ${f(y + 6.6)} ${f(x + 3.9)} ${f(y + 10.4)}`);
   } else {
     s += eye(x - ex, y) + eye(x + ex, y);
     if (mouth) { const w = cute ? 4 : 3.5; s += `<path d="M${f(x - w)} ${f(y + 7)} Q${f(x)} ${f(y + (cute ? 11 : 10))} ${f(x + w)} ${f(y + 7)}" fill="none" stroke="${ink}" stroke-width="${sw}" stroke-linecap="round"/>`; }

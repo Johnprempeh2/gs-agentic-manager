@@ -138,7 +138,7 @@ function front(appearance: GemAgentAppearance, pose: CharacterState, small: bool
   const box = (x: number) => `M${f(x - 3.4 * width)} ${f(y - 6)} h${f(6.8 * width)} a${f(4.2 * width)} 4.2 0 0 1 ${f(4.2 * width)} 4.2 v4.4 a${f(4.2 * width)} 4.2 0 0 1 ${f(-4.2 * width)} 4.2 h${f(-6.8 * width)} a${f(4.2 * width)} 4.2 0 0 1 ${f(-4.2 * width)} -4.2 v-4.4 a${f(4.2 * width)} 4.2 0 0 1 ${f(4.2 * width)} -4.2Z`;
   const bridge = Math.max(gap - 7.6 * width, 1.6);
 
-  const faces: Record<AgentGemFace | "thinking" | "working" | "success", () => string> = {
+  const faces: Record<AgentGemFace | "thinking" | "working" | "success" | "worried", () => string> = {
     face: () => eye(left, y) + eye(right, y) + smile(),
     grin: () => eye(left, y - 0.5) + eye(right, y - 0.5) + laugh(6),
     laughing: () => line(`M${f(left - 3.6)} ${f(y - 3.6)} L${f(left + 3.2)} ${f(y)} L${f(left - 3.6)} ${f(y + 3.6)}`, 2.3) + line(`M${f(right + 3.6)} ${f(y - 3.6)} L${f(right - 3.2)} ${f(y)} L${f(right + 3.6)} ${f(y + 3.6)}`, 2.3) + laugh(6.4),
@@ -174,9 +174,18 @@ function front(appearance: GemAgentAppearance, pose: CharacterState, small: bool
     thinking: () => eye(left, y - 1, 1, 0.9, -0.6) + eye(right, y - 1, 1, 0.9, -0.6) + line(`M48 ${f(y + 9)} H53`, 1.9),
     working: () => line(`M${f(left - 4)} ${f(y)} H${f(left + 4)}`, 2.8) + line(`M${f(right - 4)} ${f(y)} H${f(right + 4)}`, 2.8) + line(`M47 ${f(y + 9)} H53`, 1.9),
     success: () => curve(left, y + 1.2, 4.2, -5.4, 2.3) + curve(right, y + 1.2, 4.2, -5.4, 2.3) + smile(4.5),
+    worried: () => {
+      const x = right + 9.4 * width;
+      return eye(left, y + 0.8, 1.06) + eye(right, y + 0.8, 1.06)
+        + line(`M${f(left - 4.6)} ${f(y - 6)} L${f(left + 3.4)} ${f(y - 9)}`) + line(`M${f(right + 4.6)} ${f(y - 6)} L${f(right - 3.4)} ${f(y - 9)}`)
+        + curve(50, y + 10.4, 3.9, -3.8, 1.9)
+        + `<path d="M${f(x)} ${f(y - 9.6)} C${f(x + 1.4)} ${f(y - 6.8)} ${f(x + 5)} ${f(y - 1.6)} ${f(x)} ${f(y - 1.6)} C${f(x - 5)} ${f(y - 1.6)} ${f(x - 1.4)} ${f(y - 6.8)} ${f(x)} ${f(y - 9.6)}Z" fill="${glows ? ink : "#99dbff"}" stroke="#000000" stroke-opacity="0.35" stroke-width="0.8"/>`;
+    },
   };
-  // The plain smile changes with what the agent does; a face someone chose stays.
-  const mood = gemMood(pose), drawn = (playful && mark !== "shy" ? blush(0.5) : "") + faces[mark === "face" && mood !== "rest" ? mood : mark as AgentGemFace]();
+  // The plain smile changes with what the agent does, and a face someone chose stays:
+  // but any face sleeps, and any face shows that its agent needs help.
+  const mood = gemMood(pose), shown = mood === "sleepy" || mood === "worried" || (mark === "face" && mood !== "rest") ? mood : mark as AgentGemFace;
+  const drawn = (playful && shown !== "shy" ? blush(0.5) : "") + faces[shown]();
   return small ? `<g transform="translate(50 ${y}) scale(1.25) translate(-50 ${-y})">${drawn}</g>` : drawn;
 }
 
