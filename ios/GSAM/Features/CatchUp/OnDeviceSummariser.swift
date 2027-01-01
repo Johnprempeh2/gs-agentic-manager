@@ -25,11 +25,15 @@ extension CatchUp {
 @available(iOS 26, *)
 @Generable
 struct GeneratedChatSummary {
-    @Guide(description: "What was decided. 0 to 2 short bullets.", .maximumCount(2))
-    var decided: [String]
-    @Guide(description: "What the agent did or is doing. 1 to 2 short bullets.", .maximumCount(2))
+    // The order and the words were tried on the real model (build 226). Asked first what was
+    // decided, it listed what still waits; with no yes or no before the last list, it made work up.
+    @Guide(description: "What the agents finished or are working on now, with their names. 1 to 2 short bullets.", .maximumCount(2))
     var doing: [String]
-    @Guide(description: "What is waiting on the reader: answers, approvals, files. 0 to 2 short bullets.", .maximumCount(2))
+    @Guide(description: "What You chose, in a line from You. Empty when You chose nothing. 0 to 2 short bullets.", .maximumCount(2))
+    var decided: [String]
+    @Guide(description: "True only when an agent asks You for an approval, an answer or a file that You have not given yet.")
+    var needsYou: Bool
+    @Guide(description: "What an agent asks You to approve, answer or send. Not what an agent is already doing. 0 to 2 short bullets.", .maximumCount(2))
     var waitingOnYou: [String]
 }
 
@@ -53,7 +57,7 @@ struct OnDeviceSummariser: CatchUpSummarising {
 
     func chat(_ input: String) -> AsyncThrowingStream<ChatSummary, any Error> {
         stream(instructions: CatchUp.chatInstructions, input: input, generating: GeneratedChatSummary.self) {
-            ChatSummary(decided: $0.decided ?? [], doing: $0.doing ?? [], waitingOnYou: $0.waitingOnYou ?? [])
+            ChatSummary(decided: $0.decided ?? [], doing: $0.doing ?? [], waitingOnYou: $0.needsYou == true ? $0.waitingOnYou ?? [] : [])
         }
     }
 

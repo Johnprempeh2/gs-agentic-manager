@@ -235,7 +235,7 @@ struct AppearanceSettingsView: View {
 }
 
 /// A picture to choose, with its name under it.
-private struct LookTile<Picture: View>: View {
+struct LookTile<Picture: View>: View {
     let name: String
     let isOn: Bool
     var height: CGFloat = 124

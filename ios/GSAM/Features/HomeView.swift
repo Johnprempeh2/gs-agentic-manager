@@ -147,6 +147,13 @@ struct HomeView: View {
             }
         }
         .task { WidgetBridge.publish(server: session.client.baseURL, token: session.isSample ? nil : session.client.token) }
+        // The tab bar's counts. Today asks for the same and shares the answers, but an alert or a link opens elsewhere.
+        .task {
+            async let d: Void = decisions.loadIfStale()
+            async let i: Void = inbox.loadIfStale()
+            async let m: Void = messages.loadIfStale()
+            _ = await (d, i, m)
+        }
         .task {
             Spotlight.replace(.pages, with: Spotlight.pages)
             await Spotlight.indexProjects(session)

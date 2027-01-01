@@ -136,6 +136,12 @@ actor SampleServer: HTTPTransport {
         case "GET companies/*/heartbeat-runs": return runs(call.query["agentId"] ?? "")
         case "GET agents/*/instructions-bundle": return ["entryFile": "AGENTS.md"]
         case "GET agents/*/instructions-bundle/*": return ["content": (data["instructions"] as? Row)?[call.id(1)] ?? ""]
+        case "PATCH agents/*":
+            if let look = call.body["appearance"] as? Row {
+                let part = { (key: String) in look[key] as? String ?? "face" }
+                set("agents", call.id(1), ["avatarUrl": "/api/agent-avatars/gem-v2/\(part("paletteId"))/\(part("gemStyle")).\(part("gemCut")).\(part("mark")).rest.png"])
+            }
+            return row("agents", call.id(1))
         case "POST agents/*/pause", "POST agents/*/resume":
             set("agents", call.id(1), ["status": call.id(2) == "pause" ? "paused" : "idle"]); return row("agents", call.id(1))
 
@@ -195,7 +201,7 @@ actor SampleServer: HTTPTransport {
         case "GET goals/*/check-ins": return rows("checkIns").filter { $0["goal"] as? String == call.id(1) }.reversed() as [Row]
         case "POST goals/*/check-ins":
             return add("checkIns", call.body, ["goal": call.id(1), "authorUserId": "sam", "createdAt": Self.stamp(now())])
-        case "POST companies/*/goals": return add("goals", call.body, ["level": "team", "status": "active"])
+        case "POST companies/*/goals": return add("goals", call.body, ["level": "task", "status": "planned"])
         case "GET companies/*/deliverables":
             let project = call.query["projectId"], words = call.query["q"]?.lowercased() ?? ""
             let found = rows("deliverables").map(deliverable).filter {

@@ -55,13 +55,14 @@ enum CatchUp {
 
     static let chatInstructions = """
     You summarise a work chat for its reader. Lines from "You" are the reader's. \
-    Give 3 to 5 bullets in all, each under 15 words, plain and factual. \
+    Give 3 to 5 bullets in all, each under 15 words, plain and factual. Say each thing once. \
     Use only what the chat says.
     """
 
     static let inboxInstructions = """
     You summarise unread work items for their reader. Write one short paragraph, \
-    at most 3 sentences. Then give the numbers of the 3 items most worth looking at first.
+    at most 3 sentences, on what happened. Use only what the items say: no guesses, nothing added. \
+    Then give the numbers of the 3 items most worth looking at first.
     """
 
     // MARK: Availability
@@ -151,16 +152,21 @@ enum CatchUp {
 
     // MARK: Output
 
-    /// The card's bullets in reading order, at most 5, empty ones dropped.
+    /// The card's bullets in reading order, at most 5. Empty ones go, and so does what a small
+    /// model writes to fill a list: "Nothing", or the same thing again under another heading
+    /// (what waits on the reader is kept, then what is being done).
     static func bullets(_ summary: ChatSummary) -> [(kind: BulletKind, text: String)] {
         let all = summary.decided.map { (BulletKind.decided, $0) }
             + summary.doing.map { (BulletKind.doing, $0) }
             + summary.waitingOnYou.map { (BulletKind.waitingOnYou, $0) }
-        return all
-            .map { ($0.0, $0.1.trimmingCharacters(in: .whitespacesAndNewlines)) }
-            .filter { !$0.1.isEmpty }
-            .prefix(5)
-            .map { (kind: $0.0, text: $0.1) }
+        var kept: [(kind: BulletKind, text: String)] = []
+        for (kind, raw) in all.reversed() {
+            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, text.wholeMatch(of: /(?i)(none|nothing|n\/a|no other .*)\.?/) == nil,
+                  !kept.contains(where: { ExplainDecision.repeats(text, $0.text, share: 0.8) }) else { continue }
+            kept.append((kind, text))
+        }
+        return Array(kept.reversed().prefix(5))
     }
 
     enum BulletKind: String, Sendable {

@@ -44,6 +44,9 @@ import Testing
         #expect(launch.events.map { "\($0.update.who) \($0.update.did)" } == ["Mica wrote", "Mica finished this"])
         #expect(launch.events[0].update.said == "The copy is ready.")
         #expect(launch.date == TaskThreadsTests.date(minute: 30))
+        // Catch me up reads the news, not what the task asks for, and names the task the card names.
+        #expect(launch.subject.id == "2")
+        #expect(InboxCatchUp.items(stacks).map(\.detail) == ["Mica wrote: The copy is ready. / Mica finished this"])
 
         #expect(model.stacks(.finished).first?.events.map(\.update.id) == ["a"])
         #expect(model.stacks(.files).isEmpty)

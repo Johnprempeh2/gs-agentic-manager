@@ -1430,7 +1430,7 @@ struct WSGoalDetailView: View {
     @ViewBuilder private func pills(_ status: (label: String, symbol: String, color: Color)) -> some View {
         WSPill(text: status.label, symbol: status.symbol, color: status.color)
         if let rag = goal.rag { WSPill(text: rag.label, symbol: rag.symbol, color: rag.color) }
-        if let level = goal.level { Text(level.capitalized).font(GS.font(.caption, .semibold)).foregroundStyle(GS.mutedForeground) }
+        if let level = goal.level, level != "task" { Text(level.capitalized).font(GS.font(.caption, .semibold)).foregroundStyle(GS.mutedForeground) }
     }
 
     private func checkInCard(_ checkIns: [WSCheckIn]) -> some View {

@@ -64,6 +64,28 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 227...227, date: "2027-01-01", headline: "Agents in 3D, and you choose the look",
+              changes: [
+                  "Every agent's gem is now drawn as a real stone: light passes through it, it shines and it casts a shadow. The shape, colours and face are the ones it had.",
+                  "Open an agent and tap its gem to choose another look: 25 colours and five styles. Surprise me picks one for you.",
+                  "Six new shapes: pear, triangle, star, crystal, pebble and stacked stones. They show as soon as your GSAM is updated.",
+                  "Twelve faces, from a grin to sunglasses, or a symbol cut into the stone. They come with the same GSAM update.",
+                  "The look is the agent's own, so everyone in your company sees it. Setup for an agent has it too.",
+                  "Gems show at once, also without a connection. Before, each one was a picture that had to load.",
+              ],
+              tags: [.team, .speed], tryIt: .open("gsam://page/agents")),
+        Build(builds: 226...226, date: "2027-01-01", headline: "Move a date before it slips",
+              changes: [
+                  "Deals to look after and Goals to look after: one that is due soon has New date too, counting on from the date it has. Before, only late ones did.",
+                  "Catch me up in Updates tells you what happened. Before, it often retold what the tasks ask for as if it were news.",
+                  "Catch me up in a chat no longer says the same thing twice, or lists something as decided while it still waits for you.",
+                  "New goal: give it a target date straight away.",
+                  "Open GSAM from an alert or a link and the counts on the tabs are there at once.",
+                  "Updates: if Undo after archiving does not go through, GSAM says so. Undo also stays on screen longer, and much longer with VoiceOver.",
+                  "Widgets ask you to sign in when GSAM has signed your phone out. Before, they said they can't reach GSAM.",
+                  "Agent instructions and skills: if the newer text can't be loaded, the page says why. Before, the button did nothing.",
+              ],
+              tags: [.today, .chat, .tasks, .widgets, .accessibility, .fixes], tryIt: .open("gsam://page/dealWatch")),
         Build(builds: 225...225, date: "2027-01-01", headline: "Widgets keep their numbers without a connection",
               changes: [
                   "When your phone can't reach GSAM, the widgets on your Home Screen keep their last numbers for up to 12 hours and show the time they are from. Before, they turned into a dash.",

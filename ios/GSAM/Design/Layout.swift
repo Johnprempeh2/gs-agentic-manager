@@ -153,6 +153,9 @@ struct GSUndoBar: View {
     var bottomPadding: CGFloat = 8
     let undo: () -> Void
 
+    /// How long the way back stays: longer for somebody who has to find it by ear.
+    static var seconds: Double { UIAccessibility.isVoiceOverRunning ? 20 : 6 }
+
     var body: some View {
         HStack(spacing: 12) {
             // Hidden: a tick reads as "Selected".
@@ -174,6 +177,7 @@ struct GSUndoBar: View {
         .gsTransition(.move(edge: .bottom).combined(with: .opacity))
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: "Undo", undo)
+        .onChange(of: text, initial: true) { AccessibilityNotification.Announcement(text).post() }
     }
 }
 

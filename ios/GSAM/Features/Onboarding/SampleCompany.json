@@ -4,11 +4,11 @@
   "companies": [{"id": "harbour", "name": "Harbour Studio", "issuePrefix": "HAR", "defaultChatAgentId": "ada"}],
   "people": [{"id": "sam", "name": "Sam"}, {"id": "priya", "name": "Priya Shah"}],
   "agents": [
-    {"id": "ada", "name": "Ada", "title": "Lead", "role": "ceo", "status": "running", "reportsTo": null, "lastHeartbeatAt": "@-2m"},
-    {"id": "noah", "name": "Noah", "title": "Sales", "role": "sales", "status": "running", "reportsTo": "ada", "lastHeartbeatAt": "@-1m"},
-    {"id": "iris", "name": "Iris", "title": "Bookings", "role": "operations", "status": "running", "reportsTo": "ada", "lastHeartbeatAt": "@-4m"},
-    {"id": "theo", "name": "Theo", "title": "Website", "role": "engineer", "status": "running", "reportsTo": "ada", "lastHeartbeatAt": "@-3m"},
-    {"id": "maya", "name": "Maya", "title": "Reports", "role": "researcher", "status": "idle", "reportsTo": "ada", "lastHeartbeatAt": "@-180m"}
+    {"id": "ada", "avatarUrl": "/api/agent-avatars/gem-v2/gs-lime/refined.brilliant.face.rest.png", "name": "Ada", "title": "Lead", "role": "ceo", "status": "running", "reportsTo": null, "lastHeartbeatAt": "@-2m"},
+    {"id": "noah", "avatarUrl": "/api/agent-avatars/gem-v2/gs-tide/refined.round.glasses.rest.png", "name": "Noah", "title": "Sales", "role": "sales", "status": "running", "reportsTo": "ada", "lastHeartbeatAt": "@-1m"},
+    {"id": "iris", "avatarUrl": "/api/agent-avatars/gem-v2/gs-orchid/refined.heart.face.rest.png", "name": "Iris", "title": "Bookings", "role": "operations", "status": "running", "reportsTo": "ada", "lastHeartbeatAt": "@-4m"},
+    {"id": "theo", "avatarUrl": "/api/agent-avatars/gem-v2/gs-sunrise/refined.hexagon.grin.rest.png", "name": "Theo", "title": "Website", "role": "engineer", "status": "running", "reportsTo": "ada", "lastHeartbeatAt": "@-3m"},
+    {"id": "maya", "avatarUrl": "/api/agent-avatars/gem-v2/gs-emerald/refined.stack.calm.rest.png", "name": "Maya", "title": "Reports", "role": "researcher", "status": "idle", "reportsTo": "ada", "lastHeartbeatAt": "@-180m"}
   ],
   "instructions": {
     "ada": "# Ada, lead\n\nYou lead the agents at Harbour Studio. Split the work, check it, and bring Sam only what needs a person.",

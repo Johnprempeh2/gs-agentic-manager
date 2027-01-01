@@ -119,10 +119,11 @@ import UIKit
     }
 
     @Test func aMemoryWarningEmptiesTheAvatarCache() async {
-        let cache = AvatarCache()
+        // Its own centre: the other tests' caches must keep their pictures.
+        let center = NotificationCenter(), cache = AvatarCache(center: center)
         await cache.keep(Self.image(side: 8), for: "gem")
         #expect(cache.images.object(forKey: "gem") != nil)
-        NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        center.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
         #expect(cache.images.object(forKey: "gem") == nil)
     }
 }

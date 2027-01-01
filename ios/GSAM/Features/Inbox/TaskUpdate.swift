@@ -181,6 +181,8 @@ struct UpdateStack: Identifiable {
     var subtasks = 0
 
     var id: String { row.id }
+    /// The task the newest news is about, which the card names: its own, or a sub-task's.
+    var subject: TaskRow { events.first?.row ?? row }
     var isUnread: Bool { row.task.isUnreadForMe == true }
     var date: Date { events.first?.update.createdAt ?? row.task.activityAt }
 
@@ -205,7 +207,7 @@ struct UpdateCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button { open(stack.events.first?.row ?? stack.row) } label: {
+            Button { open(stack.subject) } label: {
                 if let event = stack.events.first { news(event) } else { standing }
             }
             .buttonStyle(.plain)

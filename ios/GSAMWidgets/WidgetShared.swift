@@ -320,6 +320,11 @@ extension WidgetActionRunner {
     }
 }
 
+extension Error {
+    /// GSAM no longer knows this login: a widget then asks for a sign-in, and does not say it "can't reach" GSAM.
+    var isSignedOut: Bool { (self as? URLError)?.code == .userAuthenticationRequired }
+}
+
 /// The last answers, kept on this device so a Home Screen widget still has its numbers while
 /// GSAM cannot be reached. Gone when nobody is signed in, or when somebody else is.
 enum WidgetKept {

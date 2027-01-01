@@ -61,13 +61,13 @@ enum ExplainDecision {
     }
 
     /// Whether most of `text`'s words are already in `other` (a restatement, not news).
-    static func repeats(_ text: String, _ other: String) -> Bool {
+    static func repeats(_ text: String, _ other: String, share: Double = 0.6) -> Bool {
         func words(_ s: String) -> Set<String> {
             Set(s.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0.count > 2 })
         }
         let mine = words(text), theirs = words(other)
         guard !mine.isEmpty, !theirs.isEmpty else { return false }
-        return Double(mine.intersection(theirs).count) / Double(mine.count) >= 0.6
+        return Double(mine.intersection(theirs).count) / Double(mine.count) >= share
     }
 
     /// The box's labelled lines, empty ones dropped.

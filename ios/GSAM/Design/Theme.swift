@@ -200,30 +200,40 @@ extension AvatarTint {
     }
 }
 
-/// A person's or agent's initials on a tinted disc, as the website draws them.
+/// An agent's gem, a photo, or initials on a tinted disc.
 struct Avatar: View {
     let name: String
     var symbol: String?
-    /// An agent's gem on the server; initials show until it loads.
+    /// An agent's gem, which the phone draws itself, or a picture on the server; initials show until that loads.
     var imagePath: String?
     var size: CGFloat = 48
     var live = false
     @Environment(\.gsamClient) private var client
+    @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
+
+    private var gem: GemLook? { imagePath.flatMap(GemLook.init(path:)) }
+    private var isPhoto: Bool { imagePath?.hasPrefix("/api/assets/") == true }
 
     /// People and organisations get their own tint; agents keep the neutral
     /// disc their gem sits on.
     private var tinted: Bool { imagePath == nil && symbol == nil }
 
     var body: some View {
+        let gem = gem
         ZStack {
             Circle().fill(tinted ? AvatarTint.fill(for: name) : GS.avatarFill)
             Circle().strokeBorder(GS.bubbleInBorder)
-            if let image {
+            if let image = image ?? gem.flatMap({ AvatarCache.shared.drawn($0, pixels: size * displayScale) }) {
                 Image(uiImage: image)
                     .resizable()
-                    .scaledToFit()
-                    .padding(size * 0.1)
+                    .aspectRatio(contentMode: isPhoto ? .fill : .fit)
+                    .padding(isPhoto ? 0 : size * (gem == nil ? 0.1 : 0.05))
+                    .frame(width: size, height: size)
+                    .clipShape(.circle)
+            } else if gem != nil {
+                // Drawn within a moment: initials would only flash.
+                Color.clear
             } else if let symbol {
                 Image(systemName: symbol)
                     .font(.system(size: size * 0.4, weight: .medium))
@@ -251,6 +261,7 @@ struct Avatar: View {
         }
         .accessibilityHidden(!live)
         .task(id: imagePath) {
+            if let gem { image = await AvatarCache.shared.draw(gem, pixels: size * displayScale); return }
             guard let imagePath, let client else { return }
             image = await AvatarCache.shared.image(path: imagePath, client: client)
         }
@@ -308,17 +319,19 @@ actor AvatarCache {
     static let shared = AvatarCache()
     nonisolated let images = NSCache<NSString, UIImage>()
     private nonisolated(unsafe) var warning: NSObjectProtocol?
+    private let center: NotificationCenter
 
-    init(countLimit: Int = 200, costLimit: Int = 40 * 1024 * 1024) {
+    init(countLimit: Int = 200, costLimit: Int = 40 * 1024 * 1024, center: NotificationCenter = .default) {
+        self.center = center
         images.countLimit = countLimit
         images.totalCostLimit = costLimit
-        warning = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { [images] _ in
+        warning = center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { [images] _ in
             images.removeAllObjects()
         }
     }
 
     deinit {
-        if let warning { NotificationCenter.default.removeObserver(warning) }
+        if let warning { center.removeObserver(warning) }
     }
 
     /// The decoded size in bytes, the cache's cost.
@@ -331,8 +344,25 @@ actor AvatarCache {
         images.setObject(image, forKey: path as NSString, cost: Self.cost(image))
     }
 
+    private nonisolated static func name(_ look: GemLook, _ pixels: CGFloat) -> (key: NSString, side: Int) {
+        let side = pixels <= 96 ? 96 : pixels <= 192 ? 192 : 512
+        return ("\(look.path)@\(side)" as NSString, side)
+    }
+
+    nonisolated func drawn(_ look: GemLook, pixels: CGFloat) -> UIImage? { images.object(forKey: Self.name(look, pixels).key) }
+
+    /// Off the main thread, once for each look and size.
+    func draw(_ look: GemLook, pixels: CGFloat) -> UIImage? {
+        let (key, side) = Self.name(look, pixels)
+        if let kept = images.object(forKey: key) { return kept }
+        guard let image = GemArt.image(look, side: side) else { return nil }
+        keep(image, for: key as String)
+        return image
+    }
+
     /// `maxSide` shrinks big pictures (deliverable files) before keeping them.
     func image(path: String, client: GSAMClient, maxSide: CGFloat? = nil) async -> UIImage? {
+        if let look = GemLook(path: path) { return draw(look, pixels: maxSide ?? 512) }
         if let cached = images.object(forKey: path as NSString) { return cached }
         guard let data = try? await client.imageData(path: path), var image = UIImage(data: data) else { return nil }
         if let maxSide, max(image.size.width, image.size.height) > maxSide {
