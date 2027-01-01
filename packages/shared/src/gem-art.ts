@@ -142,8 +142,8 @@ const PLACES: Partial<Record<AgentGemShape, [y: number, width: number]>> = {
   brilliant: [50, 1], heart: [52, 1], oval: [54, 0.9], pear: [59, 0.95], trillion: [60, 1], crystal: [61, 0.85], pebble: [53, 1], stack: [55, 0.95],
   cat: [58, 1], flower: [53, 1], mountain: [67, 0.85], cloud: [60, 1],
 };
-/** Where a clear stone sparkles, when its corner is in the usual place. */
-const SPARKS: Partial<Record<AgentGemShape, readonly [x: number, y: number]>> = { brilliant: [76, 20], cat: [89, 14], shield: [90, 13] };
+/** Where a clear stone sparkles, when its corner is in the usual place: still inside a round frame. */
+const SPARKS: Partial<Record<AgentGemShape, readonly [x: number, y: number]>> = { brilliant: [76, 20], cat: [86, 25], shield: [80, 78] };
 const INK = "#1b1622", ROSE = "#ff6b85", LOVE = "#ff3b5f";
 const f = (n: number) => String(Math.round(n * 100) / 100);
 
