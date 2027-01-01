@@ -47,8 +47,10 @@ enum GemArt {
 
     /// The gem's two colours, mostly white, the brighter one first.
     private static func groundColours(_ look: GemLook) -> [UIColor] {
-        let white = SIMD3<Float>(repeating: 1), (a, b) = GemLook.colours(look.palette) ?? (white, white)
-        return (luminance(a) >= luminance(b) ? [a, b] : [b, a]).map { colour(white + ($0 - white) * 0.3) }
+        let white = SIMD3<Float>(repeating: 1), share = SIMD3<Float>(repeating: 0.3)
+        let (a, b) = GemLook.colours(look.palette) ?? (white, white)
+        let pair: [SIMD3<Float>] = luminance(a) >= luminance(b) ? [a, b] : [b, a]
+        return pair.map { colour(simd_mix(white, $0, share)) }
     }
 
     /// What stays where it is while the stone turns (GemTurn.swift), and what is on the stone.
