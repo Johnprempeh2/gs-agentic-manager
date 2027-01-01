@@ -27,6 +27,19 @@ struct GSAMEnquiry: Codable, Equatable {
             }
         }
 
+        /// The sample company's agent for the same work wears it too, so "one like this" looks like it.
+        var look: GemLook {
+            switch self {
+            case .crm: GemLook(palette: "gs-tide", shape: .round, front: .face(.glasses))
+            case .marketing: GemLook(palette: "gs-lagoon", shape: .star, front: .face(.starry))
+            case .website: GemLook(palette: "gs-sunrise", shape: .hexagon, front: .face(.grin))
+            case .booking: GemLook(palette: "gs-orchid", shape: .heart)
+            case .strategy: GemLook(palette: "gs-emerald", shape: .stack, front: .face(.calm))
+            case .knowledge: GemLook(palette: "gs-paper", shape: .oval, front: .face(.curious))
+            case .software: GemLook(palette: "gs-void", shape: .cushion, front: .face(.shades))
+            }
+        }
+
         /// The agent that would do it: an example, so roles and no names.
         var agent: Agent {
             switch self {
@@ -46,6 +59,18 @@ struct GSAMEnquiry: Codable, Equatable {
         let firstWeek: String
         /// Finishes "Asks you ".
         let asks: String
+    }
+
+    static let leadLook = GemLook(palette: "gs-lime", shape: .brilliant)
+    static let leadWork = "Shares out the work, checks it and answers your questions"
+
+    /// The example team as one picture, to show a colleague.
+    static func picture(_ areas: Set<Area>, company: String) -> TeamPicture {
+        TeamPicture(title: "The team we could have", company: trim(company),
+                    members: [.init(id: "lead", name: "Lead", job: leadWork, picture: leadLook.path)]
+                        + Area.allCases.filter(areas.contains).map {
+                            .init(id: $0.id, name: $0.agent.role.replacingOccurrences(of: " agent", with: ""), job: $0.agent.firstWeek, picture: $0.look.path)
+                        })
     }
 
     /// The website form's own choices.
@@ -146,6 +171,7 @@ struct NewToGSAMView: View {
     @State private var web: WebPage?
     @State private var handedOver: Bool
     @State private var asksToLeave = false
+    @State private var showsPicture = false
     @State private var sent = GSAMEnquiry.sent()
     /// The form before anyone touched it.
     private let blank: GSAMEnquiry
@@ -279,10 +305,15 @@ struct NewToGSAMView: View {
     /// Grows as they pick: what each agent would do first, and where it stops to ask.
     private func team(_ areas: Set<GSAMEnquiry.Area>, title: String, note: String) -> some View {
         SettingsSection {
-            member("sparkles", "Lead agent", "Shares out the work, checks it and answers your questions", "when something needs a person")
+            member(GSAMEnquiry.leadLook, "Lead agent", GSAMEnquiry.leadWork, "when something needs a person")
             ForEach(GSAMEnquiry.Area.allCases.filter(areas.contains)) { area in
-                member(area.symbol, area.agent.role, area.agent.firstWeek, area.agent.asks)
+                member(area.look, area.agent.role, area.agent.firstWeek, area.agent.asks)
             }
+            Button { showsPicture = true } label: {
+                Label("Show a colleague", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity, minHeight: GS.Size.control)
+            }
+            .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary)
+            .sheet(isPresented: $showsPicture) { TeamPictureSheet(picture: GSAMEnquiry.picture(areas, company: enquiry.company)) }
         } header: {
             Text(title)
         } footer: {
@@ -291,12 +322,9 @@ struct NewToGSAMView: View {
         .transition(.opacity)
     }
 
-    private func member(_ symbol: String, _ role: String, _ does: String, _ asks: String) -> some View {
+    private func member(_ look: GemLook, _ role: String, _ does: String, _ asks: String) -> some View {
         HStack(alignment: .top, spacing: GS.Space.m) {
-            Image(systemName: symbol)
-                .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary)
-                .frame(width: 40, height: 40).background(Circle().fill(GS.limeWash)).accessibilityHidden(true)
-                .settingsPicture(width: 40)
+            Avatar(name: role, imagePath: look.path, size: 52).settingsPicture(width: 52)
             VStack(alignment: .leading, spacing: 2) {
                 Text(role).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
                 Text(does).font(GS.font(.subheadline)).foregroundStyle(GS.foreground)
@@ -315,12 +343,12 @@ struct NewToGSAMView: View {
             }
         } label: {
             HStack(spacing: GS.Space.s) {
-                Image(systemName: picked ? "checkmark" : area.symbol).font(GS.font(.footnote, .semibold)).frame(width: 20)
+                Image(systemName: picked ? "checkmark" : area.symbol).font(GS.font(.footnote, .semibold)).frame(minWidth: 20)
                 Text(area.rawValue).font(GS.font(.subheadline, .semibold)).multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
             }
             .foregroundStyle(picked ? GS.primaryForeground : GS.foreground)
-            .padding(.horizontal, GS.Space.m)
+            .padding(.horizontal, GS.Space.m).padding(.vertical, GS.Space.xs)
             .frame(maxWidth: .infinity, minHeight: GS.Size.row)
             .background { if picked { RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).fill(GS.primary) } }
             .gsGlass(cornerRadius: GS.Radius.card, interactive: true)
