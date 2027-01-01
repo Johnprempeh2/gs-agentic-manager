@@ -17,7 +17,9 @@ struct CompanyLogo: View {
         .task(id: path) { image = await Self.image(path, client: client) }
     }
 
-    // ponytail: an SVG logo shows as initials, since UIImage cannot read one. Have the server send a PNG of it if customers use them.
+    /// Asked for as a PNG, since iOS cannot draw an SVG. An older server answers with the file itself: an SVG then shows as initials.
+    nonisolated static func picture(_ path: String?) -> String? { path.map { $0 + "?as=png" } }
+
     static func image(_ path: String?, client: GSAMClient?) async -> UIImage? {
         guard let path, let client else { return nil }
         return await AvatarCache.shared.image(path: path, client: client, maxSide: 600)
