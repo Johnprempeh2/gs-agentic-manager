@@ -57,8 +57,10 @@ import Testing
         #expect(answer == "1 item needs you and 1 task is blocked. Ridge stopped on a problem and needs your help. "
             + "The longest wait is GRE-4196, Buy the Apple Developer account, blocked for 3 days.")
         #expect(sentRequests == [
+            "GET /api/companies/c1/agents",
             "GET /api/companies/c1/attention?sort=decide",
             "GET /api/companies/c1/blocked-work",
+            "GET /api/companies/c2/agents",
             "GET /api/companies/c2/attention?sort=decide",
             "GET /api/companies/c2/blocked-work",
             "GET /api/companies?scope=accessible",
