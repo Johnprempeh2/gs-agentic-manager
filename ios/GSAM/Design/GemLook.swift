@@ -10,10 +10,12 @@ struct GemLook: Hashable, Sendable {
 
     /// "Flat" stays the server's drawing: it is meant to be flat.
     enum Style: String, CaseIterable, Sendable {
-        case refined, playful, glass, metal, marble, opal, obsidian, badge
+        case refined, playful, glass, metal, marble, opal, agate, galaxy, obsidian, badge
         var title: String { self == .refined ? "Classic" : rawValue.capitalized }
         /// The ones every GSAM server knows.
         static let first: [Style] = [.refined, .playful, .glass, .obsidian, .badge]
+        /// Dark stones: the face is light.
+        var glows: Bool { self == .obsidian || self == .galaxy }
     }
 
     enum Shape: String, CaseIterable, Sendable {
