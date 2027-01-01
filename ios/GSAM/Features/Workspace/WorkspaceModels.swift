@@ -193,6 +193,7 @@ final class PipelineBoardModel {
     private var found: WSCaseRow?
     /// Bumps on each successful move, for the haptic.
     private(set) var moves = 0
+    var goodMoment: GoodMoment?
     /// A sentence for the person when a move did not land as asked.
     var notice: String?
 
@@ -296,6 +297,10 @@ final class PipelineBoardModel {
             }
             apply(moved)
             moves += 1
+            // The stage's own name, since not every board sells: "Won", "Published".
+            if stage.kind == "done", let company {
+                goodMoment = GoodMoment(title: stage.name, detail: [deal.case.title, deal.amountText].compactMap { $0 }.joined(separator: "\n"), companyId: company.id)
+            }
         } catch GSAMError.signedOut {
             (state, found) = before
             onSessionEnded()

@@ -163,13 +163,17 @@ struct GSUndoBar: View {
             Text(text)
                 .font(GS.font(.subheadline, .semibold))
                 .foregroundStyle(GS.foreground)
-                .lineLimit(1)
+                .lineLimit(3)
+                .padding(.vertical, 8)
             Spacer(minLength: 4)
             Button("Undo", action: undo)
                 .font(GS.font(.subheadline, .bold))
                 .foregroundStyle(GS.primary)
                 .buttonStyle(.gsTap(minWidth: GS.Size.control))
+                .fixedSize()
         }
+        // Larger, and neither the words nor "Undo" fit on a phone.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .padding(.horizontal, 16)
         .gsGlass(cornerRadius: 24)
         .padding(.horizontal, 16)

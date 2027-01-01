@@ -144,7 +144,7 @@ enum DemoWorkspace {
                    {"id":"s2","key":"qualified","name":"Qualified","position":1,"openCaseCount":1},
                    {"id":"s3","key":"proposal","name":"Proposal","position":2,"openCaseCount":2},
                    {"id":"s4","key":"negotiation","name":"Negotiation","position":3,"openCaseCount":1},
-                   {"id":"s5","key":"won","name":"Won","kind":"terminal","position":4,"openCaseCount":0}]}
+                   {"id":"s5","key":"won","name":"Won","kind":"done","position":4,"openCaseCount":0}]}
         """
     }
 
