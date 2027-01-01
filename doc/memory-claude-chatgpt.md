@@ -154,3 +154,7 @@ What protects it:
 - Keys reach memory only. Disconnect on the Memory page revokes an app at once.
 - Every save is checked for secrets and personal data, and for the topics in
   `GSAM_MEMORY_BLOCKED_TERMS` (comma separated, whole words, case ignored).
+- A save from an outside app that names a client whose NDA is still required
+  (the case title or its organisation name) is refused until the NDA is on file.
+- When an app signs in, the person who pressed Allow gets a message from the
+  chief executive agent, with where to press Disconnect.

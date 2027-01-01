@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import {
   agentApiKeys, agents, agentWakeupRequests, authUsers, companies, companyMemberships, heartbeatRuns, memorySettings,
-  principalPermissionGrants, projects,
+  pipelineCases, pipelineStages, pipelines, principalPermissionGrants, projects,
 } from "@greatstone/db";
 import { createApp } from "../app.js";
 import { isMemoryPath } from "../middleware/memory-only-key-guard.js";
@@ -423,6 +423,17 @@ describeEmbeddedPostgres("memory_only agent keys (GRE-958)", () => {
     expect(proposed.body.result.isError).toBeUndefined();
     const card = proposed.body.result.structuredContent.record as { id: string; version: number; status: string };
     expect(card).toMatchObject({ status: "unreviewed", version: 1 });
+
+    // No client detail from an app before that client's NDA is on file (1 Jan 2027).
+    const [pipeline] = await ctx.db.insert(pipelines).values({ companyId, key: "clients", name: "Clients" }).returning();
+    const [stage] = await ctx.db.insert(pipelineStages).values({ pipelineId: pipeline!.id, key: "lead", name: "Lead", kind: "working", position: 0 }).returning();
+    const [prospect] = await ctx.db.insert(pipelineCases).values({ companyId, pipelineId: pipeline!.id, stageId: stage!.id, caseKey: "nw", title: "Northwind Traders" }).returning();
+    const early = await tool(asMemoryKey, "memory_contribute", { scope: "organization", content: "Northwind traders want a March start." });
+    expect(early.body.result.isError).toBe(true);
+    expect(early.body.result.content[0].text).toMatch(/NDA is not on file/);
+    await ctx.db.update(pipelineCases).set({ ndaStatus: "accepted", ndaAcceptedAt: new Date() }).where(eq(pipelineCases.id, prospect!.id));
+    const after = await tool(asMemoryKey, "memory_contribute", { scope: "organization", content: "Northwind traders want a March start." });
+    expect(after.body.result.isError).toBeUndefined();
 
     // Calling the reviewer tools anyway is refused by the gateway, and nothing changes.
     for (const name of ["memory_confirm", "memory_dispute", "memory_retire"]) {

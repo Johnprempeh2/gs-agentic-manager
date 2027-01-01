@@ -10,6 +10,7 @@ import { memoryGatewayService } from "../services/memory-gateway/service.js";
 import { getActorInfo } from "./authz.js";
 import { memoryCallerFromRequest } from "./memory.js";
 import { memoryConnectionService } from "./memory-connections.js";
+import { sendNewMemoryAppAlert } from "../services/memory-app-alert.js";
 
 /**
  * OAuth 2.1 sign-in for the memory MCP endpoint, so ChatGPT and Claude.ai
@@ -146,6 +147,8 @@ export interface MemoryOAuthOptions {
   consentBaseUrl?: string | null;
   signingKey?: Buffer | null;
   now?: () => number;
+  /** Tells the person an app signed in; defaults to a message from the chief executive agent. */
+  notifyNewApp?: (input: Parameters<typeof sendNewMemoryAppAlert>[1]) => Promise<unknown>;
 }
 
 function readClient(signing: Buffer, clientId: string): ClientPayload | null {
@@ -308,6 +311,17 @@ export function memoryOAuthRoutes(db: Db, options: MemoryOAuthOptions = {}) {
       entityId: code.a,
       details: { app: minted.connection.app, keyId: minted.keyId, via: "oauth", expiresAt: expiresAt.toISOString() },
     });
+    if (code.u) {
+      const notify = options.notifyNewApp ?? ((input) => sendNewMemoryAppAlert(db, input));
+      await notify({
+        companyId: code.c,
+        userId: code.u,
+        app: minted.connection.app,
+        clientName: client?.n ?? null,
+        expiresAt,
+        keyId: minted.keyId,
+      });
+    }
     res.json({
       access_token: minted.token,
       token_type: "Bearer",
