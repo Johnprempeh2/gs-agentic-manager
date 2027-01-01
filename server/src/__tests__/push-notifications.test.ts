@@ -381,7 +381,17 @@ describe("notification choices", () => {
     ]);
     expect(await real().notifyNewDecisions()).toBe(1);
     expect(sent.map((item) => item.message.body)).toEqual(["Agent finished this"]);
+    expect(sent[0]!.message.title).toBe("Done: a task you asked for");
+    // With the agent that did it: its name, and its picture, pleased.
+    const [ridge] = await db.insert(agents).values({ companyId, name: "Ridge", status: "idle" }).returning();
+    await db.insert(issues).values({ companyId, title: "Ridge did this", status: "done", createdByUserId: "john", assigneeAgentId: ridge!.id, completedAt: minutesAgo(4) });
+    expect(await real().notifyNewDecisions()).toBe(1);
+    expect(sent[1]!.message).toMatchObject({
+      title: "Ridge finished a task you asked for", body: "Ridge did this",
+      agent: { id: ridge!.id, name: "Ridge", pictureUrl: expect.stringMatching(/success\.png/) },
+    });
     await db.delete(issues);
+    await db.delete(agents).where(eq(agents.companyId, companyId));
   });
 
   describe("a plan's tasks", () => {

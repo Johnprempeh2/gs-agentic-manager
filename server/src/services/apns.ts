@@ -90,7 +90,7 @@ export interface ApnsMessage {
   cardId?: string;
   /** Who wrote a chat message, so the phone can show their face and name. */
   sender?: PushSender;
-  /** The agent that stopped, so the phone can offer "Try again". */
+  /** The agent it is about: its picture, and "Try again" when it stopped. */
   agent?: { id: string; name: string; pictureUrl?: string };
   /** `also` wakes the app as well as showing the push; `only` shows nothing. */
   wake?: "also" | "only";
@@ -101,6 +101,7 @@ export const APNS_CATEGORY_AGENT_MESSAGE = "GSAM_AGENT_MESSAGE";
 export const APNS_CATEGORY_DECISION = "GSAM_DECISION";
 export const APNS_CATEGORY_AGENT_STUCK = "GSAM_AGENT_STUCK";
 const CHAT_TAG = "chat:";
+const STUCK_TAG = "stuck-agent:";
 
 /**
  * What the phone gets. `url` and `companyId` let the app open the right screen.
@@ -117,7 +118,7 @@ export function apnsPayload(message: ApnsMessage) {
   if (message.wake === "only") return { aps: { "content-available": 1 } };
   const issueId = message.tag.startsWith(CHAT_TAG) ? message.tag.slice(CHAT_TAG.length) : "";
   const decision = Boolean(message.cardId && message.companyId);
-  const category = decision ? APNS_CATEGORY_DECISION : issueId ? APNS_CATEGORY_AGENT_MESSAGE : message.agent ? APNS_CATEGORY_AGENT_STUCK : null;
+  const category = decision ? APNS_CATEGORY_DECISION : issueId ? APNS_CATEGORY_AGENT_MESSAGE : message.agent && message.tag.startsWith(STUCK_TAG) ? APNS_CATEGORY_AGENT_STUCK : null;
   return {
     aps: {
       alert: { title: message.title, body: message.body },
@@ -127,8 +128,8 @@ export function apnsPayload(message: ApnsMessage) {
       "filter-criteria": issueId ? "message" : message.cardId || message.tag === "decisions" ? "decision" : "update",
       ...(message.badge === undefined ? {} : { badge: message.badge }),
       ...(category ? { category } : {}),
-      // The app puts the sender's or the stuck agent's picture on it.
-      ...(category === APNS_CATEGORY_AGENT_MESSAGE || (category === APNS_CATEGORY_AGENT_STUCK && message.agent?.pictureUrl) ? { "mutable-content": 1 } : {}),
+      // The app puts the sender's or the agent's picture on it.
+      ...(category === APNS_CATEGORY_AGENT_MESSAGE || (!decision && message.agent?.pictureUrl) ? { "mutable-content": 1 } : {}),
       // A decision or a finished plan also wakes the iPhone app in the background,
       // so its Live Activity, widgets and badge catch up at once (iOS build 47).
       ...(decision || message.wake ? { "content-available": 1 } : {}),

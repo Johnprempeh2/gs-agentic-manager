@@ -2,7 +2,7 @@ import { and, desc, eq, gte, inArray, isNotNull, lt, ne, or, isNull, sql } from 
 import type { Db } from "@greatstone/db";
 import { agents, clientAcceptanceLinks, companies, heartbeatRuns, issues, pipelineCaseEvents, pipelineCases, pipelines, pushNotificationLog, pushNotifiedDecisions, pushSubscriptions } from "@greatstone/db";
 import { agentAvatarUrl, agentPhoto, agentPictureUrl, resolveAgentAppearance } from "@greatstone/shared";
-import type { DecisionCard, DecisionsFeed, NeedsMeTask, NotificationPreferences, RecentNotification } from "@greatstone/shared";
+import type { CharacterState, DecisionCard, DecisionsFeed, NeedsMeTask, NotificationPreferences, RecentNotification } from "@greatstone/shared";
 import { logger } from "../middleware/logger.js";
 import { needsMeService } from "./needs-me.js";
 import { isHeld, mayNotify, notificationPreferencesService } from "./notification-preferences.js";
@@ -45,6 +45,12 @@ export function agentPushSender(id: string, name: string, stored: unknown): Push
   };
 }
 
+/** The picture on an alert about an agent: its photo, or its gem with the face that fits. */
+function agentAlertPicture(id: string, stored: unknown, pose: CharacterState): string {
+  const look = resolveAgentAppearance(stored, id);
+  return agentPhoto(look) ? agentPictureUrl(look) : agentAvatarUrl(look, 512, 1, pose);
+}
+
 /** What the phone shows. `url` opens on tap; `badge` sets the app icon count (left alone when absent). */
 export interface DecisionPushMessage {
   title: string;
@@ -58,8 +64,8 @@ export interface DecisionPushMessage {
   cardId?: string;
   /** Who wrote a chat message, for the iPhone's sender face and name. Sent to the iPhone only. */
   sender?: PushSender;
-  /** The one agent that stopped, so the iPhone can offer "Try again". Sent to the iPhone only. */
-  agent?: StuckAgent;
+  /** The one agent it is about, so the iPhone can show its picture and offer "Try again" when it stopped. Sent to the iPhone only. */
+  agent?: { id: string; name: string; pictureUrl?: string };
   /**
    * Wakes the iPhone app so its Lock Screen and widgets catch up: `also` with
    * the notification, `only` with nothing shown. A browser never gets `only`.
@@ -81,6 +87,8 @@ export interface FinishedTask {
   id: string;
   identifier: string | null;
   title: string;
+  /** The agent that did it. */
+  agent?: DecisionPushMessage["agent"];
 }
 type FinishedReader = (companyId: string, userId: string, since: Date) => Promise<FinishedTask[]>;
 /** A conversation the user started whose tasks moved on: how many of them are done. */
@@ -106,15 +114,8 @@ export interface ClientAcceptance {
   acceptedName: string | null;
 }
 type AcceptanceReader = (companyId: string, since: Date) => Promise<ClientAcceptance[]>;
-/** An agent that stopped on a problem and has not started again. */
-export interface StuckAgent {
-  id: string;
-  name: string;
-  /** Why its last run failed. */
-  errorCode?: string | null;
-  /** Its photo, or its gem looking worried. */
-  pictureUrl?: string;
-}
+/** An agent that stopped on a problem and has not started again, and why its last run failed. */
+export type StuckAgent = NonNullable<DecisionPushMessage["agent"]> & { errorCode?: string | null };
 type PreferencesReader = (companyId: string, userId: string) => Promise<NotificationPreferences>;
 type Sender = (target: PushTarget, message: DecisionPushMessage) => Promise<PushSendResult>;
 
@@ -222,11 +223,12 @@ export function finishedTaskPushMessage(fresh: FinishedTask[], count: number, pr
   const first = fresh[0]!;
   if (fresh.length === 1) {
     return {
-      title: "Done: a task you asked for",
+      title: first.agent ? `${first.agent.name} finished a task you asked for` : "Done: a task you asked for",
       body: first.title,
       url: `/${prefix}/issues/${first.identifier ?? first.id}`,
       tag: finishedTaskCardId(first.id),
       badge: count,
+      ...(first.agent ? { agent: first.agent } : {}),
     };
   }
   return {
@@ -328,8 +330,9 @@ export function pushNotificationService(
   // Tasks this person created that someone else (an agent or a teammate) finished.
   const readFinished: FinishedReader = options.finished ?? ((companyId, userId, since) =>
     db
-      .select({ id: issues.id, identifier: issues.identifier, title: issues.title })
+      .select({ id: issues.id, identifier: issues.identifier, title: issues.title, agentId: agents.id, agentName: agents.name, appearance: agents.appearance })
       .from(issues)
+      .leftJoin(agents, eq(agents.id, issues.assigneeAgentId))
       .where(and(
         eq(issues.companyId, companyId),
         eq(issues.createdByUserId, userId),
@@ -338,7 +341,11 @@ export function pushNotificationService(
         gte(issues.completedAt, since),
         or(isNull(issues.assigneeUserId), ne(issues.assigneeUserId, userId)),
       ))
-      .limit(50));
+      .limit(50)
+      .then((rows) => rows.map(({ agentId, agentName, appearance, ...task }) => ({
+        ...task,
+        ...(agentId && agentName ? { agent: { id: agentId, name: agentName, pictureUrl: agentAlertPicture(agentId, appearance, "success") } } : {}),
+      }))));
   // Open conversations this person started where someone else just finished a
   // task under them, at any depth, with the count the iPhone app shows:
   // cancelled tasks do not count.
@@ -407,15 +414,12 @@ export function pushNotificationService(
       .from(heartbeatRuns)
       .where(and(eq(heartbeatRuns.companyId, companyId), inArray(heartbeatRuns.agentId, stuck.map((agent) => agent.id)), inArray(heartbeatRuns.status, ["failed", "timed_out"])))
       .orderBy(heartbeatRuns.agentId, desc(heartbeatRuns.startedAt));
-    return stuck.map(({ id, name, appearance }) => {
-      const look = resolveAgentAppearance(appearance, id);
-      return {
-        id,
-        name,
-        errorCode: runs.find((run) => run.agentId === id)?.errorCode,
-        pictureUrl: agentPhoto(look) ? agentPictureUrl(look) : agentAvatarUrl(look, 512, 1, "confused"),
-      };
-    });
+    return stuck.map(({ id, name, appearance }) => ({
+      id,
+      name,
+      errorCode: runs.find((run) => run.agentId === id)?.errorCode,
+      pictureUrl: agentAlertPicture(id, appearance, "confused"),
+    }));
   };
   // Clients who accepted the engagement on their acceptance page.
   const readAcceptances: AcceptanceReader = options.acceptances ?? ((companyId, since) =>
