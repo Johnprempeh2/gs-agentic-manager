@@ -635,23 +635,35 @@ extension View {
 
 /// A settings page: a scroll of glass cards over the person's background.
 struct SettingsScroll<Content: View>: View {
+    /// False for a page whose last card scrolls by itself, under parts that stay in view.
+    var scrolls = true
     @ViewBuilder var content: Content
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: GS.Space.section) { content }
-                .padding(.horizontal, GS.Space.margin)
-                // iPad: a readable column (the chat's 712pt), centred; a phone is narrower.
-                .frame(maxWidth: ChatLayout.columnWidth)
-                .frame(maxWidth: .infinity)
-                .padding(.top, GS.Space.s)
-                .padding(.bottom, GS.Space.xxl)
-                // A row that sets no font of its own would fall back to the system's.
-                .font(GS.font(.body))
+        Group {
+            if scrolls {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: GS.Space.section) { content }
+                        .padding(.horizontal, GS.Space.margin)
+                        // iPad: a readable column (the chat's 712pt), centred; a phone is narrower.
+                        .frame(maxWidth: ChatLayout.columnWidth)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, GS.Space.s)
+                        .padding(.bottom, GS.Space.xxl)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                // Several of these pages sit above the tab bar: nothing may read through it.
+                .gsScrollEdgeFade()
+            } else {
+                VStack(alignment: .leading, spacing: GS.Space.l) { content }
+                    .padding(.horizontal, GS.Space.margin)
+                    .padding(.vertical, GS.Space.s)
+                    .frame(maxWidth: ChatLayout.columnWidth)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
         }
-        .scrollDismissesKeyboard(.interactively)
-        // Several of these pages sit above the tab bar: nothing may read through it.
-        .gsScrollEdgeFade()
+        // A row that sets no font of its own would fall back to the system's.
+        .font(GS.font(.body))
         .background { AuroraBackground().overlay { Backdrop(strength: 0.45) }.ignoresSafeArea() }
     }
 }

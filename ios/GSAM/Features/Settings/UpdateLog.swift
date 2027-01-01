@@ -64,6 +64,13 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 249...249, date: "2027-01-01", headline: "Five new gem shapes",
+              changes: [
+                  "Cat, cloud, flower, mountain and shield. They turn under your finger like the others, in every stone and colour.",
+                  "The gem stays in view while you choose, and each list opens at the choice you have now.",
+                  "Open an agent, tap its picture, then Shape. Agents need the next update of your GSAM for these; your own gem can have them now.",
+              ],
+              tags: [.team, .settings], tryIt: .open("gsam://settings/profile")),
         Build(builds: 248...248, date: "2027-01-01", headline: "Two new stones: agate and galaxy",
               changes: [
                   "Agate has rings in light and dark of the gem's colours, like a stone cut in two. Galaxy is a night sky with stars, and a face that glows.",

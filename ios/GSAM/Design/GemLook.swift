@@ -21,6 +21,7 @@ struct GemLook: Hashable, Sendable {
     enum Shape: String, CaseIterable, Sendable {
         case brilliant, round, cushion, emerald, oval, heart, hexagon
         case pear, trillion, star, crystal, pebble, stack
+        case cat, cloud, flower, mountain, shield
         var title: String {
             switch self {
             case .brilliant: "Diamond"
