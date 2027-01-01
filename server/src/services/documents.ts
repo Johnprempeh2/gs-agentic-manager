@@ -35,6 +35,8 @@ async function lockDocumentRevisionHead(tx: Pick<Db, "select">, documentId: stri
     .then((rows) => rows[0] ?? null);
 }
 
+const UUID_KEY_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 function normalizeDocumentKey(key: string) {
   const normalized = key.trim().toLowerCase();
   const parsed = issueDocumentKeySchema.safeParse(normalized);
@@ -157,6 +159,24 @@ export function documentService(db: Db) {
   const filterSystemDocuments = <T extends { key: string }>(rows: T[], includeSystem: boolean) =>
     includeSystem ? rows : rows.filter((row) => !isSystemIssueDocumentKey(row.key));
 
+  // GRE-10567: a writer that passes a document's id where its key belongs
+  // would otherwise create a second document keyed by that id (how the
+  // GRE-5107 cost-log got a shadow copy). Refuse and name the real key.
+  async function assertKeyIsNotSiblingDocumentId(issueId: string, key: string) {
+    if (!UUID_KEY_PATTERN.test(key)) return;
+    const sibling = await db
+      .select({ key: issueDocuments.key })
+      .from(issueDocuments)
+      .where(and(eq(issueDocuments.issueId, issueId), eq(issueDocuments.documentId, key)))
+      .then((rows) => rows[0] ?? null);
+    if (sibling && sibling.key !== key) {
+      throw unprocessable(
+        `Document key "${key}" is the id of the "${sibling.key}" document on this issue. Use the key "${sibling.key}" instead.`,
+        { key, documentKey: sibling.key },
+      );
+    }
+  }
+
   return {
     getIssueDocumentPayload: async (
       issue: { id: string; description: string | null },
@@ -278,6 +298,7 @@ export function documentService(db: Db) {
         .where(eq(issues.id, input.issueId))
         .then((rows) => rows[0] ?? null);
       if (!issue) throw notFound("Issue not found");
+      await assertKeyIsNotSiblingDocumentId(issue.id, key);
 
       const maxAttempts = input.lockedDocumentStrategy === "create_new_document" ? 3 : 1;
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
