@@ -136,6 +136,12 @@ actor SampleServer: HTTPTransport {
         case "GET companies/*/heartbeat-runs": return runs(call.query["agentId"] ?? "")
         case "GET agents/*/instructions-bundle": return ["entryFile": "AGENTS.md"]
         case "GET agents/*/instructions-bundle/*": return ["content": (data["instructions"] as? Row)?[call.id(1)] ?? ""]
+        case "PATCH agents/*":
+            if let look = call.body["appearance"] as? Row {
+                let part = { (key: String) in look[key] as? String ?? "face" }
+                set("agents", call.id(1), ["avatarUrl": "/api/agent-avatars/gem-v2/\(part("paletteId"))/\(part("gemStyle")).\(part("gemCut")).\(part("mark")).rest.png"])
+            }
+            return row("agents", call.id(1))
         case "POST agents/*/pause", "POST agents/*/resume":
             set("agents", call.id(1), ["status": call.id(2) == "pause" ? "paused" : "idle"]); return row("agents", call.id(1))
 
