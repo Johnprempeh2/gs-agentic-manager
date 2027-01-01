@@ -107,6 +107,7 @@ final class ReviewModel {
         return "/\(company.issuePrefix ?? "")/issues/\(id)"
     }
     var title: String { deliverable?.title ?? card?.title ?? "Review" }
+    var agentId: String? { deliverable?.createdByAgent?.id ?? card?.waiting?.id }
     var agentName: String? { deliverable?.createdByAgent?.name ?? card?.waiting?.name }
     var versionLabel: String? {
         guard let version = deliverable?.version, (deliverable?.versionCount ?? version) > 1 || version > 1 else { return nil }

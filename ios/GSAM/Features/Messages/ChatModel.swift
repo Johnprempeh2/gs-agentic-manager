@@ -29,6 +29,7 @@ final class ChatModel {
         let fromMe: Bool
         /// Who wrote it, for messages from others.
         let author: String?
+        var authorId: String? = nil
         var status: Status = .sent
         /// A voice note: the audio, with `body` as its transcript.
         var voiceNote: ChatAttachment? = nil
@@ -43,6 +44,7 @@ final class ChatModel {
     /// Someone joined or the reader muted it. A person who left keeps their name on old messages.
     func membersChanged(_ chat: TeamChatSummary) {
         for member in chat.members { conversation.names[member.id] = member.name }
+        conversation.faces = ConversationsModel.faces(in: chat, me: session.account.userId)
         conversation.muted = chat.muted
     }
 
@@ -490,7 +492,8 @@ final class ChatModel {
             body: comment.body,
             createdAt: comment.createdAt,
             fromMe: fromMe,
-            author: fromMe ? nil : authorId.flatMap { conversation.names[$0] } ?? (comment.authorType == "agent" ? "Agent" : nil)
+            author: fromMe ? nil : authorId.flatMap { conversation.names[$0] ?? Faces.shared.name($0) } ?? (comment.authorType == "agent" ? "Agent" : nil),
+            authorId: authorId
         )
     }
 }

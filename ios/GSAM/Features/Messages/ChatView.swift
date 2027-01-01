@@ -386,7 +386,7 @@ struct ChatView: View {
     private func pollQuestion(_ message: ChatModel.Message) -> ChatModel.Message {
         guard let poll = social?.polls[message.id] else { return message }
         return ChatModel.Message(id: message.id, body: "**Poll:** \(poll.question)", createdAt: message.createdAt, fromMe: message.fromMe,
-                                 author: message.author, status: message.status)
+                                 author: message.author, authorId: message.authorId, status: message.status)
     }
 
     /// Goes to a pinned message, reading older ones first when it is further back.
@@ -458,15 +458,8 @@ struct ChatView: View {
     }
 
     private var headerAvatar: some View {
-        opensAgent(Avatar(
-            name: model.conversation.name,
-            symbol: isTask ? (model.conversation.avatarPath == nil ? "checklist" : nil)
-                : model.conversation.kind == .group ? "person.2" : nil,
-            imagePath: model.conversation.avatarPath,
-            size: 32,
-            live: model.conversation.isWorking
-        )
-        .dynamicTypeSize(.large))
+        opensAgent(ChatAvatar(chat: model.conversation, size: 32, symbol: isTask ? "checklist" : nil)
+            .dynamicTypeSize(.large))
         .accessibilityHidden(true)
     }
 
@@ -523,13 +516,7 @@ struct ChatView: View {
 
     private var emptyChat: some View {
         VStack(spacing: 12) {
-            Avatar(
-                name: model.conversation.name,
-                symbol: model.conversation.kind == .group ? "person.2" : nil,
-                imagePath: model.conversation.avatarPath,
-                size: 104,
-                turns: true
-            )
+            ChatAvatar(chat: model.conversation, size: 104, turns: true)
             Text(model.conversation.name)
                 .font(GS.font(.title3, .bold))
                 .foregroundStyle(GS.foreground)
@@ -824,7 +811,7 @@ struct MessageBubble: View {
                 if showsAuthor, let author = message.author {
                     // Once per run, and quiet: the bubble is what matters.
                     HStack(spacing: 6) {
-                        Avatar(name: author, imagePath: authorAvatarPath, size: 20)
+                        Avatar(name: author, who: message.authorId, imagePath: authorAvatarPath, size: 24)
                         Text(author)
                             .font(GS.font(.caption, .semibold))
                             .foregroundStyle(GS.mutedForeground)

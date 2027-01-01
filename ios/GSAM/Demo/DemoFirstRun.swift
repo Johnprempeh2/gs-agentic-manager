@@ -7,18 +7,24 @@ import Foundation
 /// project and alerts on as well: "You're set up". Anything not answered
 /// here falls back to the demo's empty answers.
 enum DemoFirstRun {
-    /// `-GSAMBlank YES` shows any other screen for the same new company; `-GSAMBlank lead` once it has its first agent, `-GSAMBlank people` with a colleague in it.
+    /// `-GSAMBlank YES` shows any other screen for the same new company; `-GSAMBlank lead` once it has its first agent, `-GSAMBlank people` with a colleague in it, `-GSAMBlank hired` with only its lead.
     static func covers(_ screen: DemoMode.Screen) -> Bool {
         screen == .newcompany || screen == .newcompanydone || UserDefaults.standard.string(forKey: "GSAMBlank") != nil
     }
 
-    static func response(screen: DemoMode.Screen, path: String, method: String, query: String) -> Data? {
+    static func response(screen: DemoMode.Screen, path: String, method: String, query: String, sent: Data? = nil) -> Data? {
+        if path == "/api/agents/nw1", method == "PATCH", let sent, let fields = try? JSONSerialization.jsonObject(with: sent) as? [String: Any], let look = fields["appearance"] as? [String: Any] {
+            func part(_ key: String) -> String { look[key] as? String ?? "" }
+            atlas = "gem-v2/\(part("paletteId"))/\(part("gemStyle")).\(part("gemCut")).\(part("mark").isEmpty ? "face" : part("mark")).rest.png"
+        }
         if query.contains("descendantOf") { return Data((approved ? work : "[]").utf8) }
         return body(done: screen == .newcompanydone || UserDefaults.standard.string(forKey: "GSAMBlank") == "lead", path: path, method: method).map { Data($0.utf8) }
     }
 
+    /// How its lead looks, kept until the app closes.
+    nonisolated(unsafe) private static var atlas = "gem-v1/gs-tide/refined.round.rest.png"
     /// A sample hire lasts until the app closes.
-    nonisolated(unsafe) private static var hired = false
+    nonisolated(unsafe) private static var hired = UserDefaults.standard.string(forKey: "GSAMBlank") == "hired"
     /// So does the first conversation: `begun`, then `answered`, then the plan `approved`.
     nonisolated(unsafe) private static var begun = false
     nonisolated(unsafe) private static var answered = false
@@ -89,8 +95,8 @@ enum DemoFirstRun {
         case "/api/companies/c1":
             return #"{"id":"c1","name":"Northwind Logistics","issuePrefix":"NWL","status":"active"}"#
         case "/api/companies/c1/agents":
-            return approved ? #"[{"id":"nw1","name":"Atlas","title":"Lead agent","role":"ceo","status":"idle","reportsTo":null},{"id":"nw2","name":"Juno","title":"Customer updates","role":"general","status":"running","reportsTo":"nw1"}]"#
-                : done || hired ? #"[{"id":"nw1","name":"Atlas","title":"Lead agent","role":"ceo","status":"idle","reportsTo":null}]"# : "[]"
+            return approved ? #"[{"id":"nw1","name":"Atlas","avatarUrl":"/api/agent-avatars/\#(atlas)","title":"Lead agent","role":"ceo","status":"idle","reportsTo":null},{"id":"nw2","name":"Juno","title":"Customer updates","role":"general","status":"running","reportsTo":"nw1"}]"#
+                : done || hired ? #"[{"id":"nw1","name":"Atlas","avatarUrl":"/api/agent-avatars/\#(atlas)","title":"Lead agent","role":"ceo","status":"idle","reportsTo":null}]"# : "[]"
         case "/api/companies/c1/projects":
             return begun ? #"[{"id":"np0","name":"Onboarding","status":"in_progress","taskCount":1,"doneTaskCount":0}]"# : done ? #"[{"id":"np1","name":"Customer onboarding","description":"Welcome pack and first calls.","status":"planned","taskCount":0,"doneTaskCount":0}]"# : "[]"
         case "/api/companies/c1/approvals":

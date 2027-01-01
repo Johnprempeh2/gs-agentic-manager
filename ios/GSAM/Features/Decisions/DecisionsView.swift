@@ -640,8 +640,12 @@ struct DecisionCardView: View {
     /// One meta line: the project's dot and name, how long it has waited,
     /// then the kind ("Innovation Day · Waiting 2 hrs · Approval").
     private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: GS.Space.s) {
-            HStack(alignment: .firstTextBaseline, spacing: GS.Space.xs) {
+        HStack(alignment: isLarge ? .firstTextBaseline : .center, spacing: GS.Space.s) {
+            HStack(alignment: isLarge ? .firstTextBaseline : .center, spacing: GS.Space.xs) {
+                // Who is waiting for the answer.
+                if let agent = card.waiting, Faces.shared.path(agent.id) != nil {
+                    Avatar(name: agent.name, who: agent.id, size: 24)
+                }
                 if let project {
                     Circle().fill(Color(projectHex: project.color))
                         .frame(width: GS.Space.s, height: GS.Space.s)

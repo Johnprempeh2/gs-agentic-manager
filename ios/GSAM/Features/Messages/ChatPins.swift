@@ -72,6 +72,7 @@ private struct UserDirectory: Decodable {
         struct User: Decodable {
             let name: String?
             let email: String?
+            var image: String? = nil
         }
         let principalId: String
         let status: String
@@ -108,6 +109,7 @@ extension GSAMClient {
     /// Active people in a company, without the reader, by name.
     func people(companyId: String, except me: String?) async throws -> [CompanyPerson] {
         let directory: UserDirectory = try await send("GET", "/api/companies/\(companyId)/user-directory")
+        await Faces.shared.keep(directory.users.map { ($0.principalId, $0.user?.name, $0.user?.image) })
         return directory.users
             .filter { $0.status == "active" && $0.principalId != me }
             .map { entry in

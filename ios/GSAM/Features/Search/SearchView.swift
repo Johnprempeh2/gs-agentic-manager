@@ -438,8 +438,8 @@ struct SearchHitRow: View {
     private var leading: some View {
         if hit.kind == .agent || (hit.kind == .chat && hit.avatarPath != nil) {
             Avatar(name: hit.title, imagePath: hit.avatarPath, size: icon, live: hit.isWorking)
-        } else if hit.kind == .chat {
-            Avatar(name: hit.title, size: icon)
+        } else if case let .chat(chat) = hit.target {
+            ChatAvatar(chat: chat, size: icon)
         } else {
             let symbol = hit.kind == .task ? TaskItem.statusSymbol(hit.status ?? "todo") : hit.symbol ?? hit.kind.symbol
             let tint = hit.kind == .task ? GS.status(hit.status ?? "todo") : GS.primary

@@ -680,9 +680,10 @@ private struct TaskMapCard: View {
                 } else if let agent {
                     Avatar(name: agent.name, imagePath: agent.avatarPath, size: 18)
                     Text(agent.name).font(.custom(GS.Weight.medium.rawValue, fixedSize: 11)).foregroundStyle(GS.mutedForeground).lineLimit(1)
-                } else if node.userId != nil {
-                    Image(systemName: "person.fill").font(.system(size: 10)).foregroundStyle(GS.mutedForeground)
-                    Text("A person").font(.custom(GS.Weight.medium.rawValue, fixedSize: 11)).foregroundStyle(GS.mutedForeground)
+                } else if let person = node.userId {
+                    let name = Faces.shared.name(person) ?? "A person"
+                    Avatar(name: name, who: person, size: 18)
+                    Text(name).font(.custom(GS.Weight.medium.rawValue, fixedSize: 11)).foregroundStyle(GS.mutedForeground).lineLimit(1)
                 } else if !isProjectRoot {
                     Text("No one yet").font(.custom(GS.Weight.medium.rawValue, fixedSize: 11)).foregroundStyle(GS.mutedForeground)
                 }

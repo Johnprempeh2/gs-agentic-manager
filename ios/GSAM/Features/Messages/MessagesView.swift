@@ -227,8 +227,7 @@ struct ConversationRow: View {
     private var stacked: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
-                Avatar(name: conversation.name, symbol: conversation.kind == .group ? "person.2" : nil,
-                       imagePath: conversation.avatarPath, size: 44, live: conversation.isWorking)
+                ChatAvatar(chat: conversation, size: 44)
                     .dynamicTypeSize(.large)
                 if conversation.unreadCount > 0 {
                     CountBadge(count: conversation.unreadCount)
@@ -260,13 +259,7 @@ struct ConversationRow: View {
 
     private var regular: some View {
         HStack(alignment: .center, spacing: 12) {
-            Avatar(
-                name: conversation.name,
-                symbol: conversation.kind == .group ? "person.2" : nil,
-                imagePath: conversation.avatarPath,
-                size: 44,
-                live: conversation.isWorking
-            )
+            ChatAvatar(chat: conversation, size: 44)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(conversation.name)
@@ -456,5 +449,32 @@ struct SearchField: View {
         .contentShape(Rectangle())
         .onTapGesture { focused.wrappedValue = true }
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// A chat's picture: the agent, the other person, or two of a group.
+struct ChatAvatar: View {
+    let chat: Conversation
+    let size: CGFloat
+    /// What stands in when nobody is known yet.
+    var symbol: String?
+    var turns = false
+
+    var body: some View {
+        if chat.kind == .group, chat.faces.count > 1 {
+            ZStack {
+                face(0).frame(width: size, height: size, alignment: .topLeading)
+                face(1)
+                    .background(Circle().fill(GS.background).padding(-size * 0.04))
+                    .frame(width: size, height: size, alignment: .bottomTrailing)
+            }
+        } else {
+            Avatar(name: chat.name, who: chat.personId, symbol: symbol ?? (chat.kind == .group ? "person.2" : nil),
+                   imagePath: chat.avatarPath, size: size, live: chat.isWorking, turns: turns)
+        }
+    }
+
+    private func face(_ index: Int) -> Avatar {
+        Avatar(name: chat.names[chat.faces[index]] ?? chat.name, who: chat.faces[index], size: size * 0.68)
     }
 }

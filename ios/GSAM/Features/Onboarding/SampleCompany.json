@@ -2,7 +2,7 @@
   "account": {"user": {"id": "sam", "name": "Sam", "email": null, "twoFactorEnabled": true}, "userId": "sam", "companyIds": ["harbour"], "isInstanceAdmin": false,
     "memberships": [{"companyId": "harbour", "membershipRole": "owner", "status": "active"}], "source": "board_key", "keyId": "sample"},
   "companies": [{"id": "harbour", "name": "Harbour Studio", "issuePrefix": "HAR", "defaultChatAgentId": "ada"}],
-  "people": [{"id": "sam", "name": "Sam"}, {"id": "priya", "name": "Priya Shah"}],
+  "people": [{"id": "sam", "name": "Sam"}, {"id": "priya", "name": "Priya Shah", "image": "/api/agent-avatars/gem-v2/gs-sunrise/refined.heart.glasses.rest.png"}],
   "agents": [
     {"id": "ada", "avatarUrl": "/api/agent-avatars/gem-v2/gs-lime/refined.brilliant.face.rest.png", "name": "Ada", "title": "Lead", "role": "ceo", "status": "running", "reportsTo": null, "lastHeartbeatAt": "@-2m"},
     {"id": "noah", "avatarUrl": "/api/agent-avatars/gem-v2/gs-tide/refined.round.glasses.rest.png", "name": "Noah", "title": "Sales", "role": "sales", "status": "running", "reportsTo": "ada", "lastHeartbeatAt": "@-1m"},

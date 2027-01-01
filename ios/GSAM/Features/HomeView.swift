@@ -148,6 +148,7 @@ struct HomeView: View {
             _ = await (d, i, m)
         }
         .task {
+            await messages.loadPeople()
             Spotlight.replace(.pages, with: Spotlight.pages)
             await Spotlight.indexProjects(session)
             await Spotlight.indexClients(session)
