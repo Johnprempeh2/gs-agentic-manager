@@ -1,7 +1,8 @@
 import type { Request, RequestHandler } from "express";
 import { and, eq, ne } from "drizzle-orm";
-import { agents, companyMemberships, type Db } from "@greatstone/db";
-import { forbidden } from "../errors.js";
+import { agents, companyMemberships, memorySettings, type Db } from "@greatstone/db";
+import type { MemoryOnlyAgentKeyScope } from "@greatstone/shared";
+import { forbidden, HttpError } from "../errors.js";
 import { memoryLinkPerson } from "../services/memory-gateway/service.js";
 
 export const MEMORY_ONLY_KEY_DENIED_MESSAGE = "This key may only call the organization memory routes";
@@ -40,6 +41,28 @@ export function memoryKeyNetworkRefusal(
   if (v4 && Number(v4[1]) >= 64 && Number(v4[1]) <= 127) return null;
   if (address.startsWith("fd7a:115c:a1e0:")) return null;
   return "not_tailnet";
+}
+
+export const MEMORY_KEY_EXPIRED_CODE = "MEMORY_KEY_EXPIRED";
+export const MEMORY_KEY_EXPIRED_MESSAGE = "This app's memory sign-in has expired. Sign in again from the app.";
+export const MEMORY_PUBLIC_OFF_CODE = "MEMORY_PUBLIC_OFF";
+export const MEMORY_PUBLIC_OFF_MESSAGE =
+  "App sign-in is turned off for this company's memory, so apps cannot reach it from the internet.";
+
+export function memoryKeyExpired(scope: Pick<MemoryOnlyAgentKeyScope, "expiresAt"> | null | undefined, at = Date.now()) {
+  if (!scope?.expiresAt) return false;
+  const ends = Date.parse(scope.expiresAt);
+  return !Number.isFinite(ends) || ends <= at;
+}
+
+/** The off switch for the public memory address: the company's app sign-in setting, read on every call. */
+export async function appSignInOn(db: Db, companyId: string) {
+  const row = await db
+    .select({ enabled: memorySettings.enabled, appSignIn: memorySettings.appSignIn })
+    .from(memorySettings)
+    .where(eq(memorySettings.companyId, companyId))
+    .then((rows) => rows[0] ?? null);
+  return Boolean(row?.enabled && row.appSignIn);
 }
 
 export function isMemoryOnlyActor(actor: Request["actor"]) {
@@ -96,8 +119,17 @@ export function memoryOnlyKeyGuard(db: Db): RequestHandler {
       next(forbidden(MEMORY_ONLY_KEY_DENIED_MESSAGE, { code: "MEMORY_ONLY_KEY" }));
       return;
     }
+    const scope = req.actor.keyScope?.kind === "memory_only" ? req.actor.keyScope : null;
+    if (memoryKeyExpired(scope)) {
+      next(new HttpError(401, MEMORY_KEY_EXPIRED_MESSAGE, { code: MEMORY_KEY_EXPIRED_CODE }));
+      return;
+    }
     const network = memoryKeyNetworkRefusal(req);
-    if (network) {
+    // Through Funnel, only a key made by the app sign-in may pass, and only
+    // while the company keeps app sign-in on (1 Jan 2027). Hand-made keys
+    // stay tailnet-only, as GRE-2668 set.
+    const viaPublicSignIn = network === "funnel" && scope?.via === "app_sign_in";
+    if (network && !viaPublicSignIn) {
       next(forbidden(MEMORY_KEY_NETWORK_MESSAGE, { code: MEMORY_KEY_NETWORK_CODE, reason: network }));
       return;
     }
@@ -106,9 +138,13 @@ export function memoryOnlyKeyGuard(db: Db): RequestHandler {
       next(forbidden(MEMORY_KEY_NOT_LINKED_MESSAGE, { code: MEMORY_KEY_NOT_LINKED_CODE }));
       return;
     }
-    isLiveMemoryLink(db, companyId, agentId).then(
-      (live) => next(live ? undefined : forbidden(MEMORY_KEY_NOT_LINKED_MESSAGE, { code: MEMORY_KEY_NOT_LINKED_CODE })),
-      next,
-    );
+    Promise.all([
+      isLiveMemoryLink(db, companyId, agentId),
+      viaPublicSignIn ? appSignInOn(db, companyId) : Promise.resolve(true),
+    ]).then(([live, signInOn]) => {
+      if (!live) return next(forbidden(MEMORY_KEY_NOT_LINKED_MESSAGE, { code: MEMORY_KEY_NOT_LINKED_CODE }));
+      if (!signInOn) return next(forbidden(MEMORY_PUBLIC_OFF_MESSAGE, { code: MEMORY_PUBLIC_OFF_CODE }));
+      next();
+    }, next);
   };
 }

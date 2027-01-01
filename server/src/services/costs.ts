@@ -1,6 +1,6 @@
 import {
   API_PRICE_TABLE_CHECKED_AT,
-  agentAvatarUrl,
+  agentPictureUrl,
   priceDatedUsage,
   minimumWageEquivalentCents,
   resolveAgentAppearance,
@@ -467,7 +467,7 @@ export function costService(db: Db, budgetHooks: BudgetServiceHooks = {}) {
         return {
           ...row,
           agentAppearance: appearance,
-          avatarUrl: agentAvatarUrl(appearance, 512),
+          avatarUrl: agentPictureUrl(appearance),
           tasksDone: doneByAgent.get(row.agentId) ?? 0,
         };
       });
@@ -624,7 +624,7 @@ export function costService(db: Db, budgetHooks: BudgetServiceHooks = {}) {
         .orderBy(costEvents.provider, costEvents.biller, costEvents.billingType, costEvents.model);
       return rows.map(row => {
         const appearance = resolveAgentAppearance(row.agentAppearance, row.agentId);
-        return { ...row, agentAppearance: appearance, avatarUrl: agentAvatarUrl(appearance, 512) };
+        return { ...row, agentAppearance: appearance, avatarUrl: agentPictureUrl(appearance) };
       });
     },
 

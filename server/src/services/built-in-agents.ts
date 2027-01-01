@@ -855,11 +855,14 @@ export function builtInAgentService(db: Db) {
     );
     if (rootRows.length !== 1) return 0;
     const root = rootRows[0]!;
-    // A root agent the board stopped from creating skills does not get
-    // skills:create back on the next ensure (upstream #26277).
-    const grantKeys = (root.permissions as Record<string, unknown> | null | undefined)?.canCreateSkills === false
-      ? ROOT_AGENT_DEFAULT_CHANGE_GRANTS.filter((key) => key !== "skills:create")
-      : ROOT_AGENT_DEFAULT_CHANGE_GRANTS;
+    // A root agent the board stopped from creating skills or configuring
+    // agents does not get skills:create or agents:configure back on the next
+    // ensure (upstream #26277, #28316).
+    const permissions = root.permissions as Record<string, unknown> | null | undefined;
+    const grantKeys = ROOT_AGENT_DEFAULT_CHANGE_GRANTS.filter((key) =>
+      !(key === "skills:create" && permissions?.canCreateSkills === false) &&
+      !(key === "agents:configure" && permissions?.canConfigureAgents === false)
+    );
     return ensureAgentDefaultGrants(companyId, root.id, grantKeys);
   }
 

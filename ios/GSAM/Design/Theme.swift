@@ -208,6 +208,8 @@ struct Avatar: View {
     var imagePath: String?
     var size: CGFloat = 48
     var live = false
+    /// A gem turns under a finger: for the one big picture of a page.
+    var turns = false
     @Environment(\.gsamClient) private var client
     @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
@@ -220,12 +222,14 @@ struct Avatar: View {
     private var tinted: Bool { imagePath == nil && symbol == nil }
 
     var body: some View {
-        let gem = gem
+        let gem = gem, picture = image ?? gem.flatMap { AvatarCache.shared.drawn($0, pixels: size * displayScale) }
         ZStack {
             Circle().fill(tinted ? AvatarTint.fill(for: name) : GS.avatarFill)
             Circle().strokeBorder(GS.bubbleInBorder)
-            if let image = image ?? gem.flatMap({ AvatarCache.shared.drawn($0, pixels: size * displayScale) }) {
-                Image(uiImage: image)
+            if turns, let gem {
+                TurningGem(look: gem, still: picture).padding(size * 0.05).frame(width: size, height: size).clipShape(.circle)
+            } else if let picture {
+                Image(uiImage: picture)
                     .resizable()
                     .aspectRatio(contentMode: isPhoto ? .fill : .fit)
                     .padding(isPhoto ? 0 : size * (gem == nil ? 0.1 : 0.05))

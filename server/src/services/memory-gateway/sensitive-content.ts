@@ -57,9 +57,30 @@ function isLuhnCard(candidate: string) {
   return sum % 10 === 0;
 }
 
+/**
+ * Topics an owner never wants in memory, as whole words, case ignored
+ * (GSAM_MEMORY_BLOCKED_TERMS, comma separated; John, 1 Jan 2027: nothing about
+ * one named organisation goes into GSAM Memory). Read on each call so a change
+ * needs no code release, only a restart.
+ */
+export function blockedMemoryTerms(env: NodeJS.ProcessEnv = process.env): string[] {
+  return (env.GSAM_MEMORY_BLOCKED_TERMS ?? "")
+    .split(",")
+    .map((term) => term.trim())
+    .filter((term) => term.length >= 2);
+}
+
+function mentionsBlockedTerm(text: string, terms: string[]) {
+  return terms.some((term) => {
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "iu").test(text);
+  });
+}
+
 /** The pattern names found in `text`. Never the values. */
-export function detectSensitiveContent(text: string): string[] {
+export function detectSensitiveContent(text: string, env: NodeJS.ProcessEnv = process.env): string[] {
   const found = new Set<string>();
+  if (mentionsBlockedTerm(text, blockedMemoryTerms(env))) found.add("blocked_topic");
   for (const [type, pattern] of PATTERNS) {
     pattern.lastIndex = 0;
     if (pattern.test(text)) found.add(type);
@@ -82,7 +103,7 @@ export class MemorySensitiveContentError extends HttpError {
     // The message alone must be enough for an agent reading an MCP tool result.
     super(
       422,
-      `Not stored: the contribution matches a secret or personal-data pattern (${matchedTypes.join(", ")}). ` +
+      `Not stored: the contribution matches a secret, personal-data or blocked-topic pattern (${matchedTypes.join(", ")}). ` +
         `Remove the value and send it again. ${MEMORY_DETECTION_NOTE}`,
       { code: MEMORY_SENSITIVE_CONTENT_CODE, matchedTypes, detection: MEMORY_DETECTION_NOTE },
     );

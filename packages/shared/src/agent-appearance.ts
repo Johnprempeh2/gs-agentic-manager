@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AGENT_ICON_NAMES } from "./constants.js";
 
 /**
  * The 17 original ClipLab palettes, in their original order. FROZEN: migration
@@ -39,12 +40,27 @@ export type AgentGemStyle = typeof AGENT_GEM_STYLES[number];
 /** Gem cuts: each agent can have its own silhouette as well as its colours. */
 export const AGENT_GEM_CUTS = ["brilliant", "round", "cushion", "emerald", "oval", "heart", "hexagon"] as const;
 export type AgentGemCut = typeof AGENT_GEM_CUTS[number];
+/** Every shape: the cuts above, which also give agents without a saved look theirs, and the newer ones. */
+export const AGENT_GEM_SHAPES = [...AGENT_GEM_CUTS, "pear", "trillion", "star", "crystal", "pebble", "stack"] as const;
+export type AgentGemShape = typeof AGENT_GEM_SHAPES[number];
+/** What is on a gem's front: one of these faces, nothing, or one of the agent icons. */
+export const AGENT_GEM_FACES = ["face", "grin", "wink", "calm", "curious", "focused", "shy", "glasses", "shades", "starry", "sleepy", "cat"] as const;
+export type AgentGemFace = typeof AGENT_GEM_FACES[number];
+export const AGENT_GEM_MARKS = [...AGENT_GEM_FACES, "none", ...AGENT_ICON_NAMES] as const;
+export type AgentGemMark = typeof AGENT_GEM_MARKS[number];
 export const AGENT_GEM_STYLE_LABELS: Record<AgentGemStyle, string> = {
   refined: "Refined", playful: "Playful", glass: "Glass", obsidian: "Obsidian", flat: "Flat cut", badge: "Badge",
 };
-export const AGENT_GEM_CUT_LABELS: Record<AgentGemCut, string> = {
+export const AGENT_GEM_CUT_LABELS: Record<AgentGemShape, string> = {
   brilliant: "Brilliant", round: "Round", cushion: "Cushion", emerald: "Emerald", oval: "Oval", heart: "Heart", hexagon: "Hexagon",
+  pear: "Pear", trillion: "Triangle", star: "Star", crystal: "Crystal", pebble: "Pebble", stack: "Stacked stones",
 };
+/** "glasses" is "Glasses", "git-branch" is "Git branch". */
+export function agentGemMarkLabel(mark: AgentGemMark): string {
+  const named: Partial<Record<AgentGemMark, string>> = { face: "Smile", none: "No face", shades: "Sunglasses", starry: "Star eyes", cpu: "Chip", zap: "Lightning", cog: "Gear" };
+  const words = mark.replaceAll("-", " ");
+  return named[mark] ?? words.charAt(0).toUpperCase() + words.slice(1);
+}
 export const capAgentAppearanceSchema = z.object({
   schemaVersion: z.literal(1),
   characterVersion: z.literal("cap-v1"),
@@ -57,19 +73,49 @@ export const gemAgentAppearanceSchema = z.object({
   gemStyle: z.enum(AGENT_GEM_STYLES),
   gemCut: z.enum(AGENT_GEM_CUTS),
 }).strict();
-export const agentAppearanceSchema = z.discriminatedUnion("characterVersion", [capAgentAppearanceSchema, gemAgentAppearanceSchema]);
+/** Any shape, and a choice of front. "Flat" stays a gem-v1 drawing: it is meant to be flat. */
+export const gem2AgentAppearanceSchema = z.object({
+  schemaVersion: z.literal(1),
+  characterVersion: z.literal("gem-v2"),
+  paletteId: z.enum(AGENT_PALETTE_IDS),
+  gemStyle: z.enum(AGENT_GEM_STYLES).exclude(["flat"]),
+  gemCut: z.enum(AGENT_GEM_SHAPES),
+  mark: z.enum(AGENT_GEM_MARKS),
+  /** A picture in the company's own files, shown instead of the gem. The gem stays for when it is taken away, and for places that cannot sign in. */
+  photo: z.string().uuid().optional(),
+}).strict();
+export const agentAppearanceSchema = z.discriminatedUnion("characterVersion", [capAgentAppearanceSchema, gemAgentAppearanceSchema, gem2AgentAppearanceSchema]);
 export type CapAgentAppearance = z.infer<typeof capAgentAppearanceSchema>;
-export type GemAgentAppearance = z.infer<typeof gemAgentAppearanceSchema>;
+export type Gem1AgentAppearance = z.infer<typeof gemAgentAppearanceSchema>;
+export type Gem2AgentAppearance = z.infer<typeof gem2AgentAppearanceSchema>;
+export type GemAgentAppearance = Gem1AgentAppearance | Gem2AgentAppearance;
 export type AgentAppearance = CapAgentAppearance | GemAgentAppearance;
 
 export function appearanceForPalette(paletteId: AgentPaletteId): CapAgentAppearance {
   return { schemaVersion: 1, characterVersion: "cap-v1", paletteId };
 }
-export function gemAppearance(paletteId: AgentPaletteId, gemStyle: AgentGemStyle = "refined", gemCut: AgentGemCut = "brilliant"): GemAgentAppearance {
+export function gemAppearance(paletteId: AgentPaletteId, gemStyle: AgentGemStyle = "refined", gemCut: AgentGemCut = "brilliant"): Gem1AgentAppearance {
   return { schemaVersion: 1, characterVersion: "gem-v1", paletteId, gemStyle, gemCut };
 }
 export function isGemAppearance(appearance: AgentAppearance): appearance is GemAgentAppearance {
-  return appearance.characterVersion === "gem-v1";
+  return appearance.characterVersion !== "cap-v1";
+}
+export function agentGemMark(appearance: GemAgentAppearance): AgentGemMark {
+  return appearance.characterVersion === "gem-v2" ? appearance.mark : "face";
+}
+/** A look from its parts, stored in the oldest form that can say it. The flat style has the first cuts and the smile only, so there a newer shape becomes a brilliant. */
+export function gemLook(paletteId: AgentPaletteId, gemStyle: AgentGemStyle, gemCut: AgentGemShape, mark: AgentGemMark = "face"): GemAgentAppearance {
+  const cut = AGENT_GEM_CUTS.find(first => first === gemCut);
+  if (gemStyle === "flat") return gemAppearance(paletteId, gemStyle, cut);
+  return cut && mark === "face" ? gemAppearance(paletteId, gemStyle, cut) : { schemaVersion: 1, characterVersion: "gem-v2", paletteId, gemStyle, gemCut, mark };
+}
+export function agentPhoto(appearance: AgentAppearance): string | undefined {
+  return appearance.characterVersion === "gem-v2" ? appearance.photo : undefined;
+}
+/** The same gem with this photo over it, or without one. */
+export function withAgentPhoto(appearance: GemAgentAppearance, photo?: string): GemAgentAppearance {
+  const gem = gemLook(appearance.paletteId, appearance.gemStyle === "flat" && photo ? "refined" : appearance.gemStyle, appearance.gemCut, agentGemMark(appearance));
+  return photo ? { ...gem, gemStyle: gem.gemStyle as Gem2AgentAppearance["gemStyle"], characterVersion: "gem-v2", mark: agentGemMark(gem), photo } : gem;
 }
 /** The same look in another colour. */
 export function withAgentPalette<T extends AgentAppearance>(appearance: T, paletteId: AgentPaletteId): T {
@@ -82,8 +128,9 @@ export function defaultGemCut(id: string): AgentGemCut {
   return AGENT_GEM_CUTS[hash % AGENT_GEM_CUTS.length]!;
 }
 export function agentAppearanceEquals(a: AgentAppearance, b: AgentAppearance): boolean {
-  if (a.characterVersion !== b.characterVersion || a.paletteId !== b.paletteId) return false;
-  return !isGemAppearance(a) || (a.gemStyle === (b as GemAgentAppearance).gemStyle && a.gemCut === (b as GemAgentAppearance).gemCut);
+  if (a.paletteId !== b.paletteId) return false;
+  if (!isGemAppearance(a) || !isGemAppearance(b)) return a.characterVersion === b.characterVersion;
+  return agentPhoto(a) === agentPhoto(b) && a.gemStyle === b.gemStyle && a.gemCut === b.gemCut && agentGemMark(a) === agentGemMark(b);
 }
 /** A persisted choice, never randomize while rendering. New hires get a refined gem in a Greatstone palette and a random cut. */
 export function randomAgentAppearance(pool: readonly AgentPaletteId[] = GREATSTONE_AGENT_PALETTE_IDS): GemAgentAppearance {
@@ -118,10 +165,19 @@ export function resolveAgentAppearance(appearance: unknown, id = "agent"): GemAg
   const parsed = agentAppearanceSchema.safeParse(appearance);
   return parsed.success ? toGemAppearance(parsed.data, id) : legacyAgentAppearance(id);
 }
+/** The gem as a picture anybody may load: for alerts, chat tools and other places without a sign-in. */
 export function agentAvatarUrl(appearance: AgentAppearance, size: AgentAvatarSize = 512, scale: 1 | 2 = 1, pose: CharacterState = "rest", muted = false): string {
   const palette = muted ? "muted-dream" : appearance.paletteId;
-  const file = isGemAppearance(appearance) ? `${appearance.gemStyle}.${appearance.gemCut}.${pose}` : pose;
-  return `/api/agent-avatars/${appearance.characterVersion}/${palette}/${file}.png?size=${size}&scale=${scale}`;
+  // Gems are drawn in 3D under gem-v2, whichever way they are stored; pictures are cached by address for a year.
+  const gem = isGemAppearance(appearance) ? appearance : null;
+  const version = gem && gem.gemStyle !== "flat" ? "gem-v2" : appearance.characterVersion;
+  const file = gem ? `${gem.gemStyle}.${gem.gemCut}.${version === "gem-v2" ? `${agentGemMark(gem)}.` : ""}${pose}` : pose;
+  return `/api/agent-avatars/${version}/${palette}/${file}.png?size=${size}&scale=${scale}`;
+}
+/** What people see when they are signed in: the agent's photo, or its gem. */
+export function agentPictureUrl(appearance: AgentAppearance): string {
+  const photo = agentPhoto(appearance);
+  return photo ? `/api/assets/${photo}/content` : agentAvatarUrl(appearance);
 }
 export function characterStateForAgent(status: string): CharacterState {
   if (status === "running") return "working";
@@ -133,5 +189,5 @@ export function characterStateForAgent(status: string): CharacterState {
 /** Hydrate compact agent projections without an additional per-agent request. */
 export function withAgentAppearance<T extends { id: string; appearance?: AgentAppearance | null }>(agent: T) {
   const appearance = resolveAgentAppearance(agent.appearance, agent.id);
-  return { ...agent, appearance, avatarUrl: agentAvatarUrl(appearance) };
+  return { ...agent, appearance, avatarUrl: agentPictureUrl(appearance) };
 }

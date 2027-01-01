@@ -1,4 +1,4 @@
-import { agentAppearanceSchema, randomAgentAppearance, resolveAgentAppearance, agentAvatarUrl } from "@greatstone/shared";
+import { agentAppearanceSchema, agentPhoto, agentPictureUrl, randomAgentAppearance, resolveAgentAppearance, type AgentAppearance } from "@greatstone/shared";
 import { createHash, randomBytes } from "node:crypto";
 import { and, desc, eq, gte, inArray, lt, ne, or, sql } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
@@ -11,6 +11,7 @@ import {
   agentTaskSessions,
   agentWakeupRequests,
   activityLog,
+  assets,
   costEvents,
   financeEvents,
   heartbeatRunEvents,
@@ -386,7 +387,7 @@ export function agentService(db: Db) {
       return {
         ...base,
         appearance,
-        avatarUrl: agentAvatarUrl(appearance),
+        avatarUrl: agentPictureUrl(appearance),
         orgChainHealth: getAgentWorkEligibility({
           agent: toEligibilityAgent(row),
           agents: eligibilityAgents,
@@ -691,6 +692,17 @@ export function agentService(db: Db) {
     }
   }
 
+  /** A photo has to be a picture that was uploaded to the agent's own company. */
+  async function ensurePhoto(companyId: string, appearance: AgentAppearance | null | undefined) {
+    const photo = appearance && agentPhoto(appearance);
+    if (!photo) return;
+    const [asset] = await db.select({ contentType: assets.contentType }).from(assets)
+      .where(and(eq(assets.id, photo), eq(assets.companyId, companyId)));
+    if (!asset || !/^image\/(png|jpeg|webp|gif)\b/.test(asset.contentType)) {
+      throw unprocessable("An agent's photo must be a PNG, JPEG, WebP or GIF picture uploaded to the same company");
+    }
+  }
+
   function assertBuiltInAgentMetadataMutationAllowed(
     beforeMetadata: unknown,
     afterMetadata: unknown,
@@ -724,6 +736,7 @@ export function agentService(db: Db) {
       throw forbidden("Only board operators can change agent budgets");
     }
 
+    await ensurePhoto(existing.companyId, data.appearance);
     if (existing.status === "terminated" && data.status && data.status !== "terminated") {
       throw conflict("Terminated agents cannot be resumed");
     }
@@ -909,6 +922,7 @@ export function agentService(db: Db) {
       if (data.reportsTo) {
         await ensureManager(companyId, data.reportsTo);
       }
+      await ensurePhoto(companyId, data.appearance);
 
       const existingAgents = await db
         .select({ id: agents.id, name: agents.name, status: agents.status })

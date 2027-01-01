@@ -585,6 +585,41 @@ describeEmbeddedPostgres("companySearchService", () => {
     expect(all.missing.deals.find((deal) => deal.title === "Big proposal")?.missing).toEqual(["organisation"]);
   });
 
+  it("counts a value a company keeps under its own field names, everywhere deals are added up", async () => {
+    const companyId = await createCompany();
+    const [pipelineId, orgId] = [randomUUID(), randomUUID()];
+    const [open, won] = [randomUUID(), randomUUID()];
+    await db.insert(organisations).values({ id: orgId, companyId, name: "Osprey Films" });
+    await db.insert(pipelines).values({ id: pipelineId, companyId, key: "own", name: "Own fields" });
+    await db.insert(pipelineStages).values([
+      { id: open, companyId, pipelineId, key: "open", name: "Open", kind: "working", position: 0 },
+      { id: won, companyId, pipelineId, key: "won", name: "Won", kind: "done", position: 1 },
+    ]);
+    const now = new Date("2026-10-20T12:00:00Z");
+    const deal = (caseKey: string, title: string, fields: Record<string, unknown>, stageId = open) =>
+      ({ companyId, pipelineId, stageId, caseKey, title, fields, organisationId: orgId });
+    await db.insert(pipelineCases).values([
+      deal("v1", "Number", { value: 8000, currency: "gbp", expectedCloseDate: "2026-10-25" }),
+      deal("v2", "Text", { amount: "\u00a31,250.50", currency: "GBP" }),
+      deal("v3", "Imported name first", { dealValue: 10, value: 999, dealCurrency: "GBP", currency: "USD" }),
+      deal("v4", "Words", { value: "about 5k" }),
+      { ...deal("v5", "Won", { value: 400, currency: "GBP" }, won), terminalAt: new Date("2026-10-15T12:00:00Z") },
+    ]);
+    const service = quietClientsService(db);
+
+    const summary = await service.pipelineSummary(companyId, { limit: 10 });
+    expect(summary.valueByCurrency).toEqual([
+      { currency: "GBP", value: 9260.5, count: 3 },
+      { currency: null, value: 0, count: 1 },
+    ]);
+    expect(summary.missing.value).toBe(1);
+    expect(summary.missing.deals.find((row) => row.missing.includes("value"))?.title).toBe("Words");
+    expect((await service.closing(companyId, { days: 30, limit: 5, now })).deals).toEqual([expect.objectContaining({ title: "Number", value: 8000, currency: "GBP" })]);
+    expect((await service.wonLost(companyId, { days: 30, limit: 5, now })).won).toMatchObject({ count: 1, valueByCurrency: [{ currency: "GBP", value: 400 }] });
+    const { brief } = await service.clientBrief(companyId, "Osprey");
+    expect(brief?.openDeals.find((row) => row.title === "Text")).toMatchObject({ value: 1250.5, currency: "GBP" });
+  });
+
   it("narrows the pipeline summary to one owner by full, first or last name", async () => {
     const companyId = await createCompany();
     const pipelineId = randomUUID();

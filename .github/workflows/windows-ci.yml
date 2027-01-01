@@ -154,6 +154,7 @@ jobs:
       - name: Unit tests (paths, processes, dev runner)
         run: |
           node --test scripts/fetch-runner-binary.test.mjs
+          node --test scripts/windows/stop-tree.test.mjs
           pnpm run preflight:workspace-links
           pnpm --filter @greatstone/plugin-sdk ensure-build-deps
           pnpm --filter @greatstone/shared exec vitest run src/home-paths.test.ts
