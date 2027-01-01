@@ -90,6 +90,8 @@ export interface ApnsMessage {
   cardId?: string;
   /** Who wrote a chat message, so the phone can show their face and name. */
   sender?: PushSender;
+  /** The agent that stopped, so the phone can offer "Try again". */
+  agent?: { id: string; name: string };
   /** `also` wakes the app as well as showing the push; `only` shows nothing. */
   wake?: "also" | "only";
 }
@@ -97,12 +99,14 @@ export interface ApnsMessage {
 /** The app's notification categories, which give the long-press actions. */
 export const APNS_CATEGORY_AGENT_MESSAGE = "GSAM_AGENT_MESSAGE";
 export const APNS_CATEGORY_DECISION = "GSAM_DECISION";
+export const APNS_CATEGORY_AGENT_STUCK = "GSAM_AGENT_STUCK";
 const CHAT_TAG = "chat:";
 
 /**
  * What the phone gets. `url` and `companyId` let the app open the right screen.
  * A chat message (tag `chat:<issueId>`) gets the reply category and `issueId`;
- * one decision card gets the decision category, `cardId` and `companyId`.
+ * one decision card gets the decision category, `cardId` and `companyId`;
+ * one stuck agent gets its own category, `agentId`, `agentName` and `companyId`.
  * A chat message is `mutable-content`, so the app's notification service
  * extension can show the sender (`senderName`, `senderAgentId` or
  * `senderUserId`, `senderAvatarUrl`, `senderPhotoUrl`, `senderGroup`) as an
@@ -113,7 +117,7 @@ export function apnsPayload(message: ApnsMessage) {
   if (message.wake === "only") return { aps: { "content-available": 1 } };
   const issueId = message.tag.startsWith(CHAT_TAG) ? message.tag.slice(CHAT_TAG.length) : "";
   const decision = Boolean(message.cardId && message.companyId);
-  const category = decision ? APNS_CATEGORY_DECISION : issueId ? APNS_CATEGORY_AGENT_MESSAGE : null;
+  const category = decision ? APNS_CATEGORY_DECISION : issueId ? APNS_CATEGORY_AGENT_MESSAGE : message.agent ? APNS_CATEGORY_AGENT_STUCK : null;
   return {
     aps: {
       alert: { title: message.title, body: message.body },
@@ -130,7 +134,7 @@ export function apnsPayload(message: ApnsMessage) {
     },
     url: message.url,
     ...(message.companyId ? { companyId: message.companyId } : {}),
-    ...(decision ? { cardId: message.cardId } : issueId ? { issueId } : {}),
+    ...(decision ? { cardId: message.cardId } : issueId ? { issueId } : message.agent ? { agentId: message.agent.id, agentName: message.agent.name } : {}),
     ...(!decision && issueId && message.sender
       ? {
         senderName: message.sender.name,

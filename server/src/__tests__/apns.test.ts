@@ -86,6 +86,12 @@ describe("apns", () => {
     expect(apnsPayload({ ...message, tag: "chat:i1" }).aps).not.toHaveProperty("content-available");
   });
 
+  it("gives a stuck agent its own category with its id and name, so the phone can offer Try again", () => {
+    const payload = apnsPayload({ title: "Ridge is stuck", body: "b", url: "/PSH/agents/a3", tag: "stuck-agent:a3", companyId: "c1", agent: { id: "a3", name: "Ridge" } });
+    expect(payload).toMatchObject({ aps: { category: "GSAM_AGENT_STUCK" }, companyId: "c1", agentId: "a3", agentName: "Ridge" });
+    expect(payload.aps).not.toHaveProperty("content-available");
+  });
+
   it("sends nothing until configured, and drops tokens Apple no longer knows", async () => {
     const calls: Array<{ env: string; headers: Record<string, string> }> = [];
     const unconfigured = apnsSender({ config: () => null, post: async () => { throw new Error("should not post"); } });

@@ -22,6 +22,7 @@ export const updateNotificationPreferencesSchema = z
     teamChat: z.boolean().optional(),
     finishedWork: z.boolean().optional(),
     dealsClosed: z.boolean().optional(),
+    agentStuck: z.boolean().optional(),
     morningSummary: z.boolean().optional(),
     morningSummaryHour: hour.optional(),
     eveningSummary: z.boolean().optional(),
