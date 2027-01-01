@@ -64,6 +64,13 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 235...235, date: "2027-01-01", headline: "Seven more faces",
+              changes: [
+                  "New faces for a gem: laughing, cheeky, wow, heart eyes, monocle, visor and moustache.",
+                  "An agent blinks now and then on its own page.",
+                  "Surprise me tries other faces too. A symbol you chose stays.",
+              ],
+              tags: [.team], tryIt: .open("gsam://page/agents")),
         Build(builds: 234...234, date: "2027-01-01", headline: "Gems in metal, marble and opal",
               changes: [
                   "Three new styles for an agent's gem, and for your own: polished metal, white marble with veins in your colours, and opal with every colour in it. They go with every shape, colour and face.",

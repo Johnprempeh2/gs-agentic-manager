@@ -12,7 +12,8 @@ enum GemArt {
         return [UInt8](data as Data)
     }
 
-    static func image(_ look: GemLook, side: Int) -> UIImage? {
+    /// `blinks`: with its eyes shut, for a moment.
+    static func image(_ look: GemLook, side: Int, blinks: Bool = false) -> UIImage? {
         guard let colours = GemLook.colours(look.palette), let planes = planes(look.shape),
               let stone = stone(look, a: colours.a, b: colours.b, planes: planes, full: full, half: side <= full / 2) else { return nil }
         let bright = luminance(colours.a) >= luminance(colours.b) ? colours.a : colours.b
@@ -24,7 +25,7 @@ enum GemArt {
                 canvas.translateBy(x: -50, y: -53)
             }
             UIImage(cgImage: stone).draw(in: CGRect(x: 0, y: 0, width: 100, height: 100))
-            front(canvas, look, colours, bright: bright)
+            front(canvas, look, colours, bright: bright, blinks: blinks)
             twinkle(canvas, look)
         }
     }
@@ -87,9 +88,9 @@ enum GemArt {
         canvas.strokeEllipse(in: CGRect(x: 4.5, y: 4.5, width: 91, height: 91))
     }
 
-    private static func front(_ canvas: CGContext, _ look: GemLook, _ colours: (a: SIMD3<Float>, b: SIMD3<Float>), bright: SIMD3<Float>) {
+    private static func front(_ canvas: CGContext, _ look: GemLook, _ colours: (a: SIMD3<Float>, b: SIMD3<Float>), bright: SIMD3<Float>, blinks: Bool = false) {
         switch look.front {
-        case let .face(chosen): face(canvas, chosen, look, bright: bright)
+        case let .face(chosen): face(canvas, chosen, look, bright: bright, blinks: blinks)
         case let .symbol(name): symbol(canvas, name, look, on: (colours.a + colours.b) / 2, bright: bright)
         case .plain: break
         }
@@ -249,10 +250,10 @@ enum GemArt {
         CGRect(x: x - width, y: y - height, width: width * 2, height: height * 2)
     }
 
-    private static func face(_ canvas: CGContext, _ face: GemLook.Face, _ look: GemLook, bright: SIMD3<Float>) {
+    private static func face(_ canvas: CGContext, _ face: GemLook.Face, _ look: GemLook, bright: SIMD3<Float>, blinks: Bool) {
         let (y, width) = place(look.shape)
         let glows = look.style == .obsidian, playful = look.style == .playful, size: CGFloat = playful ? 1.25 : 1
-        let gap = 11.5 * width, ink = glows ? colour(bright) : ink
+        let gap = 11.5 * width, ink = glows ? colour(bright) : ink, rose = UIColor(red: 1, green: 0.42, blue: 0.52, alpha: 1)
         canvas.setLineCap(.round)
         canvas.setLineJoin(.round)
 
@@ -278,6 +279,7 @@ enum GemArt {
         }
         func eye(_ x: CGFloat, _ y: CGFloat, _ scale: CGFloat = 1, look: CGPoint = .zero) {
             let size = size * scale
+            if blinks { return curve(x, y + 0.8, 3.9 * size, 1.6, 2.2) }
             if glows {
                 fill(canvas, around(x, y, 3.7 * size + 3.2, 4.5 * size + 3.2), colour(bright, 0.22))
                 fill(canvas, around(x, y, 3.7 * size, 4.5 * size), ink)
@@ -319,6 +321,89 @@ enum GemArt {
             eye(left, y); eye(right, y); smile()
         case .grin:
             eye(left, y - 0.5); eye(right, y - 0.5); laugh(6)
+        case .laughing:
+            for (x, side) in [(left, 1), (right, -1)] as [(CGFloat, CGFloat)] {
+                line(2.3) { $0.addLines(between: [CGPoint(x: x - side * 3.6, y: y - 3.6), CGPoint(x: x + side * 3.2, y: y), CGPoint(x: x - side * 3.6, y: y + 3.6)]) }
+            }
+            laugh(6.4)
+        case .cheeky:
+            eye(left, y - 0.5); eye(right, y - 0.5)
+            let tongue = CGMutablePath()
+            tongue.move(to: CGPoint(x: 49.6, y: y + 8.2)); tongue.addLine(to: CGPoint(x: 55.2, y: y + 7)); tongue.addLine(to: CGPoint(x: 55.2, y: y + 11))
+            tongue.addArc(center: CGPoint(x: 52.4, y: y + 11), radius: 2.8, startAngle: 0, endAngle: .pi, clockwise: false)
+            tongue.closeSubpath()
+            canvas.setFillColor(rose.cgColor)
+            canvas.setStrokeColor(ink.cgColor)
+            canvas.setLineWidth(1.2)
+            canvas.addPath(tongue)
+            canvas.drawPath(using: .fillStroke)
+            curve(50, y + 6.2, 5.4, 4.4, 1.9)
+        case .wow:
+            for x in [left, right] { eye(x, y, 1.16, look: CGPoint(x: -1.1, y: 0.4)); curve(x, y - 8.6, 3.8, -2.8, 1.8) }
+            fill(canvas, around(50, y + 10, 3.1, 4), ink)
+            if !glows { fill(canvas, around(50, y + 12.2, 1.9, 1.4), rose) }
+        case .love:
+            for x in [left, right] {
+                let heart = CGMutablePath()
+                heart.move(to: CGPoint(x: x, y: y + 5.6))
+                for side in [-1, 1] as [CGFloat] {
+                    // Down the left from the bottom and over the top, then the same on the right.
+                    let points = [CGPoint(x: x + side * 8, y: y + 0.8), CGPoint(x: x + side * 6, y: y - 5.6), CGPoint(x: x + side * 2.8, y: y - 5.2),
+                                  CGPoint(x: x + side * 1.2, y: y - 5), CGPoint(x: x, y: y - 3.8), CGPoint(x: x, y: y - 2.6)]
+                    if side < 0 {
+                        heart.addCurve(to: points[2], control1: points[0], control2: points[1])
+                        heart.addCurve(to: points[5], control1: points[3], control2: points[4])
+                    } else {
+                        heart.addCurve(to: points[2], control1: points[4], control2: points[3])
+                        heart.addCurve(to: CGPoint(x: x, y: y + 5.6), control1: points[1], control2: points[0])
+                    }
+                }
+                heart.closeSubpath()
+                line(1.8) { $0.addPath(heart) }
+                canvas.setFillColor((glows ? ink : UIColor(red: 1, green: 0.23, blue: 0.37, alpha: 1)).cgColor)
+                canvas.addPath(heart)
+                canvas.fillPath()
+                fill(canvas, around(x + 2.5, y - 2.5, 1.2, 1.1), UIColor(white: 1, alpha: 0.85))
+            }
+            laugh(5)
+        case .monocle:
+            eye(left, y); eye(right, y, 0.9)
+            let glass = around(right, y, 7.4 * width, 7.4 * width)
+            fill(canvas, glass, UIColor(white: 1, alpha: glows ? 0.06 : 0.16))
+            line(1.7) { $0.addEllipse(in: glass) }
+            line(1.1) { $0.move(to: CGPoint(x: right + 5.4 * width, y: y + 5.2)); $0.addQuadCurve(to: CGPoint(x: right + 3.4, y: y + 14), control: CGPoint(x: right + 7, y: y + 9)) }
+            curve(left - 0.4, y - 8.4, 3.8, -2.2, 1.8)
+            curve(49, y + 8.2, 3.4, 2.6, 1.9)
+        case .visor:
+            let band = CGPath(roundedRect: CGRect(x: left - 10, y: y - 6, width: gap * 2 + 20, height: 11.6), cornerWidth: 5.8, cornerHeight: 5.8, transform: nil)
+            line(1.6) { $0.addPath(band) }
+            canvas.setFillColor((glows ? UIColor(white: 0.05, alpha: 1) : self.ink).cgColor)
+            canvas.addPath(band)
+            canvas.fillPath()
+            for x in [left, right] {
+                fill(canvas, around(x, y - 0.2, 4.4, 4), colour(bright, 0.28))
+                fill(canvas, around(x, y - 0.2, 2.5, 2.7), colour(bright))
+            }
+            canvas.setStrokeColor(UIColor(white: 1, alpha: 0.3).cgColor)
+            canvas.setLineWidth(1.1)
+            canvas.strokeLineSegments(between: [CGPoint(x: left - 4, y: y - 4.2), CGPoint(x: 50 + gap * 0.3, y: y - 4.2)])
+            curve(50, y + 10, 3.4, 2.8, 1.9)
+        case .moustache:
+            eye(left, y - 1); eye(right, y - 1)
+            let hair = CGMutablePath()
+            hair.move(to: CGPoint(x: 50, y: y + 5.4))
+            hair.addCurve(to: CGPoint(x: 41, y: y + 7), control1: CGPoint(x: 47.2, y: y + 3.2), control2: CGPoint(x: 43, y: y + 4))
+            hair.addCurve(to: CGPoint(x: 37, y: y + 7.8), control1: CGPoint(x: 40, y: y + 8.5), control2: CGPoint(x: 38.4, y: y + 8.8))
+            hair.addCurve(to: CGPoint(x: 50, y: y + 8.6), control1: CGPoint(x: 38.4, y: y + 12), control2: CGPoint(x: 45, y: y + 12.4))
+            hair.addCurve(to: CGPoint(x: 63, y: y + 7.8), control1: CGPoint(x: 55, y: y + 12.4), control2: CGPoint(x: 61.6, y: y + 12))
+            hair.addCurve(to: CGPoint(x: 59, y: y + 7), control1: CGPoint(x: 61.6, y: y + 8.8), control2: CGPoint(x: 60, y: y + 8.5))
+            hair.addCurve(to: CGPoint(x: 50, y: y + 5.4), control1: CGPoint(x: 57, y: y + 4), control2: CGPoint(x: 52.8, y: y + 3.2))
+            hair.closeSubpath()
+            canvas.setFillColor(ink.cgColor)
+            canvas.setStrokeColor(UIColor(white: 1, alpha: glows ? 0 : 0.3).cgColor)
+            canvas.setLineWidth(0.7)
+            canvas.addPath(hair)
+            canvas.drawPath(using: .fillStroke)
         case .wink:
             eye(left, y); curve(right, y + 1, 4.4, -5, 2.3); smile(4.2)
         case .calm:
