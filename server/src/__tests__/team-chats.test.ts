@@ -245,10 +245,21 @@ describeEmbeddedPostgres("team chats", () => {
     // A mention of an agent outside the chat wakes nobody and leaves a note.
     wakes.length = 0;
     expect((await say(alice.actor, chat.id, `${mention(c)} are you there?`)).status).toBe(201);
+    // The route posts the note and its activity row after it answers, and
+    // wakes nobody, so that row is the last write. Wait for it so a slow run
+    // neither misses the note nor races the reset (GRE-10513, as GRE-9133).
+    const note = await vi.waitFor(async () => {
+      const notes = await ctx.db.select().from(issueComments).where(and(eq(issueComments.issueId, chat.id), eq(issueComments.authorType, "system")));
+      const found = notes.find((n) => n.body.includes("Comet is not in this chat"));
+      expect(found).toBeDefined();
+      return found!;
+    });
+    await vi.waitFor(async () => {
+      const logged = await ctx.db.select({ details: activityLog.details }).from(activityLog).where(eq(activityLog.entityId, chat.id));
+      expect(logged.some((row) => (row.details as { commentId?: string } | null)?.commentId === note.id)).toBe(true);
+    });
     await settle();
     expect(wakes).toEqual([]);
-    const notes = await ctx.db.select().from(issueComments).where(and(eq(issueComments.issueId, chat.id), eq(issueComments.authorType, "system")));
-    expect(notes.map((n) => n.body).join("\n")).toContain("Comet is not in this chat");
   });
 
   it("wakes a member agent a person names in plain words, never from an agent's words", async () => {
