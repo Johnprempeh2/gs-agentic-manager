@@ -32,7 +32,7 @@ describe("persisted agent personas", () => {
     await service.update(original.id, { name: "Changed again", status: "paused" });
     const restored = await service.rollbackConfigRevision(original.id, revision.id, {});
     expect(restored?.appearance).toEqual(appearance);
-    expect((await agentService(db).getById(original.id))?.avatarUrl).toMatch(/\/gem-v1\/arctic-blue\/glass\.oval\.rest\.png\?size=512/);
+    expect((await agentService(db).getById(original.id))?.avatarUrl).toMatch(/\/gem-v2\/arctic-blue\/glass\.oval\.face\.rest\.png\?size=512/);
     const [row] = await db.select().from(agents).where(eq(agents.id, original.id));
     expect(row.appearance).toEqual(appearance);
   });

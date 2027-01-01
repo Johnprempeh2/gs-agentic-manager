@@ -82,6 +82,10 @@ function checkServerRuntimeAssets() {
       sourceDir: path.join(repoRoot, "server", "src", "onboarding-assets"),
       distDir: path.join(repoRoot, "server", "dist", "onboarding-assets"),
     },
+    {
+      sourceDir: path.join(repoRoot, "server", "src", "gem-assets"),
+      distDir: path.join(repoRoot, "server", "dist", "gem-assets"),
+    },
   ];
   const missingAssets = [];
   let checkedCount = 0;

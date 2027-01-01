@@ -11,7 +11,7 @@ const routines = [{ key: "routine", title: "Daily summary", status: "active", as
 function avatarLook(markup: string) {
   const document = new DOMParser().parseFromString(markup, "text/html");
   const avatar = document.querySelector('[data-slot="agent-avatar"]');
-  return { style: avatar?.getAttribute("data-gem-style"), cut: avatar?.getAttribute("data-gem-cut"), fill: avatar?.innerHTML.match(/stop-color="(#[0-9a-f]+)"/i)?.[1] };
+  return { style: avatar?.getAttribute("data-gem-style"), cut: avatar?.getAttribute("data-gem-cut"), picture: avatar?.querySelector("img")?.getAttribute("src") };
 }
 function expectedLook(appearance: ReturnType<typeof resolveAgentAppearance>) {
   return avatarLook(renderToStaticMarkup(<AgentAvatar appearance={appearance} size={16} />));

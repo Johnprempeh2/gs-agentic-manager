@@ -8,7 +8,7 @@ import path from "node:path";
 import express from "express";
 import type { Server } from "node:http";
 import sharp from "sharp";
-import { AGENT_PALETTE_IDS, appearanceForPalette, gemAppearance } from "@greatstone/shared";
+import { AGENT_GEM_SHAPES, AGENT_PALETTE_IDS, appearanceForPalette, gemAppearance, gemLook } from "@greatstone/shared";
 import { createLocalDiskStorageProvider } from "../storage/local-disk-provider.js";
 import { createAgentAvatarService, avatarCacheKey, type AgentAvatarRequest } from "../services/agent-avatars.js";
 import { createAgentAvatarPool } from "../services/agent-avatar-pool.js";
@@ -53,19 +53,19 @@ describe("on-demand agent avatars", () => {
     const provider = await storage();
     const service = createAgentAvatarService(provider, render);
     const keys = AGENT_PALETTE_IDS.flatMap(palette => ([16, 20, 24] as const).map(size => ({ ...request, appearance: appearanceForPalette(palette), size })));
-    const pending = keys.slice(0, 32).map(key => service.get(key, "one"));
+    const pending = keys.slice(0, 64).map(key => service.get(key, "one"));
     try {
-      await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(32));
-      await expect(service.get(keys[32], "one")).rejects.toThrow("Too many cold avatar requests");
+      await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(64));
+      await expect(service.get(keys[64], "one")).rejects.toThrow("Too many cold avatar requests");
       pending.push(service.get(keys[0], "one")); // Same cold key is free.
-      pending.push(service.get(keys[32], "two")); // Another client still has room.
-      await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(33));
+      pending.push(service.get(keys[64], "two")); // Another client still has room.
+      await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(65));
     } finally { release(); }
     for (const result of await Promise.all(pending)) await consume(result.stream);
     await consume((await service.get(keys[0], "one")).stream);
-    expect(render).toHaveBeenCalledTimes(33);
-    await consume((await service.get(keys[33], "one")).stream); // Completed renders release slots.
-    expect(render).toHaveBeenCalledTimes(34);
+    expect(render).toHaveBeenCalledTimes(65);
+    await consume((await service.get(keys[65], "one")).stream); // Completed renders release slots.
+    expect(render).toHaveBeenCalledTimes(66);
   });
   it("returns retryable admission errors without caching them", async () => {
     const service = createAgentAvatarService(await storage(), async () => Buffer.from("png"));
@@ -149,6 +149,31 @@ describe("on-demand agent avatars", () => {
       const invalid = await fetch(`${base}/${bad}`); expect(invalid.status, bad).toBe(400); await invalid.text();
     }
   }, 20_000);
+  it("renders every shape in 3D and serves it by style, shape and front", async () => {
+    const pool = createAgentAvatarPool(2); cleanups.push(() => pool.close());
+    const centres = await Promise.all(AGENT_GEM_SHAPES.map(async shape => {
+      const png = await pool.render({ ...request, appearance: { schemaVersion: 1, characterVersion: "gem-v2", paletteId: "gs-lime", gemStyle: "refined", gemCut: shape, mark: "none" }, size: 48 });
+      const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+      expect([info.width, info.channels], shape).toEqual([96, 4]);
+      // Clear at the corner, a solid green stone in the middle.
+      expect(data[3], shape).toBe(0);
+      return [...data.subarray((60 * 96 + 48) * 4, (60 * 96 + 48) * 4 + 4)];
+    }));
+    for (const [i, [, green, blue, alpha]] of centres.entries()) expect([alpha, green! > blue!], AGENT_GEM_SHAPES[i]).toEqual([255, true]);
+
+    const look = gemLook("gs-orchid", "glass", "stack", "mail"), render = vi.fn(async () => Buffer.from("png-bytes"));
+    expect(avatarCacheKey({ ...request, appearance: look })).toBe("generated-agent-avatars/gem-v2/gs-orchid/glass/stack/mail/rest-24-2.png");
+    const base = (await serve(createAgentAvatarService(await storage(), render))).replace("/cap-v1/arctic-blue/rest.png", "");
+    const served = await fetch(`${base}/gem-v2/gs-orchid/glass.stack.mail.working.png?size=48`);
+    expect(served.status).toBe(200); await served.arrayBuffer();
+    expect(render).toHaveBeenCalledWith(expect.objectContaining({ appearance: look, pose: "working", muted: false }));
+    const gray = await fetch(`${base}/gem-v2/muted-dream/refined.oval.face.rest.png`);
+    expect(gray.status).toBe(200); await gray.arrayBuffer();
+    expect(render).toHaveBeenLastCalledWith(expect.objectContaining({ muted: true }));
+    for (const bad of ["gs-orchid/glass.stack.working.png", "gs-orchid/flat.heart.face.rest.png", "gs-orchid/glass.stack.skull.rest.png", "gs-orchid/glass.stack.mail.rest", "no-such/glass.stack.mail.rest.png"]) {
+      const invalid = await fetch(`${base}/gem-v2/${bad}`); expect(invalid.status, bad).toBe(400); await invalid.text();
+    }
+  }, 30_000);
   it("serves public images with content ETags and validates the finite request space", async () => {
     const render = vi.fn(async () => Buffer.from("png-bytes"));
     const url = await serve(createAgentAvatarService(await storage(), render));

@@ -1,0 +1,151 @@
+import { agentGemMark, type AgentAvatarSize, type AgentGemFace, type AgentGemShape, type CharacterState, type GemAgentAppearance } from "./agent-appearance.js";
+import { CAP_V1_COLORS } from "./cliplab/palette-tokens.js";
+import { GEM_STYLE_SPECS, gemMood, mixHex, props, star } from "./gem-avatar.js";
+import { GEM_SYMBOLS } from "./gem-symbols.js";
+
+/**
+ * Gems in 3D (gem-v2 pictures). The light in each shape was traced once, by
+ * ios/scripts/bake-gems.swift, into `<shape>.gem`; here the stone gets its
+ * colours and its front. The iPhone app draws the same (GemArt.swift): keep
+ * the two alike.
+ */
+export const GEM_MAP_SIDE = 512;
+
+type Colour = [number, number, number];
+const each = (fn: (k: 0 | 1 | 2) => number): Colour => [fn(0), fn(1), fn(2)];
+const clamp = (v: number) => Math.min(1, Math.max(0, v));
+const ease = (from: number, to: number, v: number) => { const t = clamp((v - from) / (to - from)); return t * t * (3 - 2 * t); };
+const parse = (hex: string): Colour => each(k => parseInt(hex.slice(1 + k * 2, 3 + k * 2), 16) / 255);
+const light = (c: Colour) => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+const saturate = (c: Colour, amount: number): Colour => { const grey = light(c); return each(k => clamp(grey + (c[k] - grey) * amount)); };
+
+function colours(appearance: GemAgentAppearance, muted: boolean) {
+  const { a, b } = (CAP_V1_COLORS as Record<string, { a: string; b: string }>)[muted ? "muted-dream" : appearance.paletteId] ?? CAP_V1_COLORS["gs-lime"];
+  return { a, b, bright: light(parse(a)) >= light(parse(b)) ? a : b };
+}
+
+/** The stone alone, as 512 x 512 RGBA. `map` has four planes: light through the stone, which way it leans, shine, and shape. */
+export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted = false): Uint8Array {
+  const plane = GEM_MAP_SIDE * GEM_MAP_SIDE;
+  if (map.length !== plane * 4) throw new Error("Unexpected gem map size");
+  const named = colours(appearance, muted), bright = parse(named.bright), obsidian = appearance.gemStyle === "obsidian";
+  let a = parse(named.a), b = parse(named.b);
+  if (appearance.gemStyle === "glass") { a = each(k => a[k] + (1 - a[k]) * 0.35); b = each(k => b[k] + (1 - b[k]) * 0.2); }
+  if (obsidian) { a = [0.27, 0.27, 0.27]; b = [0.11, 0.11, 0.11]; }
+  const shine: Colour = obsidian ? bright : [1, 1, 1];
+  const blend = Array.from({ length: 256 }, (_, step) => {
+    const c = each(k => a[k] + (b[k] - a[k]) * (step / 255));
+    return { deep: saturate(each(k => c[k] * 0.26), 1.35), lit: saturate(c, 1.12), glow: each(k => Math.min(1, c[k] * 0.35 + (obsidian ? bright[k] * 0.4 : 0.68))) };
+  });
+  const low = Array.from({ length: 256 }, (_, v) => ease(0.03, 0.5, v / 255)), high = Array.from({ length: 256 }, (_, v) => ease(0.5, 1, v / 255) * 0.72);
+  let lean = 0, count = 0;
+  for (let i = 0; i < plane; i += 7) if (map[3 * plane + i]! > 200) { lean += map[plane + i]!; count++; }
+  const middle = lean / Math.max(count, 1) / 255;
+  const out = new Uint8Array(plane * 4);
+  for (let i = 0; i < plane; i++) {
+    const alpha = map[3 * plane + i]!;
+    if (!alpha) continue;
+    const x = (i % GEM_MAP_SIDE) / GEM_MAP_SIDE, y = Math.floor(i / GEM_MAP_SIDE) / GEM_MAP_SIDE, top = (map[2 * plane + i]! / 255) * 0.85;
+    const across = ((x - 0.27) * 0.6 + y - 0.17) / 0.976, mix = blend[Math.floor(clamp(across * 0.92 + (map[plane + i]! / 255 - middle) * 0.7 + 0.04) * 255)]!;
+    for (const k of [0, 1, 2] as const) {
+      let v = mix.deep[k] + (mix.lit[k] - mix.deep[k]) * low[map[i]!]!;
+      v += (mix.glow[k] - v) * high[map[i]!]!;
+      v += (shine[k] - v) * top;
+      out[i * 4 + k] = Math.round(clamp(v) * 255);
+    }
+    out[i * 4 + 3] = alpha;
+  }
+  return out;
+}
+
+/** Where the front's middle is, and how wide it may be. */
+const PLACES: Partial<Record<AgentGemShape, [y: number, width: number]>> = {
+  brilliant: [50, 1], heart: [52, 1], oval: [54, 0.9], pear: [59, 0.95], trillion: [60, 1], crystal: [61, 0.85], pebble: [53, 1], stack: [55, 0.95],
+};
+const INK = "#1b1622", ROSE = "#ff6b85";
+const f = (n: number) => String(Math.round(n * 100) / 100);
+
+/** What is cut into the front. Empty for a plain stone. */
+function front(appearance: GemAgentAppearance, pose: CharacterState, small: boolean, bright: string, middle: string): string {
+  const mark = agentGemMark(appearance), [y, width] = PLACES[appearance.gemCut] ?? [54, 1], glows = appearance.gemStyle === "obsidian";
+  if (mark === "none") return "";
+  if (mark in GEM_SYMBOLS) {
+    const scale = ((appearance.gemCut === "stack" ? 17 : 27) * width) / 24, pale = light(parse(middle)) > 0.72;
+    const draw = (colour: string, drop: number, opacity = 1) => `<g transform="translate(${f(50 - 12 * scale)} ${f(y + 1 - 12 * scale + drop)}) scale(${f(scale)})" fill="none" stroke="${colour}" stroke-opacity="${opacity}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${GEM_SYMBOLS[mark as keyof typeof GEM_SYMBOLS]}</g>`;
+    if (glows) return draw(bright, 0);
+    return draw(pale ? "#ffffff" : "#000000", 1, pale ? 0.5 : 0.35) + draw(pale ? INK : "#ffffff", 0);
+  }
+  const playful = appearance.gemStyle === "playful", size = playful ? 1.25 : 1, gap = 11.5 * width, left = 50 - gap, right = 50 + gap, ink = glows ? bright : INK;
+  const dot = (x: number, cy: number, rx: number, ry: number, fill: string, opacity = 1) => `<ellipse cx="${f(x)}" cy="${f(cy)}" rx="${f(rx)}" ry="${f(ry)}" fill="${fill}"${opacity < 1 ? ` fill-opacity="${opacity}"` : ""}/>`;
+  /** A line set into the stone: light under dark. */
+  const line = (d: string, thick = 2) => {
+    const draw = (colour: string, extra: string) => `<path d="${d}" fill="none" stroke="${colour}" stroke-width="${f(playful ? thick * 1.2 : thick)}" stroke-linecap="round" stroke-linejoin="round"${extra}/>`;
+    return (glows ? "" : draw("#ffffff", ' stroke-opacity="0.35" transform="translate(0 0.8)"')) + draw(ink, "");
+  };
+  const curve = (x: number, cy: number, reach: number, bend: number, thick = 2) => line(`M${f(x - reach)} ${f(cy)} Q${f(x)} ${f(cy + bend)} ${f(x + reach)} ${f(cy)}`, thick);
+  const eye = (x: number, cy: number, by = 1, dx = 0, dy = 0) => {
+    const s = size * by;
+    if (glows) return dot(x, cy, 3.7 * s + 3.2, 4.5 * s + 3.2, ink, 0.22) + dot(x, cy, 3.7 * s, 4.5 * s, ink) + dot(x, cy - 1, 1.7, 1.8, "#ffffff", 0.7);
+    return dot(x, cy + 1, 4.1 * s, 4.9 * s, "#ffffff", 0.28) + dot(x, cy, 3.7 * s, 4.5 * s, ink) + dot(x - 1, cy + 2.4 * s, 1.5 * s, 0.8 * s, "#ffffff", 0.28) + dot(x + 1.3 * s + dx, cy - 1.9 * s + dy, 1.3 * s, 1.4 * s, "#ffffff");
+  };
+  const blush = (strength: number) => [-1, 1].map(side => dot(50 + side * (gap + 6.5), y + 8, 4.6, 2.8, ROSE, strength)).join("");
+  const smile = (reach = 3.7) => { const r = playful ? reach * 1.2 : reach; return appearance.gemStyle === "glass" ? "" : curve(50, y + 7, r, r * 0.9, 1.9); };
+  const laugh = (r: number) => `<path d="M${f(50 - r)} ${f(y + 6)} Q50 ${f(y + 7.2)} ${f(50 + r)} ${f(y + 6)} Q50 ${f(y + 6 + r * 2.5)} ${f(50 - r)} ${f(y + 6)}Z" fill="${ink}"/>${glows ? "" : dot(50, y + 6.5 + r * 0.92, r * 0.4, r * 0.24, ROSE)}`;
+  const box = (x: number) => `M${f(x - 3.4 * width)} ${f(y - 6)} h${f(6.8 * width)} a${f(4.2 * width)} 4.2 0 0 1 ${f(4.2 * width)} 4.2 v4.4 a${f(4.2 * width)} 4.2 0 0 1 ${f(-4.2 * width)} 4.2 h${f(-6.8 * width)} a${f(4.2 * width)} 4.2 0 0 1 ${f(-4.2 * width)} -4.2 v-4.4 a${f(4.2 * width)} 4.2 0 0 1 ${f(4.2 * width)} -4.2Z`;
+  const bridge = Math.max(gap - 7.6 * width, 1.6);
+
+  const faces: Record<AgentGemFace | "thinking" | "working" | "success", () => string> = {
+    face: () => eye(left, y) + eye(right, y) + smile(),
+    grin: () => eye(left, y - 0.5) + eye(right, y - 0.5) + laugh(6),
+    wink: () => eye(left, y) + curve(right, y + 1, 4.4, -5, 2.3) + smile(4.2),
+    calm: () => curve(left, y - 0.5, 4.4, 4.6, 2.3) + curve(right, y - 0.5, 4.4, 4.6, 2.3) + smile(),
+    curious: () => eye(left, y - 0.5, 1.22, 0, -0.4) + eye(right, y - 0.5, 1.22, 0, -0.4) + curve(right, y - 9.5, 3.6, -2.4, 1.8) + dot(50, y + 8.6, 1.9, 2.3, ink),
+    focused: () => eye(left, y + 0.6) + eye(right, y + 0.6) + line(`M${f(left - 4.4)} ${f(y - 8)} L${f(left + 4)} ${f(y - 5.4)}`, 2.3) + line(`M${f(right + 4.4)} ${f(y - 8)} L${f(right - 4)} ${f(y - 5.4)}`, 2.3) + curve(50, y + 8.6, 3.2, 0.6, 1.9),
+    shy: () => blush(0.75) + curve(left, y + 1.2, 4.2, -5.4, 2.3) + curve(right, y + 1.2, 4.2, -5.4, 2.3) + smile(3),
+    glasses: () => eye(left, y + 0.4, 0.86) + eye(right, y + 0.4, 0.86) + [left, right].map(x => `<path d="${box(x)}" fill="#ffffff" fill-opacity="${glows ? 0.06 : 0.16}"/>${line(box(x), 1.7)}`).join("") + curve(50, y - 0.6, bridge, -1.6, 1.7) + curve(50, y + 9.6, 3.4, 3, 1.9),
+    shades: () => curve(50, y - 2.6, bridge + 1, -0.8, 2.6) + [left, right].map(x => {
+      const d = `M${f(x - 8 * width)} ${f(y - 5)} L${f(x + 8 * width)} ${f(y - 5)} Q${f(x + 7.6 * width)} ${f(y + 6)} ${f(x)} ${f(y + 6.4)} Q${f(x - 7.6 * width)} ${f(y + 6)} ${f(x - 8 * width)} ${f(y - 5)}Z`;
+      return `${line(d, 1.6)}<path d="${d}" fill="${glows ? "#0d0d0d" : INK}"/><path d="M${f(x - 4.6)} ${f(y - 4.4)} h3.2 l-3 8 q-1.6 -0.8 -2.4 -2.4Z" fill="#ffffff" fill-opacity="0.34"/>`;
+    }).join("") + line(`M46.8 ${f(y + 9.6)} Q51.5 ${f(y + 11.4)} 54 ${f(y + 8.4)}`, 1.9),
+    starry: () => [left, right].map(x => {
+      const d = `M${Array.from({ length: 10 }, (_, i) => { const angle = -Math.PI / 2 + (i * Math.PI) / 5, r = (i % 2 ? 2.9 : 6) * size; return `${f(x + Math.cos(angle) * r)} ${f(y + Math.sin(angle) * r)}`; }).join(" L")}Z`;
+      return `${line(d, 1.4)}<path d="${d}" fill="${ink}"/>${glows ? "" : dot(x + 1, y - 1.2, 1.2, 1.2, "#ffffff")}`;
+    }).join("") + laugh(5),
+    sleepy: () => curve(left, y, 4.2, 2.2, 2.3) + curve(right, y, 4.2, 2.2, 2.3) + dot(50, y + 8.4, 2.1, 1.6, ink),
+    cat: () => eye(left, y) + eye(right, y) + line(`M44.6 ${f(y + 6.6)} Q47.4 ${f(y + 11)} 50 ${f(y + 6.6)} Q52.6 ${f(y + 11)} 55.4 ${f(y + 6.6)}`, 1.9)
+      + [-1, 1].flatMap(side => ([[4.6, -0.8], [7.6, 0.8]] as const).map(([rise, slope]) => line(`M${f(50 + side * (gap + 5))} ${f(y + rise)} L${f(50 + side * (gap + 10.5))} ${f(y + rise + slope)}`, 1.2))).join(""),
+    thinking: () => eye(left, y - 1, 1, 0.9, -0.6) + eye(right, y - 1, 1, 0.9, -0.6) + line(`M48 ${f(y + 9)} H53`, 1.9),
+    working: () => line(`M${f(left - 4)} ${f(y)} H${f(left + 4)}`, 2.8) + line(`M${f(right - 4)} ${f(y)} H${f(right + 4)}`, 2.8) + line(`M47 ${f(y + 9)} H53`, 1.9),
+    success: () => curve(left, y + 1.2, 4.2, -5.4, 2.3) + curve(right, y + 1.2, 4.2, -5.4, 2.3) + smile(4.5),
+  };
+  // The plain smile changes with what the agent does; a face someone chose stays.
+  const mood = gemMood(pose), drawn = (playful && mark !== "shy" ? blush(0.5) : "") + faces[mark === "face" && mood !== "rest" ? mood : mark as AgentGemFace]();
+  return small ? `<g transform="translate(50 ${y}) scale(1.25) translate(-50 ${-y})">${drawn}</g>` : drawn;
+}
+
+const SHRINK = "translate(50 50) scale(0.72) translate(-50 -53)";
+const parts = (appearance: GemAgentAppearance, size: AgentAvatarSize, pose: CharacterState, muted: boolean) => {
+  const { a, b, bright } = colours(appearance, muted), small = size <= 24, mood = gemMood(pose);
+  return { bright, small, mood, badge: appearance.gemStyle === "badge", face: front(appearance, pose, small, bright, mixHex(a, b, 0.5)), extras: props(mood, small, GEM_STYLE_SPECS[appearance.gemStyle], bright) };
+};
+
+/** A 3D gem as SVG, `size * scale` pixels square. `stone` is the address of `colourGem`'s picture, usually a data address. */
+export function renderGem3dSvg(appearance: GemAgentAppearance, size: AgentAvatarSize, scale: 1 | 2, pose: CharacterState, muted: boolean, stone: string): string {
+  const { bright, small, mood, badge, face, extras } = parts(appearance, size, pose, muted), px = size * scale;
+  const picture = `<image x="0" y="0" width="100" height="100" href="${stone}"/>`;
+  const twinkle = !badge && !small && appearance.gemStyle !== "obsidian" && mood !== "sleepy" ? star(appearance.gemCut === "brilliant" ? 76 : 80, 20, 5.5, "#ffffff", "rgba(0,0,0,0.18)") : "";
+  const body = badge
+    ? `<circle cx="50" cy="50" r="48" fill="#2a2a2a"/><circle cx="50" cy="50" r="45.5" fill="none" stroke="${bright}" stroke-width="2.2" stroke-opacity="0.75"/><g transform="${SHRINK}">${picture}${face}</g>`
+    : `<ellipse cx="50" cy="94" rx="27" ry="4.2" fill="url(#shadow)"/>${picture}${face}`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="0 0 100 100" role="img"><title>Agent: ${appearance.gemCut} gem</title><defs><radialGradient id="shadow"><stop offset="0" stop-color="#000000" stop-opacity="0.34"/><stop offset="1" stop-color="#000000" stop-opacity="0"/></radialGradient></defs>${body}${twinkle}${extras}</svg>`;
+}
+
+/**
+ * Only the front of a gem, to lie over the server's picture of the same gem
+ * with no face, so that the face can move: it follows `--gem-gx` and
+ * `--gem-gy`, like the flat drawing's.
+ */
+export function renderGemFrontSvg(appearance: GemAgentAppearance, size: AgentAvatarSize, pose: CharacterState, muted: boolean): string {
+  const { badge, face, extras } = parts(appearance, size, pose, muted);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><g style="transform:translate(var(--gem-gx,0px),var(--gem-gy,0px));transition:transform .2s ease-out">${badge ? `<g transform="${SHRINK}">${face}</g>` : face}</g>${extras}</svg>`;
+}
