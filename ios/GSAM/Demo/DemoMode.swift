@@ -513,8 +513,10 @@ struct DemoTransport: HTTPTransport {
         } else if path.hasSuffix("/wakeup") {
             DemoMode.stuck = false
             body = #"{"id":"r10","status":"queued"}"#
+        } else if path.hasSuffix("/heartbeat-runs/r7/events") {
+            body = "[]"
         } else if path.hasSuffix("/heartbeat-runs/r7") {
-            body = #"{"id":"r7","status":"failed","createdAt":"\#(DemoExtra.ago(9_260))","startedAt":"\#(DemoExtra.ago(9_240))","finishedAt":"\#(DemoExtra.ago(9_000))","errorCode":"provider_quota","error":"You've hit your limit · resets 9pm (Europe/London)","contextSnapshot":{"issueId":"t1"}}"#
+            body = #"{"id":"r7","status":"failed","runtimeMode":"native","createdAt":"\#(DemoExtra.ago(9_260))","startedAt":"\#(DemoExtra.ago(9_240))","finishedAt":"\#(DemoExtra.ago(9_000))","errorCode":"provider_quota","error":"You've hit your limit · resets 9pm (Europe/London)","contextSnapshot":{"issueId":"t1"}}"#
         } else if path.hasSuffix("/pause") || path.hasSuffix("/resume") || path.hasSuffix("/clear-error") {
             DemoMode.stuck = false
             let paused = path.hasSuffix("/pause")
