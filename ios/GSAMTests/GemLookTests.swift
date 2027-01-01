@@ -78,6 +78,20 @@ struct GemLookTests {
         #expect(iris?.avatarPath.flatMap(GemLook.init(path:)) == look)
     }
 
+    /// A person's gem is a photo everywhere, so nothing of it may be see-through.
+    @Test func aPersonsGemIsAWholePicture() throws {
+        for look in [GemLook(palette: "gs-void", style: .obsidian, shape: .star), GemLook(palette: "gs-paper", style: .badge)] {
+            let picture = try #require(GemArt.portrait(look)?.cgImage)
+            #expect(picture.width == 512 && picture.height == 512)
+            for corner in [CGPoint(x: 0, y: 0), CGPoint(x: 511, y: 511)] {
+                var pixel = [UInt8](repeating: 0, count: 4)
+                let canvas = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                canvas?.draw(try #require(picture.cropping(to: CGRect(origin: corner, size: CGSize(width: 1, height: 1)))), in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                #expect(pixel[3] == 255 && pixel[1] > 150, "\(look) \(pixel)")
+            }
+        }
+    }
+
     /// The sample keeps the photo like a server does, and still knows the gem under it.
     @Test func aPhotoGoesOverTheGemAndTheGemComesBack() async throws {
         let gem = GemLook(palette: "gs-tide", style: .glass, shape: .heart)
@@ -86,9 +100,9 @@ struct GemLookTests {
         let wide = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 100)).image { context in
             UIColor.red.setFill(); context.fill(CGRect(x: 0, y: 0, width: 300, height: 100))
         }
-        let square = try #require(wide.pngData().flatMap { AgentLookSheet.square($0) })
+        let square = try #require(wide.pngData().flatMap { LookSheet.square($0) })
         #expect(square.size == CGSize(width: 512, height: 512) && square.scale == 1)
-        #expect(AgentLookSheet.square(Data("words".utf8)) == nil)
+        #expect(LookSheet.square(Data("words".utf8)) == nil)
 
         let client = GSAMClient(baseURL: SampleCompany.address, token: "sample", transport: SampleServer(now: { .now }))
         let photo = try await client.keepPhoto(square, companyId: "harbour")

@@ -98,6 +98,7 @@ private struct ProfileForm: View {
     let reload: () async -> Void
     @State private var name: SettingsEditor<String>
     @State private var runner = SettingsRunner()
+    @State private var makingGem = false
 
     init(client: GSAMClient, companyId: String?, profile: UserProfile, reload: @escaping () async -> Void) {
         self.client = client
@@ -113,15 +114,16 @@ private struct ProfileForm: View {
         SettingsSection {
             HStack(spacing: GS.Space.m) {
                 Avatar(name: profile.name ?? "?", imagePath: profile.image, size: 64)
-                    .accessibilityLabel(profile.image == nil ? "No photo" : "Your photo")
+                    .accessibilityLabel(profile.image == nil ? "No picture" : "Your picture")
                 if let companyId {
                     VStack(alignment: .leading, spacing: GS.Space.s) {
                         PhotoPickButton(title: profile.image == nil ? "Add a photo" : "Change photo", runner: runner) { photo in
                             try await client.setProfilePhoto(profile, companyId: companyId, photo)
                             await reload()
                         }
+                        Button { makingGem = true } label: { Text("Make a gem").frame(maxWidth: .infinity, alignment: .leading) }
                         if profile.image != nil {
-                            SettingsActionButton(title: "Remove photo", runner: runner, role: .destructive, question: "Remove your photo?") {
+                            SettingsActionButton(title: "Remove picture", runner: runner, role: .destructive, question: "Remove your picture?") {
                                 _ = try await client.updateProfile(name: profile.name ?? "", image: nil)
                                 await reload()
                             }
@@ -137,9 +139,19 @@ private struct ProfileForm: View {
                 await reload()
             }
         } footer: {
-            Text("Your name and photo show to your team and your agents.")
+            Text("Your name and picture show to your team and your agents.")
         }
         .settingsErrors(runner)
+        .sheet(isPresented: $makingGem) {
+            if let companyId {
+                // The phone draws it and keeps it as a photo, so it can be any gem on any server.
+                LookSheet(name: profile.name ?? "You", title: "Your gem", start: .random(shapes: GemLook.Shape.allCases, not: nil), knowsNewer: true, isPerson: true) { look, _ in
+                    guard let gem = GemArt.portrait(look)?.jpegData(compressionQuality: 0.9) else { throw GSAMError.unreadableResponse }
+                    try await client.setProfilePhoto(profile, companyId: companyId, ChatUpload(data: gem, filename: "gem.jpg", contentType: "image/jpeg"))
+                    await reload()
+                }
+            }
+        }
 
         SettingsSection {
             LabeledContent("Email", value: profile.email ?? "—")

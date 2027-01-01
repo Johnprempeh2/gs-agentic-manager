@@ -9,6 +9,23 @@ enum DemoSettings {
         body(path: path, method: method).map { Data($0.utf8) }
     }
 
+    /// The profile picture, kept until the app closes.
+    nonisolated(unsafe) private static var ownPicture: Data?
+
+    static func picture(_ request: URLRequest, path: String) -> Data? {
+        switch (request.httpMethod ?? "GET", path) {
+        case ("POST", "/api/companies/c1/assets/images"):
+            guard let body = request.httpBody, let start = body.range(of: Data([0xFF, 0xD8, 0xFF])) else { return nil }
+            ownPicture = body[start.lowerBound...]
+            return Data(#"{"assetId":"own","contentPath":"/api/assets/own/content"}"#.utf8)
+        case ("GET", "/api/assets/own/content"): return ownPicture
+        case ("PATCH", "/api/auth/profile"):
+            if let body = request.httpBody, String(decoding: body, as: UTF8.self).contains(#""image":null"#) { ownPicture = nil }
+            return response(path: path, method: "GET")
+        default: return nil
+        }
+    }
+
     private static func ago(_ seconds: TimeInterval) -> String { DemoExtra.ago(seconds) }
 
     private static func body(path: String, method: String) -> String? {
@@ -41,7 +58,7 @@ enum DemoSettings {
         case ("GET", "/api/companies/c1/tools/agent-access"):
             return #"{"agents":[{"agentId":"ag1","name":"Everest","items":[{"kind":"connection","id":"i1","label":"Gmail","connectionId":"cn-gmail","state":"ok"},{"kind":"connection","id":"i2","label":"Microsoft 365","connectionId":"cn-m365","state":"failing","reason":"The sign-in expired"}]},{"agentId":"ag2","name":"Quartz","items":[{"kind":"secret","id":"i3","label":"FERNWAY_KEY","state":"expiring","reason":"Runs out in 6 days"}]}]}"#
         case ("GET", "/api/auth/profile"):
-            return #"{"id":"u1","name":"John","email":"john@example.com","image":null}"#
+            return #"{"id":"u1","name":"John","email":"john@example.com","image":\#(ownPicture == nil ? "null" : #""/api/assets/own/content""#)}"#
         case ("GET", "/api/auth/two-step-status"):
             return #"{"enabled":true,"available":false,"required":false}"#
         case ("GET", "/api/auth/sessions"):

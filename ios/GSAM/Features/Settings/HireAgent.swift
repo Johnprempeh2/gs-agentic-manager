@@ -8,6 +8,8 @@ struct HireDraft: Equatable {
     var title = ""
     var account: AIBinding?
     var model = ""
+    /// Without one the server picks.
+    var look: GemLook?
 
     /// The first agent leads the company; one that has left does not count.
     static func isFirst(in team: [Agent]) -> Bool { team.allSatisfy { $0.status == "terminated" } }
@@ -143,6 +145,7 @@ extension GSAMClient {
         if HireDraft.isFirst(in: team) { fields["onboardingFirstAgent"] = .bool(true) }
         let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !title.isEmpty { fields["title"] = .string(title) }
+        if let look = draft.look { fields["appearance"] = look.saved }
         if let lead = team.first(where: { $0.role == "ceo" && $0.status != "terminated" }) { fields["reportsTo"] = .string(lead.id) }
         return try await change("POST", "/api/companies/\(companyId)/agent-hires", fields, timeout: 180)
     }
@@ -181,12 +184,20 @@ private struct HireForm: View {
     @State private var hired: HireResult?
     @State private var starting = false
     @State private var startError: String?
+    @State private var choosingLook = false
+    /// The team's pictures tell which looks this server keeps.
+    private let knowsNewer: Bool
+    private let shapes: [GemLook.Shape]
 
     init(client: GSAMClient, context: SettingsContext, loaded: HireAgentView.Loaded) {
         self.client = client
         self.context = context
         self.loaded = loaded
-        _editor = State(initialValue: SettingsEditor(HireDraft(account: loaded.choices.first?.binding)))
+        let newer = loaded.team.contains { LookSheet.knowsNewer($0.avatarUrl) }
+        let shapes = newer ? GemLook.Shape.allCases : GemLook.Shape.first
+        knowsNewer = newer
+        self.shapes = shapes
+        _editor = State(initialValue: SettingsEditor(HireDraft(account: loaded.choices.first?.binding, look: .random(shapes: shapes, not: nil))))
     }
 
     private var isFirst: Bool { HireDraft.isFirst(in: loaded.team) }
@@ -232,6 +243,23 @@ private struct HireForm: View {
                 SettingsSection {
                     SettingsLabel(title: "Your first agent leads the team", symbol: "star.circle",
                                   subtitle: "It plans the work, hires the others with you and asks before big steps.")
+                }
+            }
+            if let look = editor.draft.look {
+                SettingsSection {
+                    HStack(spacing: GS.Space.m) {
+                        Avatar(name: "New agent", imagePath: look.path, size: 84, turns: true)
+                        VStack(alignment: .leading, spacing: GS.Space.s) {
+                            Button { choosingLook = true } label: { Text("Choose its look").frame(maxWidth: .infinity, alignment: .leading) }
+                            Button { editor.draft.look = .random(shapes: shapes, not: look) } label: { Text("Surprise me").frame(maxWidth: .infinity, alignment: .leading) }
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    .sensoryFeedback(.selection, trigger: look)
+                }
+                .sheet(isPresented: $choosingLook) {
+                    let name = editor.draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    LookSheet(name: "New agent", title: name.isEmpty ? "Its look" : "\(name)'s look", start: look, knowsNewer: knowsNewer) { chosen, _ in editor.draft.look = chosen }
                 }
             }
             SettingsSection {

@@ -1,15 +1,18 @@
 import PhotosUI
 import SwiftUI
 
-/// Choose an agent's picture: a photo, or a gem with its shape, colours and style and, where the server knows them, what is on its front.
-struct AgentLookSheet: View {
-    let agentId: String
-    let companyId: String
-    let name: String
-    let client: GSAMClient
-    let onSaved: () async -> Void
-    /// The server's own picture address says which looks it can keep.
+/// Choose a picture: a gem with its shape, colours and style and what is on its front, or a photo.
+struct LookSheet: View {
+    private let name: String
+    private let title: String
+    /// Every shape and front, not only the ones that every server can keep.
     private let knowsNewer: Bool
+    private let takesPhotos: Bool
+    /// A person's gem is kept as a picture, so it brings its own ground.
+    private let isPerson: Bool
+    /// The gem under the photo, to go back to.
+    private let gem: () async -> GemLook?
+    private let keep: (GemLook, UIImage?) async throws -> Void
     private let first: GemLook?
     @State private var look: GemLook
     /// The address of the photo the agent has now.
@@ -25,17 +28,20 @@ struct AgentLookSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var textSize
 
-    init(agentId: String, companyId: String, name: String, picture: String?, client: GSAMClient, onSaved: @escaping () async -> Void) {
-        self.agentId = agentId
-        self.companyId = companyId
+    /// `start` is a look to begin with that nobody has yet, so it can be kept as it is.
+    init(name: String, title: String, picture: String? = nil, start: GemLook? = nil, knowsNewer: Bool, takesPhotos: Bool = false, isPerson: Bool = false,
+         gem: @escaping () async -> GemLook? = { nil }, keep: @escaping (GemLook, UIImage?) async throws -> Void) {
         self.name = name
-        self.client = client
-        self.onSaved = onSaved
+        self.title = title
+        self.knowsNewer = knowsNewer
+        self.takesPhotos = takesPhotos
+        self.isPerson = isPerson
+        self.gem = gem
+        self.keep = keep
         photo = picture.flatMap { $0.hasPrefix("/api/assets/") ? $0 : nil }
-        knowsNewer = photo != nil || picture?.contains("/gem-v2/") == true
         first = picture.flatMap(GemLook.init(path:))
         // A flat gem is the server's drawing: start from the same gem in 3D.
-        _look = State(initialValue: first ?? picture.flatMap { GemLook(path: $0.replacing("/flat.", with: "/refined.")) } ?? GemLook(palette: "gs-emerald"))
+        _look = State(initialValue: start ?? first ?? picture.flatMap { GemLook(path: $0.replacing("/flat.", with: "/refined.")) } ?? GemLook(palette: "gs-emerald"))
     }
 
     private enum Part: String, CaseIterable {
@@ -49,7 +55,7 @@ struct AgentLookSheet: View {
     private var shapes: [GemLook.Shape] { knowsNewer ? GemLook.Shape.allCases : GemLook.Shape.first }
 
     var body: some View {
-        CreateSheet(title: "\(name)'s look", problem: changed ? nil : "Choose another look first.", failure: failure, saving: saving, unsaved: false, action: "Save") {
+        CreateSheet(title: title, problem: changed ? nil : "Choose another look first.", failure: failure, saving: saving, unsaved: false, action: "Save") {
             await save()
         } fields: {
             VStack(spacing: GS.Space.m) {
@@ -57,7 +63,7 @@ struct AgentLookSheet: View {
                     if let chosen {
                         Image(uiImage: chosen).resizable().frame(width: 168, height: 168).clipShape(.circle)
                     } else {
-                        Avatar(name: name, imagePath: showsPhoto ? photo : look.path, size: 168, turns: true)
+                        Avatar(name: name, imagePath: showsPhoto ? photo : look.path, size: 168, turns: true, ground: isPerson ? GemArt.ground(look) : nil)
                     }
                 }
                 .shadow(color: GS.primary.opacity(0.25), radius: 24, y: 8)
@@ -70,7 +76,7 @@ struct AgentLookSheet: View {
             }
             .frame(maxWidth: .infinity)
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("\(name)'s look: \(summary)")
+            .accessibilityLabel("\(title): \(summary)")
 
             Picker("What to change", selection: $part) {
                 ForEach(knowsNewer ? Part.allCases : Part.first, id: \.self) { Text($0.rawValue).tag($0) }
@@ -92,8 +98,7 @@ struct AgentLookSheet: View {
             }
         }
         .task {
-            // The gem under the photo, to go back to.
-            if photo != nil, !wantsGem, let under = try? await client.gem(agentId: agentId, companyId: companyId), !wantsGem { look = under }
+            if photo != nil, !wantsGem, let under = await gem(), !wantsGem { look = under }
         }
     }
 
@@ -103,7 +108,7 @@ struct AgentLookSheet: View {
         } else {
             Button { choose(.random(shapes: shapes, not: look)) } label: { shortcut("Surprise me", "shuffle") }
         }
-        if knowsNewer {
+        if takesPhotos {
             PhotosPicker(selection: $picked, matching: .images) { shortcut(showsPhoto ? "Change photo" : "Your photo", "photo") }
         }
     }
@@ -194,15 +199,30 @@ struct AgentLookSheet: View {
         saving = true
         defer { saving = false }
         do {
-            var sent: String?
-            if let chosen { sent = try await client.keepPhoto(chosen, companyId: companyId) }
-            try await client.updateAgent(id: agentId, ["appearance": look.saved(photo: sent)])
-            client.agentsStore.clear()
-            NotificationRouter.shared.teamChanged += 1
-            await onSaved()
+            try await keep(look, chosen)
             dismiss()
         } catch {
             failure = settingsReason(error)
+        }
+    }
+}
+
+extension LookSheet {
+    /// Whether the server that gave this picture address keeps the newer shapes, faces and symbols.
+    static func knowsNewer(_ picture: String?) -> Bool { picture.map { $0.hasPrefix("/api/assets/") || $0.contains("/gem-v2/") } ?? false }
+
+    /// An agent's look. The server's own picture address says which looks it can keep.
+    init(agentId: String, companyId: String, name: String, picture: String?, client: GSAMClient, onSaved: @escaping () async -> Void) {
+        let newer = Self.knowsNewer(picture)
+        self.init(name: name, title: "\(name)'s look", picture: picture, knowsNewer: newer, takesPhotos: newer) {
+            try? await client.gem(agentId: agentId, companyId: companyId)
+        } keep: { look, chosen in
+            var photo: String?
+            if let chosen { photo = try await client.keepPhoto(chosen, companyId: companyId) }
+            try await client.updateAgent(id: agentId, ["appearance": look.saved(photo: photo)])
+            client.agentsStore.clear()
+            NotificationRouter.shared.teamChanged += 1
+            await onSaved()
         }
     }
 }
