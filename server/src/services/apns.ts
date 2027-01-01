@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { connect, type ClientHttp2Session } from "node:http2";
 import path from "node:path";
 import { resolveDefaultSecretsKeyFilePath } from "../home-paths.js";
+import type { PushSender } from "./push-notifications.js";
 import type { PushSendResult } from "./web-push.js";
 
 /**
@@ -87,8 +88,8 @@ export interface ApnsMessage {
   companyId?: string;
   /** Set for a push about one decision card. */
   cardId?: string;
-  /** The agent who wrote a chat message, so the phone can show its face and name. */
-  sender?: { name: string; agentId: string; avatarUrl?: string };
+  /** Who wrote a chat message, so the phone can show their face and name. */
+  sender?: PushSender;
   /** `also` wakes the app as well as showing the push; `only` shows nothing. */
   wake?: "also" | "only";
 }
@@ -103,8 +104,10 @@ const CHAT_TAG = "chat:";
  * A chat message (tag `chat:<issueId>`) gets the reply category and `issueId`;
  * one decision card gets the decision category, `cardId` and `companyId`.
  * A chat message is `mutable-content`, so the app's notification service
- * extension can show the sender (`senderName`, `senderAgentId`,
- * `senderAvatarUrl`) as an iMessage-style communication notification.
+ * extension can show the sender (`senderName`, `senderAgentId` or
+ * `senderUserId`, `senderAvatarUrl`, `senderPhotoUrl`, `senderGroup`) as an
+ * iMessage-style communication notification. Apps before build 233 read only
+ * the agent's name, id and gem.
  */
 export function apnsPayload(message: ApnsMessage) {
   if (message.wake === "only") return { aps: { "content-available": 1 } };
@@ -131,8 +134,11 @@ export function apnsPayload(message: ApnsMessage) {
     ...(!decision && issueId && message.sender
       ? {
         senderName: message.sender.name,
-        senderAgentId: message.sender.agentId,
+        ...(message.sender.agentId ? { senderAgentId: message.sender.agentId } : {}),
+        ...(message.sender.userId ? { senderUserId: message.sender.userId } : {}),
         ...(message.sender.avatarUrl ? { senderAvatarUrl: message.sender.avatarUrl } : {}),
+        ...(message.sender.photoUrl ? { senderPhotoUrl: message.sender.photoUrl } : {}),
+        ...(message.sender.group ? { senderGroup: message.sender.group } : {}),
       }
       : {}),
   };

@@ -1,6 +1,7 @@
 import { and, desc, eq, gte, inArray, isNotNull, lt, ne, or, isNull, sql } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
 import { clientAcceptanceLinks, companies, issues, pipelineCaseEvents, pipelineCases, pipelines, pushNotificationLog, pushNotifiedDecisions, pushSubscriptions } from "@greatstone/db";
+import { agentAvatarUrl, agentPhoto, agentPictureUrl, resolveAgentAppearance } from "@greatstone/shared";
 import type { DecisionCard, DecisionsFeed, NeedsMeTask, NotificationPreferences, RecentNotification } from "@greatstone/shared";
 import { logger } from "../middleware/logger.js";
 import { needsMeService } from "./needs-me.js";
@@ -20,6 +21,30 @@ export interface PushSubscriptionInput {
   userAgent?: string | null;
 }
 
+/** Who wrote a chat message: an agent or a colleague. */
+export interface PushSender {
+  name: string;
+  agentId?: string;
+  userId?: string;
+  /** An agent's gem. */
+  avatarUrl?: string;
+  /** A picture that needs a sign-in to load: an agent's photo, or what a colleague chose. */
+  photoUrl?: string;
+  /** The group or task it was written in; absent in a chat of two. */
+  group?: string;
+}
+
+/** An agent as the sender. The phone asks for the gem at 96pt, 2x (as the app does). */
+export function agentPushSender(id: string, name: string, stored: unknown): PushSender {
+  const appearance = resolveAgentAppearance(stored, id);
+  return {
+    name,
+    agentId: id,
+    avatarUrl: agentAvatarUrl(appearance, 96, 2),
+    ...(agentPhoto(appearance) ? { photoUrl: agentPictureUrl(appearance) } : {}),
+  };
+}
+
 /** What the phone shows. `url` opens on tap; `badge` sets the app icon count (left alone when absent). */
 export interface DecisionPushMessage {
   title: string;
@@ -31,8 +56,8 @@ export interface DecisionPushMessage {
   companyId?: string;
   /** The one decision card this push is about, so the iPhone can act on it. Sent to the iPhone only. */
   cardId?: string;
-  /** The agent who wrote a chat message, for the iPhone's sender face and name. Sent to the iPhone only. */
-  sender?: { name: string; agentId: string; avatarUrl?: string };
+  /** Who wrote a chat message, for the iPhone's sender face and name. Sent to the iPhone only. */
+  sender?: PushSender;
   /**
    * Wakes the iPhone app so its Lock Screen and widgets catch up: `also` with
    * the notification, `only` with nothing shown. A browser never gets `only`.

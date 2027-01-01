@@ -14,7 +14,7 @@ import {
   issueReadStates,
   issues,
 } from "@greatstone/db";
-import { TEAM_CHAT_ORIGIN_KIND, teamChatReplyBody, type TeamChatSummary } from "@greatstone/shared";
+import { resolveAgentAppearance, TEAM_CHAT_ORIGIN_KIND, teamChatReplyBody, withAgentPhoto, type TeamChatSummary } from "@greatstone/shared";
 import { beforeEach, expect, it, vi } from "vitest";
 
 // Wakes are recorded instead of run: the comment route queues them after it answers.
@@ -631,8 +631,31 @@ describeEmbeddedPostgres("team chats", () => {
     await chats.notifyPeople(issue, { body: `hi [@alice](user://${alice.userId})` }, { type: "agent", id: a.id });
     expect(sendToUser).toHaveBeenCalledWith(companyId, alice.userId, expect.objectContaining({
       tag: `chat:${chat.id}`,
-      sender: { name: "Atlas", agentId: a.id, avatarUrl: expect.stringMatching(/^\/api\/agent-avatars\/.+size=96&scale=2$/) },
+      sender: { name: "Atlas", agentId: a.id, avatarUrl: expect.stringMatching(/^\/api\/agent-avatars\/.+size=96&scale=2$/), group: issue.title },
     }));
+    // An agent with a photo: the gem stays, for an app that knows only gems.
+    const photo = randomUUID();
+    await ctx.db.update(agents).set({ appearance: withAgentPhoto(resolveAgentAppearance(null, a.id), photo) }).where(eq(agents.id, a.id));
+    await chats.notifyPeople(issue, { body: `hi [@alice](user://${alice.userId})` }, { type: "agent", id: a.id });
+    expect(sendToUser).toHaveBeenLastCalledWith(companyId, alice.userId, expect.objectContaining({
+      sender: expect.objectContaining({ avatarUrl: expect.stringContaining("/api/agent-avatars/"), photoUrl: `/api/assets/${photo}/content` }),
+    }));
+  });
+
+  it("names the colleague who wrote, with a picture only from this server", async () => {
+    const { companyId, alice, carol } = await seed();
+    const sendToUser = vi.fn(async () => ({ targets: 1, delivered: 1 }));
+    let clock = 1_000_000;
+    const chats = teamChatService(ctx.db, { push: { sendToUser }, now: () => (clock += 3 * 60_000) });
+    const dm = await chats.ensureDirect(companyId, alice.userId, carol.userId);
+    const issue = (await ctx.db.select().from(issues).where(eq(issues.id, dm.chat.id)))[0]!;
+    for (const [image, photo] of [["/api/assets/a1/content", { photoUrl: "/api/assets/a1/content" }], ["https://elsewhere.example/me.png", {}], [null, {}]] as const) {
+      await ctx.db.update(authUsers).set({ image }).where(eq(authUsers.id, alice.userId));
+      await chats.notifyPeople(issue, { body: "lunch?" }, { type: "user", id: alice.userId });
+      expect(sendToUser).toHaveBeenLastCalledWith(companyId, carol.userId, expect.objectContaining({
+        sender: { name: expect.any(String), userId: alice.userId, ...photo },
+      }));
+    }
   });
 
   it("pushes DMs and @mentions to the person, at most once per chat per window", async () => {

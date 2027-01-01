@@ -16,9 +16,7 @@ import {
   AGENT_MESSAGE_HOURLY_SAFETY_LIMIT,
   AGENT_MESSAGE_SUBJECT_WINDOW_MS,
   TEAM_CHAT_ORIGIN_KIND,
-  agentAvatarUrl,
   normalizeAgentUrlKey,
-  resolveAgentAppearance,
   teamChatSnippet,
   type AgentMessageChat,
   type AgentMessagePerson,
@@ -32,7 +30,7 @@ import { forbidden, notFound, tooManyRequests, unprocessable } from "../errors.j
 import { logger } from "../middleware/logger.js";
 import { logActivity } from "./activity-log.js";
 import { issueService } from "./issues.js";
-import { pushNotificationService } from "./push-notifications.js";
+import { agentPushSender, pushNotificationService } from "./push-notifications.js";
 import { getStorageService } from "../storage/index.js";
 import type { StorageService } from "../storage/types.js";
 import { instanceSettingsService } from "./instance-settings.js";
@@ -423,8 +421,7 @@ export function agentMessageService(
             body: teamChatSnippet(input.body),
             url: `/${company?.prefix ?? ""}/chats/${encodeURIComponent(ref)}#comment-${commentId}`,
             tag: `chat:${chat.id}`,
-            // The phone asks for the gem at 96pt, 2x (as the app does).
-            sender: { name: self.name, agentId, avatarUrl: agentAvatarUrl(resolveAgentAppearance(look?.appearance, agentId), 96, 2) },
+            sender: agentPushSender(agentId, self.name, look?.appearance),
           });
         }
       } catch (err) {
