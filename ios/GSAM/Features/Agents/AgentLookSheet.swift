@@ -106,7 +106,7 @@ struct LookSheet: View {
         if showsPhoto {
             Button { choose(look) } label: { shortcut("Use the gem", "diamond") }
         } else {
-            Button { choose(.random(shapes: shapes, not: look)) } label: { shortcut("Surprise me", "shuffle") }
+            Button { choose(.random(newer: knowsNewer, not: look)) } label: { shortcut("Surprise me", "shuffle") }
         }
         if takesPhotos {
             PhotosPicker(selection: $picked, matching: .images) { shortcut(showsPhoto ? "Change photo" : "Your photo", "photo") }
@@ -161,7 +161,7 @@ struct LookSheet: View {
                 }
             }
         case .style:
-            grid { ForEach(GemLook.Style.allCases, id: \.self) { style in tile(style.title, \.style, style) } }
+            grid { ForEach(knowsNewer ? GemLook.Style.allCases : GemLook.Style.first, id: \.self) { style in tile(style.title, \.style, style) } }
         case .face:
             grid {
                 ForEach(GemLook.Face.allCases, id: \.self) { face in front(.face(face)) }

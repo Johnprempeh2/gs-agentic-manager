@@ -187,17 +187,14 @@ private struct HireForm: View {
     @State private var choosingLook = false
     /// The team's pictures tell which looks this server keeps.
     private let knowsNewer: Bool
-    private let shapes: [GemLook.Shape]
 
     init(client: GSAMClient, context: SettingsContext, loaded: HireAgentView.Loaded) {
         self.client = client
         self.context = context
         self.loaded = loaded
         let newer = loaded.team.contains { LookSheet.knowsNewer($0.avatarUrl) }
-        let shapes = newer ? GemLook.Shape.allCases : GemLook.Shape.first
         knowsNewer = newer
-        self.shapes = shapes
-        _editor = State(initialValue: SettingsEditor(HireDraft(account: loaded.choices.first?.binding, look: .random(shapes: shapes, not: nil))))
+        _editor = State(initialValue: SettingsEditor(HireDraft(account: loaded.choices.first?.binding, look: .random(newer: newer, not: nil))))
     }
 
     private var isFirst: Bool { HireDraft.isFirst(in: loaded.team) }
@@ -252,7 +249,7 @@ private struct HireForm: View {
                         Avatar(name: "New agent", imagePath: look.path, size: 84, turns: true)
                         VStack(alignment: .leading, spacing: GS.Space.s) {
                             Button { choosingLook = true } label: { Text("Choose its look").multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }
-                            Button { editor.draft.look = .random(shapes: shapes, not: look) } label: { Text("Surprise me").multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }
+                            Button { editor.draft.look = .random(newer: knowsNewer, not: look) } label: { Text("Surprise me").multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }
                         }
                         .buttonStyle(.borderless)
                     }
