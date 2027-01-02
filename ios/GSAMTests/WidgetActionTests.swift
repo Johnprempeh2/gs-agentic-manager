@@ -72,13 +72,27 @@ import Testing
          "activityAt":"2026-12-24T01:00:00.000Z","actions":[],"atDesk":null}]}
         """
         let card = try #require(try GSAMClient.decoder.decode(DecisionsFeed.self, from: Data(json.utf8)).cards.first)
-        #expect(card.title == "Ask the vendor (from GRE-9)")
+        #expect(card.title == "Ask the vendor")
         #expect(card.why.text == "It holds up Launch the site and Tell the client.")
         // A number in someone's own sentence is theirs, and the link keeps its number.
         #expect(card.decision == "May I close GRE-12 now?")
         #expect(card.task?.identifier == "GRE-12")
         #expect(try JSONDecoder().decode(WFeed.self, from: Data(json.utf8)).cards.first?.title == card.title)
         #expect("Pay the invoice".namingTask(number: nil, title: nil) == "Pay the invoice")
+    }
+
+    /// A list leaves out the note of other tasks' numbers at a title's end, and nothing else.
+    @Test func aTitleInAListLeavesOutANoteOfTaskNumbers() {
+        func list(_ title: String, _ number: String? = "GRE-12") -> String { title.withoutReference(like: number) }
+        #expect(list("Fix the header (GRE-9 sweep)") == "Fix the header")
+        #expect(list("Fix the header (vendor ask from GRE-9)") == "Fix the header")
+        #expect(list("Fix the header (GRE-9 sw…") == "Fix the header")
+        // Words of their own, other names with a dash, the middle of a title and another company's numbers stay.
+        for title in ["Fix the header (by Friday)", "Renew the certificate (ISO-9001)", "Close GRE-9 first", "Fix (GRE-9) the header", "Fix the header (HAR-9)", "(GRE-9)",
+                      "Fix the header (wait until the client has seen GRE-9 and agreed)"] {
+            #expect(list(title) == title)
+        }
+        #expect(list("Fix the header (GRE-9)", nil) == "Fix the header (GRE-9)")
     }
 
     static func feed(_ cards: [String]) -> String { #"{"cards":[\#(cards.joined(separator: ","))]}"# }

@@ -406,7 +406,7 @@ extension DecisionCard {
     /// The card with its tasks named by title alone (APP-71).
     var withoutTaskNumbers: DecisionCard {
         var card = self
-        card.title = title.namingTask(number: task?.identifier, title: task?.title)
+        card.title = title.namingTask(number: task?.identifier, title: task?.title).withoutReference(like: task?.identifier)
         // Agents write Markdown; a card is a sentence or two.
         card.decision = CatchUp.plainText(decision.namingTask(number: task?.identifier, title: task?.title))
         card.why.text = CatchUp.plainText((why.holdsUp ?? []).reduce(why.text.namingTask(number: task?.identifier, title: task?.title)) {
@@ -451,6 +451,8 @@ struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
     var tabledUntil: Date? = nil
     var tabledByUserId: String? = nil
     var isPaused: Bool { status == "backlog" && tabledAt != nil }
+    /// The title for a row in a list; the task's own page shows all of it.
+    var listTitle: String { title.withoutReference(like: identifier) }
     /// A list cuts a description at 1,200 characters without saying so
     /// (ISSUE_LIST_DESCRIPTION_MAX_CHARS); the task itself has all of it.
     var mayBeCut: Bool { (description?.utf16.count ?? 0) >= 1_200 }

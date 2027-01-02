@@ -129,7 +129,7 @@ final class YourDayModel: FreshLoading {
         }
         for item in summary.dueToday.items.prefix(3) {
             let late = (item.dueDate ?? today) < today
-            lines.append(DayLine(id: "due-\(item.id)", kind: late ? .late : .due, title: item.title,
+            lines.append(DayLine(id: "due-\(item.id)", kind: late ? .late : .due, title: item.title.withoutReference(like: item.identifier),
                                  detail: late ? "Was due \(WSDay.label(item.dueDate) ?? "earlier")" : "Due today", href: href(item)))
         }
         for item in (summary.dealNextSteps?.items ?? []).prefix(2) {
@@ -141,7 +141,7 @@ final class YourDayModel: FreshLoading {
                                  href: "\(prefix)/pipelines/\(deal.pipelineId)/cases/\(deal.id)"))
         }
         for item in summary.finished.items.prefix(3) {
-            lines.append(DayLine(id: "done-\(item.id)", kind: .done, title: item.title, detail: "Done", href: href(item)))
+            lines.append(DayLine(id: "done-\(item.id)", kind: .done, title: item.title.withoutReference(like: item.identifier), detail: "Done", href: href(item)))
         }
         return lines
     }

@@ -64,6 +64,12 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 282...282, date: "2027-01-02", headline: "See what you are asked",
+              changes: [
+                  "A card on your Desk shows up to three lines of the question before you open it, so you can read it before you tap a button.",
+                  "Titles in lists leave out the task numbers agents put in brackets at the end. The task's own page still shows the whole title.",
+              ],
+              tags: [.decisions, .tasks], tryIt: .decisions),
         Build(builds: 281...281, date: "2027-01-02", headline: "Updates without the machine talk",
               changes: [
                   "Updates, the chat list and focus sessions leave out code, long ids and folder names, so a line reads as a sentence. Open the message to see everything.",
