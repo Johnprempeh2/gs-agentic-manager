@@ -6071,7 +6071,12 @@ export function recoveryService(
 
     const queryCandidates = (afterIssueId: string | null) => {
       const filters = [
-        eq(issues.status, "blocked"),
+        // GRE-10643: the close-time wake covers every open dependent but waits
+        // for the blocker's workspace finalize, so the finalize pass must cover
+        // the same statuses. The periodic pass heals `blocked` tasks only.
+        opts?.blockerIssueId
+          ? inArray(issues.status, ["todo", "in_progress", "in_review", "blocked"])
+          : eq(issues.status, "blocked"),
         isNull(issues.conversationAgentId),
         // An unblock note says the task waits on something else; done
         // blockers on record are no reason to wake it again (GRE-1896).
@@ -6095,6 +6100,7 @@ export function recoveryService(
             id: issues.id,
             companyId: issues.companyId,
             identifier: issues.identifier,
+            status: issues.status,
             assigneeAgentId: issues.assigneeAgentId,
             blockedTransitionAt: issues.blockedTransitionAt,
             totalCount: sql<number>`count(*) over()::int`,
@@ -6111,6 +6117,7 @@ export function recoveryService(
           id: issues.id,
           companyId: issues.companyId,
           identifier: issues.identifier,
+          status: issues.status,
           assigneeAgentId: issues.assigneeAgentId,
           blockedTransitionAt: issues.blockedTransitionAt,
           totalCount: sql<number>`count(*) over()::int`,
@@ -6219,9 +6226,11 @@ export function recoveryService(
           continue;
         }
         // GRE-7401: a task its agent re-blocked after the one wake for these
-        // done blockers stays blocked. A blocker-scoped pass is a fresh close.
+        // done blockers stays blocked. A blocker-scoped pass is a fresh close,
+        // but a task that already left `blocked` lost the cycle its close-time
+        // wake was keyed on, so check that wake here too.
         if (
-          !opts?.blockerIssueId &&
+          (!opts?.blockerIssueId || candidate.status !== "blocked") &&
           (await findIssueBlockersResolvedWakeSinceBlockersDone(db, {
             companyId,
             dependentIssueId: candidate.id,
@@ -6232,9 +6241,13 @@ export function recoveryService(
           continue;
         }
 
+        // The periodic pass returns to a `blocked` task after its live run. No
+        // later pass sees the other statuses, so their wake parks behind the
+        // run, like the close-time wake.
         if (
-          (await hasActiveExecutionPath(companyId, candidate.id, agentId)) ||
-          (await hasQueuedIssueWake(companyId, candidate.id, agentId))
+          candidate.status === "blocked" &&
+          ((await hasActiveExecutionPath(companyId, candidate.id, agentId)) ||
+            (await hasQueuedIssueWake(companyId, candidate.id, agentId)))
         ) {
           result.livePathSkipped += 1;
           continue;
