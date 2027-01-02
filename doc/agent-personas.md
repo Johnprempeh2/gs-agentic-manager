@@ -29,7 +29,9 @@ colours. Two versions are stored:
 
 `gemStyle` is one of `AGENT_GEM_STYLES`. `metal`, `marble`, `opal`, `agate` and
 `galaxy` change the stone itself (`gem-art.ts`), in the palette's colours; an
-older instance refuses them.
+older instance refuses them. No light goes through metal, marble and
+agate, so each shape has a second map for them (`<shape>-solid.gem`): what metal
+mirrors, the light on the stone's surface, and its gloss.
 
 `gem-v2` may also have `wears`, one of `AGENT_GEM_WEAR`: a hat, a cap, a crown or
 headphones. The stone is then a little smaller, and `SEATS` in `gem-art.ts` says

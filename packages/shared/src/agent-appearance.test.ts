@@ -199,13 +199,14 @@ describe("gem avatars", () => {
     expect(lime[at + 1]).toBeGreaterThan(lime[at + 2]!);
     expect([lime[at + 3], lime.at(-1)]).toEqual([255, 0]);
     expect(colourGem(map, gemAppearance("gs-lime", "obsidian"))[at + 1]).toBeLessThan(lime[at + 1]!);
-    // Marble is white, opal is milky, and each new style is its own.
-    const [metal, marble, opal] = (["metal", "marble", "opal"] as const).map(style => colourGem(map, gemAppearance("gs-lime", style)));
+    // A solid stone has the light on its surface in the second plane. Marble is white, opal is milky, and each new style is its own.
+    const skin = new Uint8Array(map); skin.fill(150, plane, plane * 2);
+    const [metal, marble, opal] = (["metal", "marble", "opal"] as const).map(style => colourGem(style === "opal" ? map : skin, gemAppearance("gs-lime", style)));
     expect(Math.min(...marble!.slice(at, at + 3))).toBeGreaterThan(150);
     expect(Math.min(...opal!.slice(at, at + 3))).toBeGreaterThan(110);
     expect(new Set([lime, metal!, marble!, opal!].map(stone => stone.slice(at, at + 4).join())).size).toBe(4);
     // Agate has rings, and is pale where the face is. A galaxy is dark, with white stars.
-    const [agate, galaxy] = (["agate", "galaxy"] as const).map(style => colourGem(map, gemAppearance("gs-lime", style)));
+    const [agate, galaxy] = (["agate", "galaxy"] as const).map(style => colourGem(style === "agate" ? skin : map, gemAppearance("gs-lime", style)));
     const row = Array.from({ length: 200 }, (_, x) => agate![(250 * GEM_MAP_SIDE + x) * 4]!), mean = row.reduce((sum, red) => sum + red, 0) / row.length;
     expect(row.filter((red, x) => x > 0 && (red - mean) * (row[x - 1]! - mean) < 0).length).toBeGreaterThan(5);
     const face = (250 * GEM_MAP_SIDE + 256) * 4;

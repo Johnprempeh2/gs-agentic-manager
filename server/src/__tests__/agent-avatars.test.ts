@@ -151,15 +151,17 @@ describe("on-demand agent avatars", () => {
   }, 20_000);
   it("renders every shape in 3D and serves it by style, shape and front", async () => {
     const pool = createAgentAvatarPool(2); cleanups.push(() => pool.close());
-    const centres = await Promise.all(AGENT_GEM_SHAPES.map(async shape => {
-      const png = await pool.render({ ...request, appearance: { schemaVersion: 1, characterVersion: "gem-v2", paletteId: "gs-lime", gemStyle: "refined", gemCut: shape, mark: "none" }, size: 48 });
+    // Solid stones have a map of their own for each shape.
+    const looks = (["refined", "metal", "marble", "agate"] as const).flatMap(gemStyle => AGENT_GEM_SHAPES.map(shape => ({ gemStyle, shape })));
+    const centres = await Promise.all(looks.map(async ({ gemStyle, shape }) => {
+      const png = await pool.render({ ...request, appearance: { schemaVersion: 1, characterVersion: "gem-v2", paletteId: "gs-lime", gemStyle, gemCut: shape, mark: "none" }, size: 48 });
       const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
       expect([info.width, info.channels], shape).toEqual([96, 4]);
       // Clear at the corner, a solid green stone in the middle.
       expect(data[3], shape).toBe(0);
       return [...data.subarray((60 * 96 + 48) * 4, (60 * 96 + 48) * 4 + 4)];
     }));
-    for (const [i, [, green, blue, alpha]] of centres.entries()) expect([alpha, green! > blue!], AGENT_GEM_SHAPES[i]).toEqual([255, true]);
+    for (const [i, [, green, blue, alpha]] of centres.entries()) expect([alpha, green! > blue!], `${looks[i]!.gemStyle} ${looks[i]!.shape}`).toEqual([255, true]);
 
     const look = gemLook("gs-orchid", "glass", "stack", "mail"), render = vi.fn(async () => Buffer.from("png-bytes"));
     expect(avatarCacheKey({ ...request, appearance: look })).toBe("generated-agent-avatars/gem-v2/gs-orchid/glass/stack/mail/rest-24-2.png");
