@@ -18,7 +18,7 @@ import {
   toolProfiles,
   toolMcpGatewayTokens,
 } from "@greatstone/db";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { ToolAccessDecisionInput } from "@greatstone/shared";
 import {
   createToolAccessDecisionCache,
@@ -117,6 +117,25 @@ describeEmbeddedPostgres("tool gateway listing memory", () => {
     expect(await db.select().from(toolMcpGatewayTokens).where(eq(toolMcpGatewayTokens.id, expired.id))).toEqual([]);
     expect(await db.select().from(toolMcpGatewayTokens).where(eq(toolMcpGatewayTokens.id, fixture.token.id))).toHaveLength(1);
     await expect(service.cleanupExpiredSessions({ now })).resolves.toMatchObject({ deletedCount: 0 });
+  });
+
+  it("indexes every foreign key to a gateway token, so a token delete does not scan whole tables", async () => {
+    const rows = await db.execute<{ table: string; indexed: boolean }>(sql`
+      select c.conrelid::regclass::text as "table",
+        exists (
+          select 1 from pg_index i
+          where i.indrelid = c.conrelid and i.indkey[0] = c.conkey[1] and i.indpred is null and i.indisvalid
+        ) as "indexed"
+      from pg_constraint c
+      where c.contype = 'f' and c.confrelid = 'tool_mcp_gateway_tokens'::regclass
+      order by 1
+    `);
+    expect([...rows].map((row) => ({ ...row }))).toEqual([
+      { table: "tool_access_audit_events", indexed: true },
+      { table: "tool_call_events", indexed: true },
+      { table: "tool_gateway_sessions", indexed: true },
+      { table: "tool_invocations", indexed: true },
+    ]);
   });
 
   it("completes an admitted listing after token expiry cleanup without losing its audit", async () => {

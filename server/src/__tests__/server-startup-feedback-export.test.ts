@@ -10,6 +10,7 @@ const ORIGINAL_GSAM_LISTEN_HOST = process.env.GSAM_LISTEN_HOST;
 const ORIGINAL_GSAM_LISTEN_PORT = process.env.GSAM_LISTEN_PORT;
 
 const {
+  cleanupExpiredSessionsMock,
   createAppMock,
   createBetterAuthInstanceMock,
   createDbMock,
@@ -33,11 +34,12 @@ const {
   routineServiceFactoryMock,
   routineServiceMock,
 } = vi.hoisted(() => {
+  const cleanupExpiredSessionsMock = vi.fn(async () => ({ deletedCount: 0 }));
   const createAppMock = vi.fn(async () => Object.assign((_: unknown, __: unknown) => {}, {
     locals: {
       toolGateway: {
         sweepActionReviews: vi.fn(async () => ({ scanned: 0 })),
-        cleanupExpiredSessions: vi.fn(async () => ({ deletedCount: 0 })),
+        cleanupExpiredSessions: cleanupExpiredSessionsMock,
       },
       toolActionDeliveries: { sweepPending: vi.fn(async () => ({ scanned: 0, delivered: 0 })) },
     },
@@ -153,6 +155,7 @@ const {
   const loadConfigMock = vi.fn();
 
   return {
+    cleanupExpiredSessionsMock,
     createAppMock,
     createBetterAuthInstanceMock,
     createDbMock,
@@ -604,6 +607,41 @@ describe("startServer feedback export wiring", () => {
       expect(heartbeatServiceMock.sweepStaleIssueLocks).toHaveBeenCalledTimes(2);
     } finally {
       heartbeatServiceMock.reconcileAnsweredCardBlocks.mockResolvedValue({ issueIds: [] });
+      setIntervalSpy.mockRestore();
+    }
+  });
+
+  it("does not start a gateway token cleanup while the last one is still running", async () => {
+    loadConfigMock.mockReturnValue(buildTestConfig({
+      heartbeatSchedulerEnabled: true,
+      heartbeatSchedulerIntervalMs: 30000,
+    }));
+    cleanupExpiredSessionsMock.mockClear();
+    let intervalCallback: (() => void) | null = null;
+    const setIntervalSpy = vi.spyOn(globalThis, "setInterval").mockImplementation(((callback: () => void) => {
+      intervalCallback = callback;
+      return 1 as unknown as ReturnType<typeof setInterval>;
+    }) as typeof setInterval);
+    const tick = async () => {
+      intervalCallback?.();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    };
+    let finishPass!: () => void;
+    try {
+      await startServer();
+      expect(cleanupExpiredSessionsMock).toHaveBeenCalledTimes(1);
+      cleanupExpiredSessionsMock.mockImplementationOnce(() => new Promise((resolve) => {
+        finishPass = () => resolve({ deletedCount: 0 });
+      }));
+      await tick();
+      expect(cleanupExpiredSessionsMock).toHaveBeenCalledTimes(2);
+      await tick();
+      expect(cleanupExpiredSessionsMock).toHaveBeenCalledTimes(2);
+      finishPass();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      await tick();
+      expect(cleanupExpiredSessionsMock).toHaveBeenCalledTimes(3);
+    } finally {
       setIntervalSpy.mockRestore();
     }
   });
