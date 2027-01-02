@@ -473,6 +473,21 @@ enum GemArt {
             curve(left, y, 4.2, 2.2, 2.3); curve(right, y, 4.2, 2.2, 2.3)
             canvas.setFillColor(ink.cgColor)
             canvas.fillEllipse(in: around(50, y + 8.4, 2.1, 1.6))
+        case .worried:
+            eye(left, y + 0.8, 1.06); eye(right, y + 0.8, 1.06)
+            line(2) { $0.move(to: CGPoint(x: left - 4.6, y: y - 6)); $0.addLine(to: CGPoint(x: left + 3.4, y: y - 9)) }
+            line(2) { $0.move(to: CGPoint(x: right + 4.6, y: y - 6)); $0.addLine(to: CGPoint(x: right - 3.4, y: y - 9)) }
+            curve(50, y + 10.4, 3.9, -3.8, 1.9)
+            let drop = CGMutablePath(), x = right + 9.4 * width
+            drop.move(to: CGPoint(x: x, y: y - 9.6))
+            drop.addCurve(to: CGPoint(x: x, y: y - 1.6), control1: CGPoint(x: x + 1.4, y: y - 6.8), control2: CGPoint(x: x + 5, y: y - 1.6))
+            drop.addCurve(to: CGPoint(x: x, y: y - 9.6), control1: CGPoint(x: x - 5, y: y - 1.6), control2: CGPoint(x: x - 1.4, y: y - 6.8))
+            drop.closeSubpath()
+            canvas.setFillColor((glows ? ink : UIColor(red: 0.6, green: 0.86, blue: 1, alpha: 0.95)).cgColor)
+            canvas.setStrokeColor(UIColor(white: 0, alpha: 0.35).cgColor)
+            canvas.setLineWidth(0.8)
+            canvas.addPath(drop)
+            canvas.drawPath(using: .fillStroke)
         case .cat:
             eye(left, y); eye(right, y)
             line(1.9) {
