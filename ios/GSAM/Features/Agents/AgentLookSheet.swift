@@ -163,7 +163,7 @@ struct LookSheet: View {
             grid { ForEach(knowsNewer ? GemLook.Style.allCases : GemLook.Style.first, id: \.self) { style in tile(style.title, \.style, style) } }
         case .face:
             grid {
-                ForEach(GemLook.Face.allCases, id: \.self) { face in front(.face(face)) }
+                ForEach(GemLook.Face.picks, id: \.self) { face in front(.face(face)) }
                 front(.plain)
             }
         case .symbol:
