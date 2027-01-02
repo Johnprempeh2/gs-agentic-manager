@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import express from "express";
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
 import { agents, companies, companyMemberships, createDb, executionWorkspaces, issues, projects } from "@greatstone/db";
 import { executionWorkspaceService } from "../services/execution-workspaces.js";
 import { createLiveEventProjectFilter, liveEventViewerUserId } from "../realtime/live-event-project-filter.js";
@@ -247,5 +248,38 @@ describe("restricted projects", () => {
     expect(await benSees(event({ details: { projectId: f.secretProjectId } }))).toBe(false);
     expect(await benSees(event({ entityType: "issue", entityId: f.openIssueId }))).toBe(true);
     expect(await benSees(event({ agentId: f.agentId }))).toBe(true);
+  });
+
+  it("stops live events for a task soon after it moves into a restricted project", async () => {
+    const f = await fixture();
+    await projectAccessService(db).set(f.companyId, f.secretProjectId, { mode: "restricted", userIds: [f.cara], teamIds: [] }, f.owner);
+    const event = { id: 1, companyId: f.companyId, type: "activity.logged", createdAt: new Date().toISOString(), payload: { entityType: "issue", entityId: f.openIssueId } } as never;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const benSees = createLiveEventProjectFilter(db, f.companyId, f.ben);
+      expect(await benSees(event)).toBe(true);
+      await db.update(issues).set({ projectId: f.secretProjectId }).where(eq(issues.id, f.openIssueId));
+      vi.setSystemTime(Date.now() + 11_000);
+      expect(await benSees(event)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("hides work folder events and activity for a restricted project", async () => {
+    const f = await fixture();
+    const [folder] = await db.insert(executionWorkspaces).values({
+      companyId: f.companyId, projectId: f.secretProjectId, sourceIssueId: f.secretIssueId,
+      mode: "isolated_workspace", strategyType: "git_worktree", name: "secret-task-branch",
+    }).returning();
+    await projectAccessService(db).set(f.companyId, f.secretProjectId, { mode: "restricted", userIds: [f.cara], teamIds: [] }, f.owner);
+    const event = (payload: Record<string, unknown>) =>
+      ({ id: 1, companyId: f.companyId, type: "activity.logged", createdAt: new Date().toISOString(), payload }) as never;
+    const benSees = createLiveEventProjectFilter(db, f.companyId, f.ben);
+    expect(await benSees(event({ entityType: "execution_workspace", entityId: folder!.id, details: { branchName: "secret-task" } }))).toBe(false);
+    expect(await benSees(event({ details: { sourceIssueId: f.secretIssueId } }))).toBe(false);
+    const rows = [{ entityType: "execution_workspace", entityId: folder!.id }, { entityType: "agent", entityId: f.agentId }];
+    expect(await filterActivityForProjectViewer(db, f.companyId, f.ben, rows)).toEqual([rows[1]]);
+    expect(await filterActivityForProjectViewer(db, f.companyId, f.cara, rows)).toEqual(rows);
   });
 });

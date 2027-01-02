@@ -1,5 +1,5 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { type Db, companyMemberships, heartbeatRuns, instanceUserRoles, issues } from "@greatstone/db";
+import { type Db, companyMemberships, executionWorkspaces, heartbeatRuns, instanceUserRoles, issues } from "@greatstone/db";
 import type { LiveEvent } from "@greatstone/shared";
 import { bypassesProjectRestrictions, hiddenProjectIdsFor } from "../services/project-access.js";
 
@@ -29,17 +29,27 @@ function stringField(record: unknown, key: string): string | null {
 }
 
 /** The project, task and run an event names, wherever the publisher put them. */
-export function liveEventSubjects(event: LiveEvent): { projectIds: string[]; issueIds: string[]; runIds: string[] } {
+export function liveEventSubjects(event: LiveEvent): {
+  projectIds: string[];
+  issueIds: string[];
+  runIds: string[];
+  workspaceIds: string[];
+} {
   const payload = event.payload ?? {};
   const details = (payload as Record<string, unknown>).details;
   const projectIds = new Set<string>();
   const issueIds = new Set<string>();
   const runIds = new Set<string>();
+  const workspaceIds = new Set<string>();
   for (const source of [payload, details]) {
     const projectId = stringField(source, "projectId");
     if (projectId) projectIds.add(projectId);
-    const issueId = stringField(source, "issueId");
-    if (issueId) issueIds.add(issueId);
+    for (const key of ["issueId", "sourceIssueId"]) {
+      const issueId = stringField(source, key);
+      if (issueId) issueIds.add(issueId);
+    }
+    const workspaceId = stringField(source, "executionWorkspaceId");
+    if (workspaceId) workspaceIds.add(workspaceId);
     const runId = stringField(source, "runId");
     if (runId) runIds.add(runId);
   }
@@ -48,7 +58,8 @@ export function liveEventSubjects(event: LiveEvent): { projectIds: string[]; iss
   if (entityId && entityType === "project") projectIds.add(entityId);
   if (entityId && entityType === "issue") issueIds.add(entityId);
   if (entityId && entityType === "heartbeat_run") runIds.add(entityId);
-  return { projectIds: [...projectIds], issueIds: [...issueIds], runIds: [...runIds] };
+  if (entityId && entityType === "execution_workspace") workspaceIds.add(entityId);
+  return { projectIds: [...projectIds], issueIds: [...issueIds], runIds: [...runIds], workspaceIds: [...workspaceIds] };
 }
 
 /** The person a socket's events are filtered for, or null when nothing is hidden from it. */
@@ -81,8 +92,9 @@ export async function liveEventViewerUserId(
 
 /**
  * A check for one socket: resolves whether an event may be sent. Hidden
- * projects are re-read at most every ten seconds, so a change to an access
- * list reaches open sockets quickly without a query per event.
+ * projects, and which project a task, run or work folder is in, are re-read
+ * at most every ten seconds, so a changed access list or a task moved into a
+ * restricted project reaches open sockets quickly without a query per event.
  */
 export function createLiveEventProjectFilter(db: Pick<Db, "select">, companyId: string, viewerUserId: string) {
   let hidden: Set<string> = new Set();
@@ -90,6 +102,7 @@ export function createLiveEventProjectFilter(db: Pick<Db, "select">, companyId: 
   let hiddenLoad: Promise<Set<string>> | null = null;
   const issueProject: Lookup = new Map();
   const runIssue: Lookup = new Map();
+  const workspaceProject: Lookup = new Map();
 
   async function hiddenProjects() {
     if (Date.now() - hiddenAt < HIDDEN_TTL_MS) return hidden;
@@ -98,6 +111,10 @@ export function createLiveEventProjectFilter(db: Pick<Db, "select">, companyId: 
         .then((ids) => {
           hidden = ids;
           hiddenAt = Date.now();
+          // Tasks move between projects: look them up again with the list.
+          issueProject.clear();
+          runIssue.clear();
+          workspaceProject.clear();
           return ids;
         })
         .finally(() => {
@@ -131,11 +148,27 @@ export function createLiveEventProjectFilter(db: Pick<Db, "select">, companyId: 
     return runIds.map((id) => runIssue.get(id) ?? null);
   }
 
+  async function projectsOfWorkspaces(workspaceIds: string[]) {
+    const missing = workspaceIds.filter((id) => !workspaceProject.has(id));
+    if (missing.length > 0) {
+      const rows = await db
+        .select({ id: executionWorkspaces.id, projectId: executionWorkspaces.projectId })
+        .from(executionWorkspaces)
+        .where(and(eq(executionWorkspaces.companyId, companyId), inArray(executionWorkspaces.id, missing)));
+      for (const id of missing) remember(workspaceProject, id, rows.find((row) => row.id === id)?.projectId ?? null);
+    }
+    return workspaceIds.map((id) => workspaceProject.get(id) ?? null);
+  }
+
   return async function allowed(event: LiveEvent): Promise<boolean> {
     const hiddenIds = await hiddenProjects();
     if (hiddenIds.size === 0) return true;
     const subjects = liveEventSubjects(event);
     if (subjects.projectIds.some((id) => hiddenIds.has(id))) return false;
+    if (subjects.workspaceIds.length > 0) {
+      const workspaceProjects = await projectsOfWorkspaces(subjects.workspaceIds);
+      if (workspaceProjects.some((id) => id !== null && hiddenIds.has(id))) return false;
+    }
     const runIssueIds = subjects.runIds.length > 0
       ? (await issuesOfRuns(subjects.runIds)).filter((id): id is string => Boolean(id))
       : [];

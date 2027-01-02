@@ -5,6 +5,7 @@ import {
   authUsers,
   companyMemberships,
   decisionTargetIssues,
+  executionWorkspaces,
   issues,
   memberTeamMembers,
   memberTeams,
@@ -125,10 +126,22 @@ export async function filterActivityForProjectViewer<T extends { entityType: str
       .where(and(eq(issues.companyId, companyId), inArray(issues.id, issueIds)));
     for (const row of found) issueProject.set(row.id, row.projectId);
   }
+  // Work folders carry the task title in their branch name, so they follow their project.
+  const workspaceIds = [...new Set(rows.filter((row) => row.entityType === "execution_workspace").map((row) => row.entityId))];
+  const workspaceProject = new Map<string, string | null>();
+  if (workspaceIds.length) {
+    const found = await db.select({ id: executionWorkspaces.id, projectId: executionWorkspaces.projectId }).from(executionWorkspaces)
+      .where(and(eq(executionWorkspaces.companyId, companyId), inArray(executionWorkspaces.id, workspaceIds)));
+    for (const row of found) workspaceProject.set(row.id, row.projectId);
+  }
   return rows.filter((row) => {
     if (row.entityType === "project") return !hidden.has(row.entityId);
     if (row.entityType === "issue") {
       const projectId = issueProject.get(row.entityId);
+      return !projectId || !hidden.has(projectId);
+    }
+    if (row.entityType === "execution_workspace") {
+      const projectId = workspaceProject.get(row.entityId);
       return !projectId || !hidden.has(projectId);
     }
     return true;
