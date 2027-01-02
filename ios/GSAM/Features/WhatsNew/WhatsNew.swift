@@ -58,6 +58,8 @@ enum WhatsNew {
     /// The best of each build, in a line; the update log has everything. A test
     /// fails once this falls ten builds behind.
     static let all: [Entry] = [
+        Entry(build: 268, symbol: "list.number", title: "What a run adds up to",
+              detail: "Watch it work counts an agent's steps when it finishes: files read, commands run.", link: .link(.open("gsam://page/agents"))),
         Entry(build: 267, symbol: "bubbles.and.sparkles", title: "Fizz, a new stone",
               detail: "A gem like a cold drink, full of bubbles. Try it in lime or orchid.", link: .link(.open("gsam://settings/profile"))),
         Entry(build: 266, symbol: "eye", title: "See what an agent is doing",

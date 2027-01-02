@@ -144,6 +144,7 @@ struct RunWatchView: View {
                     WorkingIndicator(text: run.statusMessage ?? run.toolName.map { ToolWords($0).doing } ?? "Working")
                 } else {
                     FinishedBanner(run: run.run, agent: row.agent)
+                    StepTallyCard(kinds: StepTally.of(model.timeline.items))
                 }
             }
         }
@@ -536,6 +537,56 @@ private struct WorkingIndicator: View {
 }
 
 /// "Finished · 4m 12s", with the outcome, and the agent's face to match.
+/// What a finished run adds up to. One step alone is on the page already.
+private struct StepTallyCard: View {
+    let kinds: [StepTally]
+    @State private var all = false
+    @ScaledMetric(relativeTo: .footnote) private var icon = 20
+    private static let first = 5
+
+    var body: some View {
+        let steps = kinds.reduce(0) { $0 + $1.times }
+        if steps > 1 {
+            // One more row takes no more room than a button for it.
+            let shown = all || kinds.count <= Self.first + 1 ? kinds : Array(kinds.prefix(Self.first))
+            VStack(alignment: .leading, spacing: 12) {
+                Text("What it did · \(steps) steps")
+                    .font(GS.font(.subheadline, .semibold))
+                    .foregroundStyle(GS.foreground)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(shown) { kind in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Image(systemName: kind.symbol)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(GS.primary)
+                            .frame(width: icon)
+                        GSAdaptiveStack(horizontal: .firstTextBaseline, spacing: 4) {
+                            Text(kind.did)
+                                .foregroundStyle(GS.foreground)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            HStack(spacing: 10) {
+                                if kind.failed > 0 { Text("\(kind.failed) failed").foregroundStyle(GS.destructive) }
+                                if kind.times > 1 { Text("\(kind.times)×").foregroundStyle(GS.mutedForeground) }
+                            }
+                        }
+                    }
+                    .font(GS.font(.footnote, .medium))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(kind.did), \(kind.times == 1 ? "once" : "\(kind.times) times")\(kind.failed > 0 ? ", \(kind.failed) failed" : "")")
+                }
+                if shown.count < kinds.count {
+                    Button("Show \(kinds.count - shown.count) more") { withAnimation(.smooth) { all = true } }
+                        .font(GS.font(.footnote, .semibold))
+                        .foregroundStyle(GS.primary)
+                        .buttonStyle(.plain)
+                }
+            }
+            .padding(14)
+            .background(CardGround(shape: RoundedRectangle(cornerRadius: 18, style: .continuous)))
+        }
+    }
+}
+
 private struct FinishedBanner: View {
     let run: AgentRun
     let agent: Agent

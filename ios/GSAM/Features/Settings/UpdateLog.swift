@@ -64,6 +64,11 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 268...268, date: "2027-01-02", headline: "What an agent's run adds up to",
+              changes: [
+                  "When a run ends, Watch it work sums it up under the result: how many commands it ran, files it read and pages it opened, and how many of those failed.",
+              ],
+              tags: [.team], tryIt: .open("gsam://page/agents")),
         Build(builds: 267...267, date: "2027-01-02", headline: "Fizz, a new stone for gems",
               changes: [
                   "Fizz is a cold drink set hard: deep at the top, bright where the light comes out, and full of bubbles. There are only a few near the face.",

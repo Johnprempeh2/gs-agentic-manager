@@ -93,6 +93,29 @@ struct RunItem: Identifiable, Equatable, Sendable {
     let at: Date
 }
 
+/// One kind of step in a finished run, and how often the agent took it.
+struct StepTally: Identifiable, Equatable {
+    let did: String
+    let symbol: String
+    var times = 0
+    var failed = 0
+
+    var id: String { did }
+
+    /// The most frequent first; those taken as often stay in the order they came.
+    static func of(_ items: [RunItem]) -> [StepTally] {
+        var kinds: [StepTally] = []
+        for case let .tool(tool) in items.map(\.kind) {
+            let did = ToolWords(tool.name).did
+            let at = kinds.firstIndex { $0.did == did } ?? kinds.endIndex
+            if at == kinds.endIndex { kinds.append(StepTally(did: did, symbol: RunWatch.symbol(for: tool.name))) }
+            kinds[at].times += 1
+            if tool.failed { kinds[at].failed += 1 }
+        }
+        return kinds.enumerated().sorted { ($1.element.times, $0.offset) < ($0.element.times, $1.offset) }.map(\.element)
+    }
+}
+
 /// Builds the timeline from run-log events, a page at a time. Native runs
 /// carry provider-neutral PRP events (`payload.prpEvent`), projected the way
 /// the website's native-run-events.ts does; older runs carry plain rows.
