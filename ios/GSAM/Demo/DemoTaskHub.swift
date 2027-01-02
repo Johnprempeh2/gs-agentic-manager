@@ -27,10 +27,18 @@ enum DemoTaskHub {
         }
     }
 
+    /// The release task's description, or the file named by `-GSAMTaskText`. The list sends only its start, as the server does.
+    static func about(inList: Bool = false) -> String {
+        guard let own = UserDefaults.standard.string(forKey: "GSAMTaskText").flatMap({ try? String(contentsOfFile: $0, encoding: .utf8) }),
+              let data = try? JSONEncoder().encode(inList ? String(own.unicodeScalars.prefix(1_200)) : own)
+        else { return #""Ship the December release after GRE-4101.\n\nChecks: **412 passed** on staging.""# }
+        return String(decoding: data, as: UTF8.self)
+    }
+
     /// Fixed, so the Edit sheet's "changed meanwhile" check holds still.
     private static let task = """
     {"id":"t1","companyId":"c1","identifier":"GRE-4210","title":"Release v2026.12.2 to live",
-     "description":"Ship the December release after GRE-4101.\\n\\nChecks: **412 passed** on staging.",
+     "description":\(about()),
      "status":"in_review","priority":"high","assigneeAgentId":"ag1","assigneeUserId":null,"executionRunId":null,
      "projectId":"pr2","goalId":"g2","parentId":null,"dueDate":null,"labelIds":["l1"],
      "blockedBy":[{"id":"t2","identifier":"GRE-4101","title":"Pick the new board header and build it in the design system"}],

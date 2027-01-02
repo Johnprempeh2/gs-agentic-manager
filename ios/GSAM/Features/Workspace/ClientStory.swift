@@ -264,10 +264,10 @@ struct WSContactEntryRow: View {
         VStack(alignment: .leading, spacing: 4) {
             WSStoryLabel(title: entry.title, detail: entry.detail, symbol: entry.symbol, color: entry.isPlanned ? GS.primary : GS.mutedForeground)
             if !text.isEmpty {
-                Text(text)
-                    .font(GS.font(.subheadline))
+                Group {
+                    if isOpen { RichTextView(blocks: RichText.blocks(text)) } else { Text(CatchUp.plainText(text)).font(GS.font(.subheadline)).lineLimit(isLong ? 3 : nil) }
+                }
                     .foregroundStyle(GS.foreground)
-                    .lineLimit(isOpen || !isLong ? nil : 3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, 34)
             }

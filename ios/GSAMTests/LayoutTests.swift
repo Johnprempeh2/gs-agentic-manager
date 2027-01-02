@@ -18,6 +18,20 @@ import Testing
         GSPicker("Show", selection: box.binding, options: [.init(.one, "One"), .init(.two, "Two", count: 3), .init(.three, "Three")])
     }
 
+    /// Catch me up at the largest text size: never more than its share of the chat. A short one stays as tall as its words.
+    @Test func catchMeUpLeavesRoomForTheChat() {
+        func height(_ items: Int, _ size: DynamicTypeSize) -> CGFloat {
+            // All different: the card leaves out what it has said already.
+            let said = ["The deck stays at ten slides.", "Lunch is booked for forty people.", "Priya opens the workshop at noon.", "Nobody has tested the projector yet.", "A survey goes out on Friday."]
+            let summary = ChatSummary(decided: Array(said.prefix(items)))
+            let card = GSMaxHeight(limit: 420) { ChatCatchUpCard(phase: .ready(summary), onDismiss: {}) }.dynamicTypeSize(size)
+            return UIHostingController(rootView: card).sizeThatFits(in: CGSize(width: 402, height: 874)).height
+        }
+        #expect(height(5, .accessibility5) == 420)
+        #expect(height(1, .large) < 200)
+        #expect(height(2, .large) > height(1, .large))
+    }
+
     @Test func pickerSelectsTheTappedSegment() {
         let box = Box(Segment.one)
         let picker = picker(box)
@@ -226,6 +240,37 @@ import Testing
             #expect(scroll.adjustedContentInset.top == atRest, "the header changed height with the list at \(y)")
             #expect(abs(scroll.contentOffset.y - y) < 1, "the list moved by itself at \(y)")
         }
+    }
+
+    /// A button that now does something else takes no tap for a moment, so a double tap cannot answer twice.
+    @Test @MainActor func aChangedButtonWaitsForItsTap() async throws {
+        final class Target: UIView {}
+        struct Button: UIViewRepresentable {
+            func makeUIView(context: Context) -> Target { Target() }
+            func updateUIView(_ view: Target, context: Context) {}
+        }
+        struct Screen: View {
+            let decision: String
+            var body: some View { Button().frame(width: 200, height: 200).settles(on: decision) }
+        }
+        let host = UIHostingController(rootView: Screen(decision: "first"))
+        let window = UIWindow(windowScene: try await PerfHarnessTests().windowScene())
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        var takesTap: Bool { window.hitTest(CGPoint(x: window.bounds.midX, y: window.safeAreaLayoutGuide.layoutFrame.midY), with: nil) is Target }
+
+        await eventually { takesTap }
+        #expect(takesTap)
+        host.rootView = Screen(decision: "second")
+        await eventually { !takesTap }
+        #expect(!takesTap, "the second decision took a tap at once")
+        await eventually { takesTap }
+        #expect(takesTap, "the second decision never took a tap")
+        // Drawn again with nothing changed, it stays ready.
+        host.rootView = Screen(decision: "second")
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(takesTap)
     }
 
     /// A big title shrinks for a long word, and only as far as it must.

@@ -34,6 +34,8 @@ struct Conversation: Equatable, Identifiable, Sendable {
     var avatarPath: String? = nil
     /// The agent is running right now: the live dot.
     var isWorking = false
+    /// How the agent is, in words, such as "Paused".
+    var status: String? = nil
     /// The company's lead agent chat (Everest): pinned until unpinned.
     var isLead = false
     var isPinned = false
@@ -327,7 +329,7 @@ final class ConversationsModel: FreshLoading {
             id: "agent:\(agent.id)", kind: .agent, company: company, name: agent.name, agentId: agent.id,
             issueId: nil, lastMessageAt: nil, lastMessagePreview: nil, lastMessageFromMe: false,
             unreadCount: 0, muted: false, names: [agent.id: agent.name],
-            avatarPath: agent.avatarPath, isWorking: agent.isWorking
+            avatarPath: agent.avatarPath, isWorking: agent.isWorking, status: agent.statusLabel
         )
     }
 
@@ -352,9 +354,9 @@ final class ConversationsModel: FreshLoading {
                 return Conversation(
                     id: "agent:\(agent.id)", kind: .agent, company: company, name: agent.name, agentId: agent.id,
                     issueId: chat?.issueId, lastMessageAt: chat?.lastMessageAt,
-                    lastMessagePreview: chat?.lastMessagePreview, lastMessageFromMe: chat?.lastMessageFromMe ?? false,
+                    lastMessagePreview: chat?.lastMessagePreview.map(CatchUp.gist), lastMessageFromMe: chat?.lastMessageFromMe ?? false,
                     unreadCount: chat?.unreadCount ?? 0, muted: false, names: [agent.id: agent.name],
-                    avatarPath: agent.avatarPath, isWorking: agent.isWorking, isLead: agent.id == leadId
+                    avatarPath: agent.avatarPath, isWorking: agent.isWorking, status: agent.statusLabel, isLead: agent.id == leadId
                 )
             }
         let teamRows = teamChats.map { row(for: $0, company: company, me: me, titles: titles) }
@@ -367,7 +369,7 @@ final class ConversationsModel: FreshLoading {
         Conversation(
             id: "chat:\(chat.id)", kind: chat.kind == "direct" ? .direct : .group, company: company,
             name: ChatName.team(chat, prefix: company.issuePrefix, me: me, titles: titles), agentId: nil, issueId: chat.id, lastMessageAt: chat.lastMessageAt,
-            lastMessagePreview: chat.lastMessagePreview, lastMessageFromMe: chat.lastMessageFromMe ?? false,
+            lastMessagePreview: chat.lastMessagePreview.map(CatchUp.gist), lastMessageFromMe: chat.lastMessageFromMe ?? false,
             unreadCount: chat.unreadCount, muted: chat.muted,
             names: Dictionary(chat.members.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }),
             personId: chat.kind == "direct" ? chat.members.first { $0.id != me }?.id : nil,

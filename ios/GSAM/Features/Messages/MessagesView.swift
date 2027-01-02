@@ -113,7 +113,7 @@ struct MessagesView: View {
         .scrollContentBackground(.hidden)
         .gsScrollEdgeFade()
         .animation(reduceMotion ? nil : .snappy, value: model.visible.map(\.id))
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .overlay { stateOverlay }
     }
 
@@ -122,7 +122,6 @@ struct MessagesView: View {
             ConversationRow(conversation: conversation, showsCompany: session.companies.count > 1)
         }
         .gsHidesDisclosure()
-        .listRowSeparator(.hidden)
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if conversation.unreadCount > 0 {
                 Button {
@@ -143,8 +142,7 @@ struct MessagesView: View {
             if model.canTogglePin(conversation) { pinButton(conversation) }
         }
         .gsTransition(.move(edge: .top).combined(with: .opacity))
-        .listRowBackground(Color.clear)
-        .listRowInsets(EdgeInsets(top: GS.Space.s, leading: GS.Space.margin, bottom: GS.Space.s, trailing: GS.Space.margin))
+        .wsCardRow()
     }
 
     private func pinButton(_ conversation: Conversation) -> some View {
@@ -205,8 +203,12 @@ struct MessagesView: View {
         }
     }
 
+    @ViewBuilder
     private var newMessageButton: some View {
-        GSNewButton("New message") { showingNewMessage = true }.disabled(model.agents.isEmpty)
+        // With nothing loaded there is nobody to write to, and it hid "Try again".
+        if case .failed = model.state {} else {
+            GSNewButton("New message") { showingNewMessage = true }.disabled(model.agents.isEmpty)
+        }
     }
 }
 
@@ -434,6 +436,7 @@ struct SearchField: View {
             if !text.isEmpty {
                 Button {
                     text = ""
+                    focused.wrappedValue = true
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(GS.mutedForeground)

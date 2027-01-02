@@ -82,6 +82,7 @@ enum DemoChatFind {
     I asked the venue to test it on Wednesday.
 
     Last, the slides: the final deck is in the shared folder, ten slides with pricing second.
+    Shall I book a train for the fifth speaker today, or wait until they call back?
     """
 }
 #endif
