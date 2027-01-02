@@ -17,6 +17,8 @@
 //
 //   0 passed   1 failed (names the failing jobs)   2 still running at the end of --wait
 //   3 GitHub could not be asked (no gh, no network): use the PC gate instead
+//     (with --wait, a network error is asked again at the next poll; this is
+//     the answer only after MAX_UNREACHABLE errors in a row or at the end)
 //
 // GSAM_GITHUB_REPO (default Johnprempeh2/gs-agentic-manager), GSAM_GH_BIN (default gh),
 // GSAM_GITHUB_GATE_POLL_SECONDS (default 30).
@@ -58,6 +60,8 @@ const RESULT_JOB = "Fork CI";
 export const WORKFLOW_PATH = ".github/workflows/fork-ci.yml";
 
 class Unreachable extends Error {}
+/** With --wait, this many network errors in a row end the wait (GRE-10651). */
+export const MAX_UNREACHABLE = 5;
 
 /** One GitHub API call through gh; null on an HTTP error (GitHub answered), Unreachable otherwise. */
 export function makeApi({ gh = process.env.GSAM_GH_BIN || "gh", repo = process.env.GSAM_GITHUB_REPO || "Johnprempeh2/gs-agentic-manager" } = {}) {
@@ -67,7 +71,7 @@ export function makeApi({ gh = process.env.GSAM_GH_BIN || "gh", repo = process.e
     // Newer gh refuses output with terminal escape sequences (job logs have colour codes) unless
     // told to allow them; older gh has no such flag, so only ask when gh says it needs it.
     if (r.status !== 0 && /--allow-escape-sequences/.test(`${r.stderr}${r.stdout}`)) r = call(["--allow-escape-sequences"]);
-    if (r.error) throw new Unreachable(`${gh}: ${r.error.message}`);
+    if (r.error) throw Object.assign(new Unreachable(`${gh}: ${r.error.message}`), { noGh: r.error.code === "ENOENT" });
     if (r.status !== 0) {
       const why = `${r.stderr || r.stdout}`.trim().split("\n")[0] ?? "";
       if (/HTTP \d{3}/.test(why)) return null;
@@ -219,18 +223,28 @@ export function rerunFailed(api, sha, runId) {
   return { state: "rerun", message: `GitHub: rerunning the failed jobs of run ${url ?? runId} on ${sha.slice(0, 9)} (attempt ${attempt}): ${failed.map((j) => j.name).join(", ")}`, runId, attempt, url, tests };
 }
 
-/** Waits up to `waitMs` for a verdict. */
+/**
+ * Waits up to `waitMs` for a verdict. A network error is asked again while wait
+ * time is left; MAX_UNREACHABLE in a row, one at the deadline, or no gh at all is
+ * "unreachable".
+ */
 export async function check(api, sha, { waitMs = 0, pollMs = 30_000, minAttempt = null, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Date.now() } = {}) {
   const deadline = now() + waitMs;
+  let errors = 0;
+  let noGh = false;
   for (;;) {
     let result;
     try {
       result = checkOnce(api, sha, { minAttempt });
+      errors = 0;
     } catch (error) {
-      if (error instanceof Unreachable) return { state: "unreachable", message: `GitHub could not be asked: ${error.message}`, names: [] };
-      throw error;
+      if (!(error instanceof Unreachable)) throw error;
+      errors += 1;
+      noGh = error.noGh === true; // waiting does not install gh
+      result = { state: "unreachable", message: `GitHub could not be asked: ${error.message}${errors > 1 ? ` (${errors} errors in a row)` : ""}`, names: [] };
     }
-    if (result.state !== "pending" || now() >= deadline) return result;
+    const askAgain = result.state === "pending" || (result.state === "unreachable" && !noGh && errors < MAX_UNREACHABLE);
+    if (!askAgain || now() >= deadline) return result;
     await sleep(Math.min(pollMs, Math.max(0, deadline - now())));
   }
 }

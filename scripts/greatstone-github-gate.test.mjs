@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FULL_MATRIX, WORKFLOW_PATH, check, checkOnce, failedTestsFromLog, judgeJobs, newerMainRunOnce, rerunFailed, TEST_JOBS, testOnlyFailure, testedCommitFromLog } from "./greatstone-github-gate.mjs";
+import { FULL_MATRIX, MAX_UNREACHABLE, WORKFLOW_PATH, check, checkOnce, failedTestsFromLog, judgeJobs, makeApi, newerMainRunOnce, rerunFailed, TEST_JOBS, testOnlyFailure, testedCommitFromLog } from "./greatstone-github-gate.mjs";
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const SHA = "a".repeat(40);
@@ -128,6 +128,62 @@ test("check waits while Fork CI runs, up to the cap", async () => {
   assert.equal(capped.state, "pending");
   assert.match(capped.message, /still running .*Fork CI/);
   assert.equal(t, 60_000);
+});
+
+// GRE-10651: one TLS handshake timeout ended a release that had waited 25 minutes.
+// A fake gh run by the real makeApi: each poll takes the next answer of `answers`
+// (the last one repeats): "pending", "passed" or "error".
+function flakyGh(t, answers) {
+  const dir = mkdtempSync(join(tmpdir(), "gs-github-gate-flaky-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const gh = join(dir, "gh");
+  const next = join(dir, "answer");
+  const jobs = { pending: [...greenJobs(), { name: "Build", status: "queued", conclusion: null }], passed: greenJobs() };
+  writeFileSync(gh, `#!/usr/bin/env node
+const p = process.argv[process.argv.length - 1];
+const answer = require("node:fs").readFileSync(${JSON.stringify(next)}, "utf8");
+if (answer === "error") { console.error('Get "https://api.github.com/": net/http: TLS handshake timeout'); process.exit(1); }
+if (p.includes("runs?head_sha=${SHA}")) console.log(${JSON.stringify(JSON.stringify({ workflow_runs: [run(1, "push")] }))});
+else if (p.includes("runs/1/jobs")) console.log(JSON.stringify({ jobs: ${JSON.stringify(jobs)}[answer] }));
+else { console.error("gh: Not Found (HTTP 404)"); process.exit(1); }
+`, { mode: 0o755 });
+  const polls = { count: 1, ms: 0 };
+  const set = () => writeFileSync(next, answers[Math.min(polls.count, answers.length) - 1]);
+  set();
+  const clock = { now: () => polls.ms, sleep: async (ms) => { polls.ms += ms; polls.count += 1; set(); } };
+  return { gh, polls, ask: (waitMs) => check(makeApi({ gh }), SHA, { waitMs, pollMs: 30_000, ...clock }) };
+}
+
+test("while it waits, one network error is asked again: pending, error, passed gives passed", async (t) => {
+  const { ask, polls } = flakyGh(t, ["pending", "error", "passed"]);
+  assert.equal((await ask(600_000)).state, "passed");
+  assert.equal(polls.count, 3);
+});
+
+test("network errors in a row end the wait as unreachable; a good answer starts the count again", async (t) => {
+  const down = flakyGh(t, ["pending", "error"]);
+  const result = await down.ask(3_600_000);
+  assert.equal(result.state, "unreachable");
+  assert.match(result.message, /^GitHub could not be asked: .*TLS handshake timeout \(5 errors in a row\)$/);
+  assert.equal(down.polls.count, 1 + MAX_UNREACHABLE);
+  // The command itself: exit 3 after the same errors in a row.
+  const cli = spawnSync(process.execPath, [join(scriptsDir, "greatstone-github-gate.mjs"), SHA, "--wait", "600"], { encoding: "utf8", env: { ...process.env, GSAM_GH_BIN: down.gh, GSAM_GITHUB_GATE_POLL_SECONDS: "0.01" } });
+  assert.equal(cli.status, 3, cli.stderr);
+  assert.match(cli.stdout, /\(5 errors in a row\)$/m);
+
+  const four = Array(MAX_UNREACHABLE - 1).fill("error");
+  assert.equal((await flakyGh(t, [...four, "pending", ...four, "passed"]).ask(3_600_000)).state, "passed");
+});
+
+test("a network error at the deadline, without --wait, or with no gh is unreachable at once", async (t) => {
+  const late = flakyGh(t, ["pending", "pending", "error"]);
+  assert.equal((await late.ask(60_000)).state, "unreachable");
+  assert.equal(late.polls.ms, 60_000);
+  const noWait = flakyGh(t, ["error", "passed"]);
+  assert.equal((await noWait.ask(0)).state, "unreachable");
+  assert.equal(noWait.polls.count, 1);
+  const sleep = () => assert.fail("waiting does not install gh");
+  assert.equal((await check(makeApi({ gh: join(tmpdir(), "no-such-gh") }), SHA, { waitMs: 600_000, sleep })).state, "unreachable");
 });
 
 test("the CLI: exit 0, 1, 2, and 3 when GitHub cannot be asked", (t) => {
