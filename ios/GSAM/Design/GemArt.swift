@@ -140,6 +140,10 @@ enum GemArt {
                 let sweet = simd_min(saturate(simd_mix(colour, bright, SIMD3(repeating: 0.35)), 1.15) + SIMD3(repeating: 0.04), white)
                 return (saturate(sweet * 0.52, 1.35), sweet, simd_min(sweet * 0.6 + SIMD3(repeating: 0.45), white))
             }
+            if look.style == .fizz {
+                let drink = saturate(colour, 1.3)
+                return (saturate(drink * 0.3, 1.5), drink, simd_min(saturate(bright, 1.5) * 0.82 + SIMD3(repeating: 0.2), white))
+            }
             // Black, whatever its colours: the brighter one glows in its edges.
             if obsidian { return (saturate(bright * 0.6, 1.25), saturate(bright, 1.15), simd_min(bright * 0.5 + SIMD3(repeating: 0.5), white)) }
             if look.style == .lava { return (ember, saturate(bright, 1.35), simd_min(bright * 0.4 + SIMD3(repeating: 0.66), white)) }
@@ -184,6 +188,7 @@ enum GemArt {
                         case .galaxy: colour = galaxy(mix, mirror: Float(light) / 255, face: turn, across: across, on: on, u, v)
                         case .opal: colour = opal(mix.lit, mirror: Float(light) / 255, face: turn, across: across, turned: turned, on, v)
                         case .lava: colour = lava(mix, mirror: Float(light) / 255, face: turn, across: across, on, v)
+                        case .fizz: colour = fizz(mix, mirror: Float(light) / 255, face: turn, across: across, on, v)
                         case .obsidian: colour = Self.obsidian(mix, mirror: Float(light) / 255, face: turn, across: across)
                         default:
                             colour = mix.deep + (mix.lit - mix.deep) * low[light]
@@ -376,6 +381,40 @@ enum GemArt {
         let right: Float = across - Float(column) - 0.12 - 0.76 * Float(n) / 1009
         let below: Float = down - Float(row) - 0.12 - 0.76 * Float(n * 37 % 1009) / 1009
         return 1 - ease(size * 0.4, size, hypot(right, below))
+    }
+
+    /// The bubbles' grids, how many squares across and where they start: small ones at the back, big ones in front.
+    private static let fizzes: [(grid: Float, start: Int)] = [(14, 5), (9, 11), (6, 2)]
+
+    /// A fizzy drink set hard: deep where the light goes in, bright where it comes out, and full of bubbles, but for a few near the face.
+    private static func fizz(_ tint: (deep: SIMD3<Float>, lit: SIMD3<Float>, glow: SIMD3<Float>), mirror: Float, face: Float, across: Float,
+                             _ u: Float, _ v: Float) -> SIMD3<Float> {
+        let white = SIMD3<Float>(repeating: 1), middle = middle(u, v), clear: Float = 1 - 0.95 * middle
+        let light: Float = ease(0, 0.7, face), seen: Float = clear * ease(0.2, 0.5, face)
+        let stream: Float = ease(0.1, 1, sin(v * 9 - u * 6 + 1.6 * sin(u * 9)))
+        var stone = tint.deep + (tint.lit - tint.deep) * light
+        stone += (tint.glow - stone) * 0.9 * ease(0.35, 1, across) * (0.45 + 0.55 * light)
+        stone += (tint.deep - stone) * 0.42 * (1 - ease(0.05, 0.55, across)) * (1 - 0.6 * middle)
+        stone += (tint.glow - stone) * 0.22 * stream * clear * light
+        for each in fizzes {
+            let bubble = bubble(u * each.grid, v * each.grid, each.start)
+            stone += (tint.deep - stone) * bubble.rim * seen
+            stone += (tint.glow - stone) * bubble.low * seen
+            stone += (white - stone) * bubble.lamp * seen
+        }
+        return stone + (white - stone) * 0.6 * ease(0.6, 1, mirror)
+    }
+
+    /// One bubble at most in each square of a grid: its dark rim, the light it gathers low down, and the lamp in it.
+    private static func bubble(_ across: Float, _ down: Float, _ start: Int) -> (rim: Float, low: Float, lamp: Float) {
+        let column = Int(across.rounded(.down)), row = Int(down.rounded(.down)), n = scatter(column + start, row)
+        guard n % 7 < 4 else { return (0, 0, 0) }
+        let part = Float(n * 71 % 1009) / 1009, size: Float = 0.09 + 0.2 * part * part
+        let x: Float = (across - Float(column) - 0.3 - 0.4 * Float(n) / 1009) / size
+        let y: Float = (down - Float(row) - 0.3 - 0.4 * Float(n * 37 % 1009) / 1009) / size, out = hypot(x, y)
+        let rim: Float = 0.55 * ease(0.55, 0.95, out) * (1 - ease(0.95, 1.03, out))
+        let low: Float = 0.45 * (1 - ease(0.2, 0.8, hypot(x - 0.25, y - 0.4)))
+        return (rim, low, 0.75 * (1 - ease(0.25, 0.9, hypot(x + 0.3, y + 0.35))))
     }
 
     static func luminance(_ c: SIMD3<Float>) -> Float { 0.3 * c.x + 0.59 * c.y + 0.11 * c.z }
