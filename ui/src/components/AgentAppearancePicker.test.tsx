@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AGENT_GEM_CUTS, AGENT_GEM_MARKS, AGENT_GEM_SHAPES, AGENT_GEM_STYLES, AGENT_PALETTE_IDS, GREATSTONE_AGENT_PALETTE_IDS, appearanceForPalette, gemAppearance, gemLook, withAgentPhoto } from "@greatstone/shared";
+import { AGENT_GEM_CUTS, AGENT_GEM_MARKS, AGENT_GEM_SHAPES, AGENT_GEM_STYLES, AGENT_GEM_WEAR, AGENT_PALETTE_IDS, GREATSTONE_AGENT_PALETTE_IDS, appearanceForPalette, gemAppearance, gemLook, withAgentPhoto } from "@greatstone/shared";
 import { AgentAppearanceEditor } from "./AgentAppearanceEditor";
 import { AgentAppearancePicker } from "./AgentAppearancePicker";
 
@@ -108,7 +108,7 @@ describe("AgentAppearancePicker", () => {
     ));
     await act(async () => button("Open").click());
     const legends = [...document.body.querySelectorAll("fieldset > legend")].map((legend) => legend.textContent);
-    expect(legends).toEqual(["Style", "Shape", "Face", "Greatstone", "Classic", "A symbol instead of a face"]);
+    expect(legends).toEqual(["Style", "Shape", "Face", "Wearing", "Greatstone", "Classic", "A symbol instead of a face"]);
     expect(document.body.querySelector('input[aria-label="Character"]')).toBeNull();
     const radios = [...document.body.querySelectorAll<HTMLInputElement>('[data-palette-id] input[type="radio"]')];
     expect(radios).toHaveLength(AGENT_PALETTE_IDS.length);
@@ -129,7 +129,7 @@ describe("AgentAppearancePicker", () => {
       </AgentAppearancePicker>,
     ));
     await act(async () => button("Open").click());
-    expect(document.body.querySelectorAll('[data-option] input[type="radio"]')).toHaveLength(AGENT_GEM_STYLES.length + AGENT_GEM_SHAPES.length + AGENT_GEM_MARKS.length);
+    expect(document.body.querySelectorAll('[data-option] input[type="radio"]')).toHaveLength(AGENT_GEM_STYLES.length + AGENT_GEM_SHAPES.length + AGENT_GEM_MARKS.length + AGENT_GEM_WEAR.length + 1);
     expect(radio("Refined").checked).toBe(true);
     // Opening on a converted look is not a change.
     expect(button("Save look").disabled).toBe(true);
@@ -146,7 +146,7 @@ describe("AgentAppearancePicker", () => {
     expect(onSave).toHaveBeenCalledWith(gemAppearance("gs-tide", "obsidian", "heart"));
   });
 
-  it("offers newer shapes, faces and symbols, except in the flat style", async () => {
+  it("offers newer shapes, faces, symbols and things to wear, except in the flat style", async () => {
     const onSave = vi.fn();
     await act(async () => root.render(
       <AgentAppearancePicker value={gemAppearance("gs-lime")} agentName="Keystone" onSave={onSave}>
@@ -162,11 +162,13 @@ describe("AgentAppearancePicker", () => {
     expect(radio("Brilliant").checked).toBe(true);
     await act(async () => radio("Glass").click());
     await act(async () => radio("Stacked stones").click());
-    await act(async () => radio("Crown").click());
+    await act(async () => radio("Rocket").click());
+    await act(async () => radio("Top hat").click());
+    expect(document.body.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Keystone: Glass stacked stones gem, rocket, top hat, Lime, Greatstone");
     // A symbol takes the face's place.
     expect(radio("Smile").checked).toBe(false);
     await act(async () => button("Save look").click());
-    expect(onSave).toHaveBeenCalledWith(gemLook("gs-lime", "glass", "stack", "crown"));
+    expect(onSave).toHaveBeenCalledWith(gemLook("gs-lime", "glass", "stack", "rocket", "tophat"));
   });
 
   it("takes the person's own picture, says what is wrong with a bad one, and goes back to the gem", async () => {

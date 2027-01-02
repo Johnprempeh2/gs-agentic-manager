@@ -17,13 +17,15 @@ const requestSchema = z.object({
 /**
  * What the file name says besides the pose, which is always last: nothing for
  * cap-v1, `{style}.{cut}` for gem-v1 (the flat drawing) and
- * `{style}.{cut}.{mark}` for gem-v2 (the same gem in 3D).
+ * `{style}.{cut}.{mark}` for gem-v2 (the same gem in 3D), with `.{wears}` after
+ * it when the gem wears something.
  */
-const FILE_PARTS: Record<string, readonly string[]> = { "cap-v1": [], "gem-v1": ["gemStyle", "gemCut"], "gem-v2": ["gemStyle", "gemCut", "mark"] };
+const FILE_PARTS: Record<string, readonly string[]> = { "cap-v1": [], "gem-v1": ["gemStyle", "gemCut"], "gem-v2": ["gemStyle", "gemCut", "mark", "wears"] };
 function parseFile(version: string, file: string) {
-  const values = file.slice(0, -".png".length).split("."), names = FILE_PARTS[version];
-  if (!names || values.length !== names.length + 1) return null;
-  return { pose: values.at(-1), look: Object.fromEntries(names.map((name, i) => [name, values[i]])) };
+  const values = file.slice(0, -".png".length).split("."), pose = values.pop();
+  const names = version === "gem-v2" && values.length === 3 ? FILE_PARTS[version].slice(0, 3) : FILE_PARTS[version];
+  if (!names || values.length !== names.length) return null;
+  return { pose, look: Object.fromEntries(names.map((name, i) => [name, values[i]])) };
 }
 
 /**

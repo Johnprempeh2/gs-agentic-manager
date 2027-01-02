@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { AGENT_GEM_CUTS, agentGemMark, agentPhoto, agentPictureUrl, gemAppearance, resolveAgentAppearance, type AgentAppearance, type AgentAvatarSize, type CharacterState } from "@greatstone/shared";
+import { AGENT_GEM_CUTS, agentGemMark, agentGemWear, agentPhoto, agentPictureUrl, gemAppearance, resolveAgentAppearance, type AgentAppearance, type AgentAvatarSize, type CharacterState } from "@greatstone/shared";
 import { renderGemFrontSvg } from "@greatstone/shared/gem-art";
 import { renderGemSvg } from "@greatstone/shared/gem-avatar";
 import { agentAvatarUrl } from "@/lib/agent-avatar-url";
@@ -32,9 +32,9 @@ export interface AgentAvatarProps {
  */
 export function AgentAvatar({ agent, appearance, size = 24, label, pose = "rest", muted = false, follow, className }: AgentAvatarProps) {
   const identity = resolveAgentAppearance(appearance ?? agent?.appearance, agent?.id);
-  const { paletteId, gemStyle, gemCut } = identity, mark = agentGemMark(identity);
+  const { paletteId, gemStyle, gemCut } = identity, mark = agentGemMark(identity), wears = agentGemWear(identity);
   const prefix = `gem${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
-  const picture = gemStyle === "flat" ? null : agentAvatarUrl({ schemaVersion: 1, characterVersion: "gem-v2", paletteId, gemStyle, gemCut, mark: "none" }, size, 2, "rest", muted);
+  const picture = gemStyle === "flat" ? null : agentAvatarUrl({ schemaVersion: 1, characterVersion: "gem-v2", paletteId, gemStyle, gemCut, mark: "none", wears }, size, 2, "rest", muted);
   const [failed, setFailed] = useState<{ picture: string; times: number; waiting: boolean } | null>(null);
   const [loaded, setLoaded] = useState(false);
   const stone = failed?.waiting && failed.picture === picture ? null : picture;
@@ -54,7 +54,7 @@ export function AgentAvatar({ agent, appearance, size = 24, label, pose = "rest"
         : renderGemSvg(gemAppearance(paletteId, gemStyle, AGENT_GEM_CUTS.find((cut) => cut === gemCut)), size, 1, pose, muted, { idPrefix: prefix, live: true }),
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- identity is a fresh object each render; its fields are the key.
-    [paletteId, gemStyle, gemCut, mark, size, pose, muted, prefix, stone],
+    [paletteId, gemStyle, gemCut, mark, wears, size, pose, muted, prefix, stone],
   );
   const ref = useRef<HTMLSpanElement>(null);
   const following = follow ?? size >= 24;

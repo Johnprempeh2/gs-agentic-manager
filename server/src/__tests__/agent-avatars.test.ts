@@ -8,7 +8,7 @@ import path from "node:path";
 import express from "express";
 import type { Server } from "node:http";
 import sharp from "sharp";
-import { AGENT_GEM_SHAPES, AGENT_PALETTE_IDS, appearanceForPalette, gemAppearance, gemLook } from "@greatstone/shared";
+import { AGENT_GEM_SHAPES, AGENT_GEM_WEAR, AGENT_PALETTE_IDS, appearanceForPalette, gemAppearance, gemLook } from "@greatstone/shared";
 import { createLocalDiskStorageProvider } from "../storage/local-disk-provider.js";
 import { createAgentAvatarService, avatarCacheKey, type AgentAvatarRequest } from "../services/agent-avatars.js";
 import { createAgentAvatarPool } from "../services/agent-avatar-pool.js";
@@ -172,6 +172,25 @@ describe("on-demand agent avatars", () => {
     expect(render).toHaveBeenLastCalledWith(expect.objectContaining({ muted: true }));
     for (const bad of ["gs-orchid/glass.stack.working.png", "gs-orchid/flat.heart.face.rest.png", "gs-orchid/glass.stack.skull.rest.png", "gs-orchid/glass.stack.mail.rest", "no-such/glass.stack.mail.rest.png"]) {
       const invalid = await fetch(`${base}/gem-v2/${bad}`); expect(invalid.status, bad).toBe(400); await invalid.text();
+    }
+  }, 30_000);
+  it("puts something to wear on the stone and serves it by name", async () => {
+    const pool = createAgentAvatarPool(2); cleanups.push(() => pool.close());
+    const pixels = async (look: ReturnType<typeof gemLook>) => (await sharp(await pool.render({ ...request, appearance: look, size: 48 })).raw().toBuffer());
+    const bare = await pixels(gemLook("gs-lime", "refined", "stack", "grin"));
+    const drawn = await Promise.all(AGENT_GEM_WEAR.map(wears => pixels(gemLook("gs-lime", "refined", "stack", "grin", wears))));
+    expect(new Set([bare, ...drawn].map(data => data.toString("base64"))).size).toBe(AGENT_GEM_WEAR.length + 1);
+    // Nothing touches the sides of the picture.
+    for (const [i, data] of drawn.entries()) for (let y = 0; y < 96; y++) expect([data[y * 96 * 4 + 3], data[(y * 96 + 95) * 4 + 3]], AGENT_GEM_WEAR[i]).toEqual([0, 0]);
+
+    const look = gemLook("gs-orchid", "glass", "heart", "face", "headphones"), render = vi.fn(async () => Buffer.from("png-bytes"));
+    expect(avatarCacheKey({ ...request, appearance: look })).toBe("generated-agent-avatars/gem-v2/gs-orchid/glass/heart/face/headphones/rest-24-2.png");
+    const base = (await serve(createAgentAvatarService(await storage(), render))).replace("/cap-v1/arctic-blue/rest.png", "");
+    const served = await fetch(`${base}/gem-v2/gs-orchid/glass.heart.face.headphones.rest.png?size=48`);
+    expect(served.status).toBe(200); await served.arrayBuffer();
+    expect(render).toHaveBeenCalledWith(expect.objectContaining({ appearance: look }));
+    for (const bad of ["gem-v2/gs-orchid/glass.heart.face.teapot.rest.png", "gem-v1/gs-orchid/glass.heart.headphones.rest.png", "gem-v2/gs-orchid/glass.heart.face.crown.crown.rest.png"]) {
+      const invalid = await fetch(`${base}/${bad}`); expect(invalid.status, bad).toBe(400); await invalid.text();
     }
   }, 30_000);
   it("serves public images with content ETags and validates the finite request space", async () => {

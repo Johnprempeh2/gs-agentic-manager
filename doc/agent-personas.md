@@ -31,6 +31,10 @@ colours. Two versions are stored:
 `galaxy` change the stone itself (`gem-art.ts`), in the palette's colours; an
 older instance refuses them.
 
+`gem-v2` may also have `wears`, one of `AGENT_GEM_WEAR`: a hat, a cap, a crown or
+headphones. The stone is then a little smaller, and `SEATS` in `gem-art.ts` says
+where each shape wears it. The flat style wears nothing.
+
 `gem-v2` may also have `photo`: the id of a PNG, JPEG, WebP or GIF in the
 company's own assets, shown instead of the gem. `Agent.avatarUrl` is then
 `/api/assets/<id>/content`, which needs a sign-in. Alerts, connected chat tools
@@ -39,12 +43,14 @@ photo cannot be loaded. The website crops and shrinks a photo before it uploads
 it.
 
 `GET /api/agent-avatars/gem-v2/<palette>/<style>.<cut>.<mark>.<pose>.png` is the
-3D gem, for both versions. The flat style keeps
+3D gem, for both versions; `.<wears>` comes before the pose when it wears something. The flat style keeps
 `/gem-v1/<palette>/flat.<cut>.<pose>.png` and its own drawing.
 
 The light in each shape is traced once, by `ios/scripts/bake-gems.swift`, into
 `server/src/gem-assets/<shape>.gem` (light, lean, shine and alpha, 512 x 512).
-`packages/shared/src/gem-art.ts` colours it. The iPhone app does the same with
+`ios/scripts/bake-hats.swift` does the same for what a gem wears, in
+`wear-<name>.hat` (light, material, shine, alpha and the shadow on the stone).
+`packages/shared/src/gem-art.ts` colours both. The iPhone app does the same with
 `GemArt.swift`: keep the two alike. The website shows the server's stone with
 `mark` `none` and draws the face or symbol on top, so that it can follow the
 pointer. `node scripts/sync-agent-gem-symbols.mjs` writes the symbols.

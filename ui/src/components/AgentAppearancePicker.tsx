@@ -7,11 +7,14 @@ import {
   AGENT_GEM_SHAPES,
   AGENT_GEM_STYLES,
   AGENT_GEM_STYLE_LABELS,
+  AGENT_GEM_WEAR,
+  AGENT_GEM_WEAR_LABELS,
   AGENT_PALETTE_GROUPS,
   AGENT_ICON_NAMES,
   agentAppearanceEquals,
   agentGemMark,
   agentGemMarkLabel,
+  agentGemWear,
   agentPhoto,
   agentPaletteLabel,
   gemAppearance,
@@ -25,6 +28,7 @@ import {
   type AgentGemMark,
   type AgentGemShape,
   type AgentGemStyle,
+  type AgentGemWear,
   type AgentIconName,
   type AgentPaletteId,
   type GemAgentAppearance,
@@ -139,7 +143,8 @@ export function agentAppearanceDescription(appearance: AgentAppearance) {
   const gem = toGemAppearance(appearance);
   if (agentPhoto(gem)) return "Your own picture";
   const mark = agentGemMark(gem), front = mark === "face" ? "" : `, ${agentGemMarkLabel(mark).toLowerCase()}`;
-  return `${AGENT_GEM_STYLE_LABELS[gem.gemStyle]} ${AGENT_GEM_CUT_LABELS[gem.gemCut].toLowerCase()} gem${front}, ${agentPaletteDescription(gem.paletteId)}`;
+  const wears = agentGemWear(gem), worn = wears ? `, ${AGENT_GEM_WEAR_LABELS[wears].toLowerCase()}` : "";
+  return `${AGENT_GEM_STYLE_LABELS[gem.gemStyle]} ${AGENT_GEM_CUT_LABELS[gem.gemCut].toLowerCase()} gem${front}${worn}, ${agentPaletteDescription(gem.paletteId)}`;
 }
 
 function SymbolTile({ name }: { name: AgentIconName }) {
@@ -179,8 +184,11 @@ export function AgentAppearancePicker({ value, agentName, onSave, onUpload, chil
   // Choosing anything about the gem puts the gem back in place of a photo.
   const gem = withAgentPhoto(draft);
   const mark = agentGemMark(draft), flat = draft.gemStyle === "flat";
-  const look = (part: { style?: AgentGemStyle; shape?: AgentGemShape; mark?: AgentGemMark }) =>
-    gemLook(draft.paletteId, part.style ?? draft.gemStyle, part.shape ?? draft.gemCut, part.mark ?? mark);
+  const wears = agentGemWear(draft) ?? "nothing";
+  const look = (part: { style?: AgentGemStyle; shape?: AgentGemShape; mark?: AgentGemMark; wears?: AgentGemWear | "nothing" }) => {
+    const worn = part.wears ?? wears;
+    return gemLook(draft.paletteId, part.style ?? draft.gemStyle, part.shape ?? draft.gemCut, part.mark ?? mark, worn === "nothing" ? undefined : worn);
+  };
   const marks = { value: mark, label: agentGemMarkLabel, onChange: (next: AgentGemMark) => setDraft(look({ mark: next })), columns: "grid-cols-7", disabled: saving };
 
   function handleOpenChange(next: boolean) {
@@ -277,6 +285,10 @@ export function AgentAppearancePicker({ value, agentName, onSave, onUpload, chil
           />
           {flat ? null : (
             <ChoiceGrid<AgentGemMark> legend="Face" options={[...AGENT_GEM_FACES, "none"]} {...marks} preview={(face) => <AgentAvatar appearance={look({ mark: face })} size={32} />} />
+          )}
+          {flat ? null : (
+            <ChoiceGrid<AgentGemWear | "nothing"> legend="Wearing" options={["nothing", ...AGENT_GEM_WEAR]} value={wears} label={(item) => item === "nothing" ? "Nothing" : AGENT_GEM_WEAR_LABELS[item]}
+              preview={(item) => <AgentAvatar appearance={look({ wears: item })} size={48} />} onChange={(item) => setDraft(look({ wears: item }))} columns="grid-cols-3" disabled={saving} showLabels />
           )}
           <AgentPaletteGrid value={draft.paletteId} onChange={(paletteId) => setDraft(withAgentPalette(gem, paletteId))} disabled={saving} look={gem} />
           {flat ? null : (

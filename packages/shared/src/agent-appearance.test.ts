@@ -4,10 +4,10 @@ import {
   AGENT_PALETTE_GROUPS, AGENT_PALETTE_IDS, GREATSTONE_AGENT_PALETTE_IDS, LEGACY_AGENT_PALETTE_IDS, agentAppearanceSchema,
   agentPaletteLabel, appearanceForPalette, isGreatstoneAgentPalette, legacyAgentAppearance, randomAgentAppearance,
   resolveAgentAppearance, agentAvatarUrl, AGENT_GEM_CUTS, AGENT_GEM_STYLES, CHARACTER_STATES, agentAppearanceEquals, defaultGemCut, toGemAppearance,
-  gemAppearance, withAgentPalette, gemLook, agentPhoto, agentPictureUrl, withAgentPhoto, agentGemMarkLabel, AGENT_GEM_FACES, AGENT_GEM_MARKS, AGENT_GEM_SHAPES,
+  gemAppearance, withAgentPalette, gemLook, agentPhoto, agentPictureUrl, withAgentPhoto, agentGemMarkLabel, AGENT_GEM_FACES, AGENT_GEM_MARKS, AGENT_GEM_SHAPES, AGENT_GEM_WEAR, agentGemWear,
   characterStateForAgent,
 } from "./agent-appearance.js";
-import { GEM_MAP_SIDE, colourGem, renderGem3dSvg, renderGemFrontSvg } from "./gem-art.js";
+import { GEM_MAP_SIDE, colourGem, colourWear, renderGem3dSvg, renderGemFrontSvg, wearBox } from "./gem-art.js";
 import { renderGemSvg } from "./gem-avatar.js";
 import { CAP_V1_COLORS } from "./cliplab/palette-tokens.js";
 import { renderAgentSvg } from "./cliplab/static.js";
@@ -141,6 +141,36 @@ describe("gem avatars", () => {
     expect(agentAppearanceEquals(gemAppearance("gs-tide"), { schemaVersion: 1, characterVersion: "gem-v2", paletteId: "gs-tide", gemStyle: "refined", gemCut: "brilliant", mark: "face" })).toBe(true);
     expect(agentAppearanceEquals(gemAppearance("gs-tide"), gemLook("gs-tide", "refined", "brilliant", "wink"))).toBe(false);
     expect([agentGemMarkLabel("face"), agentGemMarkLabel("shades"), agentGemMarkLabel("git-branch")]).toEqual(["Smile", "Sunglasses", "Git branch"]);
+  });
+  it("stores what a gem wears, and keeps it under a photo", () => {
+    const look = gemLook("gs-tide", "refined", "round", "face", "crown");
+    expect(look).toEqual({ schemaVersion: 1, characterVersion: "gem-v2", paletteId: "gs-tide", gemStyle: "refined", gemCut: "round", mark: "face", wears: "crown" });
+    expect(agentAppearanceSchema.parse(look)).toEqual(look);
+    expect(agentAppearanceSchema.safeParse({ ...look, wears: "monocle" }).success).toBe(false);
+    expect(agentAvatarUrl(look, 96)).toBe("/api/agent-avatars/gem-v2/gs-tide/refined.round.face.crown.rest.png?size=96&scale=1");
+    expect(agentAppearanceEquals(look, gemAppearance("gs-tide", "refined", "round"))).toBe(false);
+    const photo = withAgentPhoto(look as Exclude<typeof look, { characterVersion: "cap-v1" }>, "5f0f3a52-4c8e-4d57-9f2d-0c6a8f6b1f11");
+    expect([agentGemWear(photo), withAgentPhoto(photo)]).toEqual(["crown", look]);
+    expect(gemLook("gs-tide", "flat", "round", "face", "crown")).toEqual(gemAppearance("gs-tide", "flat", "round"));
+  });
+  it("has room for everything on every shape, and moves the face with its stone", () => {
+    expect(wearBox(gemAppearance("gs-lime"))).toBeNull();
+    for (const shape of AGENT_GEM_SHAPES) for (const wears of AGENT_GEM_WEAR) {
+      const look = gemLook("gs-lime", "badge", shape, "face", wears), box = wearBox(look)!;
+      expect([box.x >= 0, box.x + box.width <= 100, box.width <= 100, box.height <= 100], `${shape} ${wears}`).toEqual([true, true, true, true]);
+      for (const svg of [renderGem3dSvg(look, 48, 2, "rest", false, "data:,"), renderGemFrontSvg(look, 48, "rest", false)]) {
+        expect(svg).toContain("scale(0.9)");
+        expect(svg, `${shape} ${wears}`).not.toMatch(/NaN|undefined/);
+      }
+    }
+    // Lit, unlit and shadow: a crown is gold with its second colour from the gem.
+    const plane = GEM_MAP_SIDE ** 2, map = new Uint8Array(plane * 5);
+    map.fill(170, 0, plane); map.fill(255, plane + 1, plane + 2); map.fill(255, plane * 3, plane * 3 + 2); map.fill(200, plane * 4);
+    const { wear, shadow } = colourWear(map, gemLook("gs-tide", "refined", "round", "face", "crown"));
+    expect(wear[0]).toBeGreaterThan(wear[2]! * 2);
+    expect(wear[6]).toBeGreaterThan(wear[4]!);
+    expect([wear[3], wear[11], shadow[3], shadow[0]]).toEqual([255, 0, 100, 0]);
+    expect(() => colourWear(map, gemAppearance("gs-lime"))).toThrow();
   });
   it("never gives an agent without a saved look one of the newer shapes", () => {
     // The fallback cut is a hash over AGENT_GEM_CUTS: adding to that list would reshape those agents.
