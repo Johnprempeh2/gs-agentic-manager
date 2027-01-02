@@ -140,7 +140,7 @@ struct PutOffRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint("Opens the task")
-            BringBackButton(title: row.task.title, isWorking: isWorking, action: onBringBack)
+            BringBackButton(title: row.task.listTitle, isWorking: isWorking, action: onBringBack)
         }
     }
 }

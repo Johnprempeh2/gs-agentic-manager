@@ -162,6 +162,8 @@ struct RunTimeline: Equatable, Sendable {
     }
 
     private mutating func add(_ kind: RunItem.Kind, _ event: RunEvent) {
+        // The agent's side and the server's both write that a run ended.
+        if case .status = kind, raw.last?.kind == kind { return }
         upsert("seq:\(event.seq)", at: event.createdAt) { $0 = kind }
     }
 
@@ -181,7 +183,7 @@ struct RunTimeline: Equatable, Sendable {
             let name = event.payload?["toolName"]?.string ?? message ?? "Tool"
             add(.tool(.init(name: name, input: event.payload?["input"], done: true)), event)
         } else if type == "lifecycle" || type == "adapter.invoke" {
-            if let message { add(.status(message), event) }
+            if let note = message.flatMap(RunWords.note) { add(.status(note), event) }
         } else if Self.quiet(type) {
             return
         } else {
@@ -263,17 +265,17 @@ struct RunTimeline: Equatable, Sendable {
         let summary = payload["summary"]?.string?.nonEmpty ?? payload["message"]?.string?.nonEmpty ?? event.message?.nonEmpty
         switch type {
         case "provider.notice.recorded":
-            add(payload["severity"]?.string == "error" ? .error(summary ?? "Provider notice") : .status(summary ?? "Provider notice"), event)
+            add(payload["severity"]?.string == "error" ? .error(summary ?? "The AI service reported a problem") : .status(summary ?? "A note from the AI service"), event)
         case "turn.failed", "session.failed":
-            add(.error(payload["error"]?["message"]?.string ?? summary ?? "The run hit an error"), event)
+            add(.error(payload["error"]?["message"]?.string ?? summary ?? "Something went wrong"), event)
         case "turn.interrupted", "turn.cancelled":
             add(.status(type == "turn.cancelled" ? "Stopped" : "Interrupted"), event)
         case "run.result.accepted":
             add(.status(summary ?? "Reported its result"), event)
         case "runtime_request.created":
-            add(.status("Waiting for approval: " + ((payload["request"] ?? payload)["prompt"]?.string ?? "a runtime request")), event)
+            add(.status("Waiting for approval" + ((payload["request"] ?? payload)["prompt"]?.string.map { ": \($0)" } ?? "")), event)
         case "run.terminal":
-            add(.status("Run " + (payload["runTerminalState"]?.string ?? "ended")), event)
+            add(.status(RunWords.note("run " + (payload["runTerminalState"]?.string ?? "ended")) ?? "Ended"), event)
         default:
             if !Self.quiet(type) { add(.other(type: type, message: summary), event) }
         }
@@ -341,14 +343,14 @@ struct RunTimeline: Equatable, Sendable {
                 current = .tool(tool)
             }
         case "acpx.session":
-            logRow(.status("Session started"), id, at)
+            break // The run's own "Started" says it.
         case "acpx.status":
             // Bare context counters and tags are plumbing; a status with words shows.
             if let text = event["text"]?.string?.nonEmpty { logRow(.status(text), id, at) }
         case "acpx.result":
             logRow(.status("Finished its turn"), id, at)
         case "acpx.error":
-            logRow(.error(event["message"]?.string?.nonEmpty ?? event["stopReason"]?.string?.nonEmpty ?? "The run hit an error"), id, at)
+            logRow(.error(event["message"]?.string?.nonEmpty ?? event["stopReason"]?.string?.nonEmpty ?? "Something went wrong"), id, at)
         default:
             return
         }
@@ -839,7 +841,7 @@ enum DemoWatch {
     nonisolated(unsafe) private static let script: [Step] = {
         let parts = plan.split(separator: "\n\n", maxSplits: 2).map(String.init)
         return [
-            Step(at: 0, type: "lifecycle", payload: [:], legacy: true, message: "Run started: assigned GRE-4240"),
+            Step(at: 0, type: "lifecycle", payload: [:], legacy: true, message: "run started"),
             message(0.6, "m1", "I'll start with the team review from December and the open roles, then draft the Q1 plan."),
             exec(2, "e1", "gsam issues list --assignee everest --status in_progress"),
             exec(3.4, "e1", "gsam issues list --assignee everest --status in_progress", output: "GRE-4240  Plan the Q1 hiring for the agent team\nGRE-4241  Review the new board header with Mica"),

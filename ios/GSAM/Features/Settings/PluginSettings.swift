@@ -133,7 +133,7 @@ struct PluginsView: View {
                     } header: {
                         Text("Installed")
                     } footer: {
-                        Text("Plugins are new and may still change.")
+                        Text("A plugin adds something to GSAM, such as a tool for your agents. Plugins are new and may still change.")
                     }
                     let ready = loaded.bundled.filter { item in !loaded.installed.contains { $0.packageName == item.packageName } }
                     SettingsSection("Comes with GSAM") {
@@ -151,7 +151,7 @@ struct PluginsView: View {
                         SettingsExactField(title: "npm package name", text: $package)
                         let name = package.trimmingCharacters(in: .whitespacesAndNewlines)
                         SettingsActionButton(title: "Install from npm", runner: runner, question: "Install \(name)?",
-                                             message: "Downloads the latest version of the npm package \(name) and runs its code on the server, with access to your companies' data. Only install one you trust.", sensitive: true) {
+                                             message: "Downloads the latest version of \(name) from npm, a public library of programs, and runs its code on the server, with access to your companies' data. Only install one you trust.", sensitive: true) {
                             try await client.installPlugin(name, isLocalPath: false)
                             package = ""
                             await reload()

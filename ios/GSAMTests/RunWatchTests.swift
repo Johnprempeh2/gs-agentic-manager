@@ -28,7 +28,7 @@ import Testing
 
     @Test func decodesEachEventTypeAndKeepsUnknownOnesAsGenericRows() throws {
         let events = try decode("[" + [
-            Self.row(1, "lifecycle", message: "Run started"),
+            Self.row(1, "lifecycle", message: "run started"),
             Self.row(2, "item.delta", prp: #"{"item":{"id":"m1","type":"agent_message","text":"Hello "}}"#),
             Self.row(3, "item.delta", prp: #"{"item":{"id":"m1","type":"agent_message","text":"John"}}"#),
             Self.row(4, "item.started", prp: #"{"item":{"id":"t1","type":"tool_use","name":"Read","input":{"file_path":"/a/b/c/d.md"}}}"#),
@@ -50,7 +50,7 @@ import Testing
         timeline.apply(events)
         let kinds = timeline.items.map(\.kind)
         #expect(kinds == [
-            .status("Run started"),
+            .status("Started"),
             .text("Hello John"),
             .tool(.init(name: "Read", input: .object(["file_path": .string("/a/b/c/d.md")]), output: "file text", done: true)),
             .tool(.init(name: "Bash", input: .object(["command": .string("pnpm test")]), output: "1 failed", failed: true, done: true)),
@@ -61,6 +61,36 @@ import Testing
             .status("Plan drafted"),
             .other(type: "something.new", message: "A future event"),
         ])
+    }
+
+    /// What the server writes for itself reads as a sentence, or stays away.
+    @Test func theServersNotesReadAsSentences() throws {
+        let told: [(String, String?)] = [
+            ("run started", "Started"), ("run succeeded", "Finished"), ("run timed_out", "Ran out of time"),
+            ("adapter invocation", nil), ("prestart 1240ms: workspace_scope 300, secrets 12", nil), ("run scratch cleaned", nil),
+            ("stopped 2 leftover processes the run started", nil),
+            ("Bounded retry exhausted after 3 scheduled attempts; no further automatic retry will be queued", "Tried enough times. It does not try again by itself."),
+            ("Reused existing continuation retry 1/2", "Tries again soon (try 1 of 2)"),
+            ("Run ended without an issue comment; queued one follow-up wake to require a comment", "Ended without a report, so it is asked for one"),
+            ("Run ended without an issue comment after one retry; no further comment wake will be queued", "Ended without a report"),
+            ("Deferred: workspace busy. Retry 2 scheduled; the run waits for the workspace to free.", "Waits until its place to work is free"),
+            ("Deferred: workspace busy. No retry could be scheduled; releasing the issue for other runs.", "Could not start, because its place to work is in use"),
+            // Not in the list: only the code and the ids go.
+            ("waits for the shared plan", "Waits for the shared plan"),
+        ]
+        for (note, words) in told { #expect(RunWords.note(note) == words, "\(note)") }
+        let again = try #require(RunWords.note("Scheduled bounded retry 1/3 for 2027-01-02T15:40:00.000Z"))
+        #expect(again.hasPrefix("Tries again on ") && again.hasSuffix(" (try 1 of 3)"))
+        #expect(!again.contains("2027-01-02T") && !again.contains("Z"))
+        #expect(RunWords.kind("review_handoff.created") == "Review handoff created")
+
+        // Both sides say that it ended: once is enough.
+        var timeline = RunTimeline()
+        timeline.apply(try decode("[" + [
+            Self.row(1, "run.terminal", prp: #"{"runTerminalState":"succeeded"}"#), Self.row(2, "adapter.invoke", message: "adapter invocation"),
+            Self.row(3, "lifecycle", message: "run succeeded"),
+        ].joined(separator: ",") + "]"))
+        #expect(timeline.items.map(\.kind) == [.status("Finished")])
     }
 
     @Test func completedMessageReplacesItsStreamedDeltas() throws {
@@ -80,7 +110,7 @@ import Testing
 
     @Test func pollingAppendsOnlyNewEventsAndStopsWhenTheRunFinishes() async throws {
         transport.on("/heartbeat-runs/r1/events",
-                     .init(body: "[" + Self.row(1, "lifecycle", message: "Run started") + "," + Self.row(2, "assistant", payload: #"{"content":"Reading"}"#) + "]"),
+                     .init(body: "[" + Self.row(1, "lifecycle", message: "run started") + "," + Self.row(2, "assistant", payload: #"{"content":"Reading"}"#) + "]"),
                      .init(body: "[" + Self.row(3, "assistant", payload: #"{"content":"Done"}"#) + "]"),
                      .init(body: "[]"))
         transport.on("GET /api/heartbeat-runs/r1", .init(body: Self.run("running")), .init(body: Self.run("succeeded")))
@@ -90,7 +120,7 @@ import Testing
         await model.watch(every: .milliseconds(1))
 
         #expect(model.phase == .watching)
-        #expect(model.timeline.items.map(\.kind) == [.status("Run started"), .text("Reading"), .text("Done")])
+        #expect(model.timeline.items.map(\.kind) == [.status("Started"), .text("Reading"), .text("Done")])
         #expect(model.run?.run.status == "succeeded")
         #expect(model.isLive == false)
         #expect(model.run?.statusMessage == "Editing the plan")

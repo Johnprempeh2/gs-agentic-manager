@@ -141,7 +141,7 @@ import Testing
 
     @Test func installingSaysExactlyWhat() {
         let package = AdapterInstall(package: " @maker/adapter ", version: "1.2.0")
-        #expect(package.valid && package.message.contains("version 1.2.0 of the npm package @maker/adapter"))
+        #expect(package.valid && package.message.contains("version 1.2.0 of @maker/adapter"))
         for wrong in ["", "../x", "a b", "x; rm", "--flag", "@-x/y", "https://x.example/a.tgz"] { #expect(!AdapterInstall(package: wrong).valid, "\(wrong)") }
         #expect(AdapterInstall(package: "/opt/adapter", isPath: true).valid && !AdapterInstall(package: "adapter", isPath: true).valid)
     }

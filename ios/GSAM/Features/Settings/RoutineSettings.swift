@@ -165,7 +165,7 @@ struct Routine: Decodable, Identifiable, Sendable {
     /// "Everest · Every day at 09:00 · next 24 Dec at 09:00".
     func summary(agent: String?) -> String {
         let on = schedules.filter(\.enabled)
-        let when = on.isEmpty ? (triggers.contains { $0.kind == "webhook" && $0.enabled } ? "When a webhook calls it" : "Only when you start it")
+        let when = on.isEmpty ? (triggers.contains { $0.kind == "webhook" && $0.enabled } ? "When another app starts it" : "Only when you start it")
             : on.count > 1 ? "\(on.count) times set" : RoutineSchedule(cron: on[0].cronExpression ?? "").words
         let next = status == "active" ? on.compactMap(\.nextRunAt).min() : nil
         // An agent whose name did not load is left out: "No agent" is a routine with nobody on it.
@@ -465,7 +465,7 @@ private struct RoutineForm: View {
             }
             Toggle("On", isOn: $editor.draft.on)
         } footer: {
-            if loaded.saved?.triggers.contains(where: { $0.kind == "webhook" }) == true { Text("Another app can also start this one with a webhook.") }
+            if loaded.saved?.triggers.contains(where: { $0.kind == "webhook" }) == true { Text("Another app can also start this one.") }
         }
     }
 

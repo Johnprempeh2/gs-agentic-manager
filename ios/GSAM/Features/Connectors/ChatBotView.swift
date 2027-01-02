@@ -337,7 +337,7 @@ struct ChatBotSettings: View {
                 toggle("Direct messages", "People may write to the bot privately.", bot?.allowDirectMessages, "allowDirectMessages")
                 if model.provider == "imessage-photon", bot?.photonAllocation != "shared" { toggle("Group chats", "Each group also has its own switch, once the bot is in it. Everyone there sees its answers.", bot?.allowGroupChats, "allowGroupChats") }
                 if model.provider == "microsoft-teams" { toggle("Group chats", "In group chats where the app is installed.", bot?.allowGroupChats, "allowGroupChats") }
-                toggle("People GSAM does not know", "Guests whose work runs only in a sandbox. Without one, the bot turns them away.", bot?.allowUnlinkedPeople, "allowUnlinkedPeople")
+                toggle("People GSAM does not know", "Guests. Their work runs in a sandbox, a separate place, and nowhere else. With none set up, the bot turns them away.", bot?.allowUnlinkedPeople, "allowUnlinkedPeople")
             } header: { Text("Who may write to it") } footer: {
                 if bot?.photonAllocation == "shared" { Text("A shared Photon project takes private messages only, from people you added on its Users page.") }
             } }

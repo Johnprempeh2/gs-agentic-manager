@@ -64,6 +64,13 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 287...287, date: "2027-01-02", headline: "Watch it work, in plain words",
+              changes: [
+                  "Watch it work says what happens in words for people, such as “Tries again on 2 Jan at 15:40 (try 1 of 3)”. Notes that only help programmers stay away.",
+                  "It says once that an agent has finished, not twice.",
+                  "The pages for adapters and plugins say what these are. Mail, chat bots and routines explain their choices in simpler words.",
+              ],
+              tags: [.team, .settings], tryIt: nil),
         Build(builds: 286...286, date: "2027-01-02", headline: "Long questions are easier to read",
               changes: [
                   "When an agent asks in one long block, the app shows it in short paragraphs, with the question in bold.",

@@ -306,7 +306,7 @@ struct AgentMailSetup: View {
                         Text("Live connection").tag("websocket")
                         Text("Webhook").tag("webhook")
                     }
-                    Text("A webhook needs a server with a public HTTPS address. The live connection works everywhere.").font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
+                    Text("Not sure? Keep Live connection: it works everywhere. Webhook needs a server with its own public web address (https).").font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
                 }
             }
             MailSafety()

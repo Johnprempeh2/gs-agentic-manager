@@ -34,7 +34,7 @@ struct AdapterInstall: Equatable {
     }
 
     var message: String {
-        (isPath ? "Loads the adapter in the server's folder \(name)." : "Downloads \(tag.isEmpty ? "the latest version" : "version \(tag)") of the npm package \(name).")
+        (isPath ? "Adds what is in the folder \(name) on the server." : "Downloads \(tag.isEmpty ? "the latest version" : "version \(tag)") of \(name) from npm, a public library of programs.")
             + " Its code runs on the server, with your agents' work and keys. Only add one you trust."
     }
 
@@ -85,7 +85,7 @@ struct AdaptersView: View {
                     } header: {
                         Text("Comes with GSAM")
                     } footer: {
-                        Text("Off hides it when you hire or edit an agent. Agents already on it carry on.")
+                        Text("An adapter lets your agents work with an AI program, such as Claude or Codex. Off hides it when you hire or edit an agent. Agents already on it carry on.")
                     }
                     add(client, reload)
                 }
@@ -134,7 +134,7 @@ struct AdaptersView: View {
             }
             if adapter.isLocalPath != true {
                 SettingsActionButton(title: "Update \(adapter.title)", runner: runner, question: "Update \(adapter.title)?",
-                                     message: "Downloads the latest version of the npm package \(adapter.packageName ?? adapter.type) and runs it on the server. \(Self.use(adapter.type, uses))", sensitive: true) {
+                                     message: "Downloads the latest version of \(adapter.packageName ?? adapter.type) and runs it on the server. \(Self.use(adapter.type, uses))", sensitive: true) {
                     try await client.updateAdapter(adapter.type)
                     await reload()
                 }

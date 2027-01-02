@@ -486,8 +486,8 @@ private struct OtherRow: View {
                 .foregroundStyle(GS.mutedForeground)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(type)
-                    .font(.system(.caption, design: .monospaced).weight(.semibold))
+                Text(RunWords.kind(type))
+                    .font(GS.font(.caption, .semibold))
                     .foregroundStyle(GS.mutedForeground)
                 if let message {
                     Text(message)

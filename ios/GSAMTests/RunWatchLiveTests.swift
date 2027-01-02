@@ -73,7 +73,6 @@ import Testing
         apply(lines.map { Self.row($0) }.joined() + Self.row("[gsam] ACPX child stderr tail:\nTOKEN=abc\n", stream: "stderr"), to: &timeline)
 
         #expect(timeline.items.map(\.kind) == [
-            .status("Session started"),
             .text("Let me look."),
             .tool(.init(name: "read", input: .string("read README.md"), output: "ok", done: true)),
             .tool(.init(name: "Terminal", input: .object(["command": .string("pnpm test")]), output: "1 failed", failed: true, done: true)),
@@ -82,7 +81,7 @@ import Testing
             .error("Model overloaded"),
             .status("Finished its turn"),
         ])
-        #expect(timeline.items[2].at == ISO8601.parse("2026-12-18T10:00:05.000Z"))
+        #expect(timeline.items[1].at == ISO8601.parse("2026-12-18T10:00:05.000Z"))
     }
 
     @Test func rowsAndLinesSplitAcrossPagesJoinUp() {
