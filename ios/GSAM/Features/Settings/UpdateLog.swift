@@ -64,6 +64,15 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 258...258, date: "2027-01-02", headline: "Start anything from Search",
+              changes: [
+                  "Type \"new\" in Search to start a project, a session, a client or a goal, as well as a task or a message. Once it is made, its page opens.",
+                  "Search finds Intelligence and Team view by name, and by words such as news, rankings or map.",
+                  "More words find the right setting: upgrade or cancel for your plan, avatar or gem for your profile, Google or Outlook for Connectors.",
+                  "Clear a search and the keyboard comes up, ready for the next one. Before, you had to tap the box again.",
+                  "When your role does not let you make or change something, the app says so, and whom to ask. It used to say your login cannot see this.",
+              ],
+              tags: [.workspace, .fixes], tryIt: .search),
         Build(builds: 257...257, date: "2027-01-02", headline: "Make a task from a tool, and calmer first steps",
               changes: [
                   "In Intelligence, each tool has Make it a task, like every story. The task starts with what the tool does, what it costs and its address.",

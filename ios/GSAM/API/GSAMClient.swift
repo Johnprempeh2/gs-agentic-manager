@@ -61,7 +61,7 @@ enum GSAMError: Error, Equatable, LocalizedError {
     case cannotReach
     /// The token is missing, expired or revoked.
     case signedOut
-    /// Signed in, but this login may not see that company or item.
+    /// Signed in, but this login may not see that company or item, or may not change it.
     case forbidden
     case server(status: Int, message: String?)
     case unreadableResponse
@@ -73,7 +73,7 @@ enum GSAMError: Error, Equatable, LocalizedError {
         case .signedOut:
             "Your GSAM sign-in has ended. Sign in again."
         case .forbidden:
-            "Your GSAM login cannot see this."
+            "Your role does not allow this. Ask an owner or admin."
         case let .server(status, message):
             message.map { "GSAM said: \($0)" }
                 ?? (Self.away.contains(status) ? "GSAM is not answering. It may be starting again after an update. Try again in a minute."
@@ -578,7 +578,7 @@ struct GSAMClient: Sendable {
         case 401:
             throw GSAMError.signedOut
         case 403:
-            // A live release asks for the password in a browser: say so, not "cannot see this".
+            // A live release asks for the password in a browser: say so, not "your role".
             // The same for the money and operator rules, whose reason says what to do.
             if let body = try? JSONDecoder().decode(ErrorBody.self, from: data), let code = body.code, explainedRefusals.contains(code) {
                 throw GSAMError.server(status: 403, message: body.error)
