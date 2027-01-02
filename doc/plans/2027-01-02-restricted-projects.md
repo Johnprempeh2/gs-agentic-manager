@@ -70,8 +70,10 @@ therefore also follows where it runs (`agentRunProjectViewer`):
 - An agent key used with no run, or naming a run that is not its own, gets the
   agent rule as well as the person's, so leaving the run out opens nothing.
 - Nobody can place work where they cannot see: creating or moving a task into
-  a restricted project (or under a task in one), and creating or moving a
-  routine there, answer like a missing project. Without this an agent could
+  a restricted project (or under a task in one), a child task, and a routine's
+  create, update, manual run (including a project override) and revision
+  restore (checked against the saved revision) answer like a missing project.
+  Accepting an agent's suggested tasks checks the person accepting. Without this an agent could
   move its own task into the project and then qualify as working on it.
 - The routines list leaves out routines in projects the requester cannot see.
 

@@ -256,6 +256,26 @@ export async function hiddenProjectIdsFor(
   return new Set(rows.map((row) => row.id));
 }
 
+/** Restricted projects hidden from a company member, checking their role (leadership sees all). */
+export async function hiddenProjectIdsForMember(
+  db: Pick<Db, "select">,
+  companyId: string,
+  userId: string | null | undefined,
+): Promise<Set<string>> {
+  if (!userId) return new Set();
+  const [membership] = await db
+    .select({ role: companyMemberships.membershipRole })
+    .from(companyMemberships)
+    .where(and(
+      eq(companyMemberships.companyId, companyId),
+      eq(companyMemberships.principalType, "user"),
+      eq(companyMemberships.principalId, userId),
+      eq(companyMemberships.status, "active"),
+    ));
+  if (bypassesProjectRestrictions(membership?.role)) return new Set();
+  return hiddenProjectIdsFor(db, companyId, userId);
+}
+
 /**
  * Drop activity rows about a hidden project or a task in one. Rows about
  * anything else pass through unchanged.

@@ -1,5 +1,6 @@
 import { Router, type Request } from "express";
-import type { Db } from "@greatstone/db";
+import { and, eq } from "drizzle-orm";
+import { type Db, issues, routineRevisions } from "@greatstone/db";
 import {
   createRoutineSchema,
   createDocumentAnnotationCommentSchema,
@@ -24,6 +25,30 @@ export function routineRoutes(
   options: { pluginWorkerManager?: PluginWorkerManager } = {},
 ) {
   const router = Router();
+
+  /**
+   * Restricted projects (2 Jan 2027): a routine creates tasks in its project
+   * and under its parent task, so it may only point at ones the requester can
+   * see, or an agent could let itself in. Answered like a missing project.
+   */
+  async function assertCanPlaceRoutineWork(
+    req: Request,
+    companyId: string,
+    input: { projectId?: string | null; parentIssueId?: string | null },
+  ) {
+    if (!req.canSeeProject) return; // no project access helper on this request (bare test apps)
+    if (!(await requestCanSeeProject(req, companyId, input.projectId))) throw notFound("Project not found");
+    if (input.parentIssueId) {
+      const [parent] = await db
+        .select({ projectId: issues.projectId })
+        .from(issues)
+        .where(and(eq(issues.companyId, companyId), eq(issues.id, input.parentIssueId)));
+      if (parent && !(await requestCanSeeProject(req, companyId, parent.projectId))) {
+        throw notFound("Parent task not found");
+      }
+    }
+  }
+
   const svc = routineService(db, {
     pluginWorkerManager: options.pluginWorkerManager,
   });
@@ -190,8 +215,7 @@ export function routineRoutes(
     if (req.actor.type === "agent" && req.body.env !== undefined) {
       throw forbidden("Agents cannot configure routine environment variables");
     }
-    // A routine creates tasks in its project, so only a project the requester can see.
-    if (!(await requestCanSeeProject(req, companyId, req.body.projectId))) throw notFound("Project not found");
+    await assertCanPlaceRoutineWork(req, companyId, { projectId: req.body.projectId, parentIssueId: req.body.parentIssueId });
     const created = await svc.create(companyId, req.body, {
       agentId: req.actor.type === "agent" ? req.actor.agentId : null,
       userId: req.actor.type === "board" ? req.actor.userId ?? "board" : null,
@@ -401,13 +425,12 @@ export function routineRoutes(
       res.status(404).json({ error: "Routine not found" });
       return;
     }
-    if (
-      req.body.projectId !== undefined &&
-      req.body.projectId !== routine.projectId &&
-      !(await requestCanSeeProject(req, routine.companyId, req.body.projectId))
-    ) {
-      throw notFound("Project not found");
-    }
+    await assertCanPlaceRoutineWork(req, routine.companyId, {
+      projectId: req.body.projectId !== undefined && req.body.projectId !== routine.projectId ? req.body.projectId : null,
+      parentIssueId: req.body.parentIssueId !== undefined && req.body.parentIssueId !== routine.parentIssueId
+        ? req.body.parentIssueId
+        : null,
+    });
     const assigneeWillChange =
       req.body.assigneeAgentId !== undefined &&
       req.body.assigneeAgentId !== routine.assigneeAgentId;
@@ -484,6 +507,16 @@ export function routineRoutes(
       return;
     }
     await assertBoardCanAssignTasks(req, routine.companyId);
+    const [revision] = !req.canSeeProject ? [] : await db
+      .select({ snapshot: routineRevisions.snapshot })
+      .from(routineRevisions)
+      .where(and(eq(routineRevisions.routineId, routine.id), eq(routineRevisions.id, req.params.revisionId as string)));
+    if (revision) {
+      await assertCanPlaceRoutineWork(req, routine.companyId, {
+        projectId: revision.snapshot.routine.projectId,
+        parentIssueId: revision.snapshot.routine.parentIssueId,
+      });
+    }
     const result = await svc.restoreRevision(routine.id, req.params.revisionId as string, {
       agentId: req.actor.type === "agent" ? req.actor.agentId : null,
       userId: req.actor.type === "board" ? req.actor.userId ?? "board" : null,
@@ -701,6 +734,11 @@ export function routineRoutes(
     ) {
       throw forbidden("Agents can only run routines as themselves");
     }
+    // The run's task goes into the override project, or the routine's own.
+    await assertCanPlaceRoutineWork(req, routine.companyId, {
+      projectId: req.body.projectId ?? routine.projectId,
+      parentIssueId: routine.parentIssueId,
+    });
     const run = await svc.runRoutine(routine.id, req.body, {
       agentId: req.actor.type === "agent" ? req.actor.agentId : null,
       userId: req.actor.type === "board" ? req.actor.userId ?? null : null,

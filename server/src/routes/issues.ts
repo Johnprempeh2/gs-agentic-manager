@@ -14419,6 +14419,8 @@ export function issueRoutes(
         assigneeAgentId: createBody.assigneeAgentId ?? null,
         assigneeUserId: createBody.assigneeUserId ?? null,
       };
+      // Restricted projects (2 Jan 2027): a child may not go into a project the requester cannot see.
+      await assertCanPlaceWork(req, parent.companyId, { projectId: childAssignmentScope.projectId });
       await assertTaskBridgeCreateAllowed(
         req,
         parent.companyId,
