@@ -59,14 +59,15 @@ struct SiriCommands: Sendable {
 
     // MARK: "GSAM status"
 
-    /// How many items need John, how many tasks are blocked, and the task
-    /// that has waited longest.
+    /// How many items need John, how many tasks are blocked, who stopped on
+    /// a problem, and the task that has waited longest.
     func status() async throws -> String {
         let client = client
         let perCompany = try await forEachCompany { company in
             async let attention = client.attention(companyId: company.id)
             async let blocked = client.blockedWork(companyId: company.id)
-            return try await (attention.totalCount, blocked)
+            async let agents = try? client.agents(companyId: company.id)
+            return try await (attention.totalCount, blocked, agents ?? [])
         }
         let needsYou = perCompany.reduce(0) { $0 + $1.result.0 }
         let blocked = perCompany.reduce(0) { $0 + $1.result.1.totalBlocked }
@@ -75,12 +76,17 @@ struct SiriCommands: Sendable {
             .filter { $0.waitingSince != nil }
             .min { $0.waitingSince! < $1.waitingSince! }
 
-        var answer = "\(Self.needsYouPhrase(needsYou)) and \(Self.blockedPhrase(blocked))."
+        var answer = "\(Self.needsYouPhrase(needsYou)) and \(Self.blockedPhrase(blocked))." + Self.stuck(perCompany.flatMap(\.result.2))
         if let oldest, let since = oldest.waitingSince {
             let name = [oldest.issue.identifier, oldest.issue.title].compactMap { $0 }.joined(separator: ", ")
             answer += " The longest wait is \(name), blocked for \(Self.waitText(since: since, now: now()))."
         }
         return answer
+    }
+
+    /// " Ridge stopped on a problem and needs your help.", or nothing.
+    private static func stuck(_ agents: [Agent]) -> String {
+        BriefingScript.stuck(agents.filter { $0.status == "error" }.map(\.name)).map { " " + $0 } ?? ""
     }
 
     // MARK: "What needs my approval"
@@ -134,9 +140,10 @@ struct SiriCommands: Sendable {
             return try await (feed.cards.filter { $0.atDesk == nil }, agents, blocked.totalBlocked)
         }
         let cards = perCompany.flatMap(\.result.0)
-        let working = perCompany.flatMap(\.result.1).filter(\.isWorking).count
+        let agents = perCompany.flatMap(\.result.1)
+        let working = agents.filter(\.isWorking).count
         let blocked = perCompany.reduce(0) { $0 + $1.result.2 }
-        var answer = TodayBrief.sentence(decisions: cards.count, working: working, blocked: blocked, unread: 0)
+        var answer = TodayBrief.sentence(decisions: cards.count, working: working, blocked: blocked, unread: 0) + Self.stuck(agents)
         if let top = DecisionsModel.ordered(perCompany.flatMap { entry in entry.result.0.map { CompanyDecision(company: entry.company, card: $0, agents: []) } }).first {
             answer += " First up: \(Self.sentence(top.card.title))"
             if let recommendation = top.card.recommendation?.text, !recommendation.isEmpty {

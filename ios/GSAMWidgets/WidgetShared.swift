@@ -482,6 +482,9 @@ struct WAgent: Decodable, Sendable {
     /// The gem at widget size, as the app asks for it.
     var avatarPath: String? {
         guard let avatarUrl, var parts = URLComponents(string: avatarUrl) else { return nil }
+        // As in the app: a paused agent's gem sleeps, a stuck one looks worried, a busy one concentrates. The server draws these.
+        let poses = ["paused": "sleepy", "error": "confused", "running": "working"]
+        if let pose = poses[status ?? ""] { parts.path = parts.path.replacing(".rest.png", with: ".\(pose).png") }
         parts.queryItems = [URLQueryItem(name: "size", value: "96"), URLQueryItem(name: "scale", value: "2")]
         return parts.string
     }
@@ -537,9 +540,10 @@ struct WTask: Decodable, Sendable {
 }
 
 extension WAgent {
-    /// "Working on …", "Working", "Paused" or "Idle".
+    /// "Working on …", "Working", "Paused", "Needs help" or "Idle".
     func statusLine(task: WTask?) -> String {
         if isPaused { return "Paused" }
+        if status == "error" { return "Needs help" }
         if isWorking { return task.map { "Working on \($0.title)" } ?? "Working" }
         return "Idle"
     }
