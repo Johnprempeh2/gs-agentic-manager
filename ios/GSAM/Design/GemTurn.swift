@@ -116,7 +116,7 @@ extension GemArt {
     @concurrent static func turned(_ look: GemLook) async -> Turned? { makeTurned(look) }
 
     static func makeTurned(_ look: GemLook) -> Turned? {
-        guard let colours = GemLook.colours(look.palette), let shape = views(look.shape.rawValue, planes: 4) else { return nil }
+        guard let colours = GemLook.colours(look.palette), let shape = views(map(look), planes: 4) else { return nil }
         let hats = look.wears.flatMap { views("wear-\($0)", planes: 5) }
         let stones = shape.views.enumerated().compactMap { view, planes -> CGImage? in
             let degrees = Double(view) * Turned.step - Turned.limit

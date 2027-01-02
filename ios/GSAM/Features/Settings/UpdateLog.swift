@@ -64,6 +64,14 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 252...252, date: "2027-01-02", headline: "Metal, marble and agate look real",
+              changes: [
+                  "Metal gems mirror the light around them, as polished metal does, and the light runs over them as you turn them. Before, they looked like broken glass with rough edges.",
+                  "Marble and agate gems are solid, polished stone now. Before, splinters of light showed through them, as if they were glass.",
+                  "All 18 shapes have it, and each stays calm behind the face, so the eyes are easy to see.",
+                  "Open an agent, tap its picture, then Style.",
+              ],
+              tags: [.team], tryIt: .open("gsam://settings/profile")),
         Build(builds: 251...251, date: "2027-01-01", headline: "Hats and headphones for gems",
               changes: [
                   "A gem can wear headphones, a woolly hat, a cap, a hard hat, a graduation cap, a top hat, a crown or a party hat. They are 3D like the stones, take their colours from the gem, and turn with it.",

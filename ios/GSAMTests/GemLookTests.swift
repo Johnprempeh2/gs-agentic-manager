@@ -96,6 +96,12 @@ struct GemLookTests {
             let still = try #require(GemArt.image(GemLook(palette: "gs-lime", shape: shape, front: .plain), side: 512)?.cgImage)
             let (a, b) = (Self.middle(still), Self.middle(turned.stones[8]))
             #expect(zip(a, b).allSatisfy { abs(Int($0) - Int($1)) < 14 }, "\(shape) \(a) \(b)")
+            #expect(Bundle.main.url(forResource: "\(shape)-solid-turn", withExtension: "heic") != nil, "\(shape)")
+        }
+        for style in [GemLook.Style.metal, .marble, .agate] {
+            let look = GemLook(palette: "gs-lime", style: style, shape: .cloud, front: .plain)
+            let still = try #require(GemArt.image(look, side: 512)?.cgImage), turned = try #require(GemArt.makeTurned(look))
+            #expect(zip(Self.middle(still), Self.middle(turned.stones[8])).allSatisfy { abs(Int($0) - Int($1)) < 14 }, "\(style)")
         }
     }
 
@@ -109,7 +115,10 @@ struct GemLookTests {
     }
 
     @Test func everyShapeStyleAndSymbolDraws() {
-        for shape in GemLook.Shape.allCases { #expect(GemArt.image(GemLook(palette: "gs-lime", shape: shape), side: 96)?.size.width == 96, "\(shape)") }
+        for shape in GemLook.Shape.allCases {
+            #expect(GemArt.image(GemLook(palette: "gs-lime", shape: shape), side: 96)?.size.width == 96, "\(shape)")
+            #expect(GemArt.image(GemLook(palette: "gs-lime", style: .metal, shape: shape), side: 96)?.size.width == 96, "\(shape)") // it has maps of its own
+        }
         for style in GemLook.Style.allCases { #expect(GemArt.image(GemLook(palette: "deep-tide", style: style), side: 96) != nil, "\(style)") }
         // Each style is its own stone; marble and opal are pale ones, and so is agate in the middle. A galaxy is dark.
         let middles = GemLook.Style.allCases.filter { ![.playful, .badge].contains($0) }.compactMap { style in
