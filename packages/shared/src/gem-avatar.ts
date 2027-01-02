@@ -21,8 +21,9 @@ export const GEM_STYLE_SPECS: Record<AgentGemStyle, Style> = {
   playful: { fill: "gradient", face: "cute", props: "colour", outline: 2.6, twinkle: true, shadow: true },
   refined: { fill: "gradient", face: "refined", props: "subtle", outline: 1.6, twinkle: true, shadow: true },
   glass: { fill: "glass", face: "eyes", props: "subtle", outline: 1.4, twinkle: true, shadow: true },
-  // Drawn flat, for places without the traced stones, these seven are plain gems.
+  // Drawn flat, for places without the traced stones, these eight are plain gems.
   candy: { fill: "gradient", face: "refined", props: "subtle", outline: 1.6, twinkle: true, shadow: true },
+  tiger: { fill: "gradient", face: "refined", props: "subtle", outline: 1.6, twinkle: true, shadow: true },
   fizz: { fill: "gradient", face: "refined", props: "subtle", outline: 1.6, twinkle: true, shadow: true },
   metal: { fill: "gradient", face: "refined", props: "subtle", outline: 1.6, twinkle: true, shadow: true },
   marble: { fill: "gradient", face: "refined", props: "subtle", outline: 1.6, twinkle: true, shadow: true },

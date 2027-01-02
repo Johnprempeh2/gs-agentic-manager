@@ -145,6 +145,21 @@ function starAt(across: number, down: number, start: number): number {
   return 1 - ease(size * 0.4, size, Math.hypot(across - column - 0.12 - 0.76 * (n / 1009), down - row - 0.12 - 0.76 * (((n * 37) % 1009) / 1009)));
 }
 
+/**
+ * Tiger's eye: dark and silky stripes, each of many fine threads, and one band of light across them (the phone slides it over
+ * as the stone turns). The stripes are fainter behind the face.
+ */
+function tiger(tint: { deep: Colour; lit: Colour; glow: Colour }, mirror: number, face: number, u: number, v: number): Colour {
+  const down = u * 0.35 + v * 0.94 + 0.035 * Math.sin(u * 7 + 1) + 0.02 * Math.sin(u * 15 + v * 5);
+  const stripe = ease(0.15, 0.85, 0.5 + 0.5 * Math.sin(down * 31.4 + 1.4 * Math.sin(down * 9)));
+  const silk = stripe + (0.5 - stripe) * 0.7 * middleOf(u, v), light = ease(0.05, 0.85, face);
+  const fine = 0.5 + 0.5 * Math.sin(down * 190 + 6 * Math.sin(u * 4)), thread = 0.5 + 0.5 * Math.sin(down * 97 + 3 * Math.sin(u * 6));
+  const away = (u * 0.94 - v * 0.35 - 0.1 + 0.05 * Math.sin(down * 22)) / 0.15;
+  const band = (0.1 + 0.9 * Math.exp(-away * away)) * (0.2 + 0.8 * silk) * (0.5 + 0.5 * thread);
+  const stone = mix(tint.deep, tint.lit, silk * (0.45 + 0.55 * light) * (0.72 + 0.28 * fine));
+  return mix(mix(stone, tint.glow, 0.9 * band * (0.3 + 0.7 * light)), [1, 1, 1], 0.6 * ease(0.6, 1, mirror));
+}
+
 /** A fizzy drink set hard: deep where the light goes in, bright where it comes out, and full of bubbles, but for a few near the face. */
 function fizz(tint: { deep: Colour; lit: Colour; glow: Colour }, mirror: number, face: number, across: number, u: number, v: number): Colour {
   const middle = middleOf(u, v), clear = 1 - 0.95 * middle, light = ease(0, 0.7, face), seen = clear * ease(0.2, 0.5, face);
@@ -202,7 +217,7 @@ function glass(tint: { deep: Colour; lit: Colour; glow: Colour }, mirror: number
  * Seen by the light on their surface, not by light broken up inside: they have a map of their own, `<shape>-solid.gem`.
  * Glass too: it shows what is behind it.
  */
-export const isSolidStone = (appearance: GemAgentAppearance) => ["metal", "marble", "opal", "agate", "obsidian", "glass", "candy", "galaxy", "lava", "fizz"].includes(appearance.gemStyle);
+export const isSolidStone = (appearance: GemAgentAppearance) => ["metal", "marble", "opal", "agate", "obsidian", "glass", "candy", "galaxy", "lava", "tiger", "fizz"].includes(appearance.gemStyle);
 /**
  * The stone alone, as 512 x 512 RGBA. `map` has four planes: light through the stone, which way it leans, shine, and shape.
  * For a solid stone they are what metal and glass mirror, the light on its surface, gloss, and shape. A cut stone is lit by
@@ -223,6 +238,10 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
       // Nearer to the brighter of its two colours: a sweet is never dark.
       const strong = saturate(mix(c, bright, 0.35), 1.15), sweet = each(k => Math.min(1, strong[k] + 0.04));
       return { own: c, deep: saturate(each(k => sweet[k] * 0.52), 1.35), lit: sweet, glow: each(k => Math.min(1, sweet[k] * 0.6 + 0.45)) };
+    }
+    if (appearance.gemStyle === "tiger") {
+      const silk = saturate(c, 1.3), lamp = saturate(bright, 1.25);
+      return { own: c, deep: saturate(each(k => silk[k] * 0.2), 1.5), lit: silk, glow: each(k => Math.min(1, lamp[k] * 0.55 + 0.5)) };
     }
     if (appearance.gemStyle === "fizz") {
       const drink = saturate(c, 1.3), through = saturate(bright, 1.5);
@@ -254,6 +273,7 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
       : appearance.gemStyle === "candy" ? candy(tint, lit, lean, across)
       : appearance.gemStyle === "opal" ? opal(tint.own, lit, lean, across, x, y)
       : appearance.gemStyle === "obsidian" ? obsidian(tint, lit, lean, across)
+      : appearance.gemStyle === "tiger" ? tiger(tint, lit, lean, x, y)
       : appearance.gemStyle === "fizz" ? fizz(tint, lit, lean, across, x, y)
       : appearance.gemStyle === "lava" ? lava(bright, ember, lit, lean, across, x, y)
       : appearance.gemStyle === "agate" ? agate(tint.own, lean, x, y)

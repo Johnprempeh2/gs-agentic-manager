@@ -249,6 +249,13 @@ describe("gem avatars", () => {
     };
     expect([drink[face + 1]! > 130, drink[face + 1]! > drink[face + 2]! + 60]).toEqual([true, true]);
     expect(uneven(380, 60)).toBeGreaterThan(uneven(206, 236) * 1.5);
+    // Tiger's eye has dark and light stripes, fainter where the face is, and one band of light from the upper left to the lower right.
+    const tiger = colourGem(whole, gemAppearance("gs-lime", "tiger")), greens = (left: number, top: number, side: number) => {
+      const all = Array.from({ length: side * side }, (_, i) => tiger[((top + Math.floor(i / side)) * GEM_MAP_SIDE + left + (i % side)) * 4 + 1]!);
+      return { spread: Math.max(...all) - Math.min(...all), mean: all.reduce((sum, green) => sum + green, 0) / all.length };
+    };
+    expect(greens(20, 60, 100).spread).toBeGreaterThan(greens(206, 236, 100).spread * 1.5);
+    expect(greens(120, 150, 80).mean).toBeGreaterThan(greens(400, 150, 80).mean * 1.3);
     // A cut stone is lit by its outside too: darker where it turns away, white where an edge mirrors a lamp.
     const [facing, away, caught] = [skin, shade, lamp].map(one => [...colourGem(map, gemAppearance("gs-lime"), false, one).slice(at, at + 4)]);
     expect([away![1]! < facing![1]! - 30, away![1]! > 40, caught![2]! > facing![2]! + 40, facing![3]]).toEqual([true, true, true, 255]);
