@@ -136,6 +136,11 @@ const MEMORY_CONTENT_HTTP_PATHS = [
   /^\/api\/companies\/[^/]+\/memory\/(?:records|recall)\/?$/i,
   // The live handoff and NOW.md sent back by the sync: a person's own notes (GRE-10669).
   /^\/api\/companies\/[^/]+\/memory\/handoff(?:\/file)?\/?$/i,
+  // Entries sent by the Mac sync and by a Claude or ChatGPT import (GRE-10675).
+  /^\/api\/companies\/[^/]+\/memory\/(?:sync|import(?:\/check)?)\/?$/i,
+  // Writes on one record, link, conflict or lead: new text, or a reason or note that can quote the memory (GRE-10675).
+  /^\/api\/companies\/[^/]+\/memory\/records\/[^/]+\/(?:review|supersede|revise|retire|delete|steward-action)\/?$/i,
+  /^\/api\/companies\/[^/]+\/memory\/(?:relationships|conflicts\/[^/]+\/resolve|link-leads\/[^/]+\/(?:confirm|dismiss))\/?$/i,
   /^\/api\/mcp\/memory-tools\/?$/i,
   // Licence activation steps (GRE-3982) are free text the site refuses when it holds a licence key: the refused
   // body is the key. Both ways to write them (the PUT and a vendor PATCH) are left out.

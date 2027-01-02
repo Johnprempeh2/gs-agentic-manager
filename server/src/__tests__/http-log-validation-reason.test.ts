@@ -5,7 +5,24 @@ import pino from "pino";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { HANDOFF_FILE_MAX_CHARS, reconcileHandoffFileSchema, updateHandoffSchema } from "@greatstone/shared";
+import {
+  HANDOFF_FILE_MAX_CHARS,
+  checkMemoryImportSchema,
+  confirmMemoryLinkLeadSchema,
+  createMemoryRelationshipSchema,
+  deleteMemoryRecordSchema,
+  dismissMemoryLinkLeadSchema,
+  importMemorySchema,
+  memoryStewardActionSchema,
+  reconcileHandoffFileSchema,
+  resolveMemoryConflictSchema,
+  retireMemoryRecordSchema,
+  reviewMemoryRecordSchema,
+  reviseMemoryRecordSchema,
+  supersedeMemoryRecordSchema,
+  syncMemorySchema,
+  updateHandoffSchema,
+} from "@greatstone/shared";
 import { errorHandler } from "../middleware/error-handler.js";
 import { HTTP_LOG_REDACT_PATHS } from "../middleware/http-log-redaction.js";
 import { createHttpLogger } from "../middleware/logger.js";
@@ -73,6 +90,48 @@ describe("refused handoff writes (GRE-10669)", () => {
     expect(record.errorContext.message).toBe("Failed query");
     expect(record.err.code).toBe("08006");
     expect(record.err.stack).toContain("at ");
+  });
+});
+
+describe("refused memory writes (GRE-10675)", () => {
+  const memory = "/api/companies/company-1/memory";
+  const record = `${memory}/records/record-1`;
+  const long = NOTE.repeat(500);
+  const entries = [{ sourceId: "made-up-1", title: NOTE, content: long }];
+  const tooLong = (path: string) => ({ path, code: "too_big" });
+  const writes: [string, z.ZodType, object, { path: string; code: string }][] = [
+    [`${memory}/sync`, syncMemorySchema, { entries }, tooLong("entries.0.content")],
+    [`${memory}/import`, importMemorySchema, { entries }, tooLong("entries.0.content")],
+    [`${memory}/import/check`, checkMemoryImportSchema, { entries }, tooLong("entries.0.content")],
+    [`${record}/revise`, reviseMemoryRecordSchema, { title: NOTE, content: long, reason: NOTE }, tooLong("content")],
+    [
+      `${record}/steward-action`,
+      memoryStewardActionSchema,
+      { action: "edit_and_confirm", title: NOTE, content: long, reason: NOTE },
+      tooLong("content"),
+    ],
+    [`${record}/review`, reviewMemoryRecordSchema, { reason: long }, tooLong("reason")],
+    [`${record}/supersede`, supersedeMemoryRecordSchema, { reason: long }, tooLong("reason")],
+    [`${record}/retire`, retireMemoryRecordSchema, { reason: long }, tooLong("reason")],
+    [`${record}/delete`, deleteMemoryRecordSchema, { reason: long }, tooLong("reason")],
+    [`${memory}/relationships`, createMemoryRelationshipSchema, { note: long }, tooLong("note")],
+    [`${memory}/conflicts/conflict-1/resolve`, resolveMemoryConflictSchema, { reason: long }, tooLong("reason")],
+    [`${memory}/link-leads/lead-1/confirm`, confirmMemoryLinkLeadSchema, { reason: long }, tooLong("reason")],
+    [`${memory}/link-leads/lead-1/dismiss`, dismissMemoryLinkLeadSchema, { reason: long }, tooLong("reason")],
+  ];
+
+  it.each(writes)("logs why %s was refused, and none of its text", async (path, schema, body, issue) => {
+    const { status, line, record } = await logOf(path, body, [validate(schema)]);
+    expect(status).toBe(400);
+    expect(line).not.toContain("MADEUPNOTE");
+    expect(record.reqBody).toBe("[REDACTED]");
+    expect(record.validationIssues).toContainEqual(issue);
+  });
+
+  it("still logs the body of a memory write that holds no memory text", async () => {
+    const body = { enabled: "made-up" };
+    const { record } = await logOf(`${memory}/settings`, body, [validate(z.object({ enabled: z.boolean() }))]);
+    expect(record.reqBody).toEqual(body);
   });
 });
 
