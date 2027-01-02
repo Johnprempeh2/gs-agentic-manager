@@ -315,20 +315,24 @@ private struct AppLinkSheet: View {
     }
 
     var body: some View {
-        GSStack {
-            AppLinkView(link: link, session: session, onSessionEnded: onSessionEnded)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-                }
-                .navigationDestination(for: TaskRow.self) { row in
-                    TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
-                }
-                .navigationDestination(for: Conversation.self) { conversation in
-                    ChatView(
-                        model: ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded),
-                        showsCompany: session.companies.count > 1
-                    )
-                }
+        // A sheet covers the banner at the top of the app: saved numbers must not pass for new ones.
+        VStack(spacing: 0) {
+            OfflineBanner()
+            GSStack {
+                AppLinkView(link: link, session: session, onSessionEnded: onSessionEnded)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                    }
+                    .navigationDestination(for: TaskRow.self) { row in
+                        TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
+                    }
+                    .navigationDestination(for: Conversation.self) { conversation in
+                        ChatView(
+                            model: ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded),
+                            showsCompany: session.companies.count > 1
+                        )
+                    }
+            }
         }
         .askAboutHost(session: session, onSessionEnded: onSessionEnded)
         .environment(\.gsamClient, session.client)

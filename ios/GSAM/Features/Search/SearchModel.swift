@@ -349,7 +349,7 @@ final class SearchModel {
         searched = query
         if errors.isEmpty || !hits.isEmpty {
             status = .done
-        } else if errors.allSatisfy({ ($0 as? GSAMError) == .cannotReach }) {
+        } else if errors.allSatisfy({ ($0 as? GSAMError)?.isNoAnswer == true }) {
             status = .offline
         } else {
             status = .failed(errors[0].localizedDescription)
