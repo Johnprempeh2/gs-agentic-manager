@@ -182,6 +182,12 @@ jobs:
           & scripts/windows/run-as-standard-user.ps1 -Name codex-home -TimeoutMinutes 15 -Command "set ""GSAM_EXPECT_NO_SYMLINKS=1"" && node node_modules\vitest\vitest.mjs run packages/adapters/codex-local/src/server/codex-home-windows.test.ts"
           exit $LASTEXITCODE
 
+      - name: Stop-Tree and early-end tests (PowerShell)
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\stop-tree.test.ps1
+          exit $LASTEXITCODE
+
       - name: Unit tests (paths, processes, dev runner)
         run: |
           node --test scripts/fetch-runner-binary.test.mjs
@@ -315,7 +321,7 @@ jobs:
           git branch -f gsam-installer-smoke HEAD
           $installer = Resolve-Path packaging\windows\dist\GSAM-Setup.exe
           $runner = Resolve-Path packages\paperclip-runner\dist\bin\paperclip-runnerd.exe
-          & scripts/windows/run-as-standard-user.ps1 -Name installer -TimeoutMinutes 90 `
+          & scripts/windows/run-as-standard-user.ps1 -Name installer -TimeoutMinutes 90 -EndLine "^\[installer-smoke\] (PASS|\d+ check)" `
             -Command "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\installer-smoke.ps1 -Installer ""$installer"" -RunnerBinary ""$runner"" -CodeRef gsam-installer-smoke"
           exit $LASTEXITCODE
 
