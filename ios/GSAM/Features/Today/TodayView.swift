@@ -501,7 +501,7 @@ struct TodayView: View {
             TodayRow(symbol: "checkmark.circle", title: "Your tasks",
                      detail: unread.isEmpty
                         ? "Everything you're part of"
-                        : "\(unread.count) \(unread.count == 1 ? "update" : "updates"): \(unread[0].task.title)") {
+                        : "\(unread.count) \(unread.count == 1 ? "update" : "updates"): \(unread[0].task.listTitle)") {
                 if tasksBadge > 0 { CountBadge(count: tasksBadge) }
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.bold))
@@ -634,7 +634,7 @@ struct TodayView: View {
                         Spacer(minLength: GS.Space.xs)
                         ProjectChip(project: row.project.item)
                     }
-                    Text(row.session.task.title)
+                    Text(row.session.task.listTitle)
                         .font(GS.font(.title3, .bold))
                         .foregroundStyle(GS.foreground)
                         .multilineTextAlignment(.leading)
@@ -1342,7 +1342,7 @@ struct AgentChip: View {
                         .foregroundStyle(row.agent.isWorking ? GS.live : row.agent.status == "error" ? GS.destructive : GS.mutedForeground)
                 }
             }
-            Text(row.current?.task.title ?? "No task started")
+            Text(row.current?.task.listTitle ?? "No task started")
                 .font(GS.font(.caption))
                 .foregroundStyle(row.current == nil ? GS.mutedForeground : GS.foreground)
                 .lineLimit(2, reservesSpace: true)

@@ -242,7 +242,7 @@ private struct BoardCard: View {
                         .accessibilityLabel("\(priority.capitalized) priority")
                 }
             }
-            Text(row.task.title)
+            Text(row.task.listTitle)
                 .font(GS.font(size: 15, row.task.isUnreadForMe == true ? .bold : .semibold, relativeTo: .subheadline))
                 .foregroundStyle(GS.foreground)
                 .multilineTextAlignment(.leading)

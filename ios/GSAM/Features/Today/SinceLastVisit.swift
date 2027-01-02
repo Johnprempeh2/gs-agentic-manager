@@ -88,7 +88,7 @@ extension WorkDigest.AgentWork {
             let opening = Self.openings.first { item.label.hasPrefix($0.0) }
             var title = opening.map { String(item.label.dropFirst($0.0.count)) } ?? item.label
             if let name = item.issueIdentifier, title.hasPrefix("\(name): ") { title = String(title.dropFirst(name.count + 2)) }
-            lines.append(Line(id: id, kind: item.kind, title: title, what: opening?.1 ?? "", at: item.at, taskId: item.issueIdentifier ?? item.issueId))
+            lines.append(Line(id: id, kind: item.kind, title: title.withoutReference(like: item.issueIdentifier), what: opening?.1 ?? "", at: item.at, taskId: item.issueIdentifier ?? item.issueId))
         }
         func rank(_ line: Line) -> Int { Self.order.firstIndex(of: line.kind) ?? Self.order.count }
         return lines.sorted { (rank($0), $1.at) < (rank($1), $0.at) }.map { line in

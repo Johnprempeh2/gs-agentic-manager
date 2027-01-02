@@ -377,7 +377,7 @@ struct TaskRowView: View {
             VStack(alignment: .leading, spacing: 4) {
                 // The time sits beside the title only: the lines below keep the full width.
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(row.task.title)
+                    Text(row.task.listTitle)
                         .font(GS.font(size: 15, row.task.isUnreadForMe == true ? .bold : .semibold, relativeTo: .subheadline))
                         .foregroundStyle(GS.foreground)
                         .strikethrough(row.task.status == "cancelled")

@@ -583,7 +583,7 @@ struct DecisionCardView: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// The tile: one meta line, the title, one line of what is asked; one tap to open.
+    /// The tile: one meta line, the title, what is asked; one tap to open.
     private var tile: some View {
         Button(action: onToggle) {
             VStack(alignment: .leading, spacing: GS.Space.xs) {
@@ -597,7 +597,8 @@ struct DecisionCardView: View {
                     .font(GS.font(size: 14, isExpanded ? .medium : .regular, relativeTo: .subheadline))
                     .foregroundStyle(isExpanded ? GS.foreground : GS.mutedForeground)
                     .multilineTextAlignment(.leading)
-                    .lineLimit(isExpanded || isLarge ? nil : 1)
+                    // The buttons below decide in one tap: show what is asked, not its first words.
+                    .lineLimit(isExpanded || isLarge ? nil : 3)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())

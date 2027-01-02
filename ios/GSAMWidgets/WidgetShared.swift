@@ -261,7 +261,7 @@ struct WFeed: Decodable, Sendable {
         cards = try decoder.container(keyedBy: CodingKeys.self).decode([WCard].self, forKey: .cards).map { card in
             guard case let .object(task) = card.task, case let .string(number) = task["identifier"], case let .string(name) = task["title"] else { return card }
             var card = card
-            card.title = card.title.namingTask(number: number, title: name)
+            card.title = card.title.namingTask(number: number, title: name).withoutReference(like: number)
             return card
         }
     }
@@ -274,6 +274,15 @@ extension String {
     func namingTask(number: String?, title: String?) -> String {
         guard let number, let start = title?.prefix(12), !start.isEmpty else { return self }
         return replacingOccurrences(of: "\(number) \(start)", with: String(start))
+    }
+
+    /// A title in a list without the short note of other tasks' numbers agents put at its end:
+    /// "Fix the header (from GRE-9)". The task's own page shows the title as it was written.
+    func withoutReference(like number: String?) -> String {
+        guard contains("("), let number, let dash = number.lastIndex(of: "-") else { return self }
+        let task = NSRegularExpression.escapedPattern(for: String(number[...dash])) + #"\d+\b"#
+        let short = replacingOccurrences(of: #"\s*\([^()]{0,30}\b"# + task + #"[^()]{0,30}(?:\)|…)\s*$"#, with: "", options: .regularExpression)
+        return short.isEmpty ? self : short
     }
 }
 

@@ -310,7 +310,7 @@ struct UpdateCard: View {
     }
 
     private func about(_ row: TaskRow) -> some View {
-        Text([row.task.title, showsCompany ? row.company.name : nil].compactMap { $0 }.joined(separator: " · "))
+        Text([row.task.listTitle, showsCompany ? row.company.name : nil].compactMap { $0 }.joined(separator: " · "))
             .font(GS.font(.caption, .semibold))
             .foregroundStyle(GS.mutedForeground)
             .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
