@@ -27,6 +27,8 @@ export const lanes = {
       "tests/lifecycle-baseline/review-round-cap-returns-to-author.test.ts",
       // GRE-7294: a monitor whose maxAttempts is used up can be re-booked with a higher cap; the 422 says how.
       "tests/lifecycle-baseline/monitor-reschedule-after-max-attempts.test.ts",
+      // GRE-9910: a monitor set with no bound stops at 8 checks or 6 weeks and hands off to the manager.
+      "tests/lifecycle-baseline/monitor-default-bound.test.ts",
       // GRE-9811: an agent that blocks its own task on itself is not woken at once; another owner is.
       "tests/lifecycle-baseline/self-owned-block-no-instant-wake.test.ts",
       "server/src/services/execution-recovery-attempt.test.ts",

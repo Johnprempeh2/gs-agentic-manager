@@ -17,11 +17,25 @@ export function securityHeaderChecks(headers: Headers, where: string): Hardening
     { ok: get("x-content-type-options") === "nosniff", line: `${where}: X-Content-Type-Options is nosniff` },
     { ok: get("x-frame-options") === "sameorigin", line: `${where}: X-Frame-Options is SAMEORIGIN` },
     {
-      ok: /frame-ancestors 'self'/.test(get("content-security-policy")),
-      line: `${where}: Content-Security-Policy has frame-ancestors 'self'`,
+      ok: framesOnlySelf(get("content-security-policy")),
+      line: `${where}: Content-Security-Policy has frame-ancestors 'self' or 'none'`,
     },
     { ok: !headers.has("x-powered-by"), line: `${where}: no X-Powered-By header` },
   ];
+}
+
+/**
+ * True when the policy's frame-ancestors is exactly 'self' (pages) or 'none'
+ * (JSON API answers, API_JSON_CONTENT_SECURITY_POLICY). Any other source lets
+ * another site frame the app.
+ */
+function framesOnlySelf(csp: string): boolean {
+  const directive = csp
+    .split(";")
+    .map((part) => part.trim().split(/\s+/))
+    .find(([name]) => name === "frame-ancestors");
+  const sources = directive?.slice(1) ?? [];
+  return sources.length === 1 && (sources[0] === "'self'" || sources[0] === "'none'");
 }
 
 export function hstsCheck(headers: Headers, where: string): HardeningCheck {

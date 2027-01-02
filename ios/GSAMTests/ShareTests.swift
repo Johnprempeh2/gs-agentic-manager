@@ -76,7 +76,7 @@ import UIKit
     @Test func aFailureSaysWhyAndSendsNothingMore() async throws {
         let transport = FakeTransport()
         transport.on("POST /api/companies/c1/chats/ag1", json: #"{"id":"chat1"}"#)
-        transport.on("POST /api/issues/chat1/comments", json: #"{"error":"Agent is paused"}"#, status: 409)
+        transport.on("POST /api/issues/chat1/comments", json: #"{"error":"Agent is paused","details":{"agentId":"ag1"}}"#, status: 409)
         let api = ShareAPI(server: Fixtures.baseURL, token: "tok") { try await transport.send($0) }
         let target = ShareTarget(company: ShareCompany(id: "c1", name: "One"), agent: agent("ag1", "Everest"), isLead: true)
         let file = SharedFile(data: Data([1]), filename: "a.bin", contentType: "application/octet-stream")

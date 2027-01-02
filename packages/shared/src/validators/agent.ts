@@ -208,6 +208,14 @@ export const skillTestAgentKeyScopeSchema = z.object({
  */
 export const memoryOnlyAgentKeyScopeSchema = z.object({
   kind: z.literal("memory_only"),
+  /**
+   * Made by the app sign-in (OAuth) for Claude.ai or ChatGPT. Only these keys
+   * may arrive through the public memory address; hand-made keys stay on the
+   * tailnet (1 Jan 2027).
+   */
+  via: z.literal("app_sign_in").optional(),
+  /** After this time the key is refused and the app signs in again. */
+  expiresAt: z.string().datetime().optional(),
 }).strict();
 
 export const agentApiKeyScopeSchema = z.union([

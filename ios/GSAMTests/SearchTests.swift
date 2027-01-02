@@ -102,7 +102,7 @@ import Testing
         transport.on("GET /api/companies/", json: #"{"error":"Search rate limit exceeded"}"#, status: 429)
         let model = SearchModel(session: session)
         await model.search("deck")
-        #expect(model.status == .failed("GSAM said: Search rate limit exceeded"))
+        #expect(model.status == .failed("That was too much at once. Wait a minute, then try again."))
     }
 
     @Test func signedOutEndsTheSession() async {
@@ -147,6 +147,30 @@ import Testing
         )
         #expect(hits.map(\.kind) == [.decision, .chat, .agent])
         #expect(hits.map(\.id) == ["task:i9", "task:tc1", "agent:ag1"])
+    }
+
+    // MARK: The app's own pages
+
+    @Test func findsPagesAndSettingsByNameThenByOtherWords() {
+        let everyone = SettingsCatalog.visible(access: .none, companyId: nil, sample: false)
+        func titles(_ query: String) -> [String] { SearchHit.pages(query, settings: everyone).map(\.title) }
+        #expect(titles("clients").first == "Clients")
+        #expect(titles("Theme").first == "Theme and background")
+        #expect(titles("notif").first == "Notifications")
+        #expect(titles("okr") == ["Goals"], "a word that is only a keyword")
+        #expect(titles("dark mode") == ["Theme and background"])
+        #expect(titles("dark clients").isEmpty, "every word has to be there")
+        #expect(!titles("art").contains("Quick starts"), "only from the start of a word")
+        #expect(titles("c").isEmpty, "one letter is too few")
+        #expect(titles("yo").count <= 4 && titles("your").count <= 7)
+        #expect(titles("new") == ["New task", "New message", "New project", "New session", "New client", "New goal", "What's new"])
+        #expect(titles("intelligence").first == "Intelligence" && titles("rankings") == ["Intelligence"])
+        #expect(SearchHit.pages("new client", settings: everyone).first?.target == .create(.client))
+        #expect(titles("upgrade") == ["Plan and billing"] && titles("avatar") == ["Your profile"])
+        // Rows the person may not see are never offered.
+        #expect(!everyone.contains { $0.id == "secrets" } && !titles("secrets").contains { $0 == "Secrets" })
+        #expect(SearchHit.pages("theme", settings: everyone).first?.target == .screen(.settings("appearance")))
+        #expect(SearchHit.pages("clients", settings: everyone).first?.target == .screen(.page(.clients)))
     }
 
     @Test func highlightsEveryWordWhateverItsCaseOrAccents() {

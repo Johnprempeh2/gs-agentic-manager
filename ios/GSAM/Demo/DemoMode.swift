@@ -42,7 +42,7 @@ import UserNotifications
 /// `projectdeliverables` scrolls Innovation Day to its Deliverables; `projectdeliverablesall` opens their See all list.
 /// `taskmapwide` is the task map of a project with 25 top tasks, one with 30 sub-tasks.
 /// `focusproject` is Innovation Day led by three focus sessions (add `-GSAMFocusNew "…"` to type in New session, `-GSAMFocusBackground` to open the background tasks);
-/// `focussession` opens the opening-deck session with its thread and two deliverables.
+/// `focussession` opens the opening-deck session with its thread, three tasks and two deliverables (`-GSAMWorkDone YES`: all three done).
 /// Add `-GSAMTodayClear YES` to Today (or `focustoday`) for no decisions: its hero is then the briefing (or the running session).
 /// `calendar` opens the Calendar tab on sample calendars (work, personal, Google) and GSAM due dates; no EventKit.
 /// Add `-GSAMCalendarMode day|threeDay|week|month|list` for the view, `-GSAMCalendarSheet` for the Calendars sheet,
@@ -65,11 +65,13 @@ struct DemoMode {
     static var botAppName: String { ["microsoft-teams": "Microsoft Teams", "github": "GitHub", "imessage-photon": "iMessage Photon"][botApp] ?? botApp.capitalized }
 
     enum Screen: String {
-        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, intelligence, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, reviewshots, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, projectdeliverables, projectdeliverablesall, taskmap, taskmapwide, calendar, settings, connectors, connectorDetail, connectorCatalog, connectGoogle, connectFields, connectKey, connectDraft, connectPermissions, connectAccess, connectBot, connectBotSetup, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting, chatsteer, chatfind, chatfindolder, desk, deskdeliverables, deskunlinked, focusproject, focussession, focustoday, focusnew, voicelong
+        case signIn, whatsnew, today, inbox, clients, pipelines, projects, goals, deliverables, intelligence, quickStarts, messages, chat, decisions, tasks, board, newTask, agents, orgChart, team, blocked, empty, error, offline, briefing, tour, tourLast, call, share, agentProfile, week, search, searchEmpty, outbox, review, reviewshots, timeline, meetings, catchup, smartReplies, explain, watch, watchlive, feedback, triage, answer, answerlist, chatactions, newmessage, taskdetail, taskedit, htmlviewer, report, reportagent, reportcustomer, projectslist, project, projectdeliverables, projectdeliverablesall, taskmap, taskmapwide, calendar, settings, connectors, connectorDetail, connectorCatalog, connectGoogle, connectFields, connectKey, connectDraft, connectPermissions, connectAccess, connectBot, connectBotSetup, updatelog, notifications, newProject, deal, applock, applocksettings, newcompany, newcompanydone, chatqueued, chatstarting, chatsteer, chatfind, chatfindolder, desk, deskdeliverables, deskunlinked, focusproject, focussession, focustoday, focusnew, voicelong
     }
 
     /// The chat screen opens the first conversation once Messages loads.
     nonisolated(unsafe) static var opensFirstChat = false
+    /// `-GSAMStuck YES`: Ridge stopped on a problem, until it is tried again or marked as sorted.
+    nonisolated(unsafe) static var stuck = UserDefaults.standard.bool(forKey: "GSAMStuck")
     /// Messages opens this agent's chat once it loads.
     nonisolated(unsafe) static var opensAgentChat: String?
     /// Messages opens New message, with people as well as agents.
@@ -163,6 +165,13 @@ struct DemoMode {
 
     let screen: Screen
 
+    /// `-GSAMLandscape`: turns the window to landscape, for CI's landscape screenshots.
+    @MainActor static func turnsLandscapeIfAsked() {
+        guard ProcessInfo.processInfo.arguments.contains("-GSAMLandscape"),
+              let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape)) { _ in }
+    }
+
     static func fromLaunchArguments(_ arguments: [String] = ProcessInfo.processInfo.arguments) -> DemoMode? {
         guard let index = arguments.firstIndex(of: "-GSAMDemo"), arguments.indices.contains(index + 1),
               let screen = Screen(rawValue: arguments[index + 1])
@@ -170,9 +179,10 @@ struct DemoMode {
         return DemoMode(screen: screen)
     }
 
-    /// Tasks is not a tab: these screens open it over Today.
+    /// Tasks is not a tab: these screens open it over Today. `-GSAMLink gsam://…` opens any screen over the sample, such as a new company's empty Clients.
     var link: DeepLink? {
-        switch screen {
+        if let url = UserDefaults.standard.string(forKey: "GSAMLink").flatMap(URL.init(string:)) { return DeepLink(url: url) }
+        return switch screen {
         case .blocked, .tasks, .board, .taskdetail, .taskedit: .tasks
         case .newTask: .newTask
         case .inbox: .inbox
@@ -189,7 +199,7 @@ struct DemoMode {
         case .agents, .orgChart, .team, .agentProfile, .watch, .watchlive, .search, .searchEmpty: .today
         case .settings, .connectors, .connectorDetail, .connectorCatalog, .connectGoogle, .connectFields, .connectKey, .connectDraft, .connectPermissions, .connectAccess, .connectBot, .connectBotSetup, .updatelog, .notifications, .newProject, .deal, .applock, .applocksettings: .today
         case .focustoday, .focusnew: .today
-        case .today, .newcompany, .newcompanydone, .feedback, .report, .reportagent, .reportcustomer, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .intelligence, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
+        case .today, .signIn, .newcompany, .newcompanydone, .feedback, .report, .reportagent, .reportcustomer, .whatsnew, .clients, .pipelines, .projects, .goals, .deliverables, .intelligence, .quickStarts, .offline, .briefing, .tour, .tourLast, .call, .week, .review, .timeline, .meetings: .today
         default: .messages
         }
     }
@@ -203,7 +213,7 @@ struct DemoMode {
         Self.chatFind = DemoChatFind.term(screen)
         // The lead starts pinned on every demo launch.
         UserDefaults.standard.removeObject(forKey: ChatPins.leadUnpinnedKey)
-        Self.catchUpDemo = screen == .catchup || screen == .smartReplies || screen == .explain
+        Self.catchUpDemo = screen == .catchup || screen == .smartReplies || screen == .chatfind || screen == .explain || screen == .inbox
         Self.explainDemo = screen == .explain
         Self.opensReport = [.feedback, .report, .reportagent, .reportcustomer].contains(screen) ? screen : nil
         Self.opensDeskDeliverables = screen == .deskdeliverables
@@ -282,7 +292,7 @@ struct DemoMode {
         Self.opensLastTourCard = screen == .tourLast
         Self.showsCall = screen == .call
         Self.opensAgentProfile = [.agentProfile, .watch, .watchlive].contains(screen)
-        Self.profileDemo = [.agentProfile, .watch, .watchlive].contains(screen)
+        Self.profileDemo = [.agentProfile, .watch, .watchlive].contains(screen) || Self.stuck
         Self.opensWatch = screen == .watch || screen == .watchlive
         DemoWatch.acpx = screen == .watchlive
         Self.opensWeek = screen == .week
@@ -328,7 +338,8 @@ struct DemoMode {
         UserDefaults.standard.set(screen == .timeline ? "timeline" : "list", forKey: WSLayout.projectsKey)
         UserDefaults.standard.set("list", forKey: WSLayout.goalsKey)
         let defaults = UserDefaults(suiteName: "gsam.demo") ?? .standard
-        defaults.set("https://gsam.example.ts.net:3100", forKey: SessionStore.serverAddressKey)
+        // `-GSAMFirst YES`: a phone that has never signed in.
+        defaults.set(UserDefaults.standard.bool(forKey: "GSAMFirst") ? "" : "https://gsam.example.ts.net:3100", forKey: SessionStore.serverAddressKey)
         let cache = ResponseCache(directory: ResponseCache.shared.directory.deletingLastPathComponent().appending(path: "gsam-demo-responses"))
         if screen == .error { cache.clear() }
         return SessionStore(
@@ -378,35 +389,75 @@ struct DemoAuthenticator: DeviceAuthenticator {
 
 struct DemoTransport: HTTPTransport {
     let screen: DemoMode.Screen
+    private static let firstAsked = Date.now
     /// Empty answers: the `empty` demo, and a new company's.
     private var blank: Bool { screen == .empty || DemoFirstRun.covers(screen) }
 
     func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
         let path = request.url?.path() ?? ""
         let body: String
+        // `-GSAMSlow 6`: a server that takes that many seconds, to see how screens open.
+        let slow = UserDefaults.standard.integer(forKey: "GSAMSlow")
+        if slow > 0 { try await Task.sleep(for: .seconds(slow)) }
+        // `-GSAMAway 12`: after that many seconds GSAM starts again, which takes it 40.
+        let away = UserDefaults.standard.double(forKey: "GSAMAway")
+        let first = Self.firstAsked // before the clock is read: `-GSAMAway 0.01` is away from the start
+        if away > 0, (away - 0.02 ..< away + 40).contains(-first.timeIntervalSinceNow) {
+            return (Data("<html>Bad Gateway</html>".utf8), HTTPURLResponse(url: request.url!, statusCode: 502, httpVersion: nil, headerFields: nil)!)
+        }
+        // Every page as it is when GSAM cannot be reached; only the account and its company are known.
+        if screen == .error, !path.hasSuffix("/cli-auth/me"), !path.hasSuffix("/api/companies") { throw URLError(.cannotConnectToHost) }
+        // `-GSAMRefuse timeline`: a server from before that page, to see what a screen says. `-GSAMRefuseStatus 500`: one that fails.
+        if let refused = UserDefaults.standard.string(forKey: "GSAMRefuse"), path.hasSuffix("/" + refused) {
+            let status = UserDefaults.standard.integer(forKey: "GSAMRefuseStatus")
+            return (Data("{}".utf8), HTTPURLResponse(url: request.url!, statusCode: status == 0 ? 404 : status, httpVersion: nil, headerFields: nil)!)
+        }
+        if path == DemoSettings.companyLogoPath {
+            return (DemoSettings.companyLogo, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
         if path == DemoSettings.fernwayLogoPath {
             return (DemoSettings.fernwayLogo, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if path.hasSuffix(".png") {
             return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
+        if let answer = DemoSettings.picture(request, path: path) {
+            return (answer, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
         if path.hasPrefix("/api/assets/") {
             return (Self.samplePicture, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
-        if DemoFirstRun.covers(screen), let data = DemoFirstRun.response(screen: screen, path: path, method: request.httpMethod ?? "GET") {
+        if request.httpMethod ?? "GET" == "GET", let data = DemoFocus.workItem(path: path) {
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if DemoFirstRun.covers(screen), let data = DemoFirstRun.response(screen: screen, path: path, method: request.httpMethod ?? "GET", query: request.url?.query() ?? "", sent: request.httpBody) {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if DemoSettingsPages.refuses(path: path) {
             return (Data("{}".utf8), HTTPURLResponse(url: request.url!, statusCode: 403, httpVersion: nil, headerFields: nil)!)
         }
+        // `-GSAMPlan overdue` or `ending`: the plan needs its owner.
+        if path == "/api/instance/billing-account", let plan = UserDefaults.standard.string(forKey: "GSAMPlan") {
+            let day = Date.now.addingTimeInterval(12 * 86_400).formatted(.iso8601.year().month().day())
+            let status = plan == "ending" ? #""state":"cancel_pending","accessEndsOn":"\#(day)""# : #""state":"active","renewsOn":"2027-09-01""#
+            let body = #"{"account":{"planName":"Team","currency":"GBP","serviceFeeCents":1200000,"termKind":"annual"},"status":{\#(status)},"invoices":[{"reference":"DEMO-004","periodStart":"2026-11-01","periodEnd":"2026-11-30","amountCents":120000,"currency":"GBP","status":"\#(plan == "overdue" ? "overdue" : "paid")"}]}"#
+            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
         if let data = DemoSettings.response(path: path, method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        if let query = request.url?.query(), query.contains("descendantOf=") {
+            return (Data(DemoFocus.work(query: query).utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if let data = DemoChatFind.response(screen: screen, path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         if let data = DemoChatSteer.response(screen: screen, path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        // A company that has not chosen its topics has no reports.
+        if UserDefaults.standard.bool(forKey: "GSAMIntelNew"), path.contains("/intelligence/reports/") {
+            return (Data("{}".utf8), HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!)
         }
         if let (data, status) = DemoVoiceLong.response(screen: screen, path: path, query: request.url?.query() ?? "", method: request.httpMethod ?? "GET") {
             return (data, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
@@ -459,8 +510,11 @@ struct DemoTransport: HTTPTransport {
             body = #"{"user":{"id":"u1","name":"John","email":"john@example.com"},"userId":"u1","companyIds":["c1"]}"#
         } else if path.hasSuffix("/api/companies") {
             // A customer's company, on a server that is not Greatstone's.
+            // `-GSAMTwoCompanies YES`: one login, two companies.
             body = screen == .reportcustomer ? #"[{"id":"c1","name":"Northwind Logistics","issuePrefix":"NWL"}]"#
-                : #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"}]"#
+                : UserDefaults.standard.bool(forKey: "GSAMTwoCompanies")
+                ? #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"},{"id":"c2","name":"Northwind Logistics","issuePrefix":"NWL"}]"#
+                : #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"\#(DemoSettings.logoField)}]"#
         } else if path.hasSuffix("/calendar"), screen != .error, screen != .offline {
             body = DemoCalendarTab.gsamJSON(mine: (request.url?.query() ?? "").contains("scope=mine"))
         } else if screen == .error || screen == .offline {
@@ -468,7 +522,17 @@ struct DemoTransport: HTTPTransport {
         } else if screen == .outbox, path.hasSuffix("/comments"), request.httpMethod == "POST" {
             // Tailscale is off for sending: the waiting message stays waiting.
             throw URLError(.cannotConnectToHost)
-        } else if path.hasSuffix("/pause") || path.hasSuffix("/resume") {
+        } else if DemoMode.stuck, path.hasSuffix("/agents") {
+            body = Self.agents.replacingOccurrences(of: #""role":"engineer","status":"idle""#, with: #""role":"engineer","status":"error""#)
+        } else if path.hasSuffix("/wakeup") {
+            DemoMode.stuck = false
+            body = #"{"id":"r10","status":"queued"}"#
+        } else if path.hasSuffix("/heartbeat-runs/r7/events") {
+            body = "[]"
+        } else if path.hasSuffix("/heartbeat-runs/r7") {
+            body = #"{"id":"r7","status":"failed","runtimeMode":"native","createdAt":"\#(DemoExtra.ago(9_260))","startedAt":"\#(DemoExtra.ago(9_240))","finishedAt":"\#(DemoExtra.ago(9_000))","errorCode":"provider_quota","error":"You've hit your limit · resets 9pm (Europe/London)","contextSnapshot":{"issueId":"t1"}}"#
+        } else if path.hasSuffix("/pause") || path.hasSuffix("/resume") || path.hasSuffix("/clear-error") {
+            DemoMode.stuck = false
             let paused = path.hasSuffix("/pause")
             let id = path.split(separator: "/").dropLast().last.map(String.init) ?? ""
             let rows = (try? JSONSerialization.jsonObject(with: Data(Self.agents.utf8)) as? [[String: Any]]) ?? []
@@ -482,6 +546,8 @@ struct DemoTransport: HTTPTransport {
         } else if path.hasSuffix("/agents") {
             // In the chat, Everest is at work, so the header names its task.
             body = screen == .chat || screen == .chatsteer ? Self.agents.replacingOccurrences(of: #""role":"ceo","status":"idle""#, with: #""role":"ceo","status":"running""#) : Self.agents
+        } else if path.contains("/chats/"), request.httpMethod == "POST" {
+            body = #"{"id":"chat1"}"#
         } else if path.hasSuffix("/chats") {
             body = blank ? "[]" : Self.agentChats
         } else if path.hasSuffix("/team-chats") {
@@ -490,7 +556,8 @@ struct DemoTransport: HTTPTransport {
             // Echo a sent comment (a chat reply or a task's Nudge) back as posted.
             let sent = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: String]) ?? [:]
             let comment: [String: Any] = [
-                "id": sent["clientRequestId"] ?? UUID().uuidString, "issueId": path.split(separator: "/").dropLast().last.map(String.init) ?? "",
+                // Its own id, as GSAM gives it: the request's id is the app's.
+                "id": UUID().uuidString, "issueId": path.split(separator: "/").dropLast().last.map(String.init) ?? "",
                 "authorType": "user", "authorAgentId": NSNull(), "authorUserId": "u1",
                 "body": sent["body"] ?? "", "createdAt": Date().formatted(.iso8601),
             ]
@@ -499,7 +566,8 @@ struct DemoTransport: HTTPTransport {
             let isNewer = request.url?.query()?.contains("after=") ?? false
             body = isNewer ? "[]" : Self.comments
         } else if path.hasSuffix("/issues"), request.httpMethod == "GET" {
-            body = blank ? "[]" : screen == .board ? Self.boardTasks(query: request.url?.query() ?? "")
+            body = blank ? "[]" : screen == .settings && request.url?.query()?.contains("status=done") == true ? DemoWeek.body(path: path, query: "status=done") ?? "[]"
+                : screen == .board ? Self.boardTasks(query: request.url?.query() ?? "")
                 : screen == .chat ? Self.tasks.replacingOccurrences(of: "[{", with: #"[{"id":"t5","companyId":"c1","identifier":"GRE-4240","title":"Verify the December invoices","description":null,"status":"in_progress","priority":"high","assigneeAgentId":"ag1","assigneeUserId":null,"executionRunId":"run3","updatedAt":"\#(Self.ago(120))","lastActivityAt":"\#(Self.ago(60))","isUnreadForMe":false},{"#, options: .anchored)
                 : Self.tasks
         } else if path.hasPrefix("/api/issues/"), !path.hasSuffix("/comments"), !path.hasSuffix("/read") {
@@ -556,12 +624,18 @@ struct DemoTransport: HTTPTransport {
         """
     }
 
+    /// `-GSAMLongAsk YES`: Mica asks in one long block, as agents often do.
+    private static func ask(_ short: String) -> String {
+        guard UserDefaults.standard.bool(forKey: "GSAMLongAsk") else { return short }
+        return "I tried both headers on the board this week. The emerald one is easier to read in daylight, and the logo stands out more. The charcoal one fits the new dark theme better. Four people looked at them on Tuesday. Two liked each one, so that did not settle it. Which header should I ship? The old header stays until you choose. If you are not sure, I can show emerald to half of the visitors for a week and compare. That takes one more day of work."
+    }
+
     /// Mica's open questions as an agent asks them (`ask_user_questions`), first in the deck.
     private static var triageDecisions: String {
         """
         {"count":1,"assignableAgents":[{"id":"ag2","name":"Mica"}],"cards":[
           {"id":"task:i10","kind":"question","task":{"kind":"issue","id":"i10","title":"Pick the new board header","identifier":"GRE-4101","status":"blocked","href":"/GRE/issues/GRE-4101"},
-           "title":"Pick the new board header","decision":"Mica has two questions before shipping the redesign.",
+           "title":"Pick the new board header","decision":"\(ask("Mica has two questions before shipping the redesign."))",
            "why":{"text":"The redesign waits on it.","waitingSince":"\(ago(86_400))"},
            "recommendation":{"by":{"id":"ag2","name":"Mica"},"text":"The emerald header. It reads better in daylight.","actionId":null},
            "questions":[],"reason":"Mica asked a question.","waiting":{"id":"ag2","name":"Mica"},"nextStep":"Mica builds the one you pick.","severity":"high","activityAt":"\(ago(600))",
@@ -577,7 +651,7 @@ struct DemoTransport: HTTPTransport {
 
     private static let questionSet = """
     [{"id":"int10","kind":"ask_user_questions","status":"pending","payload":{"questions":[
-      {"id":"q1","prompt":"Which header should Mica ship?","selectionMode":"single","required":true,"allowOther":false,
+      {"id":"q1","prompt":"\(ask("Which header should Mica ship?"))","selectionMode":"single","required":true,"allowOther":false,
        "options":[{"id":"emerald","label":"Emerald","description":"Mica's pick. Reads better in daylight."},{"id":"charcoal","label":"Charcoal"}]},
       {"id":"q2","prompt":"Anything Mica should change?","selectionMode":"single","options":[]}]}}]
     """
@@ -599,7 +673,7 @@ struct DemoTransport: HTTPTransport {
              {"id":"reassign","label":"Give to another agent","description":"Another agent takes it over.","recommended":false,"disabledReason":null,"type":"request","requests":[{"method":"PATCH","path":"/issues/i9","body":{}}],"href":null,"input":{"field":"assigneeAgentId","type":"agent","label":"Agent","required":true,"options":null}}
            ],"atDesk":null},
           {"id":"task:i10","kind":"question","task":{"kind":"issue","id":"i10","title":"Pick the new board header","identifier":"GRE-4101","status":"blocked","href":"/GRE/issues/GRE-4101"},
-           "title":"Pick the new board header","decision":"Choose which header Mica ships.",
+           "title":"Pick the new board header","decision":"\(ask("Choose which header Mica ships."))",
            "why":{"text":"The redesign waits on it.","waitingSince":"\(ago(86_400))"},
            "recommendation":{"by":{"id":"ag2","name":"Mica"},"text":"The emerald header. It reads better in daylight.","actionId":null},
            "questions":[{"prompt":"Which header?","options":[{"id":"o1","label":"Emerald","description":null,"recommended":true},{"id":"o2","label":"Charcoal","description":null,"recommended":false}]}],
@@ -619,9 +693,9 @@ struct DemoTransport: HTTPTransport {
 
     private static var tasks: String {
         """
-        [{"id":"t1","companyId":"c1","identifier":"GRE-4210","title":"Release v2026.12.2 to live","description":"Ship the December release after GRE-4101.\\n\\nChecks: **412 passed** on staging.","status":"in_review","priority":"high","assigneeAgentId":"ag1","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(1_800))","lastActivityAt":"\(ago(1_800))","isUnreadForMe":true},
+        [{"id":"t1","companyId":"c1","identifier":"GRE-4210","title":"Release v2026.12.2 to live","description":\(DemoTaskHub.about(inList: true)),"status":"in_review","priority":"high","assigneeAgentId":"ag1","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(1_800))","lastActivityAt":"\(ago(1_800))","isUnreadForMe":true},
          {"id":"t2","companyId":"c1","identifier":"GRE-4101","title":"Pick the new board header and build it in the design system","description":"Two options in the doc.","status":"in_progress","priority":"medium","assigneeAgentId":"ag2","assigneeUserId":null,"executionRunId":"run1","updatedAt":"\(ago(600))","lastActivityAt":"\(ago(300))","isUnreadForMe":false},
-         {"id":"t3","companyId":"c1","identifier":"GRE-4150","title":"Move the backups to the new disk","description":null,"status":"blocked","priority":"medium","assigneeAgentId":"ag3","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(86_400))","lastActivityAt":null,"isUnreadForMe":false},
+         {"id":"t3","companyId":"c1","identifier":"GRE-4150","title":"Move the backups to the new disk (GRE-4102 check)","description":null,"status":"blocked","priority":"medium","assigneeAgentId":"ag3","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(86_400))","lastActivityAt":null,"isUnreadForMe":false},
          {"id":"t4","companyId":"c1","identifier":"GRE-4222","title":"Book the venue for Innovation Day","description":null,"status":"todo","priority":"low","assigneeAgentId":null,"assigneeUserId":"u1","executionRunId":null,"updatedAt":"\(ago(172_800))","lastActivityAt":null,"isUnreadForMe":false},
          {"id":"t6","companyId":"c1","identifier":"GRE-4211","title":"Run the release checks on staging","description":null,"status":"in_progress","priority":"high","assigneeAgentId":"ag1","assigneeUserId":null,"executionRunId":"run4","updatedAt":"\(ago(900))","lastActivityAt":"\(ago(240))","isUnreadForMe":false,"parentId":"t1"},
          {"id":"t7","companyId":"c1","identifier":"GRE-4212","title":"Write the release notes","description":null,"status":"todo","priority":"medium","assigneeAgentId":"ag2","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(3_600))","lastActivityAt":null,"isUnreadForMe":false,"parentId":"t1"},
@@ -649,7 +723,7 @@ struct DemoTransport: HTTPTransport {
             task("b6", 4225, "Tidy last month's expense receipts", "in_progress", "low", agent: "ag3", ago: 10_800),
             task("b7", 4210, "Release v2026.12.2 to live", "in_review", "high", agent: "ag1", ago: 1_800),
             task("b8", 4199, "New pricing slide for the Northwind deck", "in_review", "medium", agent: "ag2", ago: 21_600),
-            task("b9", 4150, "Move the backups to the new disk", "blocked", "medium", agent: "ag3", ago: 86_400),
+            task("b9", 4150, "Move the backups to the new disk (GRE-4102 check)", "blocked", "medium", agent: "ag3", ago: 86_400),
             task("b10", 4190, "Send the November cost report", "done", "medium", agent: "ag1", ago: 3_600),
             task("b11", 4188, "Fix the login loop on the client portal", "done", "high", agent: "ag3", ago: 28_800),
             task("b12", 4176, "Write the onboarding guide for new agents", "done", "low", agent: "ag2", ago: 90_000),
@@ -669,9 +743,9 @@ struct DemoTransport: HTTPTransport {
     }
 
     private static let agents = """
-    [{"id":"ag1","name":"Everest","title":"Lead agent","role":"ceo","status":"idle","reportsTo":null,"budgetMonthlyCents":50000,"spentMonthlyCents":31200},
-     {"id":"ag2","name":"Mica","title":"Designer","role":"designer","status":"running","reportsTo":"ag1"},
-     {"id":"ag3","name":"Ridge","title":"Operations","role":"engineer","status":"idle","reportsTo":"ag1"}]
+    [{"id":"ag1","avatarUrl":"/api/agent-avatars/gem-v1/gs-emerald/refined.brilliant.rest.png","name":"Everest","title":"Lead agent","role":"ceo","status":"idle","reportsTo":null,"budgetMonthlyCents":50000,"spentMonthlyCents":31200},
+     {"id":"ag2","avatarUrl":"/api/agent-avatars/gem-v1/gs-orchid/refined.cushion.rest.png","name":"Mica","title":"Designer","role":"designer","status":"running","reportsTo":"ag1"},
+     {"id":"ag3","avatarUrl":"/api/agent-avatars/gem-v1/gs-tide/refined.hexagon.rest.png","name":"Ridge","title":"Operations","role":"engineer","status":"idle","reportsTo":"ag1"}]
     """
 
     private static var agentChats: String {
@@ -708,13 +782,26 @@ struct DemoTransport: HTTPTransport {
 
     private static var blocked: String {
         """
-        {"totalBlocked":3,"oldestWaitingSince":"\(ago(259_200))","truncated":false,"items":[
-          {"issue":{"kind":"issue","id":"b1","identifier":"GRE-4196","title":"Buy the Apple Developer account","status":"blocked"},
-           "waitingSince":"\(ago(259_200))","owner":{"type":"board","agentId":null,"userId":null}},
-          {"issue":{"kind":"issue","id":"b2","identifier":"GRE-4150","title":"Move the backups to the new disk","status":"blocked"},
-           "waitingSince":"\(ago(86_400))","owner":{"type":"agent","agentId":"ag1","userId":null}},
-          {"issue":{"kind":"issue","id":"b3","identifier":"GRE-4122","title":"Check the Pipedrive export","status":"blocked"},
-           "waitingSince":"\(ago(14_400))","owner":{"type":"nobody","agentId":null,"userId":null}}
+        {"totalBlocked":7,"oldestWaitingSince":"\(ago(259_200))","truncated":false,
+         "rootCauses":[
+          {"issue":{"id":"b1","identifier":"GRE-4196","title":"Buy the Apple Developer account","status":"blocked"},
+           "owner":{"type":"board","agentId":null,"userId":null},"action":"Pay for the account, then say so on the task.",
+           "heldIssueIds":["b4","b5"],"oldestWaitingSince":"\(ago(259_200))"}],
+         "items":[
+          {"issue":{"id":"b1","identifier":"GRE-4196","title":"Buy the Apple Developer account","status":"blocked"},
+           "waitingSince":"\(ago(259_200))","owner":{"type":"board","agentId":null,"userId":null},"tidyReason":null},
+          {"issue":{"id":"b4","identifier":"GRE-4198","title":"Put the app on TestFlight","status":"blocked"},
+           "waitingSince":"\(ago(180_000))","owner":{"type":"board","agentId":null,"userId":null},"tidyReason":null},
+          {"issue":{"id":"b5","identifier":"GRE-4199","title":"Write the App Store page","status":"blocked"},
+           "waitingSince":"\(ago(172_800))","owner":{"type":"board","agentId":null,"userId":null},"tidyReason":null},
+          {"issue":{"id":"b6","identifier":"GRE-4131","title":"Choose the photo for the January newsletter","status":"blocked"},
+           "waitingSince":"\(ago(90_000))","owner":{"type":"board","agentId":null,"userId":null},"tidyReason":null},
+          {"issue":{"id":"b2","identifier":"GRE-4150","title":"Move the backups to the new disk (GRE-4102 check)","status":"blocked"},
+           "waitingSince":"\(ago(86_400))","owner":{"type":"agent","agentId":"ag1","userId":null},"tidyReason":null},
+          {"issue":{"id":"b7","identifier":"GRE-4117","title":"Send the November invoices","status":"blocked"},
+           "waitingSince":"\(ago(50_000))","owner":{"type":"nobody","agentId":null,"userId":null},"tidyReason":"waiting_on_finished_work"},
+          {"issue":{"id":"b3","identifier":"GRE-4122","title":"Check the Pipedrive export","status":"blocked"},
+           "waitingSince":"\(ago(14_400))","owner":{"type":"nobody","agentId":null,"userId":null},"tidyReason":null}
         ]}
         """
     }

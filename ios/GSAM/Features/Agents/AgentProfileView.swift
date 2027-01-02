@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// An agent's profile: who it is and where it sits, Chat, Call and Make
-/// lead, its budget, what it is on now, its week and its recent runs.
+/// An agent's profile: who it is and where it sits, Chat, Call, Give work
+/// and Make lead, its budget, what it is on now, its week and its recent runs.
 struct AgentDetailView: View {
     let row: AgentRow
     let model: AgentsModel
@@ -14,7 +14,12 @@ struct AgentDetailView: View {
     @State private var leadError: String?
     @State private var callStatus: VoiceCallStatus?
     @State private var calling = false
-    @State private var watching = false
+    @State private var watching: RunWatchRoute?
+    @State private var tasks: TasksModel
+    @State private var giving = false
+    @State private var changingLook = false
+    /// The task just given, opened.
+    @State private var given: TaskRow?
     @Environment(\.motion) private var motion
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -25,6 +30,7 @@ struct AgentDetailView: View {
         self.session = session
         self.onSessionEnded = onSessionEnded
         _profile = State(initialValue: AgentProfileModel(session: session, onSessionEnded: onSessionEnded))
+        _tasks = State(initialValue: TasksModel(session: session, onSessionEnded: onSessionEnded))
     }
 
     private var current: AgentRow { model.row(id: row.id) ?? row }
@@ -34,12 +40,19 @@ struct AgentDetailView: View {
         return rows.filter { $0.company.id == current.company.id }
     }
 
+    private var loadedProfile: AgentProfile? {
+        if case let .loaded(loaded) = profile.state { loaded } else { nil }
+    }
+
     var body: some View {
         let row = current
         ScrollView {
             VStack(spacing: GS.Space.l) {
                 hero(row)
                 actions(row)
+                if row.agent.status == "error" {
+                    ProblemCard(row: row, profile: loadedProfile, model: model) { watching = RunWatchRoute(row: row) }
+                }
                 if let share = row.budgetShare { BudgetCard(agent: row.agent, share: share, paused: row.isPaused) }
                 else if row.isPaused, row.agent.pauseReason == "budget" { BudgetCard(agent: row.agent, share: 1, paused: true) }
                 nowSection(row)
@@ -48,29 +61,45 @@ struct AgentDetailView: View {
             .padding(.horizontal, GS.Space.margin)
             .padding(.bottom, GS.Space.xxl)
         }
-        .background(alignment: .top) {
-            AuroraBackground()
-                .frame(height: 380)
-                .mask(LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .center, endPoint: .bottom))
-        }
-        .background(GS.background)
-        .navigationTitle(row.agent.name)
+        .gsReadableWidth()
+        .gsScrollEdgeFade()
+        .gsTopGlow(height: 480)
+        .gsTitleAfterScroll(row.agent.name, past: 200)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar { pauseButton(row) }
-        .refreshable {
+        .pageLink(row.agent.name, "agents/\(row.id)", company: row.company)
+        .gsRefreshable {
             model.session.client.agentsStore.clear()
             await model.load()
             await profile.load(current)
         }
         .task(id: row.id) {
             #if DEBUG
-            if DemoMode.opensWatch { DemoMode.opensWatch = false; watching = true }
+            if DemoMode.opensWatch { DemoMode.opensWatch = false; watching = RunWatchRoute(row: row) }
             #endif
             await profile.load(row)
         }
-        .navigationDestination(isPresented: $watching) {
-            RunWatchView(row: current, messages: messages, session: session, onSessionEnded: onSessionEnded)
+        .opens($watching) {
+            RunWatchView(row: model.row(id: $0.row.id) ?? $0.row, messages: messages, session: session, onSessionEnded: onSessionEnded)
+        }
+        .navigationDestination(item: $given) {
+            TaskDetailView(row: $0, model: tasks, session: session, onSessionEnded: onSessionEnded)
+        }
+        // Back from the new task: "Now" may have it already.
+        .onChange(of: given) { _, open in
+            if open == nil { Task { await model.load() } }
+        }
+        // Back from its run: it may be well again, or in trouble.
+        .onChange(of: watching) { _, open in
+            guard open == nil else { return }
+            Task { await model.load(); await profile.load(current) }
+        }
+        .sheet(isPresented: $changingLook) {
+            LookSheet(agentId: row.id, companyId: row.company.id, name: row.agent.name, picture: row.agent.avatarUrl, client: session.client) { await model.load() }
+        }
+        .sheet(isPresented: $giving) {
+            NewTaskSheet(model: tasks, session: session, to: current) { giving = false; given = $0 }
         }
         .task(id: row.company.id) {
             callStatus = try? await session.client.voiceCallStatus(companyId: row.company.id)
@@ -97,9 +126,24 @@ struct AgentDetailView: View {
         let manager = row.agent.reportsTo.flatMap { id in team.first { $0.id == id } }
         let reports = team.filter { $0.agent.reportsTo == row.id && $0.id != row.id }
         return VStack(spacing: 10) {
-            Avatar(name: row.agent.name, imagePath: row.agent.avatarPath, size: 116, live: row.agent.isWorking)
-                .shadow(color: GS.primary.opacity(0.25), radius: 24, y: 8)
-                .padding(.bottom, 4)
+            Button { changingLook = true } label: {
+                Avatar(name: row.agent.name, imagePath: row.agent.avatarPath, size: 116, live: row.agent.isWorking, turns: true)
+                    .shadow(color: GS.primary.opacity(0.25), radius: 24, y: 8)
+                    .overlay(alignment: .topTrailing) {
+                        Image(systemName: "paintbrush.fill")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(GS.foreground)
+                            .frame(width: 32, height: 32)
+                            .gsGlass(cornerRadius: 999, interactive: true)
+                            .offset(x: 6, y: -2)
+                    }
+                    .dynamicTypeSize(.large)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.gsTap)
+            .accessibilityLabel(row.agent.isWorking ? "Change look, working now" : "Change look")
+            .accessibilityHint("Pick \(row.agent.name)'s shape and colours")
+            .padding(.bottom, 4)
             VStack(spacing: 4) {
                 Text(row.agent.name)
                     .font(GS.font(.largeTitle, .bold))
@@ -176,7 +220,7 @@ struct AgentDetailView: View {
 
     private func actions(_ row: AgentRow) -> some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-        let canLead = !row.isLead && !row.isPaused && row.agent.status != "pending_approval"
+        let canLead = !row.isPaused && row.agent.status != "pending_approval"
         return layout {
             NavigationLink(value: messages.conversation(for: row.agent, in: row.company)) {
                 ProfileAction(title: "Chat", symbol: "bubble.left.and.bubble.right.fill", prominent: true)
@@ -193,16 +237,25 @@ struct AgentDetailView: View {
                 .accessibilityHint("Starts a voice call")
             }
 
-            Button {
-                Task { await makeLead(row) }
-            } label: {
-                ProfileAction(title: row.isLead ? "Lead" : "Make lead", symbol: row.isLead ? "star.fill" : "star", busy: makingLead)
+            if row.agent.status != "pending_approval" {
+                Button { giving = true } label: { ProfileAction(title: "Give work", symbol: "square.and.pencil") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Give \(row.agent.name) work")
+                    .accessibilityHint("Starts a new task for \(row.agent.name)")
             }
-            .buttonStyle(.plain)
-            .disabled(!canLead || makingLead)
-            .opacity(canLead || row.isLead ? 1 : 0.5)
-            .accessibilityLabel(row.isLead ? "\(row.agent.name) is the lead" : "Make lead")
-            .accessibilityHint(canLead ? "New chats, Ask, the widget and Siri go to \(row.agent.name)" : "")
+
+            // The badge above says who already leads.
+            if !row.isLead {
+                Button {
+                    Task { await makeLead(row) }
+                } label: {
+                    ProfileAction(title: "Make lead", symbol: "star", busy: makingLead)
+                }
+                .buttonStyle(.plain)
+                .disabled(!canLead || makingLead)
+                .opacity(canLead ? 1 : 0.5)
+                .accessibilityHint(canLead ? "New chats, Ask, the widget and Siri go to \(row.agent.name)" : "")
+            }
         }
     }
 
@@ -237,7 +290,7 @@ struct AgentDetailView: View {
         let now = row.tasks.filter { $0.task.status == "in_progress" || $0.isWorking }
         return ProfileSection(title: "Now", symbol: "bolt.fill") {
             if row.agent.isWorking {
-                Button { watching = true } label: {
+                Button { watching = RunWatchRoute(row: row) } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "dot.radiowaves.left.and.right")
                             .font(.subheadline.weight(.bold))
@@ -309,7 +362,7 @@ struct AgentDetailView: View {
         makingLead = true
         defer { makingLead = false }
         do {
-            await messages.apply(try await model.makeLead(row))
+            try await model.makeLead(row)
         } catch {
             leadError = error.localizedDescription
         }
@@ -359,8 +412,8 @@ private struct ProfileSection<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: GS.Space.m) {
             // The shared section header, its note at the end.
-            HStack(alignment: .firstTextBaseline, spacing: GS.Space.s) {
-                GSSectionHeader(title, symbol: symbol)
+            GSAdaptiveStack(horizontal: .firstTextBaseline, spacing: GS.Space.s) {
+                GSSectionHeader(title, symbol: symbol, onCard: true)
                 if let trailing {
                     Text(trailing)
                         .font(GS.font(.caption, .medium))
@@ -386,6 +439,76 @@ extension BudgetLevel {
     }
 }
 
+/// An agent that stopped on a problem: what happened, and what to do about it.
+private struct ProblemCard: View {
+    let row: AgentRow
+    /// Nil until the page has its runs.
+    let profile: AgentProfile?
+    let model: AgentsModel
+    let onRetried: () -> Void
+    @State private var busy: String?
+    @State private var failure: String?
+
+    private var run: AgentRun? { profile?.problem }
+    private var task: TaskItem? { run?.issueId.flatMap { profile?.tasks[$0] } }
+
+    private var story: String {
+        let stopped = "\(row.agent.name) stopped " + (task.map { "while working on “\($0.title)”." } ?? "on a problem.")
+        return [stopped, run?.reason].compactMap { $0 }.joined(separator: " ")
+    }
+
+    var body: some View {
+        ProfileSection(title: "Needs help", symbol: "exclamationmark.triangle.fill", trailing: run?.at.formatted(.relative(presentation: .named))) {
+            Text(story)
+                .font(GS.font(.subheadline))
+                .foregroundStyle(GS.foreground)
+                .fixedSize(horizontal: false, vertical: true)
+            if let said = run?.error, !said.isEmpty {
+                Text(said)
+                    .font(GS.font(.footnote))
+                    .foregroundStyle(GS.mutedForeground)
+                    .lineLimit(6)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(GS.Space.m)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(GS.muted.opacity(0.6)))
+                    .accessibilityLabel("What GSAM said: \(said)")
+            }
+            GSAdaptiveStack(spacing: GS.Space.m) {
+                if let run {
+                    Button { act("retry") { try await model.session.client.retryRun(run.id, agentId: row.id); onRetried() } } label: {
+                        if busy == "retry" { ProgressView() } else { Text("Try again") }
+                    }
+                    .buttonStyle(GSPrimaryButtonStyle())
+                    .accessibilityHint("Starts the same work again")
+                }
+                Button { act("clear") { try await model.clearError(row) } } label: {
+                    if busy == "clear" { ProgressView() } else { Text("Mark as sorted").font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground) }
+                }
+                .buttonStyle(GSTapButtonStyle(inset: GS.Space.s))
+                .accessibilityHint("\(row.agent.name) is ready for work again. Nothing starts.")
+            }
+            if let failure {
+                Text(failure)
+                    .font(GS.font(.footnote, .medium))
+                    .foregroundStyle(GS.destructive)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .disabled(busy != nil)
+        .sensoryFeedback(.warning, trigger: failure) { _, new in new != nil }
+    }
+
+    private func act(_ name: String, _ work: @escaping @MainActor () async throws -> Void) {
+        busy = name
+        failure = nil
+        Task {
+            defer { busy = nil }
+            do { try await work() } catch is CancellationError {} catch { failure = settingsReason(error) }
+        }
+    }
+}
+
 /// This month's spend as a ring against the monthly budget.
 private struct BudgetCard: View {
     let agent: Agent
@@ -400,7 +523,7 @@ private struct BudgetCard: View {
 
     var body: some View {
         ProfileSection(title: "Budget", symbol: "creditcard.fill", trailing: "This month") {
-            HStack(spacing: 16) {
+            GSAdaptiveStack(spacing: 16) {
                 ZStack {
                     Circle().stroke(GS.muted, lineWidth: 10)
                     Circle()
@@ -426,8 +549,8 @@ private struct BudgetCard: View {
                         .foregroundStyle(level == .fine ? GS.mutedForeground : level.color)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer(minLength: 0)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Spend this month")
             .accessibilityValue("\(BudgetLevel.money(agent.spentMonthlyCents ?? 0)) of \(BudgetLevel.money(agent.budgetMonthlyCents ?? 0)), \(percent) percent. \(note)")
@@ -623,10 +746,10 @@ private struct InstructionsCard: View {
     var body: some View {
         ProfileSection(title: "Instructions", symbol: "doc.text.fill") {
             VStack(alignment: .leading, spacing: 10) {
-                Text(text)
-                    .font(.system(.footnote, design: .monospaced))
-                    .foregroundStyle(GS.foreground.opacity(0.85))
-                    .lineLimit(open ? nil : 3)
+                Text(MessageBubble.render(text))
+                    .font(GS.font(.subheadline))
+                    .foregroundStyle(GS.foreground)
+                    .lineLimit(open ? nil : 5)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
                 Button(open ? "Show less" : "Show more") {
@@ -634,6 +757,7 @@ private struct InstructionsCard: View {
                 }
                 .font(GS.font(.footnote, .semibold))
                 .foregroundStyle(GS.primary)
+                .buttonStyle(.gsTap)
                 .accessibilityHint(open ? "Folds the instructions" : "Shows the first lines of the instructions")
             }
         }

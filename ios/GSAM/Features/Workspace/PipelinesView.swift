@@ -7,19 +7,32 @@ struct WSPipelinesView: View {
     let onSessionEnded: @MainActor () -> Void
     @State private var model: WorkspaceListModel<WSPipeline>
     @State private var needsYou: [WSNeedsYou] = []
+    @State private var watch: DealWatchModel
+    @State private var sales: SalesModel
+    private struct WatchRoute: Hashable {}
+    private struct SalesRoute: Hashable {}
     #if DEBUG
-    @State private var demoBoard: (WSLink<WSPipeline>, String)?
+    private struct DemoBoard: Hashable { let link: WSLink<WSPipeline>, deal: String }
+    @State private var demoBoard: DemoBoard?
     #endif
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
         self.session = session
         self.onSessionEnded = onSessionEnded
         _model = State(initialValue: .pipelines(session: session, onSessionEnded: onSessionEnded))
+        _watch = State(initialValue: DealWatchModel(session: session, onSessionEnded: onSessionEnded))
+        _sales = State(initialValue: SalesModel(session: session, onSessionEnded: onSessionEnded))
     }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
+                if watch.summary ?? sales.summary != nil, !model.sections.isEmpty {
+                    GSGroupedCard {
+                        WatchEntry(symbol: "chart.bar", title: SalesView.title, summary: sales.summary, route: SalesRoute())
+                        WatchEntry(symbol: "briefcase", title: DealWatchView.title, summary: watch.summary, route: WatchRoute())
+                    }
+                }
                 ForEach(model.sections) { section in
                     if session.companies.count > 1 {
                         WSSectionHeader(title: section.company.name).padding(.top, 4)
@@ -49,11 +62,13 @@ struct WSPipelinesView: View {
             .padding(.top, 8)
             .padding(.bottom, 24)
         }
-        .refreshable { await load() }
+        .gsScrollEdgeFade()
+        .gsRefreshable { await load() }
         .overlay {
             WSListOverlay(
                 model: model, noun: "pipelines", isEmpty: model.sections.isEmpty, isFiltered: false,
-                emptySymbol: "rectangle.split.3x1", emptyMessage: "Ask your lead agent to set up a pipeline to track deals here."
+                emptySymbol: "rectangle.split.3x1", emptyMessage: "A pipeline follows each deal from the first call to the signature.",
+                ask: .pipeline(session)
             )
         }
         .task {
@@ -61,25 +76,28 @@ struct WSPipelinesView: View {
             #if DEBUG
             if let deal = DemoMode.opensDeal, let first = model.sections.first, let pipeline = first.items.first {
                 DemoMode.opensDeal = nil
-                demoBoard = (WSLink(company: first.company, item: pipeline), deal)
+                demoBoard = DemoBoard(link: WSLink(company: first.company, item: pipeline), deal: deal)
             }
             #endif
         }
         .navigationDestination(for: WSLink<WSPipeline>.self) { link in
             WSPipelineBoardView(link: link, session: session, onSessionEnded: onSessionEnded)
         }
+        .navigationDestination(for: WatchRoute.self) { _ in DealWatchView(model: watch) }
+        .navigationDestination(for: SalesRoute.self) { _ in SalesView(model: sales) }
         #if DEBUG
-        .navigationDestination(isPresented: Binding(get: { demoBoard != nil }, set: { if !$0 { demoBoard = nil } })) {
-            if let demoBoard {
-                WSPipelineBoardView(link: demoBoard.0, session: session, onSessionEnded: onSessionEnded, dealId: demoBoard.1)
-            }
+        .opens($demoBoard) {
+            WSPipelineBoardView(link: $0.link, session: session, onSessionEnded: onSessionEnded, dealId: $0.deal)
         }
         #endif
     }
 
     private func load() async {
+        async let watched: Void = watch.load()
+        async let added: Void = sales.load()
         await model.load()
         needsYou = await WSNeedsYou.load(model.all, client: session.client)
+        _ = await (watched, added)
     }
 }
 
@@ -122,7 +140,7 @@ private struct WSNeedsYouRow: View {
         var parts = [item.reason]
         if let stage = item.deal.stage?.name { parts.insert(stage, at: 0) }
         if showsPipeline { parts.insert(item.pipeline.item.name, at: 0) }
-        if let entered = item.deal.stageEnteredAt { parts.append("since \(entered.formatted(.relative(presentation: .named)))") }
+        if let entered = item.deal.stageEnteredAt { parts.append("moved \(entered.formatted(.relative(presentation: .named)))") }
         return parts.joined(separator: " · ")
     }
 }
@@ -145,7 +163,7 @@ struct WSPipelineCard: View {
                     .accessibilityHidden(true)
             }
             if let description = pipeline.description, !description.isEmpty {
-                Text(description)
+                Text(CatchUp.plainText(description))
                     .font(GS.font(.subheadline))
                     .foregroundStyle(GS.mutedForeground)
                     .multilineTextAlignment(.leading)
@@ -248,6 +266,41 @@ private struct WSStageStrip: View {
 
 // MARK: Board
 
+/// Says so when a move did not land.
+private struct DealNotice: ViewModifier {
+    @Bindable var model: PipelineBoardModel
+
+    func body(content: Content) -> some View {
+        content
+            .sensoryFeedback(.warning, trigger: model.notice) { _, new in new != nil }
+            .alert("Deal not moved", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(model.notice ?? "")
+            }
+    }
+}
+
+/// One deal on its own, finished or not, for a link to it: Back goes to where the link was.
+struct WSDealPage: View {
+    let dealId: String
+    @State private var model: PipelineBoardModel
+
+    init(link: WSLink<WSPipeline>, dealId: String, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
+        self.dealId = dealId
+        _model = State(initialValue: PipelineBoardModel(pipeline: link.item, session: session, company: link.company, onSessionEnded: onSessionEnded))
+    }
+
+    var body: some View {
+        WSDealDetailView(dealId: dealId, model: model)
+            .task { await model.load() }
+            .navigationDestination(for: WSLink<WSOrganisation>.self) { link in
+                WSClientDetailView(link: link, session: model.session, onSessionEnded: model.onSessionEnded)
+            }
+            .modifier(DealNotice(model: model))
+    }
+}
+
 /// A pipeline's deals, one stage per page: swipe across stages, tap a stage
 /// in the strip to jump, and move a deal from its card.
 struct WSPipelineBoardView: View {
@@ -272,9 +325,10 @@ struct WSPipelineBoardView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay { stateOverlay }
-        .background(GS.background)
+        .gsTopGlow(height: 420)
         .navigationTitle(model.pipeline.name)
         .navigationBarTitleDisplayMode(.inline)
+        .pageLink(model.pipeline.name, "pipelines/\(model.pipeline.id)", company: model.company)
         .task { await model.load() }
         .navigationDestination(for: WSLink<WSOrganisation>.self) { link in
             WSClientDetailView(link: link, session: model.session, onSessionEnded: model.onSessionEnded)
@@ -282,7 +336,7 @@ struct WSPipelineBoardView: View {
         .navigationDestination(for: WSDealRef.self) { ref in
             WSDealDetailView(dealId: ref.id, model: model)
         }
-        .navigationDestination(item: $openDeal) { ref in
+        .opens($openDeal) { ref in
             WSDealDetailView(dealId: ref.id, model: model)
         }
         .toolbar {
@@ -294,7 +348,7 @@ struct WSPipelineBoardView: View {
             }
         }
         .sheet(isPresented: $showingNewDeal) {
-            NewDealSheet(model: model) { deal in
+            DealSheet(model: model) { deal in
                 showingNewDeal = false
                 Task {
                     await model.load()
@@ -303,12 +357,9 @@ struct WSPipelineBoardView: View {
             }
         }
         .sensoryFeedback(.success, trigger: model.moves)
-        .sensoryFeedback(.warning, trigger: model.notice) { _, new in new != nil }
-        .alert("Deal not moved", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(model.notice ?? "")
-        }
+        .modifier(DealNotice(model: model))
+        .reloadsWhenBack { await model.load() } // here, not once for each column
+        .goodMoment($model.goodMoment)
     }
 
     @ViewBuilder
@@ -418,6 +469,7 @@ private struct WSStageColumnView: View {
             .padding(.bottom, 24)
             .animation(.snappy, value: column.deals.map(\.id))
         }
+        .gsScrollEdgeFade()
         .scrollIndicators(.hidden)
         .refreshable { await model.load() }
     }
@@ -460,7 +512,7 @@ struct WSDealCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 if let key = deal.case.caseKey {
                     Text(key)
-                        .font(.system(.caption, design: .monospaced))
+                        .font(GS.font(.caption).monospacedDigit())
                         .foregroundStyle(GS.mutedForeground)
                 }
                 Text(deal.case.title)
@@ -485,29 +537,23 @@ struct WSDealCard: View {
                 .accessibilityLabel("Client \(client.name)")
             }
             if let summary = deal.case.summary, !summary.isEmpty {
-                Text(summary)
+                Text(CatchUp.plainText(summary))
                     .font(GS.font(.subheadline))
                     .foregroundStyle(GS.mutedForeground)
                     .multilineTextAlignment(.leading)
                     .lineLimit(3)
             }
-            if let amount = deal.amount {
-                WSPill(
-                    text: amount.currency.map { amount.value.formatted(.currency(code: $0).precision(.fractionLength(0))) }
-                        ?? amount.value.formatted(.number.precision(.fractionLength(0 ... 2))),
-                    symbol: "banknote",
-                    color: GS.primary
-                )
-                .accessibilityLabel("Value \(amount.value.formatted())")
+            if let amount = deal.amountText {
+                WSPill(text: amount, symbol: "banknote", color: GS.primary).accessibilityLabel("Value \(amount)")
             }
             if let entered = deal.stageEnteredAt {
-                let since = entered.formatted(.relative(presentation: .named))
+                let moved = entered.formatted(.relative(presentation: .named))
                 if deal.isStale() {
-                    Label("Stale · here since \(since)", systemImage: "clock.badge.exclamationmark")
+                    Label("Stale · moved here \(moved)", systemImage: "clock.badge.exclamationmark")
                         .font(GS.font(.caption, .semibold))
                         .foregroundStyle(GS.status("todo"))
                 } else {
-                    Label("Here since \(since)", systemImage: "clock")
+                    Label("Moved here \(moved)", systemImage: "clock")
                         .font(GS.font(.caption, .medium))
                         .foregroundStyle(GS.mutedForeground)
                 }

@@ -51,6 +51,37 @@ import Testing
         #expect(store.isOfflineSession)
     }
 
+    /// The second visit opens Home before the server has said a word.
+    @Test func homeOpensOnTheSavedVisitWhileTheSignInIsChecked() async throws {
+        await startOnline()
+        let (hold, release) = AsyncStream.makeStream(of: Void.self)
+        let slow = FakeTransport()
+        slow.on("GET /api/cli-auth/me", .init(body: Fixtures.account, hold: hold))
+        slow.on("GET /api/companies", json: #"[{"id":"c9","name":"New Co","issuePrefix":"NEW"}]"#)
+        let store = makeStore(slow)
+
+        let start = Task { await store.restore() }
+        while store.state == .restoring { await Task.yield() }
+
+        guard case let .signedIn(saved) = store.state else { Issue.record("Expected signed in, got \(store.state)"); return }
+        #expect(saved.companies.map(\.id) == ["c1", "c2"])
+        #expect(store.isOfflineSession)
+
+        release.finish()
+        await start.value
+
+        // The server's own list takes over, and Home starts again for it.
+        guard case let .signedIn(fresh) = store.state else { Issue.record("Expected signed in, got \(store.state)"); return }
+        #expect(fresh.companies.map(\.id) == ["c9"])
+        #expect(fresh.homeID != saved.homeID)
+        // A new logo is no reason to: Home would close the page it was added on.
+        var branded = fresh.companies
+        branded[0].logoUrl = "/api/assets/a1/content"
+        let withLogo = Session(client: fresh.client, account: fresh.account, companies: branded)
+        #expect(withLogo != fresh && withLogo.homeID == fresh.homeID)
+        #expect(!store.isOfflineSession)
+    }
+
     @Test func aColdStartOfflineWithNoSavedAccountShowsTheError() async throws {
         let store = makeStore(offlineTransport())
 
@@ -150,10 +181,13 @@ import Testing
         #expect(!Tour.shouldShow(defaults: defaults))
     }
 
-    @Test func fourCardsAndOnlyTheLastAsksForAlerts() {
-        #expect(Tour.pages.map(\.eyebrow) == ["Today", "Desk", "Messages", "Make it yours"])
-        #expect(Tour.pages.map(\.asksForAlerts) == [false, false, false, true])
-        #expect(Tour.pages[3].message.contains("Brief me in GSAM"))
-        #expect(Tour.pages[3].message.contains("Tell an agent in GSAM"))
+    @Test func fiveCardsAndOnlyTheLastAsksForAlerts() throws {
+        #expect(Tour.pages.map(\.eyebrow) == ["Today", "Desk", "Messages", "Your colours", "Make it yours"])
+        #expect(Tour.pages.map(\.asksForAlerts) == [false, false, false, false, true])
+        #expect(Tour.pages.map(\.picksTheme) == [false, false, false, true, false])
+        #expect(Tour.pages.map(\.id) == Array(0 ..< 5), "The dots and Next count by id")
+        let last = try #require(Tour.pages.last)
+        #expect(last.message.contains("Brief me in GSAM"))
+        #expect(last.message.contains("Tell an agent in GSAM"))
     }
 }

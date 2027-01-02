@@ -8,6 +8,7 @@ import { isHeld, mayNotify, notificationPreferencesService } from "./notificatio
 import { loadOrCreateVapidKeys } from "./push-keys.js";
 import { sendWebPush, type PushSendResult, type PushTarget, type VapidKeys } from "./web-push.js";
 import { APNS_SCHEME, apnsSender } from "./apns.js";
+import { rowsOf } from "./issue-tree.js";
 
 /** The push service contact in every VAPID token (RFC 8292 `sub`). */
 export const PUSH_SUBJECT = "mailto:info@greatstone.co.uk";
@@ -32,6 +33,11 @@ export interface DecisionPushMessage {
   cardId?: string;
   /** The agent who wrote a chat message, for the iPhone's sender face and name. Sent to the iPhone only. */
   sender?: { name: string; agentId: string; avatarUrl?: string };
+  /**
+   * Wakes the iPhone app so its Lock Screen and widgets catch up: `also` with
+   * the notification, `only` with nothing shown. A browser never gets `only`.
+   */
+  wake?: "also" | "only";
 }
 
 /**
@@ -50,6 +56,12 @@ export interface FinishedTask {
   title: string;
 }
 type FinishedReader = (companyId: string, userId: string, since: Date) => Promise<FinishedTask[]>;
+/** A conversation the user started whose tasks moved on: how many of them are done. */
+export interface PlanProgress extends FinishedTask {
+  done: number;
+  total: number;
+}
+type PlanReader = (companyId: string, userId: string, since: Date) => Promise<PlanProgress[]>;
 /** A deal (pipeline case) that someone else just closed as won or lost. */
 export interface ClosedDeal {
   id: string;
@@ -80,6 +92,23 @@ export const assignedTaskCardId = (issueId: string) => `assigned:${issueId}`;
 
 /** Remembered-card id for a finished task the user was told about. */
 export const finishedTaskCardId = (issueId: string) => `finished:${issueId}`;
+
+/** Remembered-card id for how far a plan had come, so each step is told once. */
+export const planCardId = (plan: Pick<PlanProgress, "id" | "done" | "total">) => `plan:${plan.id}:${plan.done}/${plan.total}`;
+const isPlanDone = (plan: PlanProgress) => plan.done === plan.total;
+
+/** One notification for a plan whose tasks are all done. It opens the conversation it came from. */
+export function planDonePushMessage(plan: PlanProgress, count: number, prefix: string): DecisionPushMessage {
+  return {
+    title: plan.total === 1 ? "The work you asked for is done" : `All ${plan.total} tasks are done`,
+    body: plan.title,
+    url: `/${prefix}/issues/${plan.identifier ?? plan.id}`,
+    // The same tag as "Done: a task you asked for", so the phone never shows both.
+    tag: finishedTaskCardId(plan.id),
+    badge: count,
+    wake: "also",
+  };
+}
 
 /** Remembered-card id for a closed deal the user was told about. */
 export const closedDealCardId = (caseId: string) => `deal:${caseId}`;
@@ -198,7 +227,7 @@ export function decisionPushMessage(fresh: DecisionCard[], count: number, prefix
 }
 
 /** Web push gets the same message as before `cardId` and `sender` existed. */
-function withoutCardId({ cardId: _cardId, sender: _sender, ...message }: DecisionPushMessage) {
+function withoutCardId({ cardId: _cardId, sender: _sender, wake: _wake, ...message }: DecisionPushMessage) {
   return message;
 }
 
@@ -208,6 +237,7 @@ export function pushNotificationService(
     keys?: () => VapidKeys;
     buildFeed?: FeedBuilder;
     finished?: FinishedReader;
+    plans?: PlanReader;
     closedDeals?: ClosedDealReader;
     acceptances?: AcceptanceReader;
     send?: Sender;
@@ -235,6 +265,40 @@ export function pushNotificationService(
         or(isNull(issues.assigneeUserId), ne(issues.assigneeUserId, userId)),
       ))
       .limit(50));
+  // Open conversations this person started where someone else just finished a
+  // task under them, at any depth, with the count the iPhone app shows:
+  // cancelled tasks do not count.
+  const readPlans: PlanReader = options.plans ?? (async (companyId, userId, since) => {
+    const result = await db.execute(sql`
+      WITH RECURSIVE up(id, parent_id) AS (
+        SELECT i.id, i.parent_id FROM issues i
+        WHERE i.company_id = ${companyId}::uuid AND i.status = 'done' AND i.parent_id IS NOT NULL AND i.hidden_at IS NULL
+          AND i.completed_at >= ${since.toISOString()}::timestamptz
+          AND i.assignee_user_id IS DISTINCT FROM ${userId}
+        UNION
+        SELECT p.id, p.parent_id FROM issues p JOIN up ON p.id = up.parent_id
+        WHERE p.company_id = ${companyId}::uuid
+      ), plan AS (
+        SELECT i.id, i.identifier, i.title FROM issues i JOIN up ON up.id = i.id
+        WHERE i.parent_id IS NULL AND i.created_by_user_id = ${userId} AND i.hidden_at IS NULL
+          AND i.status NOT IN ('done', 'cancelled')
+          AND i.origin_kind IN ('manual', 'onboarding_first_task')
+        LIMIT 50
+      ), down(plan_id, id, status) AS (
+        SELECT plan.id, c.id, c.status FROM plan JOIN issues c ON c.parent_id = plan.id
+        WHERE c.company_id = ${companyId}::uuid AND c.hidden_at IS NULL
+        UNION
+        SELECT down.plan_id, c.id, c.status FROM down JOIN issues c ON c.parent_id = down.id
+        WHERE c.company_id = ${companyId}::uuid AND c.hidden_at IS NULL
+      )
+      SELECT plan.id, plan.identifier, plan.title,
+        count(*) FILTER (WHERE down.status = 'done')::int AS done,
+        count(*) FILTER (WHERE down.status <> 'cancelled')::int AS total
+      FROM plan JOIN down ON down.plan_id = plan.id
+      GROUP BY plan.id, plan.identifier, plan.title
+    `);
+    return rowsOf(result) as unknown as PlanProgress[];
+  });
   // Deals (cases on client pipelines, which name an organisation) closed as
   // won or lost, except ones this person closed themselves.
   const readClosedDeals: ClosedDealReader = options.closedDeals ?? ((companyId, userId, since) =>
@@ -287,10 +351,12 @@ export function pushNotificationService(
   }
 
   async function deliver(companyId: string, userId: string, message: DecisionPushMessage) {
-    const targets = await db
+    const phones = await db
       .select()
       .from(pushSubscriptions)
       .where(and(eq(pushSubscriptions.companyId, companyId), eq(pushSubscriptions.userId, userId)));
+    // A browser must show every push it gets, so a silent one is for the iPhone app only.
+    const targets = message.wake === "only" ? phones.filter((phone) => phone.endpoint.startsWith(APNS_SCHEME)) : phones;
     let delivered = 0;
     for (const target of targets) {
       let result: PushSendResult;
@@ -316,7 +382,7 @@ export function pushNotificationService(
     }
     // Keep what actually reached a phone (not the test message) for the
     // recent notifications list, and drop what is older than two weeks.
-    if (delivered > 0 && message.tag !== "push-test") {
+    if (delivered > 0 && message.tag !== "push-test" && message.wake !== "only") {
       try {
         await db.insert(pushNotificationLog).values({ companyId, userId, title: message.title, body: message.body, url: message.url, tag: message.tag, sentAt: now() });
         await db.delete(pushNotificationLog).where(and(
@@ -340,26 +406,28 @@ export function pushNotificationService(
      * the phone with the backlog.
      */
     async subscribe(companyId: string, userId: string, input: PushSubscriptionInput) {
-      const now = new Date();
+      const at = now();
       const [row] = await db
         .insert(pushSubscriptions)
         .values({ companyId, userId, endpoint: input.endpoint, p256dh: input.p256dh, auth: input.auth, userAgent: input.userAgent ?? null })
         .onConflictDoUpdate({
           target: [pushSubscriptions.companyId, pushSubscriptions.endpoint],
-          set: { userId, p256dh: input.p256dh, auth: input.auth, userAgent: input.userAgent ?? null, failureCount: 0, updatedAt: now },
+          set: { userId, p256dh: input.p256dh, auth: input.auth, userAgent: input.userAgent ?? null, failureCount: 0, updatedAt: at },
         })
         .returning();
       const feed = await buildFeed(companyId, userId);
-      const since = new Date(now.getTime() - FINISHED_WINDOW_MS);
+      const since = new Date(at.getTime() - FINISHED_WINDOW_MS);
       const finished = await readFinished(companyId, userId, since);
       const closed = await readClosedDeals(companyId, userId, since);
       const accepted = await readAcceptances(companyId, since);
+      const plans = await readPlans(companyId, userId, since);
       await rememberCards(companyId, userId, [
         ...feed.cards.map((card) => card.id),
         ...(feed.assignedTasks ?? []).map((task) => assignedTaskCardId(task.id)),
         ...finished.map((task) => finishedTaskCardId(task.id)),
         ...closed.map((deal) => closedDealCardId(deal.id)),
         ...accepted.map((item) => acceptanceCardId(item.id)),
+        ...plans.map(planCardId),
       ]);
       return row!;
     },
@@ -451,12 +519,14 @@ export function pushNotificationService(
           const finished = await readFinished(companyId, userId, since);
           const closed = await readClosedDeals(companyId, userId, since);
           const accepted = await readAcceptances(companyId, since);
+          const plans = await readPlans(companyId, userId, since);
           const current = new Set([
             ...feed.cards.map((card) => card.id),
             ...assigned.map((task) => assignedTaskCardId(task.id)),
             ...finished.map((task) => finishedTaskCardId(task.id)),
             ...closed.map((deal) => closedDealCardId(deal.id)),
             ...accepted.map((item) => acceptanceCardId(item.id)),
+            ...plans.map(planCardId),
           ]);
           const gone = [...known].filter((cardId) => !current.has(cardId));
           if (gone.length > 0) {
@@ -485,7 +555,8 @@ export function pushNotificationService(
           const freshFinished = finished.filter((task) => !known.has(finishedTaskCardId(task.id)));
           const freshClosed = closed.filter((deal) => !known.has(closedDealCardId(deal.id)));
           const freshAccepted = accepted.filter((item) => !known.has(acceptanceCardId(item.id)));
-          if (fresh.length === 0 && freshTasks.length === 0 && freshFinished.length === 0 && freshClosed.length === 0 && freshAccepted.length === 0) continue;
+          const freshPlans = plans.filter((plan) => !known.has(planCardId(plan)));
+          if (fresh.length === 0 && freshTasks.length === 0 && freshFinished.length === 0 && freshClosed.length === 0 && freshAccepted.length === 0 && freshPlans.length === 0) continue;
           // Remember first: a slow or failing push service never repeats a
           // card. A topic switched off is remembered too, so switching it back
           // on never floods the phone with the backlog.
@@ -495,6 +566,7 @@ export function pushNotificationService(
             ...freshFinished.map((task) => finishedTaskCardId(task.id)),
             ...freshClosed.map((deal) => closedDealCardId(deal.id)),
             ...freshAccepted.map((item) => acceptanceCardId(item.id)),
+            ...freshPlans.map(planCardId),
           ]);
           // An outage notice is about GSAM itself, so it ignores the decisions switch.
           const sendCards = prefs.decisions ? fresh : fresh.filter((card) => card.kind === "outage");
@@ -509,6 +581,15 @@ export function pushNotificationService(
           if (prefs.finishedWork && freshFinished.length > 0) {
             const { delivered } = await deliver(companyId, userId, finishedTaskPushMessage(freshFinished, feed.count, prefix));
             sent += delivered;
+          }
+          const donePlans = prefs.finishedWork ? freshPlans.filter(isPlanDone) : [];
+          for (const plan of donePlans) {
+            const { delivered } = await deliver(companyId, userId, planDonePushMessage(plan, feed.count, prefix));
+            sent += delivered;
+          }
+          // A step on the way shows nothing: it only brings the Lock Screen up to date.
+          if (freshPlans.length > donePlans.length) {
+            await deliver(companyId, userId, { title: "", body: "", url: `/${prefix}/today`, tag: "plan-progress", wake: "only" });
           }
           if (prefs.dealsClosed && freshClosed.length > 0) {
             const { delivered } = await deliver(companyId, userId, closedDealPushMessage(freshClosed, feed.count, prefix));

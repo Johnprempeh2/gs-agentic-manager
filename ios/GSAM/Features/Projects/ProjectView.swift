@@ -80,12 +80,15 @@ final class ProjectModel {
 
     func load() async {
         if case .failed = state { state = .loading }
+        await SavedAnswers.first(if: state == .loading) { await load() }
         let client = session.client
         let company = link.company
         do {
             async let items = client.wsProjectTasks(companyId: company.id, projectId: link.item.id)
             async let team = client.agents(companyId: company.id)
-            let (loaded, loadedAgents) = try await (items, team)
+            async let unread = client.unreadTaskIds(companyId: company.id)
+            let (found, loadedAgents) = try await (items, team)
+            let loaded = found.marked(unread: await unread)
             agents = loadedAgents
             tasks = loaded
             let rows = loaded
@@ -96,6 +99,7 @@ final class ProjectModel {
             sessions = ProjectFocus.ordered(loaded.filter { ProjectFocus.isSession($0, me: me) }.map { task in
                 var row = known[task.id] ?? FocusSession(task: task)
                 row.task = task
+                row.progress = SessionProgress(ProjectFocus.descendants(of: task.id, in: loaded))
                 return row
             })
             async let previews: Void = loadPreviews()
@@ -193,7 +197,7 @@ final class ProjectModel {
             onSessionEnded()
         } catch {
             update(row.id, before)
-            actionError = "Could not move “\(row.task.title)”. \(error.localizedDescription)"
+            actionError = "Could not move “\(row.task.listTitle)”. \(error.localizedDescription)"
         }
     }
 
@@ -226,6 +230,9 @@ struct ProjectView: View {
     /// A deliverable open on the review screen.
     @State private var reviewing: WSLink<WSDeliverable>?
     @State private var showsAllDeliverables = false
+    /// The project as just edited; the link has it as the list did.
+    @State private var saved: WSProject?
+    @State private var editing: WSLink<WSProject>?
     private let pins = TaskPins.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -237,15 +244,20 @@ struct ProjectView: View {
         _opening = State(initialValue: opening)
     }
 
-    private var project: WSProject { link.item }
+    private var project: WSProject { saved ?? link.item }
     static let backgroundAnchor = "project-background"
     static let deliverablesAnchor = "project-deliverables"
 
     var body: some View {
         ScrollViewReader { proxy in
         List {
-            header.listRowBackground(GS.background).listRowSeparator(.hidden)
+            header.listRowBackground(Color.clear).listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: GS.Space.s, leading: GS.Space.margin, bottom: GS.Space.xs, trailing: GS.Space.margin))
+            if project.archivedAt != nil {
+                ArchivedCard(title: project.name) { saved = try await session.client.archiveProject(project.id, false) }
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: GS.Space.xs, leading: GS.Space.margin, bottom: GS.Space.xs, trailing: GS.Space.margin))
+            }
             sessionsSection
             newSessionSection
             deliverablesSection
@@ -276,10 +288,21 @@ struct ProjectView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .gsScrollEdgeFade()
-        .background(GS.background)
-        .navigationTitle(project.name)
+        .gsTopGlow(height: 420)
+        .gsTitleAfterScroll(project.name, past: 60)
+        .pageLink(project.name, "projects/\(project.urlKey ?? project.id)", company: link.company)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { Button("Edit") { editing = WSLink(company: link.company, item: project) } }
+        }
+        .sheet(item: $editing) { link in
+            EditProjectSheet(link: link, session: session) {
+                saved = $0
+                editing = nil
+            }
+        }
+        .onChange(of: saved) { NotificationCenter.default.post(name: .gsamProjectEdited, object: nil) }
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .task {
             await model.load()
             openLinkedSession()
@@ -331,7 +354,7 @@ struct ProjectView: View {
     /// Name, health and progress; the rest lives further down.
     private var header: some View {
         let progress = model.progress
-        return HStack(alignment: .center, spacing: 12) {
+        return GSAdaptiveStack(spacing: 12) {
             ProjectTile(project: project, size: 40)
             VStack(alignment: .leading, spacing: 6) {
                 // The health pill goes under the name at the largest sizes, so the name never breaks mid-word.
@@ -340,6 +363,8 @@ struct ProjectView: View {
                         .font(GS.font(.title3, .bold))
                         .foregroundStyle(GS.foreground)
                         .gsLineLimit(2)
+                        // The list's header row offers too little height for a second line.
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityAddTraits(.isHeader)
                     if let health = ProjectHealth.of(project, blocked: progress.blocked) { health.pill }
@@ -361,7 +386,7 @@ struct ProjectView: View {
     private func caption(_ progress: TaskMap.Progress) -> String {
         var parts = [progress.total == 0 ? "No tasks yet" : "\(progress.done) of \(progress.total) done"]
         if let due = WSDay.label(project.targetDate) { parts.append("due \(due)") }
-        if let lead = model.lead { parts.append("Lead \(lead.name)") }
+        if let lead = model.agents.first(where: { $0.id == project.leadAgentId }) { parts.append("Lead \(lead.name)") }
         return parts.joined(separator: " · ")
     }
 
@@ -372,7 +397,7 @@ struct ProjectView: View {
         Section {
             switch model.state {
             case .loading:
-                ForEach(0 ..< 2, id: \.self) { _ in FocusSessionRow.skeleton.wsRow() }
+                ForEach(0 ..< 2, id: \.self) { _ in FocusSessionRow.skeleton.wsCardRow() }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Loading sessions")
             case let .failed(message):
@@ -381,24 +406,25 @@ struct ProjectView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
-                .listRowBackground(GS.background)
+                .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             case .loaded:
                 if model.sessions.isEmpty {
                     Text("Start a session below: one goal, one thread with \(model.lead?.name ?? "your lead"). Its deliverables collect here.")
                         .font(GS.font(.subheadline))
                         .foregroundStyle(GS.mutedForeground)
-                        .wsRow()
+                        .wsCardRow()
                 }
                 ForEach(model.sessions) { row in
                     Button {
                         model.markRead(row.id)
                         opened = model.route(for: row.task)
                     } label: {
-                        FocusSessionRow(session: row, leadName: row.task.assigneeAgentId.flatMap { model.names[$0] } ?? "The lead")
+                        FocusSessionRow(session: row, leadName: (row.workingTask ?? row.task).assigneeAgentId.flatMap { model.names[$0] } ?? "The lead")
+                            .wsCard()
                     }
                     .buttonStyle(.plain)
-                    .wsRow()
+                    .wsCardPlace()
                     .gsTransition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
@@ -431,7 +457,7 @@ struct ProjectView: View {
                 .disabled(!canStart)
                 .accessibilityLabel("Start session")
             }
-            .listRowBackground(GS.background)
+            .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 10, trailing: 16))
             .onSubmit { start() }
@@ -467,7 +493,7 @@ struct ProjectView: View {
         Section {
             switch feed.state {
             case .loading:
-                ForEach(0 ..< 2, id: \.self) { _ in TaskDeliverableButton.skeleton.wsRow() }
+                ForEach(0 ..< 2, id: \.self) { _ in TaskDeliverableButton.skeleton.wsCardRow() }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Loading deliverables")
             case let .failed(message):
@@ -475,28 +501,28 @@ struct ProjectView: View {
                     Label("Could not load deliverables. \(message)", systemImage: "exclamationmark.triangle.fill")
                         .font(GS.font(.footnote, .medium))
                         .foregroundStyle(GS.destructive)
-                    Button("Try again") { Task { await feed.load() } }
+                    TryAgainButton { await feed.load() }
                         .font(GS.font(.subheadline, .semibold))
                 }
-                .wsRow()
+                .wsCardRow()
             case .loaded:
                 if feed.isOff {
                     Text("Deliverables are switched off for this company.")
                         .font(GS.font(.subheadline))
                         .foregroundStyle(GS.mutedForeground)
-                        .wsRow()
+                        .wsCardRow()
                 } else if feed.all.isEmpty {
                     Text("No deliverables yet. They appear here when the team finishes work in this project.")
                         .font(GS.font(.subheadline))
                         .foregroundStyle(GS.mutedForeground)
-                        .wsRow()
+                        .wsCardRow()
                 } else {
                     ForEach(feed.all.prefix(Self.deliverablesShown)) { item in
                         Button { open(item) } label: { DeskDeliverableRow(deliverable: item.item, project: nil) }
                             .buttonStyle(.plain)
                             .disabled(!item.item.canOpen)
                             .contextMenu { AskAboutButton(AskAbout.deliverable(item)) }
-                            .listRowBackground(GS.background)
+                            .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
                             .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
                             .gsTransition(.opacity)
@@ -541,7 +567,7 @@ struct ProjectView: View {
             Section {
                 ForEach(actions.shown) { decision in
                     ChatDecisionCardView(decision: decision, model: actions)
-                        .listRowBackground(GS.background)
+                        .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                 }
@@ -579,19 +605,18 @@ struct ProjectView: View {
                             .rotationEffect(.degrees(showsBackground ? 0 : -90))
                             .accessibilityHidden(true)
                     }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    .wsCard()
                 }
                 .buttonStyle(.plain)
                 .accessibilityValue(showsBackground ? "Shown" : "Hidden")
                 .accessibilityHint(showsBackground ? "Hides the agents' tasks" : "Shows the agents' tasks")
-                .wsRow()
+                .wsCardPlace()
                 .id(Self.backgroundAnchor)
             }
             if showsBackground {
                 NavigationLink(value: ProjectRoute.map(.project(link))) { mapButton }
                     .gsHidesDisclosure()
-                    .listRowBackground(GS.background).listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 12, trailing: 16))
                 backgroundTasks
             }
@@ -707,7 +732,7 @@ struct ProjectView: View {
             }
         }
         .sensoryFeedback(.selection, trigger: pinned)
-        .wsRow()
+        .wsCardRow()
         .gsTransition(.opacity.combined(with: .move(edge: .top)))
     }
 }
@@ -726,6 +751,7 @@ struct FocusSessionRow: View {
                 Image(systemName: session.isDone ? "checkmark.bubble" : "bubble.left.and.text.bubble.right")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(session.isDone ? GS.mutedForeground : GS.primary)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .frame(width: 40, height: 40)
                     .background(Circle().fill((session.isDone ? GS.mutedForeground : GS.primary).opacity(0.12)))
                 if session.isUnread {
@@ -735,14 +761,16 @@ struct FocusSessionRow: View {
                 }
             }
             .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(session.task.title)
+            VStack(alignment: .leading, spacing: 6) {
+                // The time goes under the title at the largest sizes, so a word never breaks.
+                GSAdaptiveStack(horizontal: .firstTextBaseline, spacing: 6) {
+                    Text(session.task.listTitle)
                         .font(GS.font(.subheadline, session.isUnread ? .bold : .semibold))
                         .foregroundStyle(session.isDone ? GS.mutedForeground : GS.foreground)
                         .gsLineLimit(2)
                         .multilineTextAlignment(.leading)
-                    Spacer(minLength: 0)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Text(session.activityAt.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))
                         .font(GS.font(.caption2))
                         .foregroundStyle(session.isUnread ? GS.primary : GS.mutedForeground)
@@ -754,29 +782,12 @@ struct FocusSessionRow: View {
                         .gsLineLimit(2)
                         .multilineTextAlignment(.leading)
                 }
-                if project != nil || session.isWorking || session.deliverables > 0 || session.isDone {
-                    HStack(spacing: 10) {
-                        if let project { ProjectChip(project: project) }
-                        if session.isWorking {
-                            HStack(spacing: 4) {
-                                Circle().fill(GS.live).frame(width: 6, height: 6)
-                                Text("\(leadName) is working…")
-                            }
-                            .foregroundStyle(GS.live)
-                        }
-                        if session.deliverables > 0 {
-                            HStack(spacing: 3) {
-                                Image(systemName: "shippingbox")
-                                Text("\(session.deliverables)")
-                            }
-                            .foregroundStyle(GS.mutedForeground)
-                        }
-                        if session.isDone {
-                            HStack(spacing: 3) {
-                                Image(systemName: "checkmark")
-                                Text("Done")
-                            }
-                            .foregroundStyle(GS.status("done"))
+                if project != nil || session.isWorking || session.deliverables > 0 || session.isDone || session.progress != nil {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) { whoIsOnIt; counts }
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 10) { whoIsOnIt }
+                            HStack(spacing: 10) { counts }
                         }
                     }
                     .font(GS.font(.caption, .semibold))
@@ -790,12 +801,48 @@ struct FocusSessionRow: View {
         .accessibilityHint("Opens the session")
     }
 
+    @ViewBuilder private var whoIsOnIt: some View {
+        if let project { ProjectChip(project: project) }
+        if session.isWorking {
+            HStack(spacing: 4) {
+                Circle().fill(GS.live).frame(width: 6, height: 6)
+                Text("\(leadName) is working…").lineLimit(1)
+            }
+            .foregroundStyle(GS.live)
+        }
+    }
+
+    @ViewBuilder private var counts: some View {
+        if let progress = session.progress, !session.isDone {
+            HStack(spacing: 3) {
+                Image(systemName: progress.isAllDone ? "checkmark.circle" : "checklist")
+                Text(progress.count).lineLimit(1)
+            }
+            .foregroundStyle(progress.isAllDone ? GS.status("done") : GS.mutedForeground)
+        }
+        if session.deliverables > 0 {
+            HStack(spacing: 3) {
+                Image(systemName: "shippingbox")
+                Text("\(session.deliverables)")
+            }
+            .foregroundStyle(GS.mutedForeground)
+        }
+        if session.isDone {
+            HStack(spacing: 3) {
+                Image(systemName: "checkmark")
+                Text("Done")
+            }
+            .foregroundStyle(GS.status("done"))
+        }
+    }
+
     private var spoken: String {
         var parts = [session.task.title]
         if let project { parts.append("in \(project.name)") }
         if session.isUnread { parts.append("unread") }
         if let preview = session.preview { parts.append(preview) }
         if session.isWorking { parts.append("\(leadName) is working") }
+        if let progress = session.progress, !session.isDone { parts.append("\(progress.done) of \(progress.total) tasks done") }
         if session.deliverables > 0 { parts.append(Spoken.count(session.deliverables, "deliverable")) }
         if session.isDone { parts.append("done") }
         return parts.joined(separator: ", ")

@@ -1,7 +1,7 @@
 import SwiftUI
 import UserNotifications
 
-/// The first-run tour: four paged glass cards over the aurora. The last card
+/// The first-run tour: five paged glass cards over the aurora. The last card
 /// asks for alerts the same way Settings does.
 struct TourView: View {
     let onFinish: () -> Void
@@ -13,7 +13,7 @@ struct TourView: View {
         ZStack {
             GS.background.ignoresSafeArea()
             AuroraBackground()
-            TideWaves()
+            Backdrop()
             VStack(spacing: 0) {
                 HStack {
                     GreatstoneMark(height: 22)
@@ -22,8 +22,7 @@ struct TourView: View {
                         Button("Skip", action: onFinish)
                             .font(GS.font(.subheadline, .semibold))
                             .foregroundStyle(GS.foreground)
-                            .padding(.horizontal, 16)
-                            .frame(minHeight: 44)
+                            .buttonStyle(.gsTap(inset: 16))
                             .gsGlass(cornerRadius: 22, interactive: true)
                     }
                 }
@@ -34,17 +33,23 @@ struct TourView: View {
                 TabView(selection: $page) {
                     ForEach(Tour.pages) { item in
                         TourCard(page: item, isCurrent: page == item.id)
+                            // A phone-sized card on iPad, not one stretched edge to edge.
+                            .frame(maxWidth: 520, maxHeight: 760)
                             .padding(.horizontal, 20)
-                            .padding(.vertical, 16)
+                            .padding(.top, 16)
+                            .padding(.bottom, 16 + Self.shadow)
                             .tag(item.id)
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
+                .padding(.bottom, -Self.shadow)
 
                 PageDots(count: Tour.pages.count, current: page)
                     .padding(.bottom, 20)
 
                 footer
+                    .settles(on: page)
+                    .frame(maxWidth: 520)
                     .padding(.horizontal, 20)
                     .padding(.bottom, 12)
             }
@@ -53,10 +58,15 @@ struct TourView: View {
             alerts = await DecisionAlerts.permission()
             #if DEBUG
             if DemoMode.opensLastTourCard { page = Tour.pages.count - 1 }
+            // `-GSAMTourCard 3` opens on a card, for screenshots.
+            if UserDefaults.standard.integer(forKey: "GSAMTourCard") > 0 { page = UserDefaults.standard.integer(forKey: "GSAMTourCard") }
             #endif
         }
         .sensoryFeedback(.selection, trigger: page)
     }
+
+    /// The pages cut off what reaches outside them, so they go on under the dots: room for the card's shadow to fade.
+    private static let shadow: CGFloat = 48
 
     private var isLast: Bool { page == Tour.pages.count - 1 }
 
@@ -95,7 +105,7 @@ struct TourView: View {
                 Button("Not now", action: onFinish)
                     .font(GS.font(.subheadline, .semibold))
                     .foregroundStyle(GS.mutedForeground)
-                    .frame(minHeight: 44)
+                    .buttonStyle(.gsTap)
             }
         }
         // The same height on every card, so the dots never jump.
@@ -151,7 +161,7 @@ private struct TourCard: View {
             .offset(y: shown || reduceMotion ? 0 : 14)
             .opacity(shown || reduceMotion ? 1 : 0)
 
-            chips
+            Group { if page.picksTheme { ThemeDots() } else { chips } }
                 .padding(.top, 28)
                 .opacity(shown || reduceMotion ? 1 : 0)
             Spacer(minLength: 12)
@@ -199,6 +209,53 @@ private struct TourCard: View {
                 .background(Capsule().fill(GS.limeWash))
                 .overlay(Capsule().strokeBorder(GS.border))
         }
+    }
+}
+
+/// Every theme as a disc: its page, with the mark in its colour. A tap wears it.
+private struct ThemeDots: View {
+    @AppStorage(ThemeChoice.key) private var theme = ThemeChoice.greatstone
+    @AppStorage(AppearanceChoice.key) private var appearance = AppearanceChoice.system.rawValue
+    @Environment(\.colorScheme) private var scheme
+
+    /// Light or dark for a theme that has both, whatever the one being worn does.
+    private var usual: ColorScheme {
+        AppearanceChoice(rawValue: appearance)?.scheme
+            ?? (theme.fixed == nil ? scheme : UIScreen.main.traitCollection.userInterfaceStyle == .dark ? .dark : .light)
+    }
+
+    var body: some View {
+        VStack(spacing: GS.Space.m) {
+            let all = ThemeChoice.allCases.filter { $0 != .own }
+            ForEach([all.prefix(4), all.dropFirst(4)], id: \.first) { row in
+                HStack(spacing: GS.Space.m) { ForEach(row, content: dot) }
+            }
+            Text(theme.label)
+                .font(GS.font(.footnote, .semibold))
+                .foregroundStyle(GS.foreground)
+                .accessibilityHidden(true)
+        }
+        .sensoryFeedback(.selection, trigger: theme)
+    }
+
+    private func dot(_ choice: ThemeChoice) -> some View {
+        Button { theme = choice } label: {
+            disc(choice.shade(dark: choice != .mono && (choice.fixed ?? usual) == .dark))
+                .overlay { if choice == .mono { disc(choice.shade(dark: true)).mask(NightHalf()) } }
+                .overlay(Circle().strokeBorder(GS.border))
+                .padding(4)
+                .overlay { if theme == choice { Circle().strokeBorder(GS.primary, lineWidth: 2) } }
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(choice.label)
+        .accessibilityAddTraits(theme == choice ? .isSelected : [])
+    }
+
+    private func disc(_ shade: ThemeShade) -> some View {
+        GreatstoneMark(height: 24, colour: Color(rgb: shade.accent))
+            .frame(width: 48, height: 48)
+            .background(Circle().fill(Color(rgb: shade.page)))
     }
 }
 

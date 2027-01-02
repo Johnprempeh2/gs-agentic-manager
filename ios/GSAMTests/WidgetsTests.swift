@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import WidgetKit
 @testable import GSAM
 
 /// The widgets' rules (GSAMWidgets/WidgetShared.swift, also built into the app)
@@ -26,6 +27,20 @@ import Testing
 
     func cards(_ json: [String]) throws -> [WCard] {
         try JSONDecoder().decode([WCard].self, from: Data("[\(json.joined(separator: ","))]".utf8))
+    }
+
+    @Test func theGalleryShowsTheButtonsItPromises() throws {
+        let sample = try #require(WCard.sample)
+        #expect(sample.widgetOneTap?.label == "Approve")
+        #expect(sample.widgetNotNow?.label == "Not now")
+        #expect(!sample.opensReview && !sample.isQuestion)
+    }
+
+    @Test func aWidgetSaysWhereItIs() {
+        #expect(WidgetsSettingsView.places([.systemSmall, .systemMedium]) == "On your Home Screen")
+        #expect(WidgetsSettingsView.places([.accessoryInline]) == "On your Lock Screen")
+        #expect(WidgetsSettingsView.places([.systemLarge, .accessoryCircular]) == "On your Home and Lock Screens")
+        #expect(WidgetsSettingsView.places([]) == nil)
     }
 
     @Test func deepLinksRoundTrip() {
@@ -68,6 +83,18 @@ import Testing
         #expect(plain.lead?.name == "Everest")
     }
 
+    @Test func widgetsShowHowAnAgentIs() {
+        func path(_ status: String, _ url: String) -> String? {
+            WAgent(id: "a", name: "A", title: nil, status: status, reportsTo: nil, avatarUrl: url).avatarPath
+        }
+        let gem = "/api/agent-avatars/gem-v1/gs-lime/refined.round.rest.png"
+        #expect(path("idle", gem) == gem + "?size=96&scale=2")
+        #expect(path("paused", gem) == "/api/agent-avatars/gem-v1/gs-lime/refined.round.sleepy.png?size=96&scale=2")
+        #expect(path("error", gem)?.contains("refined.round.confused.png?") == true)
+        #expect(path("running", gem)?.contains("refined.round.working.png?") == true)
+        #expect(path("paused", "/api/assets/p1/content")?.hasPrefix("/api/assets/p1/content?") == true)
+    }
+
     @Test func leadIsTheLiveAgentNobodyManagesAndStatusSaysWhatItIsOn() throws {
         let agents = try JSONDecoder().decode([WAgent].self, from: Data("""
         [{"id":"old","name":"Old","status":"terminated","reportsTo":null},
@@ -96,7 +123,41 @@ import Testing
         #expect(model.takePendingChat()?.issueId == "chat2")
         #expect(model.pendingAgentId == nil)
 
+        model.pendingAgentId = "everest"
+        #expect(model.takePendingChat()?.name == "Everest", "the website's link to a chat")
+        #expect(ConversationsModel.urlKey(" Data & Ops (EU) ") == "data-ops-eu")
+
+        model.pendingAgentId = "chat:chat2"
+        #expect(model.takePendingChat()?.agentId == "ag2", "a message alert knows only the chat's task")
+
         model.pendingAgentId = DeepLink.lead
         #expect(model.takePendingChat()?.name == "Everest")
+    }
+
+    @Test func aChatWithAnAgentHiredAMomentAgoOpens() async {
+        let hired = MessagesTests.agents.replacingOccurrences(of: "[{\"id\":\"ag1\"", with: #"[{"id":"ag9","name":"Sage","role":"general","status":"idle"},{"id":"ag1""#)
+        transport.on("GET /api/companies/c1/agents", .init(body: MessagesTests.agents), .init(body: hired))
+        transport.on("GET /api/companies/c1/chats", json: MessagesTests.agentChats)
+        transport.on("GET /api/companies/c1/team-chats", json: MessagesTests.teamChats)
+        let model = ConversationsModel(session: session)
+        model.pendingAgentId = "ag9"
+        #expect(await model.findPendingChat() == nil)
+        #expect(model.pendingAgentId == "ag9", "still loading: it waits")
+
+        await model.load()
+        #expect(await model.findPendingChat()?.name == "Sage", "not in the list yet, so it asks again")
+
+        model.pendingAgentId = "nobody"
+        #expect(await model.findPendingChat() == nil)
+        #expect(model.pendingAgentId == nil, "asks once, then gives up")
+    }
+
+    @Test func theFirstAgentLeads() {
+        func agent(_ status: String) -> Agent {
+            Agent(id: status, name: "A", title: nil, role: "general", status: status, reportsTo: nil)
+        }
+        #expect(HireDraft.isFirst(in: []))
+        #expect(HireDraft.isFirst(in: [agent("terminated")]))
+        #expect(!HireDraft.isFirst(in: [agent("terminated"), agent("idle")]))
     }
 }

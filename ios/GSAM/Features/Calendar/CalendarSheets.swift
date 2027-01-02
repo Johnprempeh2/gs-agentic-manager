@@ -35,7 +35,7 @@ struct CalendarPermissionCard: View {
                 }
                 .font(GS.font(.subheadline, .semibold))
                 .foregroundStyle(GS.primary)
-                .frame(minHeight: 44)
+                .buttonStyle(.gsTap)
             }
         }
         .padding(16)
@@ -54,7 +54,7 @@ struct CalendarPermissionCard: View {
     private var message: String {
         switch permission {
         case .notAsked:
-            "iCloud, Google, Outlook and any account on this iPhone, beside your own GSAM tasks. Your calendar stays on this device."
+            "iCloud, Google, Outlook and any account on this \(UIDevice.current.model), beside your own GSAM tasks. Your calendar stays on this device."
         case .writeOnly:
             "To show your events, open Settings › Apps › GSAM › Calendars and choose Full Access."
         case .denied, .granted:
@@ -71,12 +71,14 @@ struct CalendarEntrySheet: View {
     let entry: CalendarEntry
     let model: CalendarModel
     let session: Session
-    let leadName: String
+    let lead: AgentRow?
     let canEdit: Bool
     let edit: (String) -> Void
     @State private var prepping = false
+    @State private var client: WSOrganisation?
     @State private var note: String?
     @State private var failure: String?
+    @State private var changing = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
@@ -84,16 +86,17 @@ struct CalendarEntrySheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    heading
-                    if let meeting = entry.meeting { event(meeting) } else { gsam }
                     if let note {
                         Label(note, systemImage: "checkmark.circle.fill")
-                            .font(GS.font(.footnote, .semibold))
+                            .font(GS.font(.subheadline, .semibold))
                             .foregroundStyle(GS.primary)
+                            .task(id: note) { AccessibilityNotification.Announcement(note).post() }
                     }
                     if let failure {
                         Text(failure).font(GS.font(.footnote)).foregroundStyle(GS.destructive)
                     }
+                    heading
+                    if let meeting = entry.meeting { event(meeting) } else { gsam }
                 }
                 .padding(20)
             }
@@ -112,13 +115,28 @@ struct CalendarEntrySheet: View {
             }
             .sheet(isPresented: $prepping) {
                 if let meeting = entry.meeting {
-                    PrepSheet(text: meeting.prepMessage(), lead: leadName) { text in await send(text) }
+                    if meeting.end <= .now {
+                        PrepSheet(writeUp: meeting, lead: lead, session: session, note: $note) { text in
+                            guard await send(text) else { return false }
+                            MeetingsModel.done(meeting.occurrence)
+                            return true
+                        }
+                    } else {
+                        PrepSheet(text: meeting.prepMessage(client: client), lead: leadName) { text in await send(text) }
+                    }
                 }
             }
         }
         .presentationDetents([.medium, .large])
         .sensoryFeedback(.success, trigger: note) { _, new in new != nil }
+        .task(id: lead?.company.id) {
+            guard let meeting = entry.meeting, !meeting.attendees.isEmpty, let company = lead?.company,
+                  let clients = await session.client.meetingClients(of: company) else { return }
+            withAnimation(.snappy) { client = meeting.client(among: clients) }
+        }
     }
+
+    private var leadName: String { lead?.agent.name ?? "your lead" }
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -143,7 +161,7 @@ struct CalendarEntrySheet: View {
 
     private var when: String {
         let day = entry.start.formatted(.dateTime.weekday(.wide).day().month(.wide))
-        if entry.kind == .task { return "Due \(day)" }
+        if entry.kind == .task || entry.kind == .paused { return "\(entry.dayWord) \(day)" }
         if entry.isAllDay { return "\(day), all day" }
         if entry.kind == .routine { return "\(day) at \(entry.start.formatted(date: .omitted, time: .shortened))" }
         return "\(day), \(EntryStyle.time(entry)) (\(Meeting.duration(entry.end.timeIntervalSince(entry.start))))"
@@ -159,13 +177,20 @@ struct CalendarEntrySheet: View {
                 .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
             }
             Button { prepping = true } label: {
-                Label("Ask \(leadName) to prep me", systemImage: "sparkles").frame(maxWidth: .infinity, minHeight: 44)
+                Label(meeting.end <= .now ? "Write it up" : "Ask \(leadName) to prep me", systemImage: "sparkles")
+                    .frame(maxWidth: .infinity, minHeight: 44)
             }
             .buttonStyle(.bordered)
             .tint(GS.primary)
             .buttonBorderShape(.capsule)
         }
         .font(GS.font(.subheadline, .semibold))
+        if let client, let company = lead?.company, let href = client.href(in: company) {
+            MeetingClientCard(client: client, company: company, session: session) {
+                dismiss()
+                NotificationRouter.shared.pendingLink = .open(href)
+            }
+        }
         if let place = meeting.place, meeting.meetingLink?.service.rawValue != place {
             detail("Location", symbol: "mappin.and.ellipse", place)
         }
@@ -180,7 +205,7 @@ struct CalendarEntrySheet: View {
     @ViewBuilder
     private var gsam: some View {
         if let item = entry.item {
-            detail("What", symbol: entry.symbol, [entry.kindLabel, item.identifier, item.closed ? "Closed" : TaskItem.statusLabel(item.status)].compactMap { $0 }.joined(separator: " · "))
+            detail("What", symbol: entry.symbol, [entry.kindLabel, item.identifier, entry.kind == .paused ? nil : item.closed ? "Closed" : TaskItem.statusLabel(item.status)].compactMap { $0 }.joined(separator: " · "))
             if let agent = item.agentName { detail("Agent", symbol: "cpu", agent) }
             if let goal = item.goalTitle { detail("Goal", symbol: "flag", goal) }
             if entry.kind == .routine, item.runCount > 1 {
@@ -194,6 +219,17 @@ struct CalendarEntrySheet: View {
                     Label("Change routines", systemImage: "slider.horizontal.3").frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
+            }
+            if entry.kind == .paused {
+                PausedTaskActions(title: entry.title, isWorking: changing, onDay: { change(.pause(until: $0)) }) { change(.bringBack) }
+            } else if !item.closed, [.task, .goal].contains(entry.kind) {
+                GSAdaptiveStack(spacing: GS.Space.l) {
+                    NewDateMenu(about: entry.title, now: session.client.now(), due: item.date, soon: entry.kind == .task) { change(.due($0)) }
+                    if entry.kind == .task {
+                        WatchAction(label: "Mark as done", symbol: "checkmark.circle", spoken: "Mark \(entry.title) as done") { change(.status("done")) }
+                    }
+                }
+                .disabled(changing)
             }
             if let href = entry.href {
                 Button {
@@ -225,9 +261,23 @@ struct CalendarEntrySheet: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// The calendar says what changed, and offers Undo.
+    private func change(_ change: CalendarEntry.Change) {
+        Task {
+            changing = true
+            defer { changing = false }
+            do {
+                try await model.change(entry, to: change)
+                dismiss()
+            } catch {
+                failure = error.localizedDescription
+            }
+        }
+    }
+
     private func send(_ text: String) async -> Bool {
         do {
-            note = try await MeetingsModel.sendPrep(text, client: session.client)
+            note = try await MeetingsModel.sendPrep(text, to: lead?.id, client: session.client)
             failure = nil
             return true
         } catch {
@@ -250,7 +300,7 @@ struct CalendarsSheet: View {
     var body: some View {
         NavigationStack {
             SettingsScroll {
-                Text("Calendars from any app you add to your iPhone show here — iCloud, Google, Outlook and more.")
+                Text("Calendars from any app you add to your \(UIDevice.current.model) show here: iCloud, Google, Outlook and more.")
                     .font(GS.font(.footnote))
                     .foregroundStyle(GS.mutedForeground)
                     .padding(.horizontal, 8)
@@ -295,7 +345,7 @@ struct CalendarsSheet: View {
                 if model.permission == .granted, !model.calendars.isEmpty {
                     SettingsSection("New events") {
                         SettingsPicker("Add new events to", selection: $model.newEventCalendarId) {
-                            Text("iPhone default").tag(String?.none)
+                            Text("\(UIDevice.current.model) default").tag(String?.none)
                             ForEach(model.calendars.filter(\.allowsEdits)) { calendar in
                                 Text("\(calendar.title) (\(calendar.account))").tag(Optional(calendar.id))
                             }
@@ -322,7 +372,7 @@ struct CalendarsSheet: View {
                                     .background(Capsule().fill(GS.limeWash))
                                     .foregroundStyle(GS.primary)
                             }
-                            Text("When it's ready: only the next 7 days of busy and free times, with titles, go to your lead. Nothing leaves this iPhone now.")
+                            Text("When it's ready: only the next 7 days of busy and free times, with titles, go to your lead. Nothing leaves this \(UIDevice.current.model) now.")
                                 .font(GS.font(.caption))
                                 .foregroundStyle(GS.mutedForeground)
                         }

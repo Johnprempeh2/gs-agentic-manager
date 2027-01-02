@@ -2,10 +2,10 @@
 // Fixtures in upstream-pending.fixture.mjs.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { SCRIPT, git, fixture, run, runEnv, stubGh, advisory } from "./upstream-pending.fixture.mjs";
+import { SCRIPT, BASE_ENV, git, fixture, run, runEnv, stubGh, advisory } from "./upstream-pending.fixture.mjs";
 
 test("drops taken, partial, skipped, backfilled and cherry-picked commits; security first", () => {
   const { dir, base, up } = fixture();
@@ -71,6 +71,40 @@ test("drops upstream commits that a sync merge brought into main and names the s
     assert.ok(!advOut.includes(short(up.security) + " "), advOut);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// GRE-10430: in a shallow clone merge-base fails, and the line read "Synced to: "
+// with a raw "fatal:" from git.
+test("names the sync point unknown when merge-base fails, with no git error", () => {
+  const { dir, base } = fixture();
+  const shallow = `${dir}-shallow`;
+  try {
+    const full = spawnSync("bash", [SCRIPT, "--base", base, "--main", "main"], { cwd: dir, encoding: "utf8", env: BASE_ENV });
+    assert.match(full.stdout, new RegExp(`^Synced to: ${base.slice(0, 7)}$`, "m"));
+
+    git(dir, "clone", "--quiet", "--depth", "1", "-b", "main", `file://${dir}`, shallow);
+    git(shallow, "fetch", "--quiet", "--depth", "1", "origin", "refs/upstream/master:refs/upstream/master");
+    assert.equal(git(shallow, "rev-parse", "--is-shallow-repository"), "true");
+    const tip = git(shallow, "rev-parse", "main");
+    const r = spawnSync("bash", [SCRIPT, "--base", tip, "--main", "main"], { cwd: shallow, encoding: "utf8", env: BASE_ENV });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^Synced to: unknown \(shallow clone: run git fetch --unshallow\)$/m);
+    assert.match(r.stdout, /^Upstream commits: 1\. Pending: 1\. Partial: 0\.$/m);
+    assert.doesNotMatch(r.stdout + r.stderr, /fatal:/);
+
+    // A full clone where main and upstream share no commit.
+    git(dir, "checkout", "--quiet", "--orphan", "alone");
+    git(dir, "commit", "--quiet", "-m", "no shared history");
+    git(dir, "update-ref", "refs/upstream/master", "alone");
+    git(dir, "checkout", "--quiet", "main");
+    const lone = spawnSync("bash", [SCRIPT, "--base", base, "--main", "main"], { cwd: dir, encoding: "utf8", env: BASE_ENV });
+    assert.equal(lone.status, 0, lone.stderr);
+    assert.match(lone.stdout, /^Synced to: unknown \(no common ancestor\)$/m);
+    assert.doesNotMatch(lone.stdout + lone.stderr, /fatal:/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(shallow, { recursive: true, force: true });
   }
 });
 
@@ -160,6 +194,41 @@ test("full list and --count give the same output as before the one-pass walk", (
     );
     assert.equal(runEnv(dir, env, ...args, "--count").trim(), "7");
     assert.equal(runEnv(dir, env, ...args, "--count", "--clash", "--advisories").trim(), "7");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// GRE-10153: one `git rev-parse` per skip, taken and trailer row took over 2
+// minutes on ~1,800 rows. One `git cat-file --batch-check` per list resolves
+// them; only a row it does not find falls back to rev-parse, with the warning.
+test("resolves the skip, taken and trailer shas in one git call per list", () => {
+  const { dir, base, up } = fixture();
+  try {
+    writeFileSync(join(dir, "doc/upstream-skipped.txt"), `${up.skipped.slice(0, 9)} upstream release notes\nfeedbee12 gone\n`);
+    git(dir, "commit", "--quiet", "-am", "docs: a skip row with no commit");
+    const want = run(dir, "--base", base, "--main", "main");
+    const bin = join(dir, ".git-log");
+    mkdirSync(bin);
+    // The real binary, not a PATH shim that would find this wrapper again.
+    const real = join(spawnSync("git", ["--exec-path"], { encoding: "utf8" }).stdout.trim(), "git");
+    writeFileSync(join(bin, "git"), `#!/usr/bin/env bash\necho "$*" >> "${bin}/calls.txt"\nexec "${real}" "$@"\n`);
+    spawnSync("chmod", ["+x", join(bin, "git")]);
+    const { BASH_ENV: _, ...env } = process.env;
+    delete env.GSAM_API_URL;
+    delete env.GSAM_API_KEY;
+    const r = spawnSync("bash", [SCRIPT, "--base", base, "--main", "main"], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...env, PATH: `${bin}:${process.env.PATH}` },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, want, "same list as before the batch lookup");
+    assert.match(r.stderr, /warning: doc\/upstream-skipped\.txt names feedbee12, which is not a commit here/);
+    const calls = readFileSync(join(bin, "calls.txt"), "utf8").split("\n");
+    const verify = calls.filter((c) => /^rev-parse -q --verify [0-9a-f]{7,39}\^\{commit\}$/.test(c));
+    assert.deepEqual(verify, ["rev-parse -q --verify feedbee12^{commit}"], "rev-parse only for the row cat-file did not find");
+    assert.equal(calls.filter((c) => c.startsWith("cat-file --batch-check")).length, 3, "one cat-file per list");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

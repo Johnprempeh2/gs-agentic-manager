@@ -26,6 +26,12 @@ struct SecretDraft: Equatable {
 extension GSAMClient {
     func secrets(companyId: String) async throws -> [CompanySecret] { try await send("GET", "/api/companies/\(companyId)/secrets") }
 
+    /// For a page that only picks from them: none for someone who may not see them.
+    /// A lost connection still fails, or a saved secret would read as removed.
+    func secretsToPick(companyId: String) async throws -> [CompanySecret] {
+        do { return try await secrets(companyId: companyId) } catch let error as GSAMError where error.isFeatureOff { return [] }
+    }
+
     func addSecret(companyId: String, _ draft: SecretDraft) async throws {
         let about = draft.about.trimmingCharacters(in: .whitespacesAndNewlines)
         try await change("POST", "/api/companies/\(companyId)/secrets", [

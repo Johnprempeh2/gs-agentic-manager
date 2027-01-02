@@ -1,3 +1,4 @@
+import Contacts
 import Foundation
 import Testing
 @testable import GSAM
@@ -114,16 +115,22 @@ import Testing
         #expect(model.status == "" && model.sections[0].items.count == 1)
     }
 
-    @Test func clientSearchGoesToTheServerAndAnOldAnswerIsDropped() async {
+    /// The old answer is held until the search has landed, and the search waits
+    /// for the old request however long that takes: with a 60 s deadline and a
+    /// 300 ms delay, a stalled runner sent both loads after the search was set,
+    /// they shared one request and the "old" answer won (runs 52743336683, 52823256550).
+    @Test(.timeLimit(.minutes(5))) func clientSearchGoesToTheServerAndAnOldAnswerIsDropped() async {
+        let (old, answerOld) = AsyncStream<Void>.makeStream()
         transport.on("GET /api/companies/c1/organisations/counts", json: #"{"all":1}"#)
         transport.on("GET /api/companies/c1/organisations",
-                     .init(body: #"{"items":[{"id":"slow","name":"Old"}]}"#, delay: .milliseconds(300)),
+                     .init(body: #"{"items":[{"id":"slow","name":"Old"}]}"#, hold: old),
                      .init(body: #"{"items":[{"id":"new","name":"A&B + Co"}]}"#))
         let model = ClientsModel(session: session)
         let first = Task { await model.load() }
-        await eventually { !transport.sent.isEmpty }
+        await waitFor { !transport.sent.isEmpty }
         model.search = "A&B + Co "
         await model.load()
+        answerOld.finish()
         await first.value
         #expect(asked(1)["q"] == "A&B + Co")
         #expect(transport.sent[1].url?.query()?.contains("q=A%26B%20%2B%20Co") == true)
@@ -154,7 +161,7 @@ import Testing
     {"id":"p1","name":"New business","stages":[
       {"id":"s2","key":"qualified","name":"Qualified","position":1},
       {"id":"s1","key":"lead","name":"Lead","position":0},
-      {"id":"s3","key":"won","name":"Won","position":2}]}
+      {"id":"s3","key":"won","name":"Won","kind":"done","position":2}]}
     """
 
     static let deals = """
@@ -189,6 +196,7 @@ import Testing
         #expect(model.columns[2].deals.first?.case.version == 5)
         #expect(model.columns[1].deals.isEmpty)
         #expect(model.moves == 1)
+        #expect(model.goodMoment?.title == "Won" && model.goodMoment?.detail == "Qualified one")
         let sent = try #require(transport.sent.last { $0.url?.path().hasSuffix("/transition") == true })
         let body = try JSONSerialization.jsonObject(with: sent.httpBody ?? Data()) as? [String: Any]
         #expect(body?["toStageKey"] as? String == "won")
@@ -223,6 +231,7 @@ import Testing
 
         #expect(model.columns[1].deals.map(\.id) == ["d3"])
         #expect(model.notice != nil)
+        #expect(model.goodMoment == nil)
     }
 
     // MARK: Deal cards and Needs you
@@ -275,6 +284,26 @@ import Testing
 
     private func boardModel() throws -> PipelineBoardModel {
         let pipeline = try GSAMClient.decoder.decode(WSPipeline.self, from: Data(Self.pipeline.utf8))
-        return PipelineBoardModel(pipeline: pipeline, session: session)
+        return PipelineBoardModel(pipeline: pipeline, session: session, company: Company(id: "c1", name: "Acme", issuePrefix: "ACM"))
+    }
+}
+
+@Suite struct ContactCardTests {
+    @Test func theCardHasWhatContactsNeeds() {
+        let contact = WSContact(id: "1", name: "Sarah Okafor", role: "Head of Partnerships", email: "sarah@example.com", phone: "+44 20 7946 0011")
+        let card = contact.card(company: "Meridian")
+        #expect([card.givenName, card.familyName] == ["Sarah", "Okafor"])
+        #expect([card.organizationName, card.jobTitle] == ["Meridian", "Head of Partnerships"])
+        #expect(card.phoneNumbers.map(\.value.stringValue) == ["+44 20 7946 0011"])
+        #expect(card.emailAddresses.map { $0.value as String } == ["sarah@example.com"])
+        #expect(WSContactLink.text(contact.phone)?.absoluteString == "sms:+442079460011")
+        #expect(WSContactLink.text("ask reception") == nil)
+    }
+
+    /// A single name still gives a card with that name on it.
+    @Test func oneNameIsKept() {
+        let contact = WSContact(id: "2", name: "Reception", role: nil, email: nil, phone: nil)
+        let card = contact.card(company: "Meridian")
+        #expect((card.givenName + card.familyName) == "Reception")
     }
 }

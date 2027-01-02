@@ -68,23 +68,6 @@ extension GSAMClient {
 
 // MARK: - You
 
-struct AppearanceSettingsView: View {
-    @AppStorage(AppearanceChoice.key) private var appearance = AppearanceChoice.system.rawValue
-
-    var body: some View {
-        SettingsScroll {
-            SettingsSection("Theme") {
-                Picker("Theme", selection: $appearance) {
-                    ForEach(AppearanceChoice.allCases) { Text($0.label).tag($0.rawValue) }
-                }
-                .pickerStyle(.segmented)
-            }
-            SettingsSection("Today") { MeetingsSettingsToggle() }
-        }
-        .settingsPage("Appearance")
-    }
-}
-
 struct ProblemsSettingsView: View {
     @AppStorage(ReportProblem.shakeKey) private var shakeToReport = true
 
@@ -184,7 +167,7 @@ struct SecuritySettingsView: View {
             } header: {
                 Text("API keys")
             } footer: {
-                Text("Keys sign in apps such as this one and the gsam command line. Revoking one signs that app out. To sign this device out, use Sign out.")
+                Text("Each app signed in to GSAM has a key, this one too. If you revoke a key, that app is signed out. To sign out here, use Sign out.")
             }
         }
         .settingsPage("Sign-in and devices")

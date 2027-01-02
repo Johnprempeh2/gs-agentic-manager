@@ -177,7 +177,7 @@ struct TimelineGrid: View {
     private func allDayStrip(_ perDay: [[CalendarEntry]]) -> some View {
         let allDay = perDay.map { $0.filter(\.isAllDay) }
         let limit = isDense ? 2 : isMulti ? 3 : 4
-        if perDay.allSatisfy(\.isEmpty) {
+        if perDay.allSatisfy(\.isEmpty), !model.missesGSAM {
             Label(isMulti ? "Nothing scheduled these days" : "Nothing scheduled", systemImage: "calendar")
                 .font(GS.font(.footnote, .medium))
                 .foregroundStyle(GS.mutedForeground)
@@ -189,6 +189,9 @@ struct TimelineGrid: View {
                 Text("all-day")
                     .font(GS.font(.caption2, .semibold))
                     .foregroundStyle(GS.mutedForeground)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .padding(.leading, 4)
                     .frame(width: gutter - 6, alignment: .trailing)
                     .padding(.top, 4)
                     .padding(.trailing, 6)
@@ -324,7 +327,7 @@ struct TimelineGrid: View {
 }
 
 /// A timed event in the grid: title, then time and place as the height allows.
-private struct EventBlock: View {
+struct EventBlock: View {
     let entry: CalendarEntry
     let model: CalendarModel
     let dense: Bool
@@ -355,16 +358,35 @@ private struct EventBlock: View {
         .dynamicTypeSize(...(dense ? DynamicTypeSize.large : .accessibility5))
     }
 
+    /// Places where a long word may break, with a hyphen, in a column too narrow for it. They show only when used.
+    static func hyphenated(_ title: String, locale: Locale = .current) -> String {
+        guard CFStringIsHyphenationAvailableForLocale(locale as CFLocale) else { return title }
+        return title.split(separator: " ", omittingEmptySubsequences: false).map { word in
+            // A shorter one fits on a line once the text has shrunk a little.
+            guard word.count > 7 else { return String(word) }
+            let whole = NSMutableString(string: String(word))
+            var end = whole.length
+            while end > 0 {
+                let place = CFStringGetHyphenationLocationBeforeIndex(whole, end, CFRange(location: 0, length: whole.length), 0, locale as CFLocale, nil)
+                guard place > 0, place < end else { break }
+                whole.insert("\u{AD}", at: place)
+                end = place
+            }
+            return whole as String
+        }.joined(separator: " ")
+    }
+
     private func lines(time: Bool, place: Bool) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 if entry.isGSAM, !dense { Image(systemName: entry.symbol).font(GS.font(.caption2, .bold)) }
                 // No room for the time line: the agent's name goes beside the title.
                 Group {
+                    let title = dense && !narrow ? Self.hyphenated(entry.title) : entry.title
                     if !time, let agent = entry.agentLabel {
-                        Text("\(entry.title)  \(Text(agent).foregroundStyle(GS.mutedForeground))")
+                        Text("\(title)  \(Text(agent).foregroundStyle(GS.mutedForeground))")
                     } else {
-                        Text(entry.title)
+                        Text(title)
                     }
                 }
                 .font(GS.font(dense ? .caption2 : .caption, .semibold))
@@ -560,7 +582,7 @@ struct DayList: View {
                 .kerning(0.8)
                 .foregroundStyle(model.calendar.isDateInToday(day) ? GS.primary : GS.mutedForeground)
                 .accessibilityAddTraits(.isHeader)
-            if entries.isEmpty, showsEmpty {
+            if entries.isEmpty, showsEmpty, !model.missesGSAM {
                 Text("Nothing on this day.")
                     .font(GS.font(.subheadline))
                     .foregroundStyle(GS.mutedForeground)
@@ -613,7 +635,7 @@ struct EntryRow: View {
     private func time(alignment: HorizontalAlignment) -> some View {
             VStack(alignment: alignment, spacing: 2) {
                 if entry.isAllDay || entry.kind == .task {
-                    Text(entry.kind == .task ? "Due" : "All day")
+                    Text(entry.dayWord)
                 } else {
                     Text(entry.start, format: .dateTime.hour().minute())
                     if entry.kind == .event {
@@ -654,12 +676,14 @@ struct EntryRow: View {
 
 private struct EntryRowCard: ViewModifier {
     let entry: CalendarEntry
+    private let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
     func body(content: Content) -> some View {
         content
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(entry.isGSAM ? GS.limeWash : GS.card))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(GS.border))
+            // GSAM's tint is see-through in dark mode: on a card, the background's lines stay out of the small text.
+            .background(shape.fill(entry.isGSAM ? GS.limeWash : .clear))
+            .background(CardGround(shape: shape))
             .contentShape(Rectangle())
     }
 }
@@ -678,7 +702,7 @@ struct AgendaList: View {
         let days = CalendarMath.days(from: model.selected, count: count, calendar: calendar).filter { !model.entries(on: $0).isEmpty }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
-                if days.isEmpty {
+                if days.isEmpty, !model.missesGSAM {
                     GSEmptyState(title: "Nothing coming up", symbol: "calendar", message: "Events from your calendars and GSAM's due dates show here.") {}
                         .padding(.top, 40)
                 }
@@ -687,6 +711,7 @@ struct AgendaList: View {
                 }
             }
             .padding(.horizontal, GS.Space.margin)
+            .padding(.top, GS.Space.m)
             .padding(.bottom, GS.Space.xl)
         }
         .scrollIndicators(.hidden)

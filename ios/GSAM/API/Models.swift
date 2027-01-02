@@ -42,6 +42,8 @@ struct Company: Decodable, Equatable, Identifiable, Sendable {
     /// The agent new chats, Ask, the widget and Siri go to; nil means the
     /// team's lead. Older servers leave it out.
     var defaultChatAgentId: String? = nil
+    /// Where its own logo is, once somebody added one.
+    var logoUrl: String? = nil
 }
 
 /// A short reference to a task, an approval or another thing in GSAM.
@@ -66,7 +68,6 @@ struct AttentionItem: Decodable, Equatable, Identifiable, Sendable {
     let whyNow: String
     let severity: Severity
     let activityAt: Date
-    let decideBy: Date?
 }
 
 struct AttentionFeed: Decodable, Equatable, Sendable {
@@ -80,6 +81,7 @@ struct IssueRef: Decodable, Equatable, Sendable {
     let identifier: String?
     let title: String
     let status: String
+    var listTitle: String { title.withoutReference(like: identifier) }
 }
 
 struct BlockedWorkOwner: Decodable, Equatable, Sendable {
@@ -96,6 +98,20 @@ struct BlockedWorkItem: Decodable, Equatable, Identifiable, Sendable {
     let issue: IssueRef
     let waitingSince: Date?
     let owner: BlockedWorkOwner
+    /// `waiting_on_finished_work` or `waiting_on_cancelled_work`: nothing open holds it any more.
+    var tidyReason: String? = nil
+
+    var id: String { issue.id }
+}
+
+/// Open work that other blocked tasks wait for (`BlockedWorkRootCause`).
+struct BlockedWorkRootCause: Decodable, Equatable, Identifiable, Sendable {
+    let issue: IssueRef
+    let owner: BlockedWorkOwner
+    /// The next step for its owner, in plain words.
+    let action: String?
+    let heldIssueIds: [String]
+    let oldestWaitingSince: Date?
 
     var id: String { issue.id }
 }
@@ -105,6 +121,7 @@ struct BlockedWorkOverview: Decodable, Equatable, Sendable {
     let oldestWaitingSince: Date?
     let items: [BlockedWorkItem]
     let truncated: Bool
+    var rootCauses: [BlockedWorkRootCause]? = nil
 }
 
 /// The answer to `POST /api/companies/:id/issues`.
@@ -133,8 +150,23 @@ struct Agent: Decodable, Equatable, Identifiable, Sendable, OrgMember {
     var pauseReason: String? = nil
     var lastHeartbeatAt: Date? = nil
 
-    /// The gem at a phone-friendly size; the API's URL asks for 512px.
-    var avatarPath: String? {
+    /// The agent as it is now: a paused one's gem sleeps, and one that hit a problem looks worried.
+    /// The plain smile concentrates while it works; a face someone chose stays, as on the website.
+    var avatarPath: String? { picture(status) }
+
+    /// Its picture in any state, its own or a run's: done is a grin, failed a worry.
+    func picture(_ state: String?) -> String? {
+        let moods: [String: GemLook.Face] = ["paused": .sleepy, "error": .worried, "failed": .worried, "timed_out": .worried,
+                                             "running": .focused, "succeeded": .grin]
+        guard let mood = moods[state ?? ""], var look = avatarUrl.flatMap(GemLook.init(path:)), case let .face(face) = look.front,
+              face == .smile || mood != .focused && mood != .grin else { return awakePath }
+        look.front = .face(mood)
+        return look.path
+    }
+
+    /// The look it was given, for a picture that is kept or shared. The gem at
+    /// a phone-friendly size; the API's URL asks for 512px.
+    var awakePath: String? {
         guard let avatarUrl, var parts = URLComponents(string: avatarUrl) else { return nil }
         parts.queryItems = [URLQueryItem(name: "size", value: "96"), URLQueryItem(name: "scale", value: "2")]
         return parts.string
@@ -245,7 +277,7 @@ struct DecisionCard: Decodable, Equatable, Identifiable, Sendable {
 
     struct Recommendation: Decodable, Equatable, Sendable {
         let by: DecisionAgentRef?
-        let text: String
+        var text: String
         let actionId: String?
     }
 
@@ -271,7 +303,7 @@ struct DecisionCard: Decodable, Equatable, Identifiable, Sendable {
     var title: String
     var decision: String
     var why: Why
-    let recommendation: Recommendation?
+    var recommendation: Recommendation?
     let questions: [Question]
     let reason: String
     let waiting: DecisionAgentRef?
@@ -372,14 +404,19 @@ extension DecisionsFeed {
 }
 
 extension DecisionCard {
+    /// What is asked, where the card's title does not say it already.
+    var ask: String? { decision.isEmpty || decision == title ? nil : decision }
+
     /// The card with its tasks named by title alone (APP-71).
     var withoutTaskNumbers: DecisionCard {
         var card = self
-        card.title = title.namingTask(number: task?.identifier, title: task?.title)
-        card.decision = decision.namingTask(number: task?.identifier, title: task?.title)
-        card.why.text = (why.holdsUp ?? []).reduce(why.text.namingTask(number: task?.identifier, title: task?.title)) {
+        card.title = title.namingTask(number: task?.identifier, title: task?.title).withoutReference(like: task?.identifier)
+        // Agents write Markdown; a card is a sentence or two.
+        card.decision = CatchUp.plainText(decision.namingTask(number: task?.identifier, title: task?.title))
+        card.why.text = CatchUp.plainText((why.holdsUp ?? []).reduce(why.text.namingTask(number: task?.identifier, title: task?.title)) {
             $0.namingTask(number: $1.identifier, title: $1.title)
-        }
+        })
+        card.recommendation?.text = CatchUp.plainText(recommendation?.text ?? "")
         return card
     }
 }
@@ -398,7 +435,7 @@ struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
     var assigneeAgentId: String?
     var assigneeUserId: String?
     /// Set while an agent is working on it right now.
-    let executionRunId: String?
+    var executionRunId: String?
     let updatedAt: Date
     var lastActivityAt: Date?
     var isUnreadForMe: Bool?
@@ -412,6 +449,28 @@ struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
     /// Who made it and how: a focus session is a top-level task John made himself.
     var createdByUserId: String? = nil
     var originKind: String? = nil
+    /// Put off with Not now: when, and the day it comes back (nil: until a person
+    /// brings it back). The compact list leaves both out; the task itself has them.
+    var tabledAt: Date? = nil
+    var tabledUntil: Date? = nil
+    var tabledByUserId: String? = nil
+    var isPaused: Bool { status == "backlog" && tabledAt != nil }
+    /// The title for a row in a list; the task's own page shows all of it.
+    var listTitle: String { title.withoutReference(like: identifier) }
+    /// A list cuts a description at 1,200 characters without saying so
+    /// (ISSUE_LIST_DESCRIPTION_MAX_CHARS); the task itself has all of it.
+    var mayBeCut: Bool { (description?.utf16.count ?? 0) >= 1_200 }
 
     var activityAt: Date { lastActivityAt ?? updatedAt }
+    var finishedAt: Date { completedAt ?? updatedAt }
+}
+
+extension [TaskItem] {
+    func marked(unread: Set<String>) -> [TaskItem] {
+        map { task in
+            var task = task
+            if unread.contains(task.id) { task.isUnreadForMe = true }
+            return task
+        }
+    }
 }

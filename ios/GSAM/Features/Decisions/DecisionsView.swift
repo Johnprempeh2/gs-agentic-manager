@@ -1,4 +1,5 @@
 import SwiftUI
+import TipKit
 import UserNotifications
 
 /// Desk (the website's Desk, John 19 Dec 2026): Decisions, one card per thing
@@ -26,6 +27,7 @@ struct DecisionsView: View {
     @State private var link: AppLink?
     @State private var decidedCount = 0
     @State private var showsDesk = false
+    @State private var showsPutOff = false
     /// One tile open at a time, so the list stays a summary.
     @State private var expandedId: String?
     @State private var showsTriage = false
@@ -53,6 +55,7 @@ struct DecisionsView: View {
 
     var body: some View {
         content
+            .gsReadableWidth()
             .gsScreen("Desk", trailing: {
                 if model.phoneCards.count >= 2 {
                     Button { showsTriage = true } label: {
@@ -75,6 +78,8 @@ struct DecisionsView: View {
             }
             .reviewToast($toast)
             .task { await desk.loadProjects() }
+            // Again after each send: it may have been a Not now.
+            .task(id: model.working.isEmpty) { if model.working.isEmpty { await model.loadPutOff() } }
             .task(id: segment == .deliverables ? selection : nil) {
                 guard segment == .deliverables else { return }
                 // In turn: the first load says whether the scan is needed.
@@ -141,6 +146,11 @@ struct DecisionsView: View {
             }
         }
         .appLink($link, session: session, onSessionEnded: model.onSessionEnded)
+        // The page may have answered it, paused it or brought it back.
+        .onChange(of: link == nil) { _, closed in
+            guard closed else { return }
+            Task { await model.load(); await model.loadPutOff() }
+        }
         .alert("Not done", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -169,10 +179,11 @@ struct DecisionsView: View {
         }
         .modifier(SwipeContainer())
         .gsScrollEdgeFade()
-        .refreshable {
+        .gsRefreshable {
             async let projects: Void = desk.loadProjects(force: true)
             if segment == .decisions {
                 await model.load()
+                await model.loadPutOff()
             } else {
                 await desk.showDeliverables(selection, force: true)
                 await desk.loadUnlinked(force: true)
@@ -267,8 +278,12 @@ struct DecisionsView: View {
         let cards = shownCards
         let deskCards = shownDeskCards
         Group {
-            ForEach(cards) { decision in
-                swipeable(cardView(decision, project: project(decision, lookup)), decision)
+            #if compiler(>=6.4)
+            if #available(iOS 27, *), cards.contains(where: { $0.card.swipeYes != nil }) { TipView(GSTips.SwipeDecision()).gsTip() }
+            #endif
+            ForEach(Array(cards.enumerated()), id: \.element.id) { place, decision in
+                // A card moves when one above it is answered or a new one comes in.
+                swipeable(cardView(decision, project: project(decision, lookup)).settles(on: place), decision)
             }
             if cards.isEmpty, deskCards.isEmpty, selection != DeskFilter.all, !model.phoneCards.isEmpty || !model.deskCards.isEmpty {
                 GSEmptyState(title: "Nothing here needs you", symbol: "checkmark.circle",
@@ -285,14 +300,36 @@ struct DecisionsView: View {
                     .padding(.top, 10)
                 } label: {
                     Text("Needs your computer (\(deskCards.count))")
-                            .font(GS.font(.subheadline, .bold))
-                            .foregroundStyle(GS.mutedForeground)
-                    }
-                    .tint(GS.mutedForeground)
-                .padding(.top, 8)
+                        .font(GS.font(.subheadline, .bold))
+                        .foregroundStyle(GS.mutedForeground)
+                        .frame(minHeight: GS.Size.control)
+                }
+                .tint(GS.mutedForeground)
             }
+            if selection == DeskFilter.all, !model.putOff.isEmpty { putOffList }
         }
         .padding(.horizontal, GS.Space.margin)
+    }
+
+    /// What Not now paused, folded away until asked for.
+    private var putOffList: some View {
+        DisclosureGroup(isExpanded: $showsPutOff) {
+            GSGroupedCard {
+                ForEach(model.putOff) { row in
+                    PutOffRow(row: row, company: session.companies.count > 1 ? row.company.name : nil,
+                              isWorking: model.working.contains(row.id),
+                              onOpen: { open("/\(row.company.issuePrefix ?? row.company.id)/issues/\(row.task.identifier ?? row.id)") }) {
+                        Task { if await model.bringBack(row) { toast = "\(row.task.listTitle) is back" } }
+                    }
+                }
+            }
+        } label: {
+            Text("Put off (\(model.putOff.count))")
+                .font(GS.font(.subheadline, .bold))
+                .foregroundStyle(GS.mutedForeground)
+                .frame(minHeight: GS.Size.control)
+        }
+        .tint(GS.mutedForeground)
     }
 
     private var deliverablesList: some View {
@@ -327,7 +364,8 @@ struct DecisionsView: View {
     private var deliverablesOverlay: some View {
         WSListOverlay(
             feed: desk.deliverables, noun: "deliverables", isEmpty: shownDeliverables.isEmpty, isFiltered: selection != DeskFilter.all,
-            emptySymbol: "shippingbox", emptyMessage: "Reports, decks and proposals your agents finish show here."
+            emptySymbol: "shippingbox", emptyMessage: "Reports, decks and proposals your agents finish show here.",
+            ask: .deliverable(session)
         )
     }
 
@@ -358,6 +396,11 @@ struct DecisionsView: View {
         .contextMenu { AskAboutButton(AskAbout.decision(decision)) }
     }
 
+    private func swiped(_ action: DecisionCardAction, on decision: CompanyDecision) {
+        GSTips.SwipeDecision().invalidate(reason: .actionPerformed)
+        handle(action, on: decision)
+    }
+
     /// Leading full swipe decides (when nothing needs typing); trailing is Not now.
     /// ScrollView swipe actions need iOS 27; before that the buttons do it.
     @ViewBuilder
@@ -366,14 +409,14 @@ struct DecisionsView: View {
         if #available(iOS 27, *) {
             card
                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                    if let primary = decision.card.primaryAction, primary.type == "request", primary.input == nil {
-                        Button(primary.label, systemImage: "checkmark") { handle(primary, on: decision) }
+                    if let primary = decision.card.swipeYes {
+                        Button(primary.label, systemImage: "checkmark") { swiped(primary, on: decision) }
                             .tint(SwipeContainer.emerald)
                     }
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                     if let notNow = decision.card.notNowAction {
-                        Button(notNow.label, systemImage: "clock") { handle(notNow, on: decision) }
+                        Button(notNow.label, systemImage: "clock") { swiped(notNow, on: decision) }
                             .tint(SwipeContainer.slate)
                     }
                 }
@@ -396,7 +439,7 @@ struct DecisionsView: View {
                     .buttonStyle(GSPrimaryButtonStyle())
             }
         case .loaded:
-            if model.phoneCards.isEmpty, model.deskCards.isEmpty {
+            if model.phoneCards.isEmpty, model.deskCards.isEmpty, !showsPutOff || model.putOff.isEmpty {
                 GSEmptyState(
                     title: "Nothing needs you",
                     symbol: "checkmark.circle",
@@ -458,7 +501,7 @@ struct DecisionsView: View {
 }
 
 /// Lets cards in a ScrollView take swipe actions (iOS 27 and later).
-private struct SwipeContainer: ViewModifier {
+struct SwipeContainer: ViewModifier {
     /// Fixed brand shades so white swipe labels stay readable in dark mode too.
     static let emerald = Color(red: 0x1B / 255, green: 0x50 / 255, blue: 0x39 / 255)
     static let slate = Color(red: 0x4F / 255, green: 0x57 / 255, blue: 0x50 / 255)
@@ -508,38 +551,7 @@ struct DecisionCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: GS.Space.m) {
-            // The tile: one meta line, the title, one line of what is asked; one tap to open.
-            Button(action: onToggle) {
-                VStack(alignment: .leading, spacing: GS.Space.xs) {
-                    header
-                    Text(card.title)
-                        .font(GS.font(size: 16, .semibold, relativeTo: .headline))
-                        .foregroundStyle(GS.foreground)
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(isExpanded || isLarge ? nil : 2)
-                    Text(card.decision)
-                        .font(GS.font(size: 14, isExpanded ? .medium : .regular, relativeTo: .subheadline))
-                        .foregroundStyle(isExpanded ? GS.foreground : GS.mutedForeground)
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(isExpanded || isLarge ? nil : 1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            // Severity is a colour stripe: say it, with who asks and how long it has waited.
-            .accessibilityLabel(card.spokenSummary(company: showsCompany ? decision.company.name : nil) + (project.map { ", \($0.name)" } ?? ""))
-            .accessibilityValue(card.decision)
-            .accessibilityInputLabels([card.title, card.kindLabel])
-            .accessibilityHint(isExpanded ? "Hides the details" : "Shows the details and actions")
-            .accessibilityActions {
-                if card.atDesk == nil, let primary = card.primaryAction {
-                    Button(primary.label) { onAction(primary) }
-                }
-                if let notNow = card.notNowAction {
-                    Button(notNow.label) { onAction(notNow) }
-                }
-            }
+            tile
 
             // What the agent attached: screenshots, documents, pages (APP-21).
             let files = card.previewAttachments
@@ -550,22 +562,7 @@ struct DecisionCardView: View {
             if isExpanded {
                 details
             } else if showsDetailsButton {
-                // One tap decides or snoozes; the rest is behind Details.
-                row {
-                    if let primary = card.primaryAction { compactPrimaryButton(primary) }
-                    if let notNow = card.notNowAction { plainButton(notNow) }
-                    if !isLarge { Spacer(minLength: 0) }
-                    Button(action: onToggle) {
-                        Image(systemName: "chevron.down")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(GS.foreground)
-                            .frame(width: GS.Size.control, height: GS.Size.control)
-                            .background(Circle().fill(GS.muted).padding(GS.Space.xs))
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Details")
-                }
+                quickActions
             }
         }
         .padding(.leading, GS.Space.l + GS.Size.accent)
@@ -586,11 +583,78 @@ struct DecisionCardView: View {
         .accessibilityElement(children: .contain)
     }
 
+    /// The tile: one meta line, the title, what is asked; one tap to open.
+    private var tile: some View {
+        Button(action: onToggle) {
+            VStack(alignment: .leading, spacing: GS.Space.s) {
+                header
+                Text(card.title)
+                    .font(GS.font(size: 16, .semibold, relativeTo: .headline))
+                    .foregroundStyle(GS.foreground)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(isExpanded || isLarge ? nil : 2)
+                if isExpanded {
+                    LongAskText(text: card.decision) { GS.font(size: 14, $0 ? .semibold : .regular, relativeTo: .subheadline) }
+                        .foregroundStyle(GS.foreground)
+                } else {
+                    // The buttons below decide in one tap: show what is asked, not its first words.
+                    Text(LongAsk.short(card.decision))
+                        .font(GS.font(size: 14, relativeTo: .subheadline))
+                        .foregroundStyle(GS.mutedForeground)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(isLarge ? nil : 3)
+                    LongAskHint(text: card.decision)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // Severity is a colour stripe: say it, with who asks and how long it has waited.
+        .accessibilityLabel(card.spokenSummary(company: showsCompany ? decision.company.name : nil) + (project.map { ", \($0.name)" } ?? ""))
+        .accessibilityValue(card.decision)
+        .accessibilityInputLabels([card.title, card.kindLabel])
+        .accessibilityHint(isExpanded ? "Hides the details" : "Shows the details and actions")
+        .accessibilityActions {
+            if card.atDesk == nil, let primary = card.primaryAction {
+                Button(primary.label) { onAction(primary) }
+            }
+            if let notNow = card.notNowAction {
+                Button(notNow.label) { onAction(notNow) }
+            }
+        }
+    }
+
+    /// One tap decides or snoozes; the rest is behind Details.
+    private var quickActions: some View {
+        row {
+            if let primary = card.primaryAction { compactPrimaryButton(primary) }
+            if let notNow = card.notNowAction {
+                NotNowButton(action: notNow, run: onAction) { plainFace(notNow) }.disabled(isWorking).accessibilityHint(notNow.description)
+            }
+            if !isLarge { Spacer(minLength: 0) }
+            Button(action: onToggle) {
+                Image(systemName: "chevron.down")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(GS.foreground)
+                    .gsIconButton()
+                    .background(Circle().fill(GS.muted).padding(GS.Space.xs))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Details")
+        }
+    }
+
     /// One meta line: the project's dot and name, how long it has waited,
     /// then the kind ("Innovation Day · Waiting 2 hrs · Approval").
     private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: GS.Space.s) {
-            HStack(alignment: .firstTextBaseline, spacing: GS.Space.xs) {
+        HStack(alignment: isLarge ? .firstTextBaseline : .center, spacing: GS.Space.s) {
+            HStack(alignment: isLarge ? .firstTextBaseline : .center, spacing: GS.Space.xs) {
+                // Who is waiting for the answer.
+                if let agent = card.waiting, Faces.shared.path(agent.id) != nil {
+                    Avatar(name: agent.name, who: agent.id, size: 24)
+                }
                 if let project {
                     Circle().fill(Color(projectHex: project.color))
                         .frame(width: GS.Space.s, height: GS.Space.s)
@@ -614,8 +678,8 @@ struct DecisionCardView: View {
 
     @ViewBuilder
     private var details: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: GS.Space.l) {
+            VStack(alignment: .leading, spacing: 14) {
                 fact("Why", card.why.text)
                 if let waiting = card.waiting { fact("Waiting", waiting.name) }
                 fact("Next", card.nextStep)
@@ -633,18 +697,9 @@ struct DecisionCardView: View {
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(GS.muted))
             }
 
-            DecisionExplainBox(card: card)
+            DecisionExplainBox { ExplainDecision.input(card, wordCap: $0) }
 
-            ForEach(Array(card.questions.enumerated()), id: \.offset) { _, question in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(question.prompt).font(GS.font(.subheadline, .semibold))
-                    ForEach(question.options, id: \.id) { option in
-                        Label(option.label, systemImage: option.recommended ? "star.fill" : "circle")
-                            .font(GS.font(.subheadline))
-                            .foregroundStyle(option.recommended ? GS.primary : GS.mutedForeground)
-                    }
-                }
-            }
+            DecisionChoices(card: card)
 
             if let command = card.atDesk?.command {
                 Text(command)
@@ -661,7 +716,7 @@ struct DecisionCardView: View {
                     Label("Open the task", systemImage: "arrow.up.right.square")
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.primary)
-                        .frame(minHeight: 44)
+                        .frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -677,7 +732,7 @@ struct DecisionCardView: View {
                 primaryButton(primary)
             }
             if let notNow = card.notNowAction {
-                secondaryButton(notNow)
+                NotNowButton(action: notNow, run: onAction) { secondaryFace(notNow) }.disabled(isWorking).accessibilityHint(notNow.description)
             }
             if !isLarge { Spacer(minLength: 0) }
             if !card.otherActions.isEmpty {
@@ -706,8 +761,9 @@ struct DecisionCardView: View {
     }
 
     /// "Innovation Day · Waiting 2 hrs · Approval": the collapsed card's meta line.
+    /// A dot stays with the words before it, so a wrapped line never starts with one.
     static func metaLine(project: String?, company: String?, waiting: String, kind: String) -> String {
-        [project, company, waiting, kind].compactMap { $0 }.joined(separator: " · ")
+        [project, company, waiting, kind].compactMap { $0 }.joined(separator: "\u{00A0}· ")
     }
 
     /// The collapsed card's yes: a small filled capsule.
@@ -731,20 +787,13 @@ struct DecisionCardView: View {
     }
 
     /// The collapsed card's Not now: words only.
-    private func plainButton(_ action: DecisionCardAction) -> some View {
-        Button {
-            onAction(action)
-        } label: {
-            Text(action.label)
-                .font(GS.font(.subheadline, .semibold))
-                .foregroundStyle(GS.mutedForeground)
-                .padding(.horizontal, GS.Space.s)
-                .frame(minHeight: GS.Size.control)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(isWorking)
-        .accessibilityHint(action.description)
+    private func plainFace(_ action: DecisionCardAction) -> some View {
+        Text(action.label)
+            .font(GS.font(.subheadline, .semibold))
+            .foregroundStyle(GS.mutedForeground)
+            .padding(.horizontal, GS.Space.s)
+            .frame(minHeight: GS.Size.control)
+            .contentShape(Rectangle())
     }
 
     private func primaryButton(_ primary: DecisionCardAction) -> some View {
@@ -755,7 +804,6 @@ struct DecisionCardView: View {
                 if isWorking { ProgressView().tint(GS.primaryForeground) }
                 Text(primary.label).multilineTextAlignment(.center)
             }
-            .padding(.vertical, isLarge ? 8 : 0)
             .frame(maxWidth: isLarge ? .infinity : nil)
         }
         .buttonStyle(GSPrimaryButtonStyle())
@@ -764,24 +812,17 @@ struct DecisionCardView: View {
     }
 
     /// Not now, outlined beside the yes, as on Today.
-    private func secondaryButton(_ action: DecisionCardAction) -> some View {
-        Button {
-            onAction(action)
-        } label: {
-            Text(action.label)
-                .font(GS.font(.subheadline, .semibold))
-                .foregroundStyle(GS.foreground)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: !isLarge, vertical: false)
-                .padding(.horizontal, 14)
-                .padding(.vertical, isLarge ? 8 : 0)
-                .frame(maxWidth: isLarge ? .infinity : nil, minHeight: 44)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(isWorking)
-        .accessibilityHint(action.description)
+    private func secondaryFace(_ action: DecisionCardAction) -> some View {
+        Text(action.label)
+            .font(GS.font(.subheadline, .semibold))
+            .foregroundStyle(GS.foreground)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: !isLarge, vertical: false)
+            .padding(.horizontal, 14)
+            .padding(.vertical, isLarge ? 8 : 0)
+            .frame(maxWidth: isLarge ? .infinity : nil, minHeight: 44)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border))
+            .contentShape(Rectangle())
     }
 
     private func fact(_ label: String, _ text: String) -> some View {
@@ -802,11 +843,12 @@ struct ActionInputSheet: View {
     let decision: CompanyDecision
     let action: DecisionCardAction
     let onSubmit: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
     @State private var value = ""
     @FocusState private var focused: Bool
 
     private var input: DecisionCardInput? { action.input }
+    /// Only for words: a picked option is quick to pick again.
+    private var unsaved: Bool { !["agent", "choice"].contains(input?.type ?? "") && CancelButton.typed(value) }
 
     var body: some View {
         NavigationStack {
@@ -849,9 +891,7 @@ struct ActionInputSheet: View {
             .navigationTitle(action.label)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(unsaved: unsaved) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(action.label) { onSubmit(value) }
                         .disabled((input?.required ?? false) && value.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -866,6 +906,26 @@ struct ActionInputSheet: View {
     }
 }
 
+/// What a question card can be answered with, to read before opening it.
+struct DecisionChoices: View {
+    let card: DecisionCard
+
+    var body: some View {
+        ForEach(Array(card.questions.enumerated()), id: \.offset) { _, question in
+            VStack(alignment: .leading, spacing: 6) {
+                // One question is what the card asks already.
+                if CatchUp.plainText(question.prompt) != card.decision { Text(RichText.words(question.prompt)).font(GS.font(.subheadline, .semibold)) }
+                ForEach(question.options, id: \.id) { option in
+                    Label(option.label, systemImage: option.recommended ? "star.circle.fill" : "circle")
+                        .font(GS.font(.subheadline))
+                        .foregroundStyle(option.recommended ? GS.primary : GS.mutedForeground)
+                        .accessibilityValue(option.recommended ? "Recommended" : "")
+                }
+            }
+        }
+    }
+}
+
 /// "Approved: Release v2 to live" with Undo, while the model holds it.
 struct DecisionUndoBar: View {
     let model: DecisionsModel
@@ -874,25 +934,7 @@ struct DecisionUndoBar: View {
 
     var body: some View {
         if let held = model.held {
-            HStack(spacing: 12) {
-                Image(systemName: "clock.arrow.circlepath").foregroundStyle(GS.primary)
-                Text("\(held.action.label): \(held.decision.card.title)")
-                    .font(GS.font(.subheadline, .semibold))
-                    .foregroundStyle(GS.foreground)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Button("Undo", action: undo)
-                    .font(GS.font(.subheadline, .bold))
-                    .foregroundStyle(GS.primary)
-                    .frame(minWidth: 44, minHeight: 44)
-            }
-            .padding(.horizontal, 16)
-            .gsGlass(cornerRadius: 24)
-            .padding(.horizontal, 16)
-            .padding(.bottom, bottomPadding)
-            .gsTransition(.move(edge: .bottom).combined(with: .opacity))
-            .accessibilityElement(children: .combine)
-            .accessibilityAction(named: "Undo", undo)
+            GSUndoBar(symbol: "clock.arrow.circlepath", text: "\(held.action.label): \(held.decision.card.title)", bottomPadding: bottomPadding, undo: undo)
         }
     }
 

@@ -8,7 +8,7 @@ enum AppLink: Hashable, Identifiable {
     case project(prefix: String?, id: String)
     case goal(prefix: String?, id: String)
     case client(prefix: String?, id: String)
-    /// A pipeline's board, opened on one deal when the link names it.
+    /// A pipeline's board, or one of its deals when the link names it.
     case pipeline(prefix: String?, id: String, dealId: String? = nil)
     case agent(prefix: String?, id: String)
     /// A deliverable (or a task's work product), on the review screen; a
@@ -16,10 +16,10 @@ enum AppLink: Hashable, Identifiable {
     case deliverable(prefix: String?, id: String, taskId: String? = nil)
     /// One approval's decision card, or "Already decided" when it left the feed.
     case approval(String)
-    /// The Agents tab's lead picker (the company's default chat agent).
-    case lead
     /// The app's Settings, on one section (`notifications`) or the main screen.
     case settings(String?)
+    /// A whole list, or another page without a tab of its own.
+    case page(AppPage)
     /// A tab, opened with the app's own `gsam://` link.
     case tab(String)
     /// No native screen: the last resort, in Safari inside the app.
@@ -30,11 +30,29 @@ enum AppLink: Hashable, Identifiable {
     private static let sections: Set<String> = [
         "dashboard", "issues", "tasks", "projects", "goals", "pipelines", "organisations", "clients",
         "agents", "decisions", "approvals", "inbox", "messages", "chats", "deliverables", "notifications",
+        "billing", "costs", "settings", "apps", "budgets", "calendar", "company", "desk", "intelligence", "morning",
+        "routines", "today", "weekly-report",
+    ]
+
+    /// Web pages whose place in the app is a tab or a Settings page, by how their path starts; the longest start first.
+    private static let places: [(start: String, link: AppLink)] = [
+        ("apps/mailboxes", .settings("mailboxes")), ("apps/access", .settings("agentAccess")), ("apps/browse", .settings("addConnector")),
+        ("apps/connect", .settings("addConnector")), ("apps", .settings("connectors")),
+        // What the Desk's plan, budget and join request cards open.
+        ("billing", .settings("billing")), ("costs", .settings("budgets")), ("budgets", .settings("budgets")), ("settings/access", .settings("members")),
+        ("company/settings/access", .settings("members")), ("company/settings/members", .settings("members")),
+        ("company/settings/invites", .settings("invites")), ("company/settings/secrets", .settings("secrets")),
+        ("company/settings/integrations", .settings("integrations")), ("company/settings/pipelines-access", .settings("pipelineAccess")),
+        ("company/settings/get-help", .settings("support")), ("company/settings/instance/environments", .settings("environments")),
+        ("notifications", .settings("notifications")), ("routines", .settings("routines")),
+        // The morning and evening summaries: Today has the briefing, and a tapped alert must not start talking.
+        ("today", .tab("today")), ("morning", .tab("today")), ("dashboard", .tab("today")), ("desk", .tab("decisions")), ("calendar", .tab("calendar")),
+        ("intelligence", .tab("intelligence")), ("weekly-report", .tab("week")),
     ]
 
     /// Reads `href`. A full URL on another server than `server` stays on the web.
     init(href: String, server: URL? = nil) {
-        if let settings = Self.settings(href) { self = settings; return }
+        if let link = Self.inApp(href) { self = link; return }
         guard let components = URLComponents(string: href),
               components.host == nil || components.host == server?.host()
         else { self = .web(href); return }
@@ -50,7 +68,7 @@ enum AppLink: Hashable, Identifiable {
             self = .deliverable(prefix: prefix, id: workProduct!, taskId: task)
         case ("deliverables", nil) where opened?.isEmpty == false:
             self = .deliverable(prefix: prefix, id: opened!)
-        case (nil, _), ("dashboard", _): self = .tab("today")
+        case (nil, _): self = .tab("today")
         case ("issues", nil), ("tasks", nil): self = .tab("tasks")
         case let ("issues", id?): self = .task(prefix: prefix, id: id)
         case let ("projects", id?): self = .project(prefix: prefix, id: id)
@@ -59,28 +77,40 @@ enum AppLink: Hashable, Identifiable {
             let deal = parts.count > 3 && ["cases", "items"].contains(parts[2]) ? parts[3] : nil
             self = .pipeline(prefix: prefix, id: id, dealId: deal)
         case let ("organisations", id?), let ("clients", id?): self = .client(prefix: prefix, id: id)
+        case let (list?, nil) where AppPage(web: list) != nil: self = AppPage(web: list).map(AppLink.page) ?? .web(href)
+        // The website's tabs over its list of agents, and its form for a new one.
+        case ("agents", "all"), ("agents", "active"), ("agents", "paused"), ("agents", "error"), ("agents", "builtin"): self = .page(.agents)
+        case ("agents", "new"): self = .settings("hire")
         // An agent or one of its runs; its setup pages stay on the web.
         case let ("agents", id?) where parts.count == 2 || parts[2] == "runs": self = .agent(prefix: prefix, id: id)
         case let ("approvals", id?): self = .approval(id)
         case ("decisions", _), ("approvals", _): self = .tab("decisions")
         case ("inbox", _): self = .tab("inbox")
+        case let ("chats", agent?): self = .tab("agent/\(agent.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")")
+        case let ("messages", chat?): self = .tab("chat/\(chat.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")")
         case ("messages", _), ("chats", _): self = .tab("messages")
-        case ("notifications", _): self = .settings("notifications")
-        default: self = .web(href)
+        case ("projects", nil): self = .tab("projects")
+        default:
+            let path = parts.joined(separator: "/") + "/"
+            self = Self.places.first { path.hasPrefix($0.start + "/") }?.link ?? .web(href)
         }
     }
 
-    /// `gsam://settings/<section>`. The default lead opens the org chart's lead picker.
-    private static func settings(_ href: String) -> AppLink? {
-        guard let url = URL(string: href), url.scheme == "gsam", url.host() == "settings" else { return nil }
-        let section = url.pathComponents.first { $0 != "/" }
-        return section == "lead" || section == "default-lead" ? .lead : .settings(section)
+    /// `gsam://settings/<section>` and `gsam://page/<name>`.
+    private static func inApp(_ href: String) -> AppLink? {
+        guard let url = URL(string: href), url.scheme == "gsam" else { return nil }
+        let name = url.pathComponents.first { $0 != "/" }
+        switch url.host() {
+        case "settings": return .settings(name == "default-lead" ? "lead" : name)
+        case "page": return name.flatMap(AppPage.init(rawValue:)).map(AppLink.page)
+        default: return nil
+        }
     }
 
     /// A link tapped in a message: GSAM paths (relative, or on `server`) and
     /// `agent://` mentions open in the app; nil leaves the URL to the system.
     init?(opening url: URL, server: URL?) {
-        if let settings = Self.settings(url.absoluteString) { self = settings; return }
+        if let link = Self.inApp(url.absoluteString) { self = link; return }
         if url.scheme == "agent" {
             guard let id = url.host(), !id.isEmpty else { return nil }
             self = .agent(prefix: nil, id: id)
@@ -143,13 +173,15 @@ struct AppLinkView: View {
         case client(WSLink<WSOrganisation>)
         case pipeline(WSLink<WSPipeline>, dealId: String?)
         case agent(AgentRow)
-        case lead
+        case page(AppPage)
     }
 
     init(link: AppLink, session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
         self.link = link
         self.session = session
         self.onSessionEnded = onSessionEnded
+        // A page loads itself.
+        if case let .page(page) = link { _state = State(initialValue: .loaded(.page(page))) }
         _tasks = State(initialValue: TasksModel(session: session, onSessionEnded: onSessionEnded))
         _agents = State(initialValue: AgentsModel(session: session, onSessionEnded: onSessionEnded))
         _messages = State(initialValue: ConversationsModel(session: session, onSessionEnded: onSessionEnded))
@@ -162,35 +194,34 @@ struct AppLinkView: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             case let .failed(message):
                 GSEmptyState(title: "Could not open this", symbol: "exclamationmark.magnifyingglass", message: message) {
-                    Button("Try again") { Task { await load() } }.buttonStyle(GSPrimaryButtonStyle())
+                    TryAgainButton { await load() }.buttonStyle(GSPrimaryButtonStyle())
                 }
             case let .loaded(screen):
                 switch screen {
                 case let .task(row): TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
-                case let .project(link): WSProjectDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
+                case let .project(link): ProjectView(link: link, session: session, onSessionEnded: onSessionEnded)
                 case let .goal(link): WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
                 case let .client(link): WSClientDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
-                case let .pipeline(link, dealId): WSPipelineBoardView(link: link, session: session, onSessionEnded: onSessionEnded, dealId: dealId)
+                case let .pipeline(link, dealId?): WSDealPage(link: link, dealId: dealId, session: session, onSessionEnded: onSessionEnded)
+                case let .pipeline(link, nil): WSPipelineBoardView(link: link, session: session, onSessionEnded: onSessionEnded)
                 case let .agent(row): AgentDetailView(row: row, model: agents, messages: messages, session: session, onSessionEnded: onSessionEnded)
-                case .lead: leadPicker
+                case let .page(page): AppPageView(page: page, agents: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: onSessionEnded)
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(GS.background)
-        .task { await load() }
-    }
-
-    /// The org chart, whose first row picks the lead; it follows the model as the lead changes.
-    @ViewBuilder private var leadPicker: some View {
-        if case let .loaded(rows) = agents.state {
-            OrgChartView(rows: rows, model: agents, messages: messages, showsCompany: session.companies.count > 1)
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .navigationTitle("Lead agent")
-                .navigationDestination(for: AgentRow.self) { row in
-                    AgentDetailView(row: row, model: agents, messages: messages, session: session, onSessionEnded: onSessionEnded)
-                }
-                .task { if case .loading = messages.state { await messages.loadIfStale() } }
+        // Once: this runs again when a page above closes, and loading again would send the page back to its top.
+        .task { if state == .loading { await load() } }
+        // This page has its own copy of the team, so Home's does not bring it a new look.
+        .onChange(of: NotificationRouter.shared.teamChanged) { Task { await agents.load() } }
+        // What these pages link to: a project's tasks and map, an agent's manager and reports, a goal's sub-goals.
+        .projectRoutes(session: session, tasks: tasks, onSessionEnded: onSessionEnded)
+        .navigationDestination(for: AgentRow.self) { row in
+            AgentDetailView(row: row, model: agents, messages: messages, session: session, onSessionEnded: onSessionEnded)
+        }
+        .navigationDestination(for: WSLink<WSGoal>.self) { link in
+            WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
         }
     }
 
@@ -227,7 +258,7 @@ struct AppLinkView: View {
                 state = .loaded(screen)
             case let .project(prefix, id):
                 let company = try self.company(for: prefix)
-                guard let project = try await client.wsProjects(companyId: company.id).first(where: { $0.id == id || $0.urlKey == id })
+                guard let project = try await client.wsProjects(companyId: company.id, archived: true).first(where: { $0.id == id || $0.urlKey == id })
                 else { throw NotFound() }
                 state = .loaded(.project(WSLink(company: company, item: project)))
             case let .goal(prefix, id):
@@ -245,10 +276,7 @@ struct AppLinkView: View {
                 if case let .failed(message) = agents.state { state = .failed(message: message); return }
                 guard let row = agents.row(id: id) else { throw NotFound() }
                 state = .loaded(.agent(row))
-            case .lead:
-                await agents.load()
-                if case let .failed(message) = agents.state { state = .failed(message: message); return }
-                state = .loaded(.lead)
+            case let .page(page): state = .loaded(.page(page))
             case .tab, .web, .deliverable, .settings, .approval:
                 throw NotFound()
             }
@@ -289,24 +317,26 @@ private struct AppLinkSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            AppLinkView(link: link, session: session, onSessionEnded: onSessionEnded)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-                }
-                .navigationDestination(for: TaskRow.self) { row in
-                    TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
-                }
-                .navigationDestination(for: WSLink<WSGoal>.self) { link in
-                    WSGoalDetailView(link: link, session: session, onSessionEnded: onSessionEnded)
-                }
-                .navigationDestination(for: Conversation.self) { conversation in
-                    ChatView(
-                        model: ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded),
-                        showsCompany: session.companies.count > 1
-                    )
-                }
+        // A sheet covers the banner at the top of the app: saved numbers must not pass for new ones.
+        VStack(spacing: 0) {
+            OfflineBanner()
+            GSStack {
+                AppLinkView(link: link, session: session, onSessionEnded: onSessionEnded)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                    }
+                    .navigationDestination(for: TaskRow.self) { row in
+                        TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
+                    }
+                    .navigationDestination(for: Conversation.self) { conversation in
+                        ChatView(
+                            model: ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded),
+                            showsCompany: session.companies.count > 1
+                        )
+                    }
+            }
         }
+        .askAboutHost(session: session, onSessionEnded: onSessionEnded)
         .environment(\.gsamClient, session.client)
     }
 }
@@ -348,7 +378,7 @@ private struct AppLinkPresenter: ViewModifier {
     func body(content: Content) -> some View {
         Group {
             if push {
-                content.navigationDestination(item: screen) { link in
+                content.opens(screen) { link in
                     AppLinkView(link: link, session: session, onSessionEnded: onSessionEnded)
                 }
             } else {

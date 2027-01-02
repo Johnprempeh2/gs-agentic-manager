@@ -8,6 +8,7 @@ struct PulseEntry: TimelineEntry {
     let needsYou: NeedsYou
     let working: Int
     let blocked: Int
+    var keptAt: Date?
 }
 
 struct PulseProvider: TimelineProvider {
@@ -17,16 +18,18 @@ struct PulseProvider: TimelineProvider {
 
     func getSnapshot(in context: Context, completion: @escaping (PulseEntry) -> Void) {
         if context.isPreview { completion(placeholder(in: context)); return }
-        Task { completion(await load()) }
+        let family = context.family
+        Task { completion(await load(family)) }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<PulseEntry>) -> Void) {
-        Task { completion(Timeline(entries: [await load()], policy: W.refresh)) }
+        let family = context.family
+        Task { completion(Timeline(entries: [await load(family)], policy: W.refresh)) }
     }
 
-    private func load() async -> PulseEntry {
-        let pulse = await WidgetAPI.loadPulse()
-        return PulseEntry(date: Date(), needsYou: pulse.needsYou, working: pulse.working, blocked: pulse.blocked)
+    private func load(_ family: WidgetFamily) async -> PulseEntry {
+        let (pulse, keptAt) = await WidgetAPI.kept(family) { await WidgetAPI.loadPulse() }
+        return PulseEntry(date: Date(), needsYou: pulse.needsYou, working: pulse.working, blocked: pulse.blocked, keptAt: keptAt)
     }
 }
 
@@ -34,7 +37,7 @@ struct PulseWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "Pulse", provider: PulseProvider()) { entry in
             PulseView(entry: entry)
-                .containerBackground(for: .widget) { WidgetBackground() }
+                .widgetPage()
                 .widgetURL(DeepLink.today.url)
         }
         .configurationDisplayName("Today")
@@ -46,16 +49,15 @@ struct PulseWidget: Widget {
 struct PulseView: View {
     let entry: PulseEntry
     @Environment(\.widgetFamily) private var family
-    @Environment(\.colorScheme) private var scheme
 
-    private var accent: Color { scheme == .dark ? W.lime : W.emerald }
+    private let accent = W.accent
     private var data: NeedsYou { entry.needsYou }
     private var summary: String {
-        "\(data.count) to decide, \(entry.working) agents working, \(entry.blocked) tasks blocked"
+        W.at(entry.keptAt) + "\(data.count) to decide, \(entry.working) agents working, \(entry.blocked) tasks blocked"
     }
     private var problem: String? {
         if !data.signedIn { return "Open GSAM to sign in." }
-        if data.failed { return "Can't reach GSAM. Is Tailscale on?" }
+        if data.failed { return "Can't reach GSAM right now." }
         return nil
     }
 
@@ -78,7 +80,7 @@ struct PulseView: View {
                 HStack(spacing: 8) { tiles }
                 Spacer(minLength: 0)
                 Text(problem ?? data.top.map { "Next: \($0.title)" } ?? "All clear. No agent is waiting.")
-                    .font(W.font(12, "Montserrat-Medium")).foregroundStyle(.secondary).lineLimit(1)
+                    .font(W.font(12, "Montserrat-Medium")).foregroundStyle(.soft).lineLimit(1)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(problem ?? summary + (data.top.map { ". Next: \($0.title)" } ?? ""))
@@ -87,7 +89,7 @@ struct PulseView: View {
                 header
                 Spacer(minLength: 0)
                 if let problem {
-                    Text(problem).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.secondary)
+                    Text(problem).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.soft)
                 } else {
                     tiles
                 }
@@ -99,12 +101,7 @@ struct PulseView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 6) {
-            Image("GreatstoneMark").renderingMode(.template).resizable().scaledToFit()
-                .frame(height: 14).foregroundStyle(accent)
-            Text("TODAY").font(W.font(10, "Montserrat-SemiBold")).kerning(1).foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-        }
+        WidgetHeader(title: "TODAY", keptAt: entry.keptAt)
     }
 
     @ViewBuilder private var tiles: some View {
@@ -118,14 +115,14 @@ struct PulseView: View {
     @ViewBuilder private func stat(_ value: Int, _ label: String, _ symbol: String, hot: Bool, wide: Bool) -> some View {
         if wide {
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(value)").font(W.font(28)).foregroundStyle(hot ? accent : .primary).minimumScaleFactor(0.6)
-                Label(label, systemImage: symbol).font(W.font(11, "Montserrat-Medium")).foregroundStyle(.secondary).lineLimit(1)
+                Text(data.known ? "\(value)" : "–").font(W.font(28)).foregroundStyle(hot ? accent : .primary).minimumScaleFactor(0.6)
+                Label(label, systemImage: symbol).font(W.font(11, "Montserrat-Medium")).foregroundStyle(.soft).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             HStack(spacing: 6) {
-                Text("\(value)").font(W.font(22)).foregroundStyle(hot ? accent : .primary).minimumScaleFactor(0.6)
-                Text(label).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.secondary).lineLimit(1)
+                Text(data.known ? "\(value)" : "–").font(W.font(22)).foregroundStyle(hot ? accent : .primary).minimumScaleFactor(0.6)
+                Text(label).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.soft).lineLimit(1)
                 Spacer(minLength: 0)
             }
         }
@@ -137,11 +134,12 @@ struct PulseView: View {
 struct TeamEntry: TimelineEntry {
     let date: Date
     let team: WTeam
+    var keptAt: Date?
 }
 
 struct TeamProvider: TimelineProvider {
     func placeholder(in context: Context) -> TeamEntry {
-        let names = ["Everest", "Ridge", "Summit"]
+        let names = ["Atlas", "Ridge", "Summit"]
         let members = names.enumerated().map { index, name in
             WMember(companyId: "", agent: WAgent(id: name, name: name, title: nil, status: "running", reportsTo: nil, avatarUrl: nil),
                     task: WTask(id: name, title: ["Planning the week", "Fixing the build", "Writing the release notes"][index],
@@ -153,16 +151,18 @@ struct TeamProvider: TimelineProvider {
 
     func getSnapshot(in context: Context, completion: @escaping (TeamEntry) -> Void) {
         if context.isPreview { completion(placeholder(in: context)); return }
-        let faces = Self.faces(context.family)
-        Task { completion(TeamEntry(date: Date(), team: await WidgetAPI.loadTeam(faces: faces))) }
+        let family = context.family
+        Task { completion(await Self.load(family)) }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<TeamEntry>) -> Void) {
-        let faces = Self.faces(context.family)
-        Task {
-            let entry = TeamEntry(date: Date(), team: await WidgetAPI.loadTeam(faces: faces))
-            completion(Timeline(entries: [entry], policy: W.refresh))
-        }
+        let family = context.family
+        Task { completion(Timeline(entries: [await Self.load(family)], policy: W.refresh)) }
+    }
+
+    private static func load(_ family: WidgetFamily) async -> TeamEntry {
+        let (team, keptAt) = await WidgetAPI.kept(family) { await WidgetAPI.loadTeam(faces: faces(family)) }
+        return TeamEntry(date: Date(), team: team, keptAt: keptAt)
     }
 
     static func faces(_ family: WidgetFamily) -> Int { family == .systemLarge ? 6 : 3 }
@@ -172,7 +172,7 @@ struct TeamWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "Team", provider: TeamProvider()) { entry in
             TeamView(entry: entry)
-                .containerBackground(for: .widget) { WidgetBackground() }
+                .widgetPage()
                 .widgetURL(DeepLink.today.url)
         }
         .configurationDisplayName("Team")
@@ -184,27 +184,23 @@ struct TeamWidget: Widget {
 struct TeamView: View {
     let entry: TeamEntry
     @Environment(\.widgetFamily) private var family
-    @Environment(\.colorScheme) private var scheme
 
-    private var accent: Color { scheme == .dark ? W.lime : W.emerald }
+    private let accent = W.accent
     private var working: [WMember] { entry.team.working }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Image("GreatstoneMark").renderingMode(.template).resizable().scaledToFit()
-                    .frame(height: 14).foregroundStyle(accent)
-                Text("WORKING NOW").font(W.font(10, "Montserrat-SemiBold")).kerning(1).foregroundStyle(.secondary)
-                Spacer(minLength: 0)
+                WidgetHeader(title: "WORKING NOW", keptAt: entry.keptAt)
                 if !working.isEmpty {
                     Text("\(working.count)").font(W.font(13)).foregroundStyle(accent)
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(working.count) agents working now")
+            .accessibilityLabel(message == nil ? W.at(entry.keptAt) + "\(working.count) agents working\(entry.keptAt == nil ? " now" : "")" : "Working now")
             if let message {
                 Spacer(minLength: 0)
-                Text(message).font(W.font(13, "Montserrat-Medium")).foregroundStyle(.secondary)
+                Text(message).font(W.font(13, "Montserrat-Medium")).foregroundStyle(.soft)
                 Spacer(minLength: 0)
             } else {
                 ForEach(working.prefix(TeamProvider.faces(family)), id: \.agent.id) { member in
@@ -213,7 +209,7 @@ struct TeamView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             Text(member.agent.name).font(W.font(13)).lineLimit(1)
                             Text(member.task?.title ?? "Working").font(W.font(11, "Montserrat-Medium"))
-                                .foregroundStyle(.secondary).lineLimit(1)
+                                .foregroundStyle(.soft).lineLimit(1)
                         }
                         Spacer(minLength: 0)
                     }
@@ -221,7 +217,7 @@ struct TeamView: View {
                     .accessibilityLabel("\(member.agent.name), \(member.agent.statusLine(task: member.task))")
                 }
                 if working.count > TeamProvider.faces(family) {
-                    Text("and \(working.count - TeamProvider.faces(family)) more").font(W.font(11, "Montserrat-Medium")).foregroundStyle(.secondary)
+                    Text("and \(working.count - TeamProvider.faces(family)) more").font(W.font(11, "Montserrat-Medium")).foregroundStyle(.soft)
                 }
                 Spacer(minLength: 0)
             }
@@ -231,7 +227,7 @@ struct TeamView: View {
 
     private var message: String? {
         if !entry.team.signedIn { return "Open GSAM to sign in." }
-        if entry.team.failed { return "Can't reach GSAM. Is Tailscale on?" }
+        if entry.team.failed { return "Can't reach GSAM right now." }
         if working.isEmpty { return entry.team.members.isEmpty ? "No agents yet." : "Nobody is working right now." }
         return nil
     }

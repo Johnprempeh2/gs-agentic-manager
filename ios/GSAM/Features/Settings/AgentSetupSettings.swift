@@ -254,10 +254,10 @@ struct AgentSetupView: View {
                 SettingsLoad {
                     async let agent = client.agentSetup(id: agentId)
                     async let team = client.agents(companyId: company)
-                    async let accounts = client.aiAccounts(companyId: company, agentId: agentId)
+                    async let accounts = choices { try await client.aiAccounts(companyId: company, agentId: agentId) }
                     let setup = try await agent
-                    let models = (try? await client.models(companyId: company, harness: setup.adapterType, provider: setup.aiBinding?.provider)) ?? []
-                    return Loaded(agent: setup, team: (try? await team) ?? [], accounts: (try? await accounts) ?? [], models: models)
+                    let models = await choices { try await client.models(companyId: company, harness: setup.adapterType, provider: setup.aiBinding?.provider) }
+                    return Loaded(agent: setup, team: try await team, accounts: await accounts, models: models)
                 } content: { loaded, reload in
                     AgentSetupForm(client: client, context: context, loaded: loaded, reload: reload)
                 }
@@ -269,8 +269,9 @@ struct AgentSetupView: View {
     struct Loaded {
         let agent: AgentSetup
         let team: [Agent]
-        let accounts: [AIAccount]
-        let models: [AIModel]
+        /// Nil when they did not arrive.
+        let accounts: [AIAccount]?
+        let models: [AIModel]?
     }
 }
 
@@ -282,9 +283,10 @@ private struct AgentSetupForm: View {
     let context: SettingsContext
     let loaded: AgentSetupView.Loaded
     let reload: () async -> Void
+    @State private var changingLook = false
     @State private var details: SettingsEditor<Details>
     @State private var model: SettingsEditor<Model>
-    @State private var models: [AIModel]
+    @State private var models: [AIModel]?
     @State private var runner = SettingsRunner()
     @Environment(\.openInApp) private var openInApp
     @Environment(\.dismiss) private var dismiss
@@ -317,6 +319,12 @@ private struct AgentSetupForm: View {
                 }
             }
             .buttonStyle(.plain)
+            if canEdit {
+                Button { changingLook = true } label: {
+                    SettingsChevron { SettingsLabel(title: "Look", symbol: "paintbrush", subtitle: "Its shape, colours and style, or a photo") }
+                }
+                .buttonStyle(.plain)
+            }
             SettingsLink(value: .agentInstructions(agent.id)) {
                 SettingsLabel(title: "Instructions", symbol: "doc.text", subtitle: "What it does and how")
             }
@@ -335,6 +343,11 @@ private struct AgentSetupForm: View {
             if !canEdit { Text("Only owners and admins can change an agent's setup.") }
         }
         .settingsErrors(runner)
+        .sheet(isPresented: $changingLook) {
+            if let company = context.companyId {
+                LookSheet(agentId: agent.id, companyId: company, name: agent.name, picture: agent.avatarUrl, client: client, onSaved: reload)
+            }
+        }
 
         SettingsSection("About") {
             SettingsField(title: "Name", text: $details.draft.name)
@@ -367,6 +380,7 @@ private struct AgentSetupForm: View {
                 SettingsActionButton(title: "Let this agent go", runner: runner, role: .destructive, question: "Let \(agent.name) go?",
                                      message: "It stops at once and cannot be brought back. Its past work stays.", sensitive: true) {
                     try await client.terminateAgent(id: agent.id)
+                    NotificationRouter.shared.teamChanged += 1
                     dismiss()
                 }
             } footer: {
@@ -375,9 +389,10 @@ private struct AgentSetupForm: View {
         }
     }
 
+    @ViewBuilder
     private var modelSection: some View {
         SettingsSection {
-            let choices = AIAccount.choices(loaded.accounts)
+            let choices = AIAccount.choices(loaded.accounts ?? [])
             if choices.isEmpty {
                 LabeledContent("Runs on", value: AgentHarness.name(agent.adapterType))
             } else {
@@ -390,8 +405,8 @@ private struct AgentSetupForm: View {
             }
             SettingsPicker("Model", selection: $model.draft.model) {
                 Text("Standard for \(AgentHarness.name(harness))").tag("")
-                if !model.draft.model.isEmpty, !models.contains(where: { $0.id == model.draft.model }) { Text(model.draft.model).tag(model.draft.model) }
-                ForEach(models) { Text($0.label ?? $0.id).tag($0.id) }
+                if !model.draft.model.isEmpty, models?.contains(where: { $0.id == model.draft.model }) != true { Text(model.draft.model).tag(model.draft.model) }
+                ForEach(models ?? []) { Text($0.label ?? $0.id).tag($0.id) }
             }
             if AgentHarness.effortKeys[harness] != nil {
                 SettingsPicker("How hard it thinks", selection: $model.draft.effort) {
@@ -417,10 +432,22 @@ private struct AgentSetupForm: View {
         .onChange(of: harness) { _, harness in
             model.draft.model = harness == agent.adapterType ? agent.config("model") : ""
             models = harness == agent.adapterType ? loaded.models : []
-            guard harness != agent.adapterType, let company = context.companyId else { return }
-            let provider = model.draft.account?.provider
-            Task { models = (try? await client.models(companyId: company, harness: harness, provider: provider)) ?? [] }
+            if harness != agent.adapterType { Task { await loadModels() } }
         }
+        if models == nil || loaded.accounts == nil {
+            ChoicesMissing {
+                if loaded.accounts == nil { await reload() }
+                if models == nil { await loadModels() }
+            }
+        }
+    }
+
+    private func loadModels() async {
+        guard let company = context.companyId else { return }
+        let asked = harness, provider = model.draft.account?.provider
+        let found = await choices { try await client.models(companyId: company, harness: asked, provider: provider) }
+        // Another account was picked meanwhile: its own list is on the way.
+        if asked == harness { models = found }
     }
 }
 

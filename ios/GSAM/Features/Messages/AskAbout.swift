@@ -37,6 +37,11 @@ enum AskAbout {
         Item(companyId: decision.company.id, draft: reference(.decision, title: decision.card.title, id: decision.card.task?.identifier))
     }
 
+    /// Before a call or a meeting. The name is in quotes, as every reference is.
+    static func client(_ link: WSLink<WSOrganisation>) -> Item {
+        Item(companyId: link.company.id, draft: "Catch me up on the client \"\(link.item.name)\" before I speak to them: open deals, what was last agreed, what we owe them, and a good next step.")
+    }
+
     struct Item: Equatable { let companyId: String; let draft: String }
 }
 
@@ -88,12 +93,46 @@ struct AskAboutButton: View {
     let item: AskAbout.Item
     @Environment(AskAboutPresenter.self) private var presenter: AskAboutPresenter?
 
-    init(_ item: AskAbout.Item) { self.item = item }
+    /// From the lead's name.
+    let title: (String) -> String
+
+    init(_ item: AskAbout.Item, title: @escaping (String) -> String = { "Ask \($0) about this" }) { (self.item, self.title) = (item, title) }
 
     var body: some View {
         if let presenter, let (agent, _) = presenter.lead(companyId: item.companyId) {
-            Button("Ask \(agent.name) about this", systemImage: "sparkles") { presenter.ask(item) }
+            Button(title(agent.name), systemImage: "sparkles") { presenter.ask(item) }
         }
+    }
+}
+
+/// An empty screen's way on: the lead's chat with the words written, or,
+/// before there is a lead, the page that gets one. Nothing is sent.
+struct AskLeadButton: View {
+    let item: AskAbout.Item
+    @Environment(AskAboutPresenter.self) private var presenter: AskAboutPresenter?
+
+    var body: some View {
+        if let presenter, case .loaded = presenter.messages.state {
+            Group {
+                if let (lead, company) = presenter.lead(companyId: item.companyId), company.id == item.companyId {
+                    Button("Ask \(lead.name)") { presenter.ask(item) }
+                } else {
+                    let hasAgents = presenter.messages.agents.contains { $0.company.id == item.companyId && !$0.agents.isEmpty }
+                    Button(hasAgents ? "Choose a lead" : "Hire an agent") { FirstRun.openLeadStep(hasAgents: hasAgents) }
+                }
+            }
+            .buttonStyle(GSPrimaryButtonStyle())
+        }
+    }
+}
+
+extension AskAbout.Item {
+    @MainActor static func pipeline(_ session: Session) -> Self {
+        .init(companyId: session.companies.first?.id ?? "", draft: "Please set up a pipeline to track our deals. Our stages are: ")
+    }
+
+    @MainActor static func deliverable(_ session: Session) -> Self {
+        .init(companyId: session.companies.first?.id ?? "", draft: "Please write me a one-page brief on ")
     }
 }
 
@@ -102,19 +141,17 @@ private struct AskAboutHost: ViewModifier {
     let onSessionEnded: @MainActor () -> Void
     @State private var presenter: AskAboutPresenter
 
-    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
+    init(session: Session, messages: ConversationsModel?, onSessionEnded: @escaping @MainActor () -> Void) {
         self.session = session
         self.onSessionEnded = onSessionEnded
-        _presenter = State(initialValue: AskAboutPresenter(messages: ConversationsModel(session: session, onSessionEnded: onSessionEnded)))
+        _presenter = State(initialValue: AskAboutPresenter(messages: messages ?? ConversationsModel(session: session, onSessionEnded: onSessionEnded)))
     }
 
     func body(content: Content) -> some View {
         @Bindable var presenter = presenter
         content
             .environment(presenter)
-            // ponytail: its own chats load (one more Messages load at start); share HomeView's model if that ever shows.
-            .task { await presenter.messages.load() }
-            // ponytail: shown from the root, so a row inside another sheet cannot open it; host it per sheet if needed.
+            .task { await presenter.messages.loadIfStale() }
             .sheet(item: $presenter.request) { request in
                 AskLeadSheet(conversation: request.conversation, session: session, onSessionEnded: onSessionEnded,
                              draft: request.draft, focused: true)
@@ -124,8 +161,10 @@ private struct AskAboutHost: ViewModifier {
 }
 
 extension View {
-    /// Lets rows below offer "Ask <lead> about this".
-    func askAboutHost(session: Session, onSessionEnded: @escaping @MainActor () -> Void) -> some View {
-        modifier(AskAboutHost(session: session, onSessionEnded: onSessionEnded))
+    /// Lets rows below offer "Ask <lead> about this". Home has one; a sheet or
+    /// cover with such rows needs its own, as nothing opens from under it.
+    /// `messages` saves loading the chats again.
+    func askAboutHost(session: Session, messages: ConversationsModel? = nil, onSessionEnded: @escaping @MainActor () -> Void) -> some View {
+        modifier(AskAboutHost(session: session, messages: messages, onSessionEnded: onSessionEnded))
     }
 }

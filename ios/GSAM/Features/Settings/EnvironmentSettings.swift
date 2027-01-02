@@ -221,7 +221,7 @@ struct EnvironmentsView: View {
             }
             SettingsLink(value: .environment(nil)) { SettingsLabel(title: "Add an environment", symbol: "plus") }
         } footer: {
-            Text("The default for agents that have no environment of their own.")
+            Text("An environment is a computer your agents work on. This one is for every agent without its own.")
         }
         ForEach(loaded.all) { environment in
             SettingsSection {
@@ -262,7 +262,7 @@ struct EnvironmentView: View {
                 SettingsLoad(denied: "Only the server's operators can see this.") {
                     async let all = client.environments(companyId: company)
                     async let providers = client.sandboxProviders(companyId: company)
-                    let secrets = (try? await client.secrets(companyId: company)) ?? []
+                    let secrets = try await client.secretsToPick(companyId: company)
                     let found = try await all
                     return Loaded(saved: found.first { $0.id == environmentId }, others: found.filter { $0.id != environmentId && $0.driver != "local" },
                                   providers: (try? await providers) ?? [:], secrets: secrets)
@@ -369,7 +369,7 @@ private struct EnvironmentForm: View {
         } header: {
             Text("SSH")
         } footer: {
-            Text("The folder is a full path on that machine. Without a key, the server uses its own. A pasted key is kept as a secret. Leave \u{201C}known hosts\u{201D} on, unless you accept that another machine could pose as this one.")
+            Text("Give the folder's full address on that computer. Leave the key empty to use the server's own. A key you paste is kept secret. Keep \u{201C}known hosts\u{201D} on: it stops another computer from posing as this one.")
         }
     }
 

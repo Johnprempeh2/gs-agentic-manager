@@ -80,7 +80,7 @@ struct DeskDeliverableRow: View {
                 }
                 .font(GS.font(.caption))
                 .foregroundStyle(GS.mutedForeground)
-                .labelStyle(.titleAndIcon)
+                .labelStyle(CompactLabelStyle())
             }
         }
         .padding(12)
@@ -105,6 +105,7 @@ struct DeskDeliverableRow: View {
         if let task = deliverable.issue?.title { parts.append("for \(task)") }
         if let project { parts.append(project.name) }
         if let who = deliverable.createdByAgent?.name { parts.append("by \(who)") }
+        if let stage = deliverable.stageParts { parts.append(stage.label) }
         if let updated = deliverable.updatedAt { parts.append(updated.formatted(.relative(presentation: .named))) }
         return parts.joined(separator: ", ")
     }

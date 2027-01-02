@@ -25,10 +25,6 @@ final class TaskTitles: @unchecked Sendable {
         self.now = now
     }
 
-    func entry(_ ref: String) -> Entry? {
-        lock.withLock { entries[ref] }
-    }
-
     func keep(_ tasks: [TaskItem]) {
         lock.withLock {
             for task in tasks {
@@ -47,6 +43,8 @@ final class TaskTitles: @unchecked Sendable {
 
     /// The titles of `refs` (ids or identifiers) this store has or can get.
     func resolve(_ refs: Set<String>, client: GSAMClient) async -> [String: Entry] {
+        // Asking now would count as asked, and the real load would not ask again.
+        if SavedAnswers.only { return lock.withLock { entries.filter { refs.contains($0.key) } } }
         let prefixes = Set(missing(refs).compactMap { ref in ref.range(of: #"^[A-Z][A-Z0-9]*(?=-\d+$)"#, options: .regularExpression).map { String(ref[$0]) } })
         let companyIds = lock.withLock { prefixes.compactMap { companies[$0] } }
         for companyId in companyIds {

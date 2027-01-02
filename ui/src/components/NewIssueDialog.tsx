@@ -2417,6 +2417,7 @@ export function NewIssueDialog() {
                 type="button"
                 data-testid="new-issue-more-menu-trigger"
                 data-slot="new-issue-compact-control"
+                aria-label="More options"
                 className="inline-flex size-8 items-center justify-center rounded-md border border-border p-0 text-xs text-muted-foreground transition-colors hover:bg-accent/50 sm:size-auto sm:p-1"
               >
                 <MoreHorizontal className="h-3 w-3" />

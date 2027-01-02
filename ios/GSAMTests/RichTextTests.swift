@@ -6,6 +6,34 @@ import Testing
     typealias Block = RichText.Block
     typealias Item = RichText.ListItem
 
+    /// A diff reads as what is added and what is removed, and no changed line is left out.
+    @Test func machineTimesReadAsADayAndATime() throws {
+        let date = try Date("2026-03-04T09:05:00Z", strategy: .iso8601)
+        let time = date.formatted(.dateTime.day().month(.abbreviated).hour().minute().year())
+        #expect(RichText.readableTimes("Sent 2026-03-04T09:05:00Z.") == "Sent \(time).")
+        #expect(RichText.readableTimes("Sent 2026-03-04T10:05+01:00, read 2026-03-04T09:05:00.123Z") == "Sent \(time), read \(time)")
+        // Code, links and things that only look like a time stay.
+        for text in ["`2026-03-04T09:05:00Z`", "[log](/runs/2026-03-04T09:05:00Z)", "https://example.com/2026-03-04T09:05:00Z", "2026-03-04T09:05", "2026-13-44T99:05:00Z", "The plan: T-shirts"] {
+            #expect(RichText.readableTimes(text) == text)
+        }
+        #expect(String(RichText.inline("**Done** 2026-03-04T09:05:00Z").characters) == "Done \(time)")
+    }
+
+    @Test func aDiffIsLinesAddedAndRemoved() throws {
+        let text = "--- a/AGENTS.md\n+++ b/AGENTS.md\n@@ -3,3 +3,4 @@ How you read\n Keep this.\n-Old rule.\n+New rule.\n+- And a bullet.\n@@ -9 +10 @@\n--- not a file name"
+        let change = try #require(CodeChange(language: "diff", text))
+        #expect(change.lines.map(\.text) == ["AGENTS.md", "How you read", "Keep this.", "Old rule.", "New rule.", "- And a bullet.", "…", "-- not a file name"])
+        #expect(change.lines.map(\.kind) == [.note, .note, .same, .removed, .added, .added, .note, .removed])
+        #expect(change.summary == "2 lines added, 2 removed")
+        #expect(change.isProse)
+        #expect(CodeChange(language: "diff", "--- /dev/null\n+++ b/run.sh\n@@ -0,0 +1 @@\n+echo hi")?.lines.first?.text == "New file: run.sh")
+        #expect(CodeChange(language: "diff", "--- a/run.sh\n+++ b/run.sh\n+echo hi")?.isProse == false)
+        #expect(CodeChange(language: "diff", "diff --git a/run.sh b/run.sh\nindex 1a2b..3c4d 100644\n--- a/run.sh\n+++ b/run.sh\n+echo hi")?.lines.map(\.text) == ["run.sh", "echo hi"])
+        #expect(CodeChange(language: "diff", "+One")?.summary == "1 line added")
+        #expect(CodeChange(language: "swift", "+ 1") == nil)
+        #expect(CodeChange(language: nil, "-one") == nil)
+    }
+
     @Test func plainTextIsOneParagraph() {
         #expect(RichText.blocks("Good morning John.\nThree tasks finished.") == [.paragraph("Good morning John.\nThree tasks finished.")])
         #expect(RichText.blocks("") == [])
@@ -62,5 +90,7 @@ import Testing
         let links = text.runs.compactMap(\.link).map(\.absoluteString)
         #expect(links == ["/GRE/issues/GRE-12", "https://x.test/a"])
         #expect(String(text.characters) == "See GRE-12 and https://x.test/a, or https://code.test.")
+        // A look a colleague shares in a chat.
+        #expect(RichText.inline("My look: gsam://look?theme=teal.").runs.compactMap(\.link?.absoluteString) == ["gsam://look?theme=teal"])
     }
 }

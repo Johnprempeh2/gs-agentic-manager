@@ -31,6 +31,12 @@ struct SiriCommands: Sendable {
         defaults: UserDefaults = .standard,
         transport: HTTPTransport = URLSession.shared
     ) throws -> SiriCommands {
+        #if DEBUG
+        // The test server of WidgetBridge, so an alert's button can be pressed in a demo.
+        if let test = defaults.string(forKey: "GSAMWidgetServer").flatMap(URL.init(string:)) {
+            return SiriCommands(client: GSAMClient(baseURL: test, token: "widget-test", transport: transport))
+        }
+        #endif
         let address = defaults.string(forKey: SessionStore.serverAddressKey) ?? ""
         guard case let .success(url) = SessionStore.serverURL(from: address),
               let token = try? tokenStore.read()
@@ -59,14 +65,15 @@ struct SiriCommands: Sendable {
 
     // MARK: "GSAM status"
 
-    /// How many items need John, how many tasks are blocked, and the task
-    /// that has waited longest.
+    /// How many items need John, how many tasks are blocked, who stopped on
+    /// a problem, and the task that has waited longest.
     func status() async throws -> String {
         let client = client
         let perCompany = try await forEachCompany { company in
             async let attention = client.attention(companyId: company.id)
             async let blocked = client.blockedWork(companyId: company.id)
-            return try await (attention.totalCount, blocked)
+            async let agents = try? client.agents(companyId: company.id)
+            return try await (attention.totalCount, blocked, agents ?? [])
         }
         let needsYou = perCompany.reduce(0) { $0 + $1.result.0 }
         let blocked = perCompany.reduce(0) { $0 + $1.result.1.totalBlocked }
@@ -75,12 +82,17 @@ struct SiriCommands: Sendable {
             .filter { $0.waitingSince != nil }
             .min { $0.waitingSince! < $1.waitingSince! }
 
-        var answer = "\(Self.needsYouPhrase(needsYou)) and \(Self.blockedPhrase(blocked))."
+        var answer = "\(Self.needsYouPhrase(needsYou)) and \(Self.blockedPhrase(blocked))." + Self.stuck(perCompany.flatMap(\.result.2))
         if let oldest, let since = oldest.waitingSince {
             let name = [oldest.issue.identifier, oldest.issue.title].compactMap { $0 }.joined(separator: ", ")
             answer += " The longest wait is \(name), blocked for \(Self.waitText(since: since, now: now()))."
         }
         return answer
+    }
+
+    /// " Ridge stopped on a problem and needs your help.", or nothing.
+    private static func stuck(_ agents: [Agent]) -> String {
+        BriefingScript.stuck(agents.filter { $0.status == "error" }.map(\.name)).map { " " + $0 } ?? ""
     }
 
     // MARK: "What needs my approval"
@@ -134,16 +146,27 @@ struct SiriCommands: Sendable {
             return try await (feed.cards.filter { $0.atDesk == nil }, agents, blocked.totalBlocked)
         }
         let cards = perCompany.flatMap(\.result.0)
-        let working = perCompany.flatMap(\.result.1).filter(\.isWorking).count
+        let agents = perCompany.flatMap(\.result.1)
+        let working = agents.filter(\.isWorking).count
         let blocked = perCompany.reduce(0) { $0 + $1.result.2 }
-        var answer = TodayBrief.sentence(decisions: cards.count, working: working, blocked: blocked, unread: 0)
+        var answer = TodayBrief.sentence(decisions: cards.count, working: working, blocked: blocked, unread: 0) + Self.stuck(agents)
         if let top = DecisionsModel.ordered(perCompany.flatMap { entry in entry.result.0.map { CompanyDecision(company: entry.company, card: $0, agents: []) } }).first {
             answer += " First up: \(Self.sentence(top.card.title))"
+            if let ask = top.card.ask { answer += " \(Self.sentence(ask))" }
             if let recommendation = top.card.recommendation?.text, !recommendation.isEmpty {
                 answer += " \(top.card.recommendation?.by?.name ?? "The agent") says: \(Self.sentence(recommendation))"
             }
         }
         return answer
+    }
+
+    // MARK: "What's the news in GSAM"
+
+    /// The day's headline from each company that has Intelligence.
+    func news() async throws -> String {
+        let client = client
+        let headlines = try await forEachCompany { await client.latestHeadline(companyId: $0.id) }.compactMap(\.result).compactMap(IntelligenceModel.say)
+        return headlines.isEmpty ? "There is no news from your agents today." : "In the news: \(headlines.joined(separator: " "))"
     }
 
     // MARK: "Approve the top decision in GSAM"
@@ -293,7 +316,7 @@ struct SiriCommands: Sendable {
 
     /// Runs `fetch` for every company John can see, in parallel, and keeps
     /// the companies' order. One failure fails the command so nothing is hidden.
-    private func forEachCompany<Value: Sendable>(
+    func forEachCompany<Value: Sendable>(
         _ fetch: @escaping @Sendable (Company) async throws -> Value
     ) async throws -> [(company: Company, result: Value)] {
         let companies = try await client.companies()
@@ -343,8 +366,14 @@ struct SiriCommands: Sendable {
         }
     }
 
+    /// "Send the newsletter. May Mica send it to all clients? Approve?": what is asked, before the yes.
+    static func confirmation(_ label: String, _ card: DecisionCard) -> String {
+        guard let ask = card.ask else { return "\(label) \(card.title)?" }
+        return "\(sentence(card.title)) \(sentence(ask)) \(label)?"
+    }
+
     /// Ends the text with a full stop so Siri pauses before the next item.
-    private static func sentence(_ text: String) -> String {
+    static func sentence(_ text: String) -> String {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let last = text.last else { return text }
         return ".!?".contains(last) ? text : text + "."

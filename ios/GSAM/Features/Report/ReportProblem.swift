@@ -233,6 +233,8 @@ final class ReportProblem {
             chatTitle: draftAbout ?? Self.visibleTitle(root: root, top: top)
         )
         let host = UIHostingController(rootView: sheet.tint(GS.primary))
+        // iPad: a centred form sheet, not one stretched across the screen; a phone is unaffected.
+        host.modalPresentationStyle = .formSheet
         host.sheetPresentationController?.prefersGrabberVisible = true
         top.present(host, animated: true)
         presented = host
@@ -294,7 +296,8 @@ private struct ReportsProblems: ViewModifier {
     let store: SessionStore
 
     private var session: Session? {
-        if case let .signedIn(session) = store.state { return session }
+        // Nobody reads a report from the sample company.
+        if case let .signedIn(session) = store.state, !session.isSample { return session }
         return nil
     }
 

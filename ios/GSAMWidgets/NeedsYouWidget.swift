@@ -11,8 +11,11 @@ struct GSAMWidgetBundle: WidgetBundle {
         PulseWidget()
         TeamWidget()
         ProjectsWidget()
+        SalesWidget()
+        NewsWidget()
         AskLeadControl()
         PlayBriefingControl()
+        OpenPageControl()
         AgentLiveActivity()
     }
 }
@@ -22,8 +25,10 @@ struct NeedsYouEntry: TimelineEntry {
     let data: NeedsYou
     /// Approvals only (the Approvals widget), not every decision.
     var approvals = false
-    /// Shown for a moment after a button in the widget went through.
-    var justDone = false
+    /// Shown for a moment after a button in the widget was pressed: whether it went through.
+    var worked: Bool?
+    /// From when the numbers are, while GSAM cannot be reached.
+    var keptAt: Date?
 }
 
 struct NeedsYouProvider: TimelineProvider {
@@ -35,19 +40,28 @@ struct NeedsYouProvider: TimelineProvider {
 
     func getSnapshot(in context: Context, completion: @escaping (NeedsYouEntry) -> Void) {
         if context.isPreview { completion(placeholder(in: context)); return }
-        let approvals = approvals
-        Task { completion(NeedsYouEntry(date: Date(), data: await WidgetAPI.load(approvalsOnly: approvals), approvals: approvals)) }
+        let (approvals, family) = (approvals, context.family)
+        Task {
+            let (data, keptAt) = await WidgetAPI.kept(family) { await WidgetAPI.load(approvalsOnly: approvals) }
+            completion(NeedsYouEntry(date: Date(), data: data, approvals: approvals, keptAt: keptAt))
+        }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<NeedsYouEntry>) -> Void) {
-        let approvals = approvals
+        let (approvals, family) = (approvals, context.family)
+        let worked = WidgetPress.recent()
         Task {
-            let data = await WidgetAPI.load(approvalsOnly: approvals)
-            var entries = [NeedsYouEntry(date: Date(), data: data, approvals: approvals)]
-            // Just tapped: "Done" first, then the next decision.
-            if let end = WidgetDone.until() {
-                entries = [NeedsYouEntry(date: Date(), data: data, approvals: approvals, justDone: true),
-                           NeedsYouEntry(date: end, data: data, approvals: approvals)]
+            let (loaded, keptAt) = await WidgetAPI.kept(family) { await WidgetAPI.load(approvalsOnly: approvals) }
+            var data = loaded
+            #if DEBUG && targetEnvironment(simulator)
+            // Nobody signs in on a simulator: the sample shows how it looks on a real Home Screen.
+            if !data.signedIn { data = .preview }
+            #endif
+            var entries = [NeedsYouEntry(date: Date(), data: data, approvals: approvals, keptAt: keptAt)]
+            // Just tapped: how it went first, then the next decision.
+            if let worked {
+                entries = [NeedsYouEntry(date: Date(), data: data, approvals: approvals, worked: worked, keptAt: keptAt),
+                           NeedsYouEntry(date: Date(timeIntervalSinceNow: WidgetPress.shows(worked)), data: data, approvals: approvals, keptAt: keptAt)]
             }
             completion(Timeline(entries: entries, policy: W.refresh))
         }
@@ -74,7 +88,7 @@ struct WidgetDecisionIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        _ = await WidgetAPI.run(actionId: actionId, cardId: cardId, companyId: companyId)
+        WidgetPress.mark(worked: await WidgetAPI.run(actionId: actionId, cardId: cardId, companyId: companyId))
         WidgetCenter.shared.reloadAllTimelines()
         return .result()
     }
@@ -84,7 +98,7 @@ struct NeedsYouWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "NeedsYou", provider: NeedsYouProvider()) { entry in
             NeedsYouView(entry: entry)
-                .containerBackground(for: .widget) { WidgetBackground() }
+                .widgetPage()
         }
         .configurationDisplayName("Needs you")
         .description("What your agents are waiting on, with one-tap Approve.")
@@ -97,7 +111,7 @@ struct ApprovalsWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "Approvals", provider: NeedsYouProvider(approvals: true)) { entry in
             NeedsYouView(entry: entry)
-                .containerBackground(for: .widget) { WidgetBackground() }
+                .widgetPage()
         }
         .configurationDisplayName("Approvals")
         .description("Approvals waiting on you. Low-stakes ones approve in one tap.")
@@ -109,10 +123,13 @@ struct NeedsYouView: View {
     let entry: NeedsYouEntry
     @Environment(\.widgetFamily) private var family
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.widgetRenderingMode) private var mode
 
-    private var accent: Color { scheme == .dark ? W.lime : W.emerald }
+    private let accent = W.accent
     private var data: NeedsYou { entry.data }
     private var noun: String { entry.approvals ? (data.count == 1 ? "approval" : "approvals") : (data.count == 1 ? "decision" : "decisions") }
+
+    private var spoken: String { W.at(entry.keptAt) + (data.known ? "\(data.count) \(noun) need you" : subtitle) }
 
     /// The rectangular widget opens its top card; the rest open Decisions.
     private var link: URL {
@@ -141,14 +158,14 @@ struct NeedsYouView: View {
                 } currentValueLabel: {
                     VStack(spacing: -1) {
                         Image(systemName: entry.approvals ? "checkmark.seal" : "checklist").font(.system(size: 9, weight: .semibold))
-                        Text("\(data.count)").font(W.font(17)).minimumScaleFactor(0.6)
+                        Text(data.number).font(W.font(17)).minimumScaleFactor(0.6)
                     }
                 }
                 .gaugeStyle(.accessoryCircularCapacity)
                 .widgetAccentable()
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(data.count) \(noun) need you")
+            .accessibilityLabel(spoken)
         case .accessoryRectangular:
             let text = LockText.rectangular(count: data.count, top: data.top?.title)
             // "2 waiting" over the top card's title; "Nothing needs you" alone.
@@ -177,30 +194,25 @@ struct NeedsYouView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 6) {
-            Image("GreatstoneMark").renderingMode(.template).resizable().scaledToFit()
-                .frame(height: 14).foregroundStyle(accent)
-            Text(entry.approvals ? "APPROVALS" : "NEEDS YOU").font(W.font(10, "Montserrat-SemiBold")).kerning(1).foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-        }
+        WidgetHeader(title: entry.approvals ? "APPROVALS" : "NEEDS YOU", keptAt: entry.keptAt)
     }
 
     private var small: some View {
         VStack(alignment: .leading, spacing: 4) {
             header
             Spacer(minLength: 0)
-            Text("\(data.count)")
+            Text(data.number)
                 .font(W.font(44))
                 .foregroundStyle(data.count > 0 ? accent : .primary)
                 .contentTransition(.numericText())
             Text(subtitle)
                 .font(W.font(12, "Montserrat-Medium"))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.soft)
                 .lineLimit(2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(data.count) \(noun) need you. \(subtitle)")
+        .accessibilityLabel(data.known ? "\(spoken). \(subtitle)" : spoken)
     }
 
     private var medium: some View {
@@ -208,27 +220,34 @@ struct NeedsYouView: View {
             VStack(alignment: .leading, spacing: 2) {
                 header
                 Spacer(minLength: 0)
-                Text("\(data.count)").font(W.font(40)).foregroundStyle(data.count > 0 ? accent : .primary)
-                Text(noun).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.secondary)
+                Text(data.number).font(W.font(40)).foregroundStyle(data.count > 0 ? accent : .primary)
+                Text(noun).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.soft)
             }
             .frame(width: 92, alignment: .leading)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(data.count) \(noun) need you")
+            .accessibilityLabel(spoken)
             VStack(alignment: .leading, spacing: 6) {
-                if entry.justDone {
+                if let worked = entry.worked {
                     Spacer(minLength: 0)
-                    Label("Done", systemImage: "checkmark.circle.fill").font(W.font(16)).foregroundStyle(accent)
+                    if worked {
+                        Label("Done", systemImage: "checkmark.circle.fill").font(W.font(16)).foregroundStyle(accent)
+                    } else {
+                        Label("That did not go through", systemImage: "exclamationmark.circle").font(W.font(14))
+                        Text("Tap to decide in GSAM.").font(W.font(12, "Montserrat-Medium")).foregroundStyle(.soft)
+                    }
                     Spacer(minLength: 0)
                 } else if let top = data.top {
-                    Text(top.title).font(W.font(14)).lineLimit(2)
-                    if let text = top.recommendation?.text {
-                        Text(text).font(W.font(11, "Montserrat-Medium")).foregroundStyle(.secondary).lineLimit(2)
+                    Text(top.title).font(W.font(14)).lineLimit(top.ask == nil ? 2 : 1)
+                    if let ask = top.ask {
+                        Text(ask).font(W.font(12, "Montserrat-Medium")).lineLimit(4)
+                    } else if let text = top.recommendation?.text {
+                        Text(text).font(W.font(11, "Montserrat-Medium")).foregroundStyle(.soft).lineLimit(2)
                     }
                     Spacer(minLength: 0)
                     buttons(top)
                 } else {
                     Spacer(minLength: 0)
-                    Text(subtitle).font(W.font(14)).foregroundStyle(.secondary)
+                    Text(subtitle).font(W.font(14)).foregroundStyle(.soft)
                     Spacer(minLength: 0)
                 }
             }
@@ -274,14 +293,15 @@ struct NeedsYouView: View {
             .minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 7)
-            .foregroundStyle(filled ? (scheme == .dark ? Color.black : Color.white) : accent)
-            .background(filled ? accent : accent.opacity(0.15), in: Capsule())
+            // A tinted or clear Home Screen paints the words and the shape one colour, so the shape stays see-through there.
+            .foregroundStyle(filled && mode == .fullColor ? (scheme == .dark ? Color.black : Color.white) : accent)
+            .background(accent.opacity(!filled ? 0.15 : mode == .fullColor ? 1 : 0.35), in: Capsule())
     }
 
     private var subtitle: String {
-        if entry.justDone { return "Done." }
+        if entry.worked == true { return "Done." }
         if !data.signedIn { return "Open GSAM to sign in." }
-        if data.failed { return "Can't reach GSAM. Is Tailscale on?" }
+        if data.failed { return "Can't reach GSAM right now." }
         if data.count == 0 { return entry.approvals ? "Nothing to approve." : "All clear. No agent is waiting." }
         return data.top?.title ?? "Waiting on you"
     }

@@ -26,10 +26,16 @@ struct Conversation: Equatable, Identifiable, Sendable {
     var muted: Bool
     /// Who wrote what: agent and user ids to names, for group messages.
     var names: [String: String]
+    /// The other person in a direct chat.
+    var personId: String? = nil
+    /// Who else is in a group, agents first: two of them are its picture.
+    var faces: [String] = []
     /// The agent's gem (agent chats).
     var avatarPath: String? = nil
     /// The agent is running right now: the live dot.
     var isWorking = false
+    /// How the agent is, in words, such as "Paused".
+    var status: String? = nil
     /// The company's lead agent chat (Everest): pinned until unpinned.
     var isLead = false
     var isPinned = false
@@ -64,6 +70,7 @@ struct CompanyAgents: Equatable, Identifiable, Sendable {
 final class ConversationsModel: FreshLoading {
     /// When the last load landed, so a screen coming back skips a fresh one.
     @ObservationIgnored var freshness = Freshness()
+    var opensFromSaved: Bool { true }
     private(set) var state: LoadState<[Conversation]> = .loading
     /// Agents that can be messaged, per company, for New message.
     private(set) var agents: [CompanyAgents] = []
@@ -79,27 +86,19 @@ final class ConversationsModel: FreshLoading {
     /// An agent chat to open next, from a widget's `gsam://agent/<id>`
     /// ("lead" for the lead agent), or a team chat's row id (`chat:<issueId>`).
     var pendingAgentId: String?
+    /// Set by a link or a shortcut; Messages opens New message and clears it.
+    var opensNewMessage = false
 
     @ObservationIgnored let session: Session
-    /// The session's companies, with any lead changed here since sign-in.
-    @ObservationIgnored private var companies: [Company]
     @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
     @ObservationIgnored private let defaults: UserDefaults
 
     init(session: Session, defaults: UserDefaults = .standard, onSessionEnded: @escaping @MainActor () -> Void = {}) {
         self.session = session
-        companies = session.companies
         self.defaults = defaults
         self.onSessionEnded = onSessionEnded
         pins.leadUnpinned = ChatPins.loadLeadUnpinned(defaults)
         freshness = Freshness(now: session.client.now)
-    }
-
-    /// A company changed here (its lead); reloads so chats and Ask follow it.
-    func apply(_ company: Company) async {
-        guard let index = companies.firstIndex(where: { $0.id == company.id }) else { return }
-        companies[index] = company
-        await load()
     }
 
     var unreadCount: Int {
@@ -120,7 +119,7 @@ final class ConversationsModel: FreshLoading {
     func load() async {
         if case .failed = state { state = .loading }
         let client = session.client
-        let companies = companies
+        let companies = session.companies
         let me = session.account.userId
         client.taskTitles.know(companies)
         do {
@@ -159,7 +158,7 @@ final class ConversationsModel: FreshLoading {
             pins.chats = (await layout)?.pinnedChats ?? []
             state = .loaded(pins.arrange(perCompany.flatMap(\.1)))
             freshness.mark()
-            Spotlight.replace(.chats, with: Spotlight.chats(perCompany.flatMap(\.1)))
+            Spotlight.replace(.chats, with: Spotlight.chats(perCompany.flatMap(\.1)), client: session.client)
         } catch is CancellationError {
             return
         } catch GSAMError.signedOut {
@@ -254,7 +253,7 @@ final class ConversationsModel: FreshLoading {
         let client = session.client
         let me = session.account.userId
         var result: [CompanyPeople] = []
-        for company in companies {
+        for company in session.companies {
             if let people = try? await client.people(companyId: company.id, except: me) {
                 result.append(CompanyPeople(company: company, people: people))
             }
@@ -291,14 +290,34 @@ final class ConversationsModel: FreshLoading {
     func takePendingChat() -> Conversation? {
         guard let id = pendingAgentId, case let .loaded(rows) = state else { return nil }
         pendingAgentId = nil
-        // A group or direct chat from search: `chat:<issueId>`, the row's own id.
-        if id.hasPrefix("chat:") { return rows.first { $0.id == id } }
+        // `chat:<issueId>`: a group or direct chat's own id, or an agent's chat by its task (an alert).
+        if id.hasPrefix("chat:") { return rows.first { $0.id == id || $0.issueId == String(id.dropFirst(5)) } }
         for group in agents {
-            if let agent = id == DeepLink.lead ? group.agents.lead(preferring: group.company.defaultChatAgentId) : group.agents.first(where: { $0.id == id }) {
+            if let agent = id == DeepLink.lead ? group.agents.lead(preferring: group.company.defaultChatAgentId) : group.agents.first(where: { $0.id == id || Self.urlKey($0.name) == id }) {
                 return conversation(for: agent, in: group.company)
             }
         }
         return nil
+    }
+
+    /// As `takePendingChat`, asking the server once more when the chat is not
+    /// in the list: an agent hired, or a group begun, since it was read.
+    func findPendingChat() async -> Conversation? {
+        let id = pendingAgentId
+        if let chat = takePendingChat() { return chat }
+        // Still loading: it stays waiting for the list.
+        guard let id, pendingAgentId == nil else { return nil }
+        // Hired on the website or by the lead, the agent is not in the saved list.
+        session.client.agentsStore.clear()
+        await load()
+        // A newer link that came in meanwhile wins.
+        pendingAgentId = pendingAgentId ?? id
+        return takePendingChat()
+    }
+
+    /// An agent's name as the website writes it in `/chats/<name>`.
+    static func urlKey(_ name: String) -> String {
+        name.lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.joined(separator: "-")
     }
 
     /// The row for an agent, made locally when the chat does not exist yet.
@@ -310,7 +329,7 @@ final class ConversationsModel: FreshLoading {
             id: "agent:\(agent.id)", kind: .agent, company: company, name: agent.name, agentId: agent.id,
             issueId: nil, lastMessageAt: nil, lastMessagePreview: nil, lastMessageFromMe: false,
             unreadCount: 0, muted: false, names: [agent.id: agent.name],
-            avatarPath: agent.avatarPath, isWorking: agent.isWorking
+            avatarPath: agent.avatarPath, isWorking: agent.isWorking, status: agent.statusLabel
         )
     }
 
@@ -335,9 +354,9 @@ final class ConversationsModel: FreshLoading {
                 return Conversation(
                     id: "agent:\(agent.id)", kind: .agent, company: company, name: agent.name, agentId: agent.id,
                     issueId: chat?.issueId, lastMessageAt: chat?.lastMessageAt,
-                    lastMessagePreview: chat?.lastMessagePreview, lastMessageFromMe: chat?.lastMessageFromMe ?? false,
+                    lastMessagePreview: chat?.lastMessagePreview.map(CatchUp.gist), lastMessageFromMe: chat?.lastMessageFromMe ?? false,
                     unreadCount: chat?.unreadCount ?? 0, muted: false, names: [agent.id: agent.name],
-                    avatarPath: agent.avatarPath, isWorking: agent.isWorking, isLead: agent.id == leadId
+                    avatarPath: agent.avatarPath, isWorking: agent.isWorking, status: agent.statusLabel, isLead: agent.id == leadId
                 )
             }
         let teamRows = teamChats.map { row(for: $0, company: company, me: me, titles: titles) }
@@ -350,10 +369,17 @@ final class ConversationsModel: FreshLoading {
         Conversation(
             id: "chat:\(chat.id)", kind: chat.kind == "direct" ? .direct : .group, company: company,
             name: ChatName.team(chat, prefix: company.issuePrefix, me: me, titles: titles), agentId: nil, issueId: chat.id, lastMessageAt: chat.lastMessageAt,
-            lastMessagePreview: chat.lastMessagePreview, lastMessageFromMe: chat.lastMessageFromMe ?? false,
+            lastMessagePreview: chat.lastMessagePreview.map(CatchUp.gist), lastMessageFromMe: chat.lastMessageFromMe ?? false,
             unreadCount: chat.unreadCount, muted: chat.muted,
-            names: Dictionary(chat.members.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+            names: Dictionary(chat.members.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }),
+            personId: chat.kind == "direct" ? chat.members.first { $0.id != me }?.id : nil,
+            faces: faces(in: chat, me: me)
         )
+    }
+
+    nonisolated static func faces(in chat: TeamChatSummary, me: String?) -> [String] {
+        let others = chat.members.filter { $0.id != me }
+        return (others.filter { $0.type == "agent" } + others.filter { $0.type != "agent" }).map(\.id)
     }
 
     /// Newest message first; chats with no message yet at the end, by name.

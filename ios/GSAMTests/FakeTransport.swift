@@ -10,6 +10,8 @@ final class FakeTransport: HTTPTransport, @unchecked Sendable {
         var headers: [String: String]?
         /// The server takes this long to answer (cancellable).
         var delay: Duration?
+        /// Answers only once this stream finishes, however slow the machine.
+        var hold: AsyncStream<Void>?
         /// Raw bytes (audio) instead of `body`.
         var data: Data?
     }
@@ -46,6 +48,7 @@ final class FakeTransport: HTTPTransport, @unchecked Sendable {
             return replies[0]
         }
         if let delay = reply.delay { try await Task.sleep(for: delay) }
+        if let hold = reply.hold { for await _ in hold {} }
         if let error = reply.error { throw error }
         let response = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: nil, headerFields: reply.headers)!
         return (reply.data ?? Data(reply.body.utf8), response)
@@ -103,10 +106,10 @@ extension Outbox {
 }
 
 /// Waits until `condition` holds, checking every 10 ms, for at most `timeout`;
-/// returns as soon as it holds. CI runners are slow, and a loaded local run
-/// stalled every test for about 12 s, so tests wait for what they expect
+/// returns as soon as it holds. CI runners are slow (GitHub's drew no window for
+/// over two minutes while the other tests ran), so tests wait for what they expect
 /// rather than a fixed pause. Assert afterwards: this never fails.
-func eventually(_ timeout: Duration = .seconds(60), isolation: isolated (any Actor)? = #isolation, _ condition: () -> Bool) async {
+func eventually(_ timeout: Duration = .seconds(240), isolation: isolated (any Actor)? = #isolation, _ condition: () -> Bool) async {
     let deadline = ContinuousClock.now + timeout
     while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
 }

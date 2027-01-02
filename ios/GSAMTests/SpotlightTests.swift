@@ -1,6 +1,7 @@
 import CoreSpotlight
 import Foundation
 import Testing
+import UIKit
 @testable import GSAM
 
 /// GSAM in iPhone search: what is indexed, and where a tapped result opens.
@@ -50,6 +51,47 @@ import Testing
         #expect(item.domainIdentifier == "tasks")
         #expect(item.attributeSet.title == "Innovation Day deck")
         #expect(item.attributeSet.keywords?.contains("Everest") == true)
+        #expect(item.attributeSet.thumbnailData == nil)
+    }
+
+    @Test func anAgentAndItsChatCarryItsGem() async throws {
+        let look = "/api/agent-avatars/gem-v2/gs-tide/refined.heart.smile.rest.png"
+        var agent = everest
+        agent.avatarUrl = look
+        let entry = try #require(Spotlight.agents([AgentRow(company: gre, agent: agent, tasks: [], isLead: false)]).first)
+        #expect(entry.picture == agent.avatarPath)
+        let png = try #require(await Spotlight.thumbnail(entry.picture, client: nil))
+        #expect(UIImage(data: png) != nil)
+        #expect(Spotlight.item(entry, domain: .agents, thumbnail: png).attributeSet.thumbnailData == png)
+        // A photo needs the sign-in; without one there is no picture, not a wrong one.
+        #expect(await Spotlight.thumbnail("/api/assets/p1/content", client: nil) == nil)
+    }
+
+    @Test func clientsAreFoundByNameAndByTheirPeopleAndPagesByTheirOwnLinks() throws {
+        let client = try GSAMClient.decoder.decode(WSOrganisation.self, from: Data(#"{"id":"o1","name":"Lumen Events","status":"prospect","keyContacts":[{"id":"k1","name":"Dana Ellis","role":"Head of Events"},{"id":"k2","name":"Marc Webb"}]}"#.utf8))
+        let all = Spotlight.clients([(gre, client)]), entry = all[0]
+        #expect(entry.id == "gsam://open?href=/GRE/clients/o1")
+        #expect(entry.title == "Lumen Events" && entry.detail == "Prospect · Dana Ellis")
+        #expect(entry.keywords == ["Dana Ellis", "Marc Webb", "Greatstone International"])
+        // Their people are found by their own name, and open the client.
+        #expect(all.map(\.title) == ["Lumen Events", "Dana Ellis", "Marc Webb"])
+        #expect(all.map(\.detail) == ["Prospect · Dana Ellis", "Head of Events · Lumen Events", "Lumen Events"])
+        #expect(Set(all.map(\.id)).count == 3)
+        for entry in all { #expect(URL(string: entry.id).map(DeepLink.init(url:)) == .open("/GRE/clients/o1")) }
+
+        for (entry, page) in zip(Spotlight.pages, AppPage.allCases) {
+            let link = DeepLink(url: try #require(URL(string: entry.id)))
+            #expect(link == entry.link)
+            guard case let .open(href) = link else { Issue.record("\(entry.id)"); continue }
+            #expect(AppLink(href: href) == .page(page))
+            #expect(String(localized: try #require(AppPage.caseDisplayRepresentations[page]).title) == page.title)
+        }
+    }
+
+    @Test func onlyWhatHasGoneIsTakenOut() {
+        #expect(Spotlight.gone(was: ["a", "b", "c"], now: ["b", "d"]) == ["a", "c"])
+        #expect(Spotlight.gone(was: nil, now: ["b"]).isEmpty)
+        #expect(Spotlight.gone(was: ["a"], now: []) == ["a"])
     }
 
     @Test func aTappedResultOpensTheSameScreenItsLinkWould() throws {

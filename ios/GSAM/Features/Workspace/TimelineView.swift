@@ -295,6 +295,7 @@ struct WSTimelineView<Item: Equatable & Identifiable & Sendable>: View where Ite
             .padding(.vertical, 8)
             .padding(.bottom, 24)
         }
+        .gsScrollEdgeFade()
         .task(id: entries.map(\.link.company.id)) { await loadAgents() }
     }
 
@@ -475,9 +476,12 @@ struct WSTimelineView<Item: Equatable & Identifiable & Sendable>: View where Ite
             Text(title).font(GS.font(.footnote, .bold)).foregroundStyle(GS.foreground)
             Text(detail).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
         }
+        // The Today line passes behind the words, not through them.
+        .padding(.horizontal, 8)
+        .background(GS.background.opacity(0.9), in: .capsule)
         .padding(.top, 18)
         .padding(.bottom, 2)
-        .offset(x: scrollX + 16)
+        .offset(x: scrollX + 8)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }

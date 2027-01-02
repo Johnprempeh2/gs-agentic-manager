@@ -24,6 +24,7 @@ const WRITES = [
   "watch_create",
   "decision_log",
   "decision_review",
+  "claude_chat_wake",
   "calendar_connect",
   "calendar_disconnect",
   "missions_propose",

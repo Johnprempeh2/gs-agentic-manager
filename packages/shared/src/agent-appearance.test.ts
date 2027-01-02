@@ -4,8 +4,9 @@ import {
   AGENT_PALETTE_GROUPS, AGENT_PALETTE_IDS, GREATSTONE_AGENT_PALETTE_IDS, LEGACY_AGENT_PALETTE_IDS, agentAppearanceSchema,
   agentPaletteLabel, appearanceForPalette, isGreatstoneAgentPalette, legacyAgentAppearance, randomAgentAppearance,
   resolveAgentAppearance, agentAvatarUrl, AGENT_GEM_CUTS, AGENT_GEM_STYLES, CHARACTER_STATES, agentAppearanceEquals, defaultGemCut, toGemAppearance,
-  gemAppearance, withAgentPalette,
+  gemAppearance, withAgentPalette, gemLook, agentPhoto, agentPictureUrl, withAgentPhoto, agentGemMarkLabel, AGENT_GEM_FACES, AGENT_GEM_MARKS, AGENT_GEM_SHAPES,
 } from "./agent-appearance.js";
+import { GEM_MAP_SIDE, colourGem, renderGem3dSvg, renderGemFrontSvg } from "./gem-art.js";
 import { renderGemSvg } from "./gem-avatar.js";
 import { CAP_V1_COLORS } from "./cliplab/palette-tokens.js";
 import { renderAgentSvg } from "./cliplab/static.js";
@@ -111,8 +112,52 @@ describe("gem avatars", () => {
     expect(resolveAgentAppearance(gemAppearance("gs-lime", "flat", "heart"), "x")).toEqual(gemAppearance("gs-lime", "flat", "heart"));
   });
   it("puts the style and cut in the avatar URL", () => {
-    expect(agentAvatarUrl(gemAppearance("gs-orchid", "badge", "emerald"), 40, 2, "working")).toBe("/api/agent-avatars/gem-v1/gs-orchid/badge.emerald.working.png?size=40&scale=2");
-    expect(agentAvatarUrl(gemAppearance("gs-orchid"), 40, 1, "rest", true)).toBe("/api/agent-avatars/gem-v1/muted-dream/refined.brilliant.rest.png?size=40&scale=1");
+    expect(agentAvatarUrl(gemAppearance("gs-orchid", "badge", "emerald"), 40, 2, "working")).toBe("/api/agent-avatars/gem-v2/gs-orchid/badge.emerald.face.working.png?size=40&scale=2");
+    expect(agentAvatarUrl(gemAppearance("gs-orchid"), 40, 1, "rest", true)).toBe("/api/agent-avatars/gem-v2/muted-dream/refined.brilliant.face.rest.png?size=40&scale=1");
+  });
+  it("keeps the flat style a flat drawing", () => {
+    expect(agentAvatarUrl(gemAppearance("gs-orchid", "flat", "heart"), 40)).toBe("/api/agent-avatars/gem-v1/gs-orchid/flat.heart.rest.png?size=40&scale=1");
+    expect(gemLook("gs-orchid", "flat", "stack", "grin")).toEqual(gemAppearance("gs-orchid", "flat", "brilliant"));
+  });
+  it("stores a newer shape, face or symbol, and a look older servers know in their form", () => {
+    const look = gemLook("gs-tide", "glass", "pebble", "microscope");
+    expect(look).toEqual({ schemaVersion: 1, characterVersion: "gem-v2", paletteId: "gs-tide", gemStyle: "glass", gemCut: "pebble", mark: "microscope" });
+    expect(agentAppearanceSchema.parse(look)).toEqual(look);
+    expect(resolveAgentAppearance(look, "x")).toEqual(look);
+    expect(agentAvatarUrl(look, 96, 2)).toBe("/api/agent-avatars/gem-v2/gs-tide/glass.pebble.microscope.rest.png?size=96&scale=2");
+    expect(gemLook("gs-tide", "glass", "oval", "face")).toEqual(gemAppearance("gs-tide", "glass", "oval"));
+    for (const wrong of [{ gemStyle: "flat" }, { mark: "skull" }, { gemCut: "shield" }, { paletteId: "muted-dream" }]) {
+      expect(agentAppearanceSchema.safeParse({ ...look, ...wrong }).success, JSON.stringify(wrong)).toBe(false);
+    }
+    // The same gem stored both ways is the same look.
+    expect(agentAppearanceEquals(gemAppearance("gs-tide"), { schemaVersion: 1, characterVersion: "gem-v2", paletteId: "gs-tide", gemStyle: "refined", gemCut: "brilliant", mark: "face" })).toBe(true);
+    expect(agentAppearanceEquals(gemAppearance("gs-tide"), gemLook("gs-tide", "refined", "brilliant", "wink"))).toBe(false);
+    expect([agentGemMarkLabel("face"), agentGemMarkLabel("shades"), agentGemMarkLabel("git-branch")]).toEqual(["Smile", "Sunglasses", "Git branch"]);
+  });
+  it("never gives an agent without a saved look one of the newer shapes", () => {
+    // The fallback cut is a hash over AGENT_GEM_CUTS: adding to that list would reshape those agents.
+    expect(AGENT_GEM_CUTS).toEqual(["brilliant", "round", "cushion", "emerald", "oval", "heart", "hexagon"]);
+    expect(AGENT_GEM_SHAPES.slice(0, 7)).toEqual([...AGENT_GEM_CUTS]);
+  });
+  it("draws every face, symbol, shape and mood in 3D", () => {
+    const styles = AGENT_GEM_STYLES.filter(style => style !== "flat");
+    for (const mark of AGENT_GEM_MARKS) for (const [i, shape] of AGENT_GEM_SHAPES.entries()) {
+      const look = gemLook("gs-paper", styles[i % styles.length]!, shape, mark), pose = CHARACTER_STATES[i % CHARACTER_STATES.length]!;
+      for (const svg of [renderGem3dSvg(look, 48, 2, pose, false, "data:,"), renderGemFrontSvg(look, 20, pose, true)]) expect(svg, `${mark} ${shape}`).not.toMatch(/NaN|undefined|var\((?!--gem-g)/);
+    }
+    // Only the plain smile changes with what the agent does.
+    const front = (mark: typeof AGENT_GEM_FACES[number], pose: typeof CHARACTER_STATES[number]) => renderGemFrontSvg(gemLook("gs-lime", "refined", "round", mark), 48, pose, false).replace(/<\/g><\/g>.*|<\/g>(?!.*<\/g>).*/, "");
+    expect(front("face", "working")).not.toBe(front("face", "rest"));
+    expect(front("glasses", "working")).toBe(front("glasses", "rest"));
+  });
+  it("colours a traced stone", () => {
+    const plane = GEM_MAP_SIDE ** 2, map = new Uint8Array(plane * 4);
+    map.fill(140, 0, plane); map.fill(128, plane, plane * 2); map.fill(255, plane * 3, plane * 3 + plane / 2);
+    const lime = colourGem(map, gemAppearance("gs-lime")), at = (plane / 4 + GEM_MAP_SIDE / 4) * 4;
+    expect(lime[at + 1]).toBeGreaterThan(lime[at + 2]!);
+    expect([lime[at + 3], lime.at(-1)]).toEqual([255, 0]);
+    expect(colourGem(map, gemAppearance("gs-lime", "obsidian"))[at + 1]).toBeLessThan(lime[at + 1]!);
+    expect(() => colourGem(map.subarray(4), gemAppearance("gs-lime"))).toThrow("map size");
   });
   it("keeps the look when the colour changes and compares looks", () => {
     const gem = gemAppearance("gs-lime", "obsidian", "round");
@@ -121,6 +166,19 @@ describe("gem avatars", () => {
     expect(agentAppearanceEquals(gem, gemAppearance("gs-lime", "glass", "round"))).toBe(false);
     expect(agentAppearanceEquals(gem, appearanceForPalette("gs-lime"))).toBe(false);
     expect(AGENT_GEM_CUTS).toContain(defaultGemCut("Everest"));
+  });
+  it("puts a photo over the gem, and gives the gem back", () => {
+    const photo = "0b0e4a52-3c1c-4f0e-9d5f-6a3f1f2c7b11", gem = gemAppearance("gs-tide", "glass", "heart");
+    const look = withAgentPhoto(gem, photo);
+    expect(agentAppearanceSchema.parse(look)).toEqual(look);
+    expect(agentPhoto(resolveAgentAppearance(look))).toBe(photo);
+    expect(agentPictureUrl(look)).toBe(`/api/assets/${photo}/content`);
+    // Alerts and chat tools cannot sign in: they get the gem.
+    expect(agentAvatarUrl(look)).toBe(agentAvatarUrl(gem));
+    expect(agentAppearanceEquals(look, gem)).toBe(false);
+    expect(withAgentPhoto(look)).toEqual(gem);
+    expect(agentAppearanceSchema.safeParse(withAgentPhoto(gemAppearance("gs-tide", "flat"), photo)).success).toBe(true);
+    expect(agentAppearanceSchema.safeParse({ ...look, photo: "../../secret" }).success).toBe(false);
   });
   it("draws every style, cut and mood as standalone SVG", () => {
     for (const style of AGENT_GEM_STYLES) for (const cut of AGENT_GEM_CUTS) for (const pose of CHARACTER_STATES) {

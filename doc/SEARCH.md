@@ -174,7 +174,8 @@ call or meeting with days since. Ask Everest answers "Tell me about Acme" and
 deals and leads whose imported expected close date falls within the next `days`
 days (0 to 365; 0 lists only those already past their date), soonest first, so
 overdue ones lead. Each carries its stage, value and currency (`dealValue` or
-`leadValue`), and the response adds the total, how many are overdue and the
+`leadValue` as an import writes them, else a pipeline's own `value` or `amount`;
+`dealCurrency`, `leadCurrency` or `currency`), and the response adds the total, how many are overdue and the
 value per currency. Deals with no valid close date are left out. Ask Everest
 answers "Which deals are closing this month?", "What is closing this week?",
 "How much is in the pipeline this quarter?" and "Which deals have slipped?" from

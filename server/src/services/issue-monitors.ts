@@ -4,7 +4,7 @@ import { z } from "zod";
 import { forbidden, unprocessable } from "../errors.js";
 import type { accessService } from "./access.js";
 import { authorizationDeniedDetails, type AuthorizationActor } from "./authorization.js";
-import { applyIssueMonitorPolicyTransition, normalizeIssueExecutionPolicy, parseIssueExecutionState, redactIssueMonitorExternalRef, setIssueExecutionPolicyMonitorScheduledBy } from "./issue-execution-policy.js";
+import { applyIssueMonitorPolicyTransition, describeDefaultMonitorBound, normalizeIssueExecutionPolicy, parseIssueExecutionState, redactIssueMonitorExternalRef, setIssueExecutionPolicyMonitorScheduledBy } from "./issue-execution-policy.js";
 
 type NormalizedExecutionPolicy = ReturnType<typeof normalizeIssueExecutionPolicy>;
 
@@ -105,13 +105,16 @@ export function summarizeIssueMonitor(
       policy?.monitor?.recoveryPolicy ?? state?.monitor?.recoveryPolicy ?? null,
     status: state?.monitor?.status ?? (policy?.monitor ? "scheduled" : null),
     clearReason: state?.monitor?.clearReason ?? null,
+    defaultBound: policy?.monitor?.defaultBound === true,
+    /** GRE-9910: says so when the server set the bound. */
+    boundNotice: describeDefaultMonitorBound(policy?.monitor),
   };
 }
 
 export const setTaskMonitorSchema = z.object({
   taskId: z.string().uuid().optional(),
   idempotencyKey: z.string().trim().min(1).max(240),
-  monitor: issueExecutionMonitorPolicySchema.omit({ scheduledBy: true }).extend({
+  monitor: issueExecutionMonitorPolicySchema.omit({ scheduledBy: true, defaultBound: true }).extend({
     notes: z.string().trim().min(1).max(500),
   }).strict().refine(monitor => monitor.serviceName !== PROVIDER_QUOTA_MONITOR_SERVICE_NAME, {
     message: "This serviceName is reserved for server-owned quota recovery; use a different service name for an ordinary task check",
@@ -140,11 +143,15 @@ export function prepareIssueMonitorUpdate(
     issue, policy, previousPolicy, requestedAssigneePatch: {},
     actor: { agentId: actor.agentId ?? null, userId: actor.userId ?? null },
     monitorExplicitlyUpdated: true,
+    now,
   });
   // Normalization supplies monitor defaults, but must not rewrite unrelated
   // review/authorization settings (including forward-compatible policy fields).
+  // The transition may add the default bound (GRE-9910), so store its monitor.
+  const transitionPolicy = transition.patch.executionPolicy as NormalizedExecutionPolicy | undefined;
+  const nextMonitor = transitionPolicy?.monitor ?? policy?.monitor ?? null;
   const storedPolicy = { ...(issue.executionPolicy ?? {}) };
-  if (policy?.monitor) storedPolicy.monitor = policy.monitor;
+  if (nextMonitor) storedPolicy.monitor = nextMonitor;
   else delete storedPolicy.monitor;
   return { ...transition.patch, executionPolicy: Object.keys(storedPolicy).length ? storedPolicy : null } as Partial<typeof issues.$inferInsert>;
 }
@@ -159,8 +166,11 @@ export function eligibleIssueMonitorWait(
       !["in_progress", "in_review"].includes(issue.status) || !issue.monitorNextCheckAt) return null;
   const monitor = normalizeIssueExecutionPolicy(issue.executionPolicy)?.monitor;
   if (!monitor || monitor.serviceName === PROVIDER_QUOTA_MONITOR_SERVICE_NAME ||
-      Date.parse(monitor.nextCheckAt) !== issue.monitorNextCheckAt.getTime() ||
-      (monitor.timeoutAt && Date.parse(monitor.timeoutAt) <= now.getTime()) ||
-      (monitor.maxAttempts != null && issue.monitorAttemptCount >= monitor.maxAttempts)) return null;
+      Date.parse(monitor.nextCheckAt) !== issue.monitorNextCheckAt.getTime()) return null;
+  // A default bound (GRE-9910) is enforced when the check is due, which hands
+  // the wait to the manager, so reaching it still leaves a live wait.
+  if (!monitor.defaultBound &&
+      ((monitor.timeoutAt && Date.parse(monitor.timeoutAt) <= now.getTime()) ||
+       (monitor.maxAttempts != null && issue.monitorAttemptCount >= monitor.maxAttempts))) return null;
   return issue.monitorNextCheckAt.toISOString();
 }

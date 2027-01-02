@@ -38,6 +38,8 @@ enum DailyRhythm {
         var working = 0
         var late = 0
         var finished = 0
+        /// Today's Intelligence headline, when the company has it.
+        var headline: String?
         var at: Date
     }
 
@@ -71,6 +73,9 @@ enum DailyRhythm {
             counts.working > 0 ? count(counts.working, "agent working", "agents working") : nil,
             counts.late > 0 ? count(counts.late, "late task", "late tasks") : nil,
         ].compactMap { $0 }
+        if let headline = counts.headline {
+            return "\(parts.isEmpty ? "Nothing waits on you" : parts.joined(separator: ", ")). In the news: \(headline)"
+        }
         return parts.isEmpty ? "Nothing waits on you. Tap to hear your day" : parts.joined(separator: ", ")
     }
 
@@ -106,6 +111,7 @@ enum DailyRhythm {
                 content.sound = .default
                 content.threadIdentifier = threadId
                 content.userInfo = ["link": slot.link.url.absoluteString]
+                content.kind = .update
                 requests.append(UNNotificationRequest(identifier: identifier(slot, weekday: weekday), content: content, trigger: trigger))
             }
         }
@@ -137,6 +143,7 @@ enum DailyRhythm {
         let today = YourDayModel.isoDay(now)
         if let companies = try? await client.companies() {
             for company in companies {
+                if counts.headline == nil, setting(.morning).on { counts.headline = await client.latestHeadline(companyId: company.id, now: now) }
                 guard let summary = try? await client.morningSummary(companyId: company.id) else { continue }
                 counts.late += summary.dueToday.items.filter { ($0.dueDate ?? today) < today }.count
                 counts.finished += summary.finished.count

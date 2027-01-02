@@ -44,10 +44,11 @@ extension GSAMClient {
 /// One row in Search, from the server or from what the app already loaded.
 struct SearchHit: Identifiable, Equatable {
     enum Kind: Int, CaseIterable, Comparable {
-        case decision, session, chat, agent, task, project, deliverable, file, client, other
+        case page, decision, session, chat, agent, task, project, deliverable, file, client, intelligence, other
 
         var title: String {
             switch self {
+            case .page: "Go to"
             case .decision: "Decisions"
             case .session: "Sessions"
             case .chat: "Messages"
@@ -57,12 +58,14 @@ struct SearchHit: Identifiable, Equatable {
             case .deliverable: "Deliverables"
             case .file: "Files"
             case .client: "Clients"
+            case .intelligence: "Intelligence"
             case .other: "More"
             }
         }
 
         var symbol: String {
             switch self {
+            case .page: "arrow.forward.circle"
             case .decision: "checklist"
             case .session: "bubble.left.and.text.bubble.right"
             case .chat: "bubble.left.and.bubble.right"
@@ -72,6 +75,7 @@ struct SearchHit: Identifiable, Equatable {
             case .deliverable: "doc.richtext"
             case .file: "paperclip"
             case .client: "building.2"
+            case .intelligence: "newspaper"
             case .other: "magnifyingglass"
             }
         }
@@ -89,6 +93,16 @@ struct SearchHit: Identifiable, Equatable {
         case deepLink(DeepLink)
         /// A focus session, inside Projects on its project.
         case session(SessionLink)
+        /// A ranking, a story or a day of Intelligence, opened in place.
+        case intelligence(IntelFind)
+        /// A new one, on a sheet over Search.
+        case create(Create)
+        case teamView
+    }
+
+    enum Create: String, Identifiable {
+        case project, goal, client, session
+        var id: String { rawValue }
     }
 
     /// The same thing found twice (by the phone and the server) shares this.
@@ -105,6 +119,8 @@ struct SearchHit: Identifiable, Equatable {
     var isWorking = false
     /// A session's project, for its chip.
     var project: WSProject? = nil
+    /// A page's own symbol.
+    var symbol: String? = nil
 }
 
 enum SearchText {
@@ -123,6 +139,13 @@ enum SearchText {
         guard !words.isEmpty else { return false }
         let haystack = fold(fields.compactMap { $0 }.joined(separator: " "))
         return words.allSatisfy(haystack.contains)
+    }
+
+    /// Every word of `query` begins a word in `fields`: "art" does not find "start".
+    static func begins(_ query: String, _ fields: [String]) -> Bool {
+        let parts = { (text: String) in fold(text).split { !$0.isLetter && !$0.isNumber } }
+        let words = parts(query), all = parts(fields.joined(separator: " "))
+        return !words.isEmpty && words.allSatisfy { word in all.contains { $0.hasPrefix(word) } }
     }
 
     /// Where the query's words appear in `text`, for highlighting.
@@ -155,7 +178,7 @@ extension SearchHit {
         default: kind = .other; key = "\(result.type):\(result.id)"
         }
         let subtitle = [result.snippet, result.record?.subtitle, result.sourceLabel]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .compactMap { $0.map(CatchUp.plainText) }
             .first { !$0.isEmpty }
         self.init(
             id: key, kind: kind, title: result.title, subtitle: subtitle, company: company,
@@ -207,6 +230,45 @@ extension SearchHit {
             }
         return decisionHits + sessionHits + chatHits + agentHits
     }
+
+    /// The app's own pages and settings by name: the few whose title matches first, then those known by another word.
+    static func pages(_ query: String, settings: [SettingsItem]) -> [SearchHit] {
+        guard query.count > 1 else { return [] }
+        let all = AppPage.allCases.map { page in
+            (SearchHit(id: "page:\(page.rawValue)", kind: .page, title: page.title, subtitle: page.detail, company: nil,
+                       target: .screen(.page(page)), symbol: page.symbol), page.keywords + [page.detail])
+        } + tabs.map { tab in
+            (SearchHit(id: "tab:\(tab.title)", kind: .page, title: tab.title, subtitle: tab.detail, company: nil,
+                       target: tab.target, symbol: tab.symbol), tab.keywords + [tab.detail])
+        } + settings.compactMap { item in
+            guard case .page = item.destination else { return nil }
+            return (SearchHit(id: "setting:\(item.id)", kind: .page, title: item.title, subtitle: ["Settings", item.subtitle].compactMap { $0 }.joined(separator: " \u{00B7} "),
+                              company: nil, target: .screen(.settings(item.id)), symbol: item.symbol), item.keywords)
+        }
+        let named = all.filter { SearchText.begins(query, [$0.0.title]) }
+        let known = all.filter { !SearchText.begins(query, [$0.0.title]) && SearchText.begins(query, [$0.0.title] + $0.1) }
+        // "new" alone names seven; two letters match too much to show them all.
+        return (named + known).prefix(query.count > 2 ? 7 : 4).map(\.0)
+    }
+
+    private static let tabs: [(title: String, symbol: String, detail: String, keywords: [String], target: Target)] = [
+        ("Desk", "tray.full", "What waits on you", ["decisions", "approvals"], .deepLink(.decisions)),
+        ("Messages", "bubble.left.and.bubble.right", "Your chats", ["chats", "agents"], .deepLink(.messages)),
+        ("Calendar", "calendar", "Your days", ["meetings", "schedule", "events"], .deepLink(.calendar)),
+        ("Projects", "folder", "Work and its progress", ["sessions"], .deepLink(.projects)),
+        ("Tasks", "checkmark.circle", "Everything being worked on", ["issues", "to do"], .deepLink(.tasks)),
+        ("Updates", "bolt", "What changed on your tasks", ["inbox"], .deepLink(.inbox)),
+        ("Intelligence", "newspaper", "News, rankings and tools for your work", ["stories", "ideas", "opportunities", "ai"], .deepLink(.intelligence)),
+        ("Team view", "circle.hexagongrid", "Who is working, on one map", ["agents", "live", "watch"], .teamView),
+        ("New task", "plus.circle", "Hand work to an agent", ["create", "add"], .deepLink(.newTask)),
+        ("New message", "square.and.pencil", "Write to an agent", ["create", "chat"], .deepLink(.newMessage)),
+        ("New project", "folder.badge.plus", "Work for your team, with its own tasks", ["create", "add"], .create(.project)),
+        ("New session", "bubble.left.and.text.bubble.right", "A goal, worked on with your lead", ["create", "focus"], .create(.session)),
+        ("New client", "building.2", "A company you work with, or want to", ["create", "add", "customer", "prospect", "crm"], .create(.client)),
+        ("New goal", "target", "What your agents aim for", ["create", "add", "objective"], .create(.goal)),
+        ("Your briefing", "waveform", "Listen to your day", ["podcast", "audio", "summary"], .deepLink(.briefing)),
+        ("Your week", "calendar.badge.clock", "The week in a minute", ["recap", "report", "summary"], .deepLink(.week)),
+    ]
 
     /// Local matches first (they show at once), then the server's new ones;
     /// the same thing found twice is listed once.
@@ -302,7 +364,7 @@ final class SearchModel {
         searched = query
         if errors.isEmpty || !hits.isEmpty {
             status = .done
-        } else if errors.allSatisfy({ ($0 as? GSAMError) == .cannotReach }) {
+        } else if errors.allSatisfy({ ($0 as? GSAMError)?.isNoAnswer == true }) {
             status = .offline
         } else {
             status = .failed(errors[0].localizedDescription)

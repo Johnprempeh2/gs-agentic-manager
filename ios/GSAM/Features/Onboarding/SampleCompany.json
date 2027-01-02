@@ -1,0 +1,162 @@
+{
+  "account": {"user": {"id": "sam", "name": "Sam", "email": null, "twoFactorEnabled": true}, "userId": "sam", "companyIds": ["harbour"], "isInstanceAdmin": false,
+    "memberships": [{"companyId": "harbour", "membershipRole": "owner", "status": "active"}], "source": "board_key", "keyId": "sample"},
+  "companies": [{"id": "harbour", "name": "Harbour Studio", "issuePrefix": "HAR", "defaultChatAgentId": "ada"}],
+  "people": [{"id": "sam", "name": "Sam"}, {"id": "priya", "name": "Priya Shah", "image": "/api/agent-avatars/gem-v2/gs-sunrise/refined.heart.glasses.rest.png"}],
+  "agents": [
+    {"id": "ada", "avatarUrl": "/api/agent-avatars/gem-v2/gs-lime/refined.brilliant.face.rest.png", "name": "Ada", "title": "Lead", "role": "ceo", "status": "running", "reportsTo": null, "lastHeartbeatAt": "@-2m"},
+    {"id": "noah", "avatarUrl": "/api/agent-avatars/gem-v2/gs-tide/refined.round.glasses.rest.png", "name": "Noah", "title": "Sales", "role": "sales", "status": "running", "reportsTo": "ada", "lastHeartbeatAt": "@-1m"},
+    {"id": "iris", "avatarUrl": "/api/agent-avatars/gem-v2/gs-orchid/refined.heart.face.rest.png", "name": "Iris", "title": "Bookings", "role": "operations", "status": "running", "reportsTo": "ada", "lastHeartbeatAt": "@-4m"},
+    {"id": "theo", "avatarUrl": "/api/agent-avatars/gem-v2/gs-sunrise/refined.hexagon.grin.rest.png", "name": "Theo", "title": "Website", "role": "engineer", "status": "running", "reportsTo": "ada", "lastHeartbeatAt": "@-3m"},
+    {"id": "maya", "avatarUrl": "/api/agent-avatars/gem-v2/gs-emerald/refined.stack.calm.rest.png", "name": "Maya", "title": "Reports", "role": "researcher", "status": "idle", "reportsTo": "ada", "lastHeartbeatAt": "@-180m"}
+  ],
+  "instructions": {
+    "ada": "# Ada, lead\n\nYou lead the agents at Harbour Studio. Split the work, check it, and bring Sam only what needs a person.",
+    "noah": "# Noah, sales\n\nDraft proposals and follow-ups from the client records. Never send anything before Sam approves it.",
+    "iris": "# Iris, bookings\n\nRead the bookings mailbox, find a time and draft the reply.",
+    "theo": "# Theo, website\n\nCheck every page each night. Fix broken links. Ask before you change any wording.",
+    "maya": "# Maya, reports\n\nWrite the weekly report from finished work. Keep it to one page."
+  },
+  "projects": [
+    {"id": "launch", "name": "Lumen spring launch", "description": "The proposal, the photos and the launch day for Lumen Events.", "status": "in_progress", "leadAgentId": "noah", "color": "#10B981", "targetDate": "@d+38", "createdAt": "@-30000m"},
+    {"id": "site", "name": "New website", "description": "Clearer pages and a booking form that works on a phone.", "status": "in_progress", "leadAgentId": "theo", "color": "#6366F1", "targetDate": "@d+24", "createdAt": "@-60000m"},
+    {"id": "desk", "name": "Booking desk", "description": "Answer every booking within the hour.", "status": "in_progress", "leadAgentId": "iris", "color": "#F59E0B", "targetDate": "@d+60", "createdAt": "@-90000m"},
+    {"id": "awards", "name": "Studio awards entry", "description": "Pick three jobs and write them up.", "status": "planned", "leadAgentId": "maya", "color": "#EC4899", "targetDate": "@d+75", "createdAt": "@-9000m"}
+  ],
+  "starred": ["launch"],
+  "tasks": [
+    {"n": 41, "title": "Send the proposal to Lumen Events", "status": "in_review", "agent": "noah", "project": "launch", "at": "@-42m", "due": "@d0", "priority": "high", "parent": "t40", "unread": true,
+     "about": "Two pages for their spring launch, with the prices Sam agreed last month."},
+    {"n": 40, "title": "Win the Lumen spring launch", "status": "in_progress", "agent": "noah", "project": "launch", "at": "@-12m", "due": "@d+9", "priority": "high", "running": true, "mine": true,
+     "about": "Get from first call to signed work. Noah leads, Ada checks."},
+    {"n": 42, "title": "Pick the evening for the photo shoot", "status": "in_review", "agent": "iris", "project": "launch", "at": "@-65m", "due": "@d+1", "priority": "medium", "unread": true,
+     "about": "The photographer has three evenings free. The client is happy with any of them."},
+    {"n": 43, "title": "Get the photos from Lumen Events", "status": "todo", "person": "sam", "project": "launch", "at": "@-1500m", "due": "@d+1", "priority": "high",
+     "about": "Ada asked for them on Monday. A short call from you would move it along."},
+    {"n": 44, "title": "Plan the spring campaign", "status": "blocked", "agent": "maya", "project": "launch", "at": "@-1500m", "due": "@d+8", "priority": "medium", "blockedBy": ["t43"], "unblock": "Get the photos, then say so on the task.",
+     "about": "Three posts and one email. It waits on the client's photos."},
+    {"n": 45, "title": "Write the launch day running order", "status": "todo", "agent": "ada", "project": "launch", "at": "@-300m", "due": "@d+12", "priority": "medium", "parent": "t40"},
+    {"n": 46, "title": "Check 40 pages for broken links", "status": "in_progress", "agent": "theo", "project": "site", "at": "@-3m", "due": "@d-1", "priority": "medium", "running": true,
+     "about": "Every page, every night. Fix what is safe and list the rest."},
+    {"n": 47, "title": "Publish the new About page", "status": "in_review", "agent": "theo", "project": "site", "at": "@-150m", "due": "@d+2", "priority": "medium",
+     "about": "Shorter, with the team's photos and one clear way to get in touch."},
+    {"n": 48, "title": "Make the booking form work on a phone", "status": "in_progress", "agent": "theo", "project": "site", "at": "@-210m", "due": "@d+6", "priority": "high"},
+    {"n": 49, "title": "Move the old blog posts across", "status": "backlog", "agent": "theo", "project": "site", "at": "@-4000m", "priority": "low"},
+    {"n": 50, "title": "Answer the two new booking emails", "status": "in_progress", "agent": "iris", "project": "desk", "at": "@-6m", "due": "@d0", "priority": "high", "running": true, "unread": true,
+     "about": "Both asked for the same evening. Offer the second one three other dates."},
+    {"n": 51, "title": "Call Brook & Co about their contract", "status": "todo", "person": "sam", "project": null, "at": "@-90m", "due": "@d0", "priority": "high",
+     "about": "It ends in three weeks and nobody has spoken to them this month. Their last three emails are below."},
+    {"n": 52, "title": "Write the weekly report", "status": "todo", "agent": "maya", "project": null, "at": "@-600m", "due": "@d+2", "priority": "medium"},
+    {"n": 53, "title": "Plan today", "status": "in_progress", "agent": "ada", "project": null, "at": "@-2m", "due": "@d0", "priority": "medium", "running": true,
+     "about": "Check what finished overnight, hand out the work and list what needs Sam."},
+    {"n": 54, "title": "Pick three jobs for the awards entry", "status": "backlog", "agent": "maya", "project": "awards", "at": "@-5000m", "due": "@d+30", "priority": "low"}
+  ],
+  "finished": [
+    ["Draft the Lumen Events proposal", "noah", "launch", 480], ["Fix a broken link on the Venues page", "theo", "site", 390], ["Check last night's bookings", "iris", "desk", 560],
+    ["Update the Lumen Events record", "noah", "launch", 1300], ["Reply to 6 booking emails", "iris", "desk", 1500], ["Make the home page load faster", "theo", "site", 1900],
+    ["Send last week's report", "maya", null, 2900], ["Ask Lumen Events for their photos", "ada", "launch", 3100], ["Find three photographers", "iris", "launch", 3500],
+    ["Write up the Lumen Events call", "noah", "launch", 4300], ["Tidy the client list", "ada", null, 4900], ["Check 40 pages for broken links", "theo", "site", 5200],
+    ["Reply to 4 booking emails", "iris", "desk", 6000], ["Follow up with Fern & Field", "noah", null, 6400], ["Compare booking times by month", "maya", "desk", 7300]
+  ],
+  "cards": [
+    {"task": "t41", "kind": "review", "agent": "noah", "decision": "Two pages for their spring launch, ready to go out.", "why": "They asked for it by noon today.", "recommendation": "Approve. It uses the prices you agreed last month.", "next": "Noah sends it and sets a follow-up."},
+    {"task": "t42", "kind": "question", "agent": "iris", "decision": "Three are free. Iris books the one you choose.", "why": "The photographer holds the evenings until tomorrow.", "recommendation": null, "next": "Iris books it and tells the client."},
+    {"task": "t47", "kind": "review", "agent": "theo", "decision": "Shorter, with the team's photos and one way to get in touch.", "why": "Theo never changes wording without you.", "recommendation": "Approve. Every link works and it reads well on a phone.", "next": "Theo publishes it."}
+  ],
+  "questions": {"t42": [{"id": "evening", "prompt": "Which evening should Iris book for the photo shoot?", "helpText": "The client is happy with any of them. The first has the best light.", "selectionMode": "single", "required": true, "allowOther": true,
+    "options": [{"id": "a", "label": "The first evening, in 4 days", "description": "Sunset is at the right time.", "recommended": true}, {"id": "b", "label": "The second evening, in 6 days"}, {"id": "c", "label": "The third evening, in 11 days", "description": "Leaves less time to edit."}]}]},
+  "answers": {
+    "t41": {"yes": "Sent. I set a follow-up for two days' time and brought the client's record up to date.", "no": "Nothing has gone out. I will send you a new draft with your changes."},
+    "t42": {"yes": "Booked. I told the client and put it in the calendar.", "no": "I will hold off, and ask you again tomorrow."},
+    "t47": {"yes": "Published. I checked every link again afterwards.", "no": "I left the old page up. I will send you a new version with your changes."}
+  },
+  "comments": {
+    "chat-ada": [["sam", 1560, "Please keep Lumen moving this week."], ["ada", 1555, "Will do. Noah has the proposal, and I asked them for the photos."],
+      ["ada", 55, "Good morning, Sam. Noah finished the **Lumen Events** proposal. It uses the prices you agreed last month. I suggest you approve it before noon."],
+      ["ada", 54, "Iris is answering two booking emails, and Theo found a broken link on the website and fixed it."]],
+    "chat-noah": [["sam", 1340, "How is the proposal looking?"], ["noah", 1335, "Two pages, nearly ready. The price is on page two."]],
+    "chat-iris": [["iris", 70, "The photographer has three evenings free. I put them in Decisions for you."]],
+    "group": [["priya", 260, "Lumen asked if we can bring our own lights."], ["noah", 255, "Yes. I added them to the proposal, at no extra cost."], ["sam", 250, "Perfect, thank you."]],
+    "t41": [["noah", 480, "The first draft is done. I used the notes from your call."], ["ada", 60, "I checked the prices against last month's emails. They match."], ["noah", 42, "Ready for you. It goes out as soon as you approve it."]],
+    "t40": [["sam", 5800, "Please win this one. Ask me before anything goes to the client."], ["noah", 4300, "I wrote up the call and started the proposal."], ["noah", 42, "The proposal waits for your approval. I am writing the follow-up now."]],
+    "t42": [["iris", 65, "Three evenings are free. The client is happy with any of them."]],
+    "t43": [["ada", 1500, "I asked for the photos on Monday and have heard nothing yet. If they are not here soon, I will suggest stock photos."]],
+    "t46": [["theo", 390, "I found a broken link on the Venues page and fixed it."], ["theo", 3, "31 of 40 pages checked. All good so far."]],
+    "t47": [["theo", 150, "The new page is ready. I cut it from 600 words to 180."]],
+    "t50": [["iris", 6, "The first reply is ready. I am writing the second one."]],
+    "t51": [["ada", 90, "Their contract ends in three weeks. They asked twice about spring dates. A call is better than an email."]]
+  },
+  "group": {"id": "group", "identifier": "HAR-12", "kind": "group", "title": "Spring launch", "muted": false, "members": [
+    {"type": "user", "id": "sam", "name": "Sam"}, {"type": "user", "id": "priya", "name": "Priya Shah"}, {"type": "agent", "id": "noah", "name": "Noah"}, {"type": "agent", "id": "ada", "name": "Ada"}]},
+  "clients": [
+    {"id": "lumen", "name": "Lumen Events", "status": "prospect", "industry": "Events", "country": "United Kingdom", "tags": ["Spring launch"], "at": "@-42m",
+     "notes": "Dana decides, Marco plans the day. They like short emails and quick calls.",
+     "timeline": [
+       {"id": "tl1", "kind": "activity", "activityType": "meeting", "subject": "Walk round the venue", "body": null, "occurredAt": "@+4320m", "durationMinutes": 45, "done": false, "ownerName": "Sam", "contactName": "Marco Bell", "caseId": "d1"},
+       {"id": "tl2", "kind": "call", "activityType": null, "subject": null, "body": "Happy with the date. Wants the price for 120 guests in writing before she asks her director.", "occurredAt": "@-2880m", "durationMinutes": 12, "done": null, "ownerName": "Noah", "contactName": "Dana Ellis", "caseId": "d1"},
+       {"id": "tl3", "kind": "note", "activityType": null, "subject": "What went wrong last year", "body": "The photos came two weeks late and nobody told them.\nThe band was too loud for the speeches.\nThe caterer ran out of the vegetarian option by eight.\nDana wants one person to ring on the day, not three.", "occurredAt": "@-8640m", "durationMinutes": null, "done": null, "ownerName": "Noah", "contactName": null, "caseId": null},
+       {"id": "tl4", "kind": "email", "activityType": null, "subject": "Your spring launch", "body": "Thank you for the call. Here are three evenings that work for us.", "occurredAt": "@-14400m", "durationMinutes": null, "done": null, "ownerName": "Noah", "contactName": "Dana Ellis", "caseId": "d1"},
+       {"id": "tl5", "kind": "stage_change", "activityType": null, "subject": "Meeting to Proposal", "body": null, "occurredAt": "@-2880m", "durationMinutes": null, "done": null, "ownerName": null, "contactName": null, "caseId": "d1"}],
+     "contacts": [{"id": "c1", "name": "Dana Ellis", "role": "Head of Events", "email": null, "phone": null}, {"id": "c2", "name": "Marco Bell", "role": "Producer", "email": null, "phone": null}]},
+    {"id": "brook", "name": "Brook & Co", "status": "client", "industry": "Retail", "country": "United Kingdom", "tags": ["Contract ends soon"], "at": "@-90m",
+     "timeline": [{"id": "bl1", "kind": "email", "activityType": null, "caseId": "d2", "subject": "Your second year with us", "body": "Ellen would like to keep the same team. She asked for the new dates by Friday.", "occurredAt": "@-90m", "durationMinutes": null, "done": null, "ownerName": "Iris", "contactName": "Ellen Brook"}],
+     "contacts": [{"id": "c3", "name": "Ellen Brook", "role": "Owner", "email": null, "phone": null}]},
+    {"id": "fern", "name": "Fern & Field", "status": "prospect", "industry": "Food", "country": "United Kingdom", "tags": [], "at": "@-6400m", "contacts": [{"id": "c4", "name": "Joe Hart", "role": "Marketing", "email": null, "phone": null}]},
+    {"id": "tidewater", "name": "Tidewater Rooms", "status": "client", "industry": "Hotels", "country": "Ireland", "tags": ["Monthly"], "at": "@-2900m",
+     "timeline": [{"id": "wl1", "kind": "activity", "activityType": "meeting", "caseId": null, "subject": "Monthly review", "body": "Happy with the photos. Wants the spa covered next month.", "occurredAt": "@-2900m", "durationMinutes": 30, "done": true, "ownerName": "Sam", "contactName": "Orla Quinn"}],
+     "contacts": [{"id": "c5", "name": "Orla Quinn", "role": "General Manager", "email": null, "phone": null}]},
+    {"id": "copper", "name": "Copper Lane Theatre", "status": "target", "industry": "Arts", "country": "United Kingdom", "tags": [], "at": "@-52000m", "contacts": [],
+     "timeline": [{"id": "cl1", "kind": "activity", "activityType": "call", "caseId": "d4", "subject": "First call", "body": "They like the studio's work. The opening has no date yet.", "occurredAt": "@-52000m", "durationMinutes": 15, "done": true, "ownerName": "Sam"}]}
+  ],
+  "stages": [["lead", "First contact"], ["meeting", "Meeting"], ["proposal", "Proposal"], ["agreed", "Agreed"]],
+  "deals": [
+    {"id": "d1", "title": "Lumen spring launch", "summary": "Launch day for 120 people, with photos and a short film.", "stage": "proposal", "client": "lumen", "project": "launch", "value": 8400, "days": 2, "fields": {"eventDay": "2027-04-16", "guests": 120, "extras": ["Photos", "Film"], "source": "A friend"}},
+    {"id": "d2", "title": "Brook & Co, second year", "summary": "Renew the contract before it ends in three weeks.", "stage": "meeting", "client": "brook", "value": 12000, "days": 16, "fields": {"source": "Worked with us before", "expectedCloseDate": "@d+21"}},
+    {"id": "d3", "title": "Fern & Field tasting evening", "summary": "One evening in early summer.", "stage": "meeting", "client": "fern", "value": 3200, "days": 4},
+    {"id": "d4", "title": "Copper Lane opening night", "summary": "They like the studio's work. No date yet.", "stage": "lead", "client": "copper", "value": null, "days": 36},
+    {"id": "d5", "title": "Brook & Co, first year", "summary": "Twelve monthly photo days. Finished on time.", "stage": "agreed", "terminal": "done", "client": "brook", "value": 9600, "days": 330},
+    {"id": "d6", "title": "Tidewater Rooms, photos each month", "summary": "Six months, one photo day each.", "stage": "agreed", "terminal": "done", "client": "tidewater", "value": 2400, "days": 12},
+    {"id": "d7", "title": "Fern & Field winter market", "summary": "They wanted a team in the same town.", "stage": "proposal", "terminal": "cancelled", "client": "fern", "value": 1800, "days": 25, "lostReason": "Chose somebody closer"}
+  ],
+  "dealFields": [
+    {"id": "f1", "key": "eventDay", "label": "Event day", "type": "date"},
+    {"id": "f2", "key": "guests", "label": "Guests", "type": "number"},
+    {"id": "f3", "key": "extras", "label": "Extras", "type": "multi_select", "options": ["Photos", "Film", "Catering"]},
+    {"id": "f4", "key": "source", "label": "How they found us", "type": "select", "options": ["A friend", "The website", "Worked with us before"], "required": true},
+    {"id": "f5", "key": "venue", "label": "Venue booked", "type": "boolean"},
+    {"id": "f6", "key": "expectedCloseDate", "label": "Expected to close", "type": "date"}
+  ],
+  "checkIns": [
+    {"id": "k1", "goal": "g1", "authorAgentId": "noah", "body": "Two signed in the first month, and the third this week.", "progressPercent": 60, "blockers": [], "createdAt": "@-8640m"},
+    {"id": "k2", "goal": "g1", "authorAgentId": "noah", "body": "Lumen Events should be the fourth. The proposal is ready to go.", "progressPercent": 60, "blockers": ["The proposal waits for your approval"], "createdAt": "@-1500m"},
+    {"id": "k3", "goal": "g3", "authorAgentId": "theo", "body": "The new pages are up on the test site. I need photos to finish the front page.", "progressPercent": 45, "blockers": ["No photos from Lumen Events yet"], "createdAt": "@-2900m"}
+  ],
+  "goals": [
+    {"id": "g1", "title": "Win 5 new clients this quarter", "level": "company", "status": "active", "ownerAgentId": "noah", "targetDate": "@d+45", "targetValue": "5", "currentValue": "3", "unit": "clients", "steps": ["t41", "t40", "t51"], "ragRollup": {"status": "green"}, "createdAt": "@-60000m"},
+    {"id": "g2", "title": "Answer every booking within the hour", "level": "team", "status": "active", "ownerAgentId": "iris", "targetDate": "@d+60", "progress": {"percent": 80, "done": 8, "open": 2, "blocked": 0, "total": 10}, "ragRollup": {"status": "green"}, "createdAt": "@-60000m"},
+    {"id": "g3", "title": "Launch the new website", "level": "team", "status": "active", "ownerAgentId": "theo", "targetDate": "@d+24", "progress": {"percent": 45, "done": 5, "open": 6, "blocked": 0, "total": 11}, "ragRollup": {"status": "amber"}, "createdAt": "@-60000m"}
+  ],
+  "deliverables": [
+    {"id": "f1", "title": "Lumen Events proposal", "summary": "It covers what they asked for on the call. Ada checked the prices.", "kind": "document", "stage": "in_review", "task": "t41", "agent": "noah", "at": "@-42m",
+     "body": "# Spring launch for Lumen Events\n\n**What you get**\n\n- A launch day for 120 people\n- One evening of photos\n- A two-minute film, ready within a week\n\n**How it runs**\n\n1. We agree the date and the room\n2. We plan the day with your team\n3. We run it, and send everything afterwards\n\nWe bring our own lights, at no extra cost."},
+    {"id": "f2", "title": "New About page", "summary": "Half the length of the old one. I checked every link.", "kind": "document", "stage": "in_review", "task": "t47", "agent": "theo", "at": "@-150m",
+     "body": "# About Harbour Studio\n\nWe plan and run events people remember.\n\nFive people, one studio by the water, and a team of agents that never misses an email.\n\n**Tell us about your event.** We answer within the hour."},
+    {"id": "f3", "title": "Last week in one page", "kind": "report", "stage": "final", "task": "t67", "agent": "maya", "at": "@-2900m",
+     "body": "# Last week\n\n- 14 tasks finished, 3 more than the week before\n- 10 booking emails answered, most within 40 minutes\n- One proposal started: Lumen Events\n\n**To watch:** the Brook & Co contract ends in three weeks."}
+  ],
+  "updates": [
+    ["t46", "theo", 3, "31 of 40 pages checked. All good so far.", null], ["t50", "iris", 6, "The first reply is ready. I am writing the second one.", null], ["t41", "noah", 42, null, "in_review"],
+    ["t42", "iris", 65, "Three evenings are free. The client is happy with any of them.", null], ["t51", "ada", 90, "Their contract ends in three weeks. A call is better than an email.", null], ["t47", "theo", 150, null, "in_review"]
+  ],
+  "intelligence": {
+    "settings": {"configured": true, "topics": [{"key": "events", "label": "Events and venues", "covers": "What event planners and venues talk about this week.", "sources": ["Sample Weekly"], "keywords": ["events"], "leaderboard": false}], "sectionTitles": {}},
+    "boards": {"boards": []},
+    "recommendations": {"recommendations": [{"id": "idea1", "title": "Send clients a photo the next morning", "why": "People share a photo the day after an event, not a week later. An agent can pick one and draft the note.", "effort": "quick", "status": "new"}]},
+    "reports": {"reports": [{"reportDate": "@d0", "kind": "daily_pulse", "status": "published", "headline": "Smaller events are filling up faster this spring"}]},
+    "today": {"reportDate": "@d0", "headline": "Smaller events are filling up faster this spring", "sections": {
+      "quickWin": {"title": "Answer bookings with three dates, not one", "action": "When an evening is taken, offer three others in the same reply.", "timeNeeded": "10 minutes", "outcome": "Fewer emails back and forth."},
+      "trends": [{"headline": "Hosts want 50 to 150 guests, not 500", "whyItMatters": "That is the size Harbour Studio runs best.", "freshness": "today", "sourceName": "Sample Weekly"},
+        {"headline": "Short films get shared more than photo albums", "whyItMatters": "The Lumen Events proposal already has one.", "freshness": "this week", "sourceName": "Sample Weekly"}],
+      "opportunities": [{"title": "A next-morning photo service", "targetClients": "Clients with an event this quarter", "revenuePotential": "medium", "nextStep": "Offer it to Brook & Co on today's call."}]}}
+  }
+}

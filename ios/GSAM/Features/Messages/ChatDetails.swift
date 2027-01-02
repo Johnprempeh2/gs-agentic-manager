@@ -39,6 +39,8 @@ final class ChatDetailsModel {
     /// Who could still be added.
     private(set) var people: [CompanyPerson] = []
     private(set) var agents: [Agent] = []
+    /// Some of them did not arrive.
+    private(set) var choicesMissing = false
     private(set) var working = false
     var error: String?
 
@@ -71,8 +73,16 @@ final class ChatDetailsModel {
     func load() async {
         await act { self.chat = try await self.client.teamChat(id: self.chatId) }
         guard isGroup else { return }
-        people = (try? await client.people(companyId: companyId, except: me)) ?? []
-        agents = (try? await client.agents(companyId: companyId)) ?? []
+        await loadChoices()
+    }
+
+    func loadChoices() async {
+        let people = await choices { try await client.people(companyId: companyId, except: me) }
+        let agents = await choices { try await client.agents(companyId: companyId) }
+        guard !Task.isCancelled else { return }
+        if let people { self.people = people }
+        if let agents { self.agents = agents }
+        choicesMissing = people == nil || agents == nil
     }
 
     func mute(_ muted: Bool) async {
@@ -131,7 +141,7 @@ struct ChatDetailsView: View {
                 if let error = model.error {
                     SettingsSection {
                         Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(GS.destructive)
-                        if model.chat == nil { Button("Try again") { Task { await model.load() } } }
+                        if model.chat == nil { TryAgainButton { await model.load() } }
                     }
                 }
             }
@@ -189,7 +199,7 @@ struct ChatDetailsView: View {
 
     private func row(_ member: TeamChatMember) -> some View {
         HStack(spacing: 12) {
-            Avatar(name: member.name, size: 36)
+            Avatar(name: member.name, who: member.id, size: 40)
             Text(member.id == model.me ? "\(member.name) (you)" : member.name).font(GS.font(.body)).foregroundStyle(GS.foreground)
             Spacer()
             if model.isGroup, member.id != model.me {
@@ -215,17 +225,18 @@ private struct AddToChatView: View {
 
     var body: some View {
         SettingsScroll {
-            if model.addablePeople.isEmpty, model.addableAgents.isEmpty {
+            if model.choicesMissing { ChoicesMissing { await model.loadChoices() } }
+            else if model.addablePeople.isEmpty, model.addableAgents.isEmpty {
                 SettingsSection { Text("Everyone is already here.").foregroundStyle(GS.mutedForeground) }
             }
             SettingsSection("People") {
                 ForEach(model.addablePeople) { person in
-                    ChatPickRow(name: person.name, picked: people.contains(person.id)) { people.formSymmetricDifference([person.id]) }
+                    ChatPickRow(name: person.name, who: person.id, picked: people.contains(person.id)) { people.formSymmetricDifference([person.id]) }
                 }
             }
             SettingsSection("Agents") {
                 ForEach(model.addableAgents) { agent in
-                    ChatPickRow(name: agent.name, picked: agents.contains(agent.id)) { agents.formSymmetricDifference([agent.id]) }
+                    ChatPickRow(name: agent.name, who: agent.id, picked: agents.contains(agent.id)) { agents.formSymmetricDifference([agent.id]) }
                 }
             }
             if let error = model.error {
@@ -249,13 +260,14 @@ private struct AddToChatView: View {
 /// A person or agent to tick, for a new group or an existing one.
 struct ChatPickRow: View {
     let name: String
+    let who: String
     let picked: Bool
     let toggle: () -> Void
 
     var body: some View {
         Button(action: toggle) {
             HStack(spacing: 12) {
-                Avatar(name: name, size: 36)
+                Avatar(name: name, who: who, size: 40)
                 Text(name).font(GS.font(.body)).foregroundStyle(GS.foreground)
                 Spacer()
                 Image(systemName: picked ? "checkmark.circle.fill" : "circle")

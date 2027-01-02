@@ -92,7 +92,7 @@ struct TaskTreeView: View {
                 TaskMapSkeleton()
             case let .failed(message):
                 GSEmptyState(title: "Could not load the task map", symbol: "wifi.exclamationmark", message: message) {
-                    Button("Try again") { Task { await model.load() } }.buttonStyle(GSPrimaryButtonStyle())
+                    TryAgainButton { await model.load() }.buttonStyle(GSPrimaryButtonStyle())
                 }
                 .frame(maxHeight: .infinity)
             case let .loaded(map):
@@ -235,7 +235,7 @@ private struct TaskMapSummary: View {
                 Image(systemName: "chevron.down")
                     .font(.footnote.weight(.bold))
                     .foregroundStyle(GS.mutedForeground)
-                    .frame(width: 44, height: 44)
+                    .gsIconButton()
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -261,7 +261,7 @@ private struct TaskMapSummary: View {
                     Image(systemName: "chevron.up")
                         .font(.footnote.weight(.bold))
                         .foregroundStyle(GS.mutedForeground)
-                        .frame(width: 44, height: 44)
+                        .gsIconButton()
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -655,9 +655,9 @@ private struct TaskMapCard: View {
                     Image(systemName: "folder.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(GS.primary)
                     Text("Project").font(GS.font(size: 11, .bold, relativeTo: .caption2)).foregroundStyle(GS.mutedForeground)
                 } else {
-                    Image(systemName: TaskItem.statusSymbol(node.status)).font(.system(size: 11, weight: .bold)).foregroundStyle(tint)
+                    Image(systemName: TaskItem.statusSymbol(node.status)).font(.system(size: 11, weight: .bold)).foregroundStyle(tint).accessibilityHidden(true)
                     if let key = node.identifier {
-                        Text(key).font(.caption2.monospaced().weight(.semibold)).foregroundStyle(GS.mutedForeground)
+                        Text(key).font(GS.font(size: 11, .semibold, relativeTo: .caption2).monospacedDigit()).foregroundStyle(GS.mutedForeground)
                     }
                 }
                 Spacer(minLength: 0)
@@ -680,9 +680,10 @@ private struct TaskMapCard: View {
                 } else if let agent {
                     Avatar(name: agent.name, imagePath: agent.avatarPath, size: 18)
                     Text(agent.name).font(.custom(GS.Weight.medium.rawValue, fixedSize: 11)).foregroundStyle(GS.mutedForeground).lineLimit(1)
-                } else if node.userId != nil {
-                    Image(systemName: "person.fill").font(.system(size: 10)).foregroundStyle(GS.mutedForeground)
-                    Text("A person").font(.custom(GS.Weight.medium.rawValue, fixedSize: 11)).foregroundStyle(GS.mutedForeground)
+                } else if let person = node.userId {
+                    let name = Faces.shared.name(person) ?? "A person"
+                    Avatar(name: name, who: person, size: 18)
+                    Text(name).font(.custom(GS.Weight.medium.rawValue, fixedSize: 11)).foregroundStyle(GS.mutedForeground).lineLimit(1)
                 } else if !isProjectRoot {
                     Text("No one yet").font(.custom(GS.Weight.medium.rawValue, fixedSize: 11)).foregroundStyle(GS.mutedForeground)
                 }
@@ -790,7 +791,7 @@ private struct TaskMapOutline<Header: View>: View {
         List {
             header
                 .listRowInsets(EdgeInsets())
-                .listRowBackground(GS.background)
+                .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             ForEach(rows, id: \.id) { row in
             if let node = map.nodes[row.id] {
@@ -801,6 +802,7 @@ private struct TaskMapOutline<Header: View>: View {
                         Image(systemName: isProject ? "folder.fill" : TaskItem.statusSymbol(node.status))
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(isProject ? GS.primary : GS.status(node.status))
+                            .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(node.title).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
                             Text([node.identifier, isProject ? nil : TaskItem.statusLabel(node.status), node.agentId.flatMap { agents[$0]?.name },
@@ -831,10 +833,11 @@ private struct TaskMapOutline<Header: View>: View {
                                        onPath: path.contains(row.id), pinned: pinned))
                     + (row.depth > 0 ? ", level \(row.depth)" : ""))
                 .accessibilityRemoveTraits(isProject ? .isButton : [])
-                .listRowBackground(GS.background)
+                .listRowBackground(Color.clear)
             }
             }
         }
+        .gsScrollEdgeFade()
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
     }

@@ -79,9 +79,8 @@ import Testing
         await model.load()
         let mica = try #require(model.row(id: "ag2"))
 
-        let company = try await model.makeLead(mica)
+        try await model.makeLead(mica)
 
-        #expect(company.defaultChatAgentId == "ag2")
         #expect(model.row(id: "ag2")?.isLead == true)
         #expect(model.row(id: "ag1")?.isLead == false)
         let patch = try #require(transport.sent.first { $0.httpMethod == "PATCH" })
@@ -105,7 +104,10 @@ import Testing
         #expect(!transport.sent.contains { $0.httpMethod == "PATCH" })
     }
 
-    @Test func messagesFollowTheNewLead() async {
+    @Test func messagesFollowTheNewLead() async throws {
+        let session = session
+        transport.on("GET /api/companies/c1/default-chat-agent", json: "{}")
+        transport.on("PATCH /api/companies/c1", json: "{}")
         transport.on("GET /api/companies/c1/agents", json: AgentsTests.agents)
         transport.on("GET /api/companies/c1/chats", json: "[]")
         transport.on("GET /api/companies/c1/team-chats", json: "[]")
@@ -113,9 +115,11 @@ import Testing
         await model.load()
         #expect(model.visible.compactMap(\.agentId) == ["ag1"])
 
-        var company = session.companies[0]
-        company.defaultChatAgentId = "ag2"
-        await model.apply(company)
+        // Chosen on any page: every copy of the session knows it, and Home does not start again.
+        let home = model.session.homeID
+        try await session.client.makeLead("ag2", companyId: "c1")
+        #expect(session.companies[0].defaultChatAgentId == "ag2" && session.homeID == home)
+        await model.load()
 
         #expect(model.visible.compactMap(\.agentId) == ["ag2"])
         model.pendingAgentId = DeepLink.lead

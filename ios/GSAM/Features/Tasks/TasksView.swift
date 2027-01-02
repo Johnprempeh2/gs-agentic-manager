@@ -16,60 +16,58 @@ struct TasksView: View {
     @State private var path: [TaskRow] = []
     @State private var showingNewTask = false
     @FocusState private var searchFocused: Bool
-    @ScaledMetric(relativeTo: .body) private var buttonClearance: CGFloat = 72
     @State private var statusChanges = 0
+    /// The ids ticked with Select tasks; nil when not choosing.
+    @State private var picked: Set<String>?
+
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// The open task when the list and the task sit side by side (iPad, and
+    /// large iPhones in landscape). On a narrow screen the task is pushed instead.
+    @State private var selection: TaskRow?
+
+    /// The list beside its task on a wide screen. The board always takes the
+    /// full width, so its columns sit side by side, and a card pushes its task.
+    private var split: Bool { sizeClass == .regular && model.layout == .list && section == .tasks }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            Group {
-                if section == .updates, let inbox {
-                    InboxList(model: inbox, session: session)
-                } else if model.layout == .board {
-                    TaskBoardView(model: model, showsCompany: session.companies.count > 1, search: $searchFocused, onMove: move)
-                } else {
-                    content
+        Group {
+            if split {
+                NavigationSplitView {
+                    decorated(list(selection: $selection))
+                } detail: {
+                    NavigationStack {
+                        if let selection {
+                            detail(selection).id(selection.id)
+                        } else {
+                            GSEmptyState(
+                                title: "Pick a task",
+                                symbol: "checklist",
+                                message: "Choose a task on the left to see its card and comments."
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .gsTopGlow(height: 320)
+                        }
+                    }
+                }
+                // Up behind the tab bar, which was left white.
+                .ignoresSafeArea(.container, edges: .top)
+            } else {
+                NavigationStack(path: $path) {
+                    decorated(main)
+                        .navigationDestination(for: TaskRow.self) { detail($0) }
                 }
             }
-                .safeAreaInset(edge: .bottom) { undoBar }
-                .animation(.snappy, value: model.lastMove)
-                .task(id: model.lastMove) {
-                    guard model.lastMove != nil else { return }
-                    try? await Task.sleep(for: .seconds(5))
-                    if !Task.isCancelled { model.lastMove = nil }
-                }
-                .gsScreen(segment == nil ? "Tasks" : "Projects", trailing: {
-                    // New task is the button by the thumb; no second one up here.
-                    if section == .tasks {
-                        layoutMenu
-                            #if DEBUG
-                            .onAppear {
-                                if DemoMode.opensNewTask { DemoMode.opensNewTask = false; showingNewTask = true }
-                            }
-                            #endif
-                    }
-                }, controls: {
-                    if let segment, inbox != nil {
-                        ProjectsPicker(segment: segment, section: $section)
-                    }
-                })
-                .navigationDestination(for: TaskRow.self) { row in
-                    TaskDetailView(row: row, model: model, session: session, onSessionEnded: onSessionEnded)
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if section == .tasks, model.search.isEmpty, !searchFocused, model.lastMove == nil { newTaskButton }
-                }
-                .sheet(isPresented: $showingNewTask) {
-                    NewTaskSheet(model: model, session: session) { row in
-                        showingNewTask = false
-                        path.append(row)
-                    }
-                }
-                .sensoryFeedback(.warning, trigger: model.actionError) { _, new in new != nil }
-                .alert("Not done", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
-                    Button("OK", role: .cancel) {}
-                } message: {
-                    Text(model.actionError ?? "")
-                }
+        }
+        // Keep the open task open when a window is resized across the
+        // breakpoint, or the list is switched to the board.
+        .onChange(of: split) { _, newValue in
+            if newValue {
+                if let open = path.last { selection = open }
+                path = []
+            } else if section == .tasks, let open = selection {
+                path = [open]
+                selection = nil
+            }
         }
         .task(id: model.loadKey) { await model.loadIfStale() }
         // New task from a quick action (gsam://new-task).
@@ -83,89 +81,206 @@ struct TasksView: View {
         .onChange(of: model.visible.map(\.id)) { _, ids in
             if let id = DemoMode.opensTask, ids.contains(id), let row = model.row(id: id) {
                 DemoMode.opensTask = nil
-                path.append(row)
+                open(row)
             }
         }
         #endif
     }
 
-    private var content: some View {
+    @ViewBuilder
+    private var main: some View {
+        if section == .updates, let inbox {
+            InboxList(model: inbox, session: session) { path.append($0) }
+        } else if model.layout == .board {
+            TaskBoardView(model: model, showsCompany: session.companies.count > 1, search: $searchFocused, onMove: { change($0, .status($1)) })
+        } else {
+            list(selection: nil)
+        }
+    }
+
+    private func open(_ row: TaskRow) {
+        if split {
+            selection = row
+        } else {
+            path.append(row)
+        }
+    }
+
+    private func detail(_ row: TaskRow) -> some View {
+        TaskDetailView(row: row, model: model, session: session, onSessionEnded: onSessionEnded)
+    }
+
+    /// Title, toolbar, Undo, the New task button, its sheet and errors: the same in every layout.
+    private func decorated(_ content: some View) -> some View {
+        content
+            .safeAreaInset(edge: .bottom) {
+                if picked != nil { TaskPickBar(model: model, picked: $picked) } else { undoBar }
+            }
+            .animation(.snappy, value: picked == nil)
+            .onChange(of: "\(section)\(model.layout)") { picked = nil }
+            .animation(.snappy, value: model.lastMove)
+            .task(id: model.lastMove) {
+                guard let move = model.lastMove else { return }
+                try? await Task.sleep(for: .seconds(max(GSUndoBar.seconds, move.rows.count > 1 ? 10 : 0)))
+                if !Task.isCancelled { model.lastMove = nil }
+            }
+            .gsScreen(segment == nil ? "Tasks" : "Projects", trailing: {
+                // New task is the button by the thumb; no second one up here.
+                if section == .tasks {
+                    layoutMenu
+                        #if DEBUG
+                        .onAppear {
+                            if DemoMode.opensNewTask { DemoMode.opensNewTask = false; showingNewTask = true }
+                        }
+                        #endif
+                }
+            }, controls: {
+                if let segment, inbox != nil {
+                    ProjectsPicker(segment: segment, section: $section)
+                }
+            })
+            .overlay(alignment: .bottomTrailing) {
+                if section == .tasks, model.search.isEmpty, !searchFocused, model.lastMove == nil, picked == nil { newTaskButton }
+            }
+            .sheet(isPresented: $showingNewTask) {
+                NewTaskSheet(model: model, session: session) { row in
+                    showingNewTask = false
+                    open(row)
+                }
+            }
+            .sensoryFeedback(.warning, trigger: model.actionError) { _, new in new != nil }
+            .alert("Not done", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(model.actionError ?? "")
+            }
+    }
+
+    /// With a selection, tapping a row selects it (side by side); without,
+    /// the row pushes its task.
+    @ViewBuilder
+    private func list(selection: Binding<TaskRow?>?) -> some View {
+        if let selection {
+            styled(List(selection: selection) { rows })
+        } else {
+            styled(List { rows })
+        }
+    }
+
+    @ViewBuilder
+    private var rows: some View {
         // Worked out once per render, not once per row.
         let threads = model.threads
-        return List {
-            // Search, then the status filter as chips: one tap, and the
-            // chosen one always in sight (a menu would hide it).
-            VStack(spacing: GS.Space.s) {
-                SearchField(text: $model.search, prompt: "Search tasks", focused: $searchFocused)
-                    .padding(.horizontal, GS.Space.margin)
-                WSChips(chips: TasksModel.Filter.allCases.map { WSChips.Chip(id: $0.rawValue, label: $0.label) },
-                        selection: Binding(get: { model.filter.rawValue }, set: { model.filter = TasksModel.Filter(rawValue: $0) ?? .active }))
-                    .sensoryFeedback(.selection, trigger: model.filter)
-            }
-            .wsHeaderRow()
+        // Search, then the status filter as chips: one tap, and the
+        // chosen one always in sight (a menu would hide it).
+        VStack(spacing: GS.Space.s) {
+            SearchField(text: $model.search, prompt: "Search tasks", focused: $searchFocused)
+                .padding(.horizontal, GS.Space.margin)
+            WSChips(chips: TasksModel.Filter.allCases.map { WSChips.Chip(id: $0.rawValue, label: $0.label) },
+                    selection: Binding(get: { model.filter.rawValue }, set: { model.filter = TasksModel.Filter(rawValue: $0) ?? .active }))
+                .sensoryFeedback(.selection, trigger: model.filter)
+        }
+        .wsHeaderRow()
 
-            ForEach(threads.rows) { row in
-                NavigationLink(value: row) {
-                    TaskRowView(row: row, showsCompany: session.companies.count > 1, subtasks: threads.subtasks[row.id].map(TaskRowView.summary))
-                }
-                .gsHidesDisclosure()
-                .contextMenu { AskAboutButton(AskAbout.task(row)) }
-                .listRowSeparator(.hidden)
-                // One thumb: swipe left to finish a task without opening it.
-                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                    if row.task.status != "done" {
-                        Button {
-                            move(row, to: "done")
-                        } label: {
-                            Label("Done", systemImage: "checkmark")
+        if case .loaded = model.state, model.visible.isEmpty, !model.search.isEmpty {
+            GSNoMatch(title: "No tasks match", message: "Try a task number, a word from the title or an agent, or another filter.")
+        }
+        ForEach(threads.rows) { row in
+            let label = TaskRowView(row: row, showsCompany: session.companies.count > 1, subtasks: threads.subtasks[row.id].map(TaskRowView.summary))
+            Group {
+                if let ids = picked {
+                    TaskPickRow(isPicked: ids.contains(row.id), label: label) { picked?.formSymmetricDifference([row.id]) }
+                } else {
+                    NavigationLink(value: row) { label.wsCard(selected: split && selection?.id == row.id) }
+                        .gsHidesDisclosure()
+                        .contextMenu {
+                            AskAboutButton(AskAbout.task(row))
+                            dateItems(row)
+                            pauseItems(row)
+                            Button("Select", systemImage: "checkmark.circle") { picked = [row.id] }
                         }
-                        .tint(GS.primary)
+                        .swipeActions(edge: .leading, allowsFullSwipe: true) { pauseSwipe(row) }
+                        // One thumb: swipe left to finish a task without opening it.
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            if row.task.status != "done" {
+                                Button {
+                                    change(row, .status("done"))
+                                } label: {
+                                    Label("Done", systemImage: "checkmark")
+                                }
+                                .tint(GS.primary)
+                            }
+                        }
+                }
+            }
+            .wsCardPlace()
+        }
+        GSNewButton.Room()
+    }
+
+    private func styled(_ list: some View) -> some View {
+        list
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .gsScrollEdgeFade()
+            .gsRefreshable { await model.load() }
+            .overlay { stateOverlay }
+    }
+
+    @ViewBuilder
+    private func dateItems(_ row: TaskRow) -> some View {
+        if !["done", "cancelled"].contains(row.task.status) {
+            Menu(row.task.dueDate == nil ? "Due date" : "New due date", systemImage: "calendar.badge.clock") {
+                ForEach(WSDay.near(now: session.client.now(), due: row.task.dueDate, soon: true), id: \.day) { choice in
+                    Button { change(row, .due(choice.day)) } label: {
+                        Text(choice.label)
+                        Text(WSDay.label(choice.day) ?? choice.day)
                     }
                 }
-                .listRowBackground(GS.background)
-                .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                if row.task.dueDate != nil { Button("No due date", systemImage: "calendar.badge.minus", role: .destructive) { change(row, .due(nil)) } }
             }
-            Color.clear.frame(height: buttonClearance)
-                .listRowBackground(GS.background)
-                .listRowSeparator(.hidden)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .gsScrollEdgeFade()
-        .refreshable { await model.load() }
-        .overlay { stateOverlay }
     }
 
-    /// Changes a task's status from a swipe or the board, with Undo.
-    private func move(_ row: TaskRow, to status: String) {
+    @ViewBuilder
+    private func pauseItems(_ row: TaskRow) -> some View {
+        if row.task.isPaused { Button("Bring back", systemImage: "play.circle") { change(row, .bringBack) } }
+        if row.task.isPaused || TaskChange.canPause(row) {
+            Menu(row.task.isPaused ? "Change the day" : "Pause", systemImage: row.task.isPaused ? "calendar" : "pause.circle") {
+                ForEach(PutOff.allCases) { choice in Button(choice.title) { change(row, .pause(until: choice.day())) } }
+            }
+        }
+    }
+
+    /// The other way: not today, and it comes back in the morning. Paused, it comes back now.
+    @ViewBuilder
+    private func pauseSwipe(_ row: TaskRow) -> some View {
+        if row.task.isPaused {
+            Button("Bring back", systemImage: "play.fill") { change(row, .bringBack) }.tint(GS.primary)
+        } else if TaskChange.canPause(row) {
+            Button("Tomorrow", systemImage: "pause.fill") { change(row, .pause(until: PutOff.tomorrow.day())) }.tint(SwipeContainer.slate)
+        }
+    }
+
+    /// Changes a task from a swipe, its menu or the board, with Undo.
+    private func change(_ row: TaskRow, _ change: TaskChange) {
         statusChanges += 1
-        Task { await model.move(row, to: status) }
+        Task { await model.change(change, for: [row]) }
     }
 
-    /// The last move, with Undo: a swipe to Done or a card moved on the board.
+    /// The last change, with Undo: a swipe to Done, a card moved on the board or tasks changed together.
     @ViewBuilder
     private var undoBar: some View {
         if let move = model.lastMove {
-            HStack(spacing: 12) {
-                Image(systemName: move.status == "done" ? "checkmark.circle.fill" : TaskItem.statusSymbol(move.status))
-                    .foregroundStyle(move.status == "done" ? GS.primary : GS.status(move.status))
-                Text("\(TaskItem.statusLabel(move.status)): \(move.row.task.title)")
-                    .font(GS.font(.subheadline, .semibold))
-                    .foregroundStyle(GS.foreground)
-                    .lineLimit(1)
-                Spacer()
-                Button("Undo") {
-                    Task { await model.undoMove() }
-                }
-                .font(GS.font(.subheadline, .bold))
-                .foregroundStyle(GS.primary)
-                .frame(minWidth: 44, minHeight: 44)
+            let status: String? = if case let .status(status) = move.change, status != "done" { status } else { nil }
+            let symbol = switch move.change {
+            case .pause: "pause.circle.fill"
+            case .bringBack: "play.circle.fill"
+            case .due: "calendar"
+            default: status.map(TaskItem.statusSymbol) ?? "checkmark.circle.fill"
             }
-            .padding(.horizontal, 16)
-            .gsGlass(cornerRadius: 24)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 8)
-            .gsTransition(.move(edge: .bottom).combined(with: .opacity))
+            GSUndoBar(symbol: symbol, tint: status.map(GS.status) ?? GS.primary,
+                      text: "\(move.change.label): \(move.rows.count == 1 ? move.rows[0].task.title : "\(move.rows.count) tasks")") { Task { await model.undoMove() } }
         }
     }
 
@@ -180,6 +295,7 @@ struct TasksView: View {
                 Toggle(isOn: $model.showsSubtasks) {
                     Label("Show sub-tasks", systemImage: "list.bullet.indent")
                 }
+                Button("Select tasks", systemImage: "checkmark.circle") { picked = [] }
             }
         } label: {
             Image(systemName: model.layout == .board ? "rectangle.split.3x1" : "list.bullet")
@@ -198,12 +314,8 @@ struct TasksView: View {
                     .buttonStyle(GSPrimaryButtonStyle())
             }
         case .loaded:
-            if model.visible.isEmpty {
-                GSEmptyState(
-                    title: model.search.isEmpty ? emptyTitle : "No tasks match",
-                    symbol: model.search.isEmpty ? "checklist" : "magnifyingglass",
-                    message: model.search.isEmpty ? emptyMessage : "Try a task number, a word from the title or an agent."
-                )
+            if model.visible.isEmpty, model.search.isEmpty {
+                GSEmptyState(title: emptyTitle, symbol: model.filter == .paused ? "pause.circle" : model.filter == .due ? "calendar" : "checklist", message: emptyMessage)
             }
         }
     }
@@ -212,7 +324,9 @@ struct TasksView: View {
         switch model.filter {
         case .active: "Nothing in progress"
         case .mine: "Nothing on your plate"
+        case .due: "Nothing has a due date"
         case .blocked: "Nothing is blocked"
+        case .paused: "Nothing is paused"
         case .done: "Nothing done yet"
         }
     }
@@ -221,26 +335,15 @@ struct TasksView: View {
         switch model.filter {
         case .active: "Tap New task to give an agent something to do."
         case .mine: "Tasks assigned to you show here."
+        case .due: "Hold a task and choose Due date. What is late comes first here."
         case .blocked: "Tasks waiting on someone show here."
+        case .paused: "Swipe right on a task to put it off until tomorrow. It waits here until it comes back."
         case .done: "Finished tasks show here."
         }
     }
 
     private var newTaskButton: some View {
-        Button {
-            showingNewTask = true
-        } label: {
-            Label("New task", systemImage: "plus")
-                .font(GS.font(.body, .semibold))
-                .padding(.horizontal, 20)
-                .padding(.vertical, 14)
-        }
-        .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
-        .padding(.trailing, 16)
-        .padding(.bottom, 12)
-        .disabled(model.agents.isEmpty)
+        GSNewButton("New task") { showingNewTask = true }.disabled(model.agents.isEmpty)
     }
 }
 
@@ -257,7 +360,7 @@ struct TaskRowView: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(spacing: 6) {
-                Image(systemName: TaskItem.statusSymbol(row.task.status))
+                Image(systemName: row.task.isPaused ? "pause.circle" : TaskItem.statusSymbol(row.task.status))
                     .font(.system(size: glyph, weight: .semibold))
                     .foregroundStyle(GS.status(row.task.status))
                     .accessibilityHidden(true)
@@ -271,27 +374,33 @@ struct TaskRowView: View {
             }
             .frame(width: glyph + 4)
             .padding(.top, 1)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(row.task.title)
-                    .font(GS.font(size: 15, row.task.isUnreadForMe == true ? .bold : .semibold, relativeTo: .subheadline))
-                    .foregroundStyle(GS.foreground)
-                    .strikethrough(row.task.status == "cancelled")
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+            VStack(alignment: .leading, spacing: 6) {
+                // The time sits beside the title only: the lines below keep the full width.
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(row.task.listTitle)
+                        .font(GS.font(size: 15, row.task.isUnreadForMe == true ? .bold : .semibold, relativeTo: .subheadline))
+                        .foregroundStyle(GS.foreground)
+                        .strikethrough(row.task.status == "cancelled")
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+                    if !typeSize.isAccessibilitySize {
+                        Spacer(minLength: 0)
+                        time.frame(width: timeColumn, alignment: .trailing)
+                    }
+                }
                 details
                     .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                DueLine(task: row.task)
                 if let subtasks {
                     // Inline glyph: a Label's icon column leaves a wide gap here.
                     Text("\(Image(systemName: "arrow.turn.down.right")) \(subtasks)")
+                        .accessibilityLabel(subtasks)
                         .font(GS.font(size: 12, relativeTo: .caption))
                         .foregroundStyle(GS.mutedForeground)
                         .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 }
                 if typeSize.isAccessibilitySize { time }
             }
-            if !typeSize.isAccessibilitySize {
-                Spacer(minLength: 0)
-                time.frame(width: timeColumn, alignment: .trailing)
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
@@ -310,8 +419,8 @@ struct TaskRowView: View {
         if showsCompany { parts.append(row.company.name) }
         let rest = parts.isEmpty ? "" : " · " + parts.joined(separator: " · ")
         return (
-            Text(row.task.identifier.map { "\($0) · " } ?? "").font(.caption.monospaced())
-                + Text(TaskItem.statusLabel(row.task.status)).font(GS.font(size: 12, .medium, relativeTo: .caption))
+            Text(row.task.identifier.map { "\($0) · " } ?? "").font(GS.font(size: 12, relativeTo: .caption).monospacedDigit())
+                + Text(row.task.isPaused ? PutOff.done(until: row.task.tabledUntil) : TaskItem.statusLabel(row.task.status)).font(GS.font(size: 12, .medium, relativeTo: .caption))
                     .foregroundColor(GS.status(row.task.status))
                 + Text(rest).font(GS.font(size: 12, relativeTo: .caption))
         )
@@ -324,6 +433,23 @@ struct TaskRowView: View {
             .foregroundStyle(GS.mutedForeground)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
+    }
+}
+
+/// When a task is due, in red once that day has passed; nothing for one with no date.
+struct DueLine: View {
+    let task: TaskItem
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if let due = task.dueWords() {
+            // Inline glyph: a Label's icon column leaves a wide gap here.
+            Text("\(Image(systemName: due.isLate ? "exclamationmark.circle.fill" : "calendar")) \(due.text)")
+                .font(GS.font(size: 12, due.isLate ? .semibold : .regular, relativeTo: .caption))
+                .foregroundStyle(due.isLate ? GS.status("blocked") : GS.mutedForeground)
+                .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                .accessibilityLabel(due.text)
+        }
     }
 }
 
@@ -364,6 +490,15 @@ struct TaskDetailView: View {
     @State private var deliverables: TaskDeliverablesModel
     @State private var email: TaskEmailModel
     @State private var editing = false
+    /// The task as the server has it while it is paused (Not now, or moved to Backlog).
+    @State private var paused: TaskItem?
+    @State private var bringingBack = false
+    /// Goes up when the task is paused here, to bring its card into view.
+    @State private var pauses = 0
+    /// Why a change did not go through. Shown here: the page opens from many places.
+    @State private var failure: String?
+    /// All of a long description; the lists send only its start.
+    @State private var wholeText: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum NudgeState { case ready, sending, sent }
@@ -386,11 +521,16 @@ struct TaskDetailView: View {
                 model: chat,
                 showsCompany: session.companies.count > 1,
                 header: AnyView(VStack(spacing: GS.Space.section) {
+                    if let paused {
+                        PausedTaskCard(task: paused, isWorking: bringingBack, onDay: { day in Task { await pause(current, until: day) } }) { Task { await bringBack(current) } }
+                            .id(PausedTaskCard.anchor)
+                    }
                     TaskCard(
                         row: current,
+                        text: current.task.mayBeCut ? wholeText ?? current.task.description.map { $0 + "…" } : current.task.description,
                         agents: agents,
                         me: (session.account.userId, session.account.user?.name ?? "Me"),
-                        nudge: current.canNudge ? nudge : nil,
+                        nudge: current.canNudge && paused == nil ? nudge : nil,
                         deliverablesCount: deliverables.isLoading ? nil : deliverables.items.count,
                         onStatus: { status in
                             var edited = current
@@ -407,7 +547,13 @@ struct TaskDetailView: View {
                                 await model.assign(current, agent: agent, userId: userId)
                             }
                         },
+                        onDue: { day in
+                            var edited = current
+                            edited.task.dueDate = day
+                            change(to: edited) { await model.setDue(day, for: current) }
+                        },
                         onNudge: { Task { await sendNudge(current) } },
+                        onPause: TaskChange.canPause(current) ? { day in Task { await pause(current, until: day) } } : nil,
                         onDeliverables: {
                             withAnimation(reduceMotion ? nil : .snappy) {
                                 proxy.scrollTo(TaskDeliverablesSection.anchor, anchor: .top)
@@ -418,9 +564,12 @@ struct TaskDetailView: View {
                                      agentNames: names(agents), files: deliverables.files)
                     TaskDeliverablesSection(model: deliverables, company: row.company, names: names(agents))
                 }),
-                composerPrompt: "Comment"
+                composerPrompt: "Comment",
+                barTitle: current.task.identifier
             )
+            .onChange(of: pauses) { withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(PausedTaskCard.anchor, anchor: .top) } }
         }
+        .pageLink(current.task.title, "issues/\(current.task.identifier ?? current.task.id)", company: current.company)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Edit") { editing = true }
@@ -433,13 +582,26 @@ struct TaskDetailView: View {
                 edited.task = task
                 edited.agent = agents.first { $0.id == task.assigneeAgentId }
                 local = edited
+                wholeText = task.description
                 model.replace(edited)
                 changes += 1
             }
         }
+        .alert("Not done", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(failure ?? "")
+        }
         .sensoryFeedback(.success, trigger: changes)
         .sensoryFeedback(.error, trigger: nudgeFailures)
+        // The bar says "being worked on" from the chat's side.
+        .onChange(of: current.isWorking) { chat.conversation.isWorking = current.isWorking }
         .task { await model.loadAgents(for: row.company) }
+        .task(id: current.task.status) { await loadPause(current) }
+        .task(id: current.task.description) {
+            guard current.task.mayBeCut, let whole = try? await session.client.task(id: row.id), !Task.isCancelled else { return }
+            wholeText = whole.description
+        }
         // A new email or answer arrives as a comment too.
         .task(id: chat.messages.last?.id) { await email.load() }
         .task {
@@ -470,7 +632,56 @@ struct TaskDetailView: View {
         let previous = local
         local = edited
         changes += 1
-        Task { if await !save() { local = previous } }
+        Task {
+            if await save() { return await loadPause(edited) }
+            local = previous
+            failure = model.actionError
+            model.actionError = nil
+        }
+    }
+
+    /// A paused task waits in Backlog; only the task itself says that it is paused.
+    private func loadPause(_ row: TaskRow) async {
+        guard row.task.status == "backlog" else { paused = nil; return }
+        guard let task = try? await session.client.task(id: row.id), !Task.isCancelled else { return }
+        paused = task.tabledAt == nil ? nil : task
+    }
+
+    /// Pauses the task, or moves the day it comes back.
+    private func pause(_ row: TaskRow, until day: Date?) async {
+        do {
+            let task = try await session.client.putOff(taskId: row.id, until: day)
+            var edited = row
+            (edited.task.status, edited.task.executionRunId) = (task.status, nil)
+            (edited.task.tabledAt, edited.task.tabledUntil) = (task.tabledAt, task.tabledUntil)
+            local = edited
+            model.replace(edited)
+            paused = task
+            changes += 1
+            pauses += 1
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+        } catch {
+            failure = (paused == nil ? "The task was not paused. " : "The day did not change. ") + error.localizedDescription
+        }
+    }
+
+    private func bringBack(_ row: TaskRow) async {
+        bringingBack = true
+        defer { bringingBack = false }
+        do {
+            var edited = row
+            edited.task.status = try await session.client.bringBack(taskId: row.id).status
+            (edited.task.tabledAt, edited.task.tabledUntil) = (nil, nil)
+            local = edited
+            model.replace(edited)
+            paused = nil
+            changes += 1
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+        } catch {
+            failure = "The task is still paused. \(error.localizedDescription)"
+        }
     }
 
     /// A short comment that @mentions the agent, which wakes it on the task.
@@ -500,6 +711,7 @@ struct TaskDetailView: View {
             unreadCount: 0,
             muted: false,
             names: row.names,
+            personId: row.task.assigneeUserId,
             // The header shows who holds the task.
             avatarPath: row.agent?.avatarPath,
             isWorking: row.isWorking
@@ -509,6 +721,8 @@ struct TaskDetailView: View {
 
 struct TaskCard: View {
     let row: TaskRow
+    /// Its description, whole.
+    let text: String?
     var agents: [Agent] = []
     /// The signed-in user's id and name, for "Me".
     var me: (id: String, name: String)? = nil
@@ -519,9 +733,12 @@ struct TaskCard: View {
     let onStatus: (String) -> Void
     var onPriority: (String) -> Void = { _ in }
     var onAssign: (Agent?, String?) -> Void = { _, _ in }
+    var onDue: (String?) -> Void = { _ in }
     var onNudge: () -> Void = {}
+    /// Nil where there is nothing to pause.
+    var onPause: ((Date?) -> Void)?
     var onDeliverables: () -> Void = {}
-    @State private var expanded = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: GS.Space.m) {
@@ -529,112 +746,118 @@ struct TaskCard: View {
                 .font(GS.font(.title3, .bold))
                 .foregroundStyle(GS.foreground)
 
-            // Side by side normally; stacked at the accessibility text sizes,
-            // where the two menus no longer fit on one line.
-            GSAdaptiveStack(spacing: 8) {
-                Menu {
-                    Picker("Status", selection: Binding(get: { row.task.status }, set: { onStatus($0) })) {
-                        ForEach(TaskItem.statusOrder, id: \.self) { status in
-                            Label(TaskItem.statusLabel(status), systemImage: TaskItem.statusSymbol(status)).tag(status)
+            // No space between the rows: each is already 44 points tall to tap.
+            // The largest text fills those 44, so there it gets some.
+            VStack(alignment: .leading, spacing: typeSize.isAccessibilitySize ? GS.Space.s : 0) {
+                // Side by side normally; stacked at the accessibility text sizes,
+                // where the two menus no longer fit on one line.
+                GSAdaptiveStack(spacing: 8) {
+                    Menu {
+                        Picker("Status", selection: Binding(get: { row.task.status }, set: { onStatus($0) })) {
+                            ForEach(TaskItem.statusOrder, id: \.self) { status in
+                                Label(TaskItem.statusLabel(status), systemImage: TaskItem.statusSymbol(status)).tag(status)
+                            }
                         }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        TaskStatusLabel(status: row.task.status)
-                        chevron
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Status: \(TaskItem.statusLabel(row.task.status)). Change")
-
-                Menu {
-                    Picker("Priority", selection: Binding(get: { row.task.priority ?? "medium" }, set: { onPriority($0) })) {
-                        ForEach(TaskItem.priorityOrder, id: \.self) { priority in
-                            Label(priority.capitalized, systemImage: TaskItem.prioritySymbol(priority)).tag(priority)
+                    } label: {
+                        HStack(spacing: 4) {
+                            TaskStatusLabel(status: row.task.status)
+                            chevron
                         }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Label((row.task.priority ?? "medium").capitalized, systemImage: TaskItem.prioritySymbol(row.task.priority))
-                            .font(GS.font(size: 12, .medium, relativeTo: .caption))
-                            .foregroundStyle(row.task.priority == "critical" ? GS.destructive : GS.foreground)
-                        chevron
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Priority: \((row.task.priority ?? "medium").capitalized). Change")
-                Spacer(minLength: 0)
-            }
-
-            if let deliverablesCount {
-                Button(action: onDeliverables) {
-                    Label("Deliverables · \(deliverablesCount)", systemImage: "shippingbox")
-                        .font(GS.font(size: 12, .semibold, relativeTo: .caption))
-                        .foregroundStyle(GS.foreground)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(GS.muted))
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Deliverables, \(deliverablesCount)")
-                .accessibilityHint("Jumps to the task's deliverables")
-            }
-
-            GSAdaptiveStack(spacing: 8) {
-                Menu {
-                    Picker("Who has it", selection: Binding(get: { assigneeTag }, set: assign)) {
-                        if let me { Label("Me", systemImage: "person.crop.circle").tag("user:\(me.id)") }
-                        ForEach(agents) { Text($0.name).tag("agent:\($0.id)") }
-                        Text("Nobody").tag("")
                     }
-                } label: {
-                    HStack(spacing: 6) {
-                        if let name = row.assigneeName {
-                            Avatar(name: name, imagePath: row.agent?.avatarPath, size: 24, live: row.isWorking)
-                            Text(row.isWorking ? "\(name) is working" : name).lineLimit(1)
-                        } else {
-                            Text("Nobody has it").foregroundStyle(GS.mutedForeground)
+                    .accessibilityLabel("Status: \(TaskItem.statusLabel(row.task.status)). Change")
+
+                    Menu {
+                        Picker("Priority", selection: Binding(get: { row.task.priority ?? "medium" }, set: { onPriority($0) })) {
+                            ForEach(TaskItem.priorityOrder, id: \.self) { priority in
+                                Label(priority.capitalized, systemImage: TaskItem.prioritySymbol(priority)).tag(priority)
+                            }
                         }
-                        chevron
+                    } label: {
+                        HStack(spacing: 4) {
+                            Label((row.task.priority ?? "medium").capitalized, systemImage: TaskItem.prioritySymbol(row.task.priority))
+                                .font(GS.font(size: 12, .medium, relativeTo: .caption))
+                                .foregroundStyle(row.task.priority == "critical" ? GS.destructive : GS.foreground)
+                            chevron
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
-                    .font(GS.font(.subheadline, .medium))
-                    .foregroundStyle(GS.foreground)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    .accessibilityLabel("Priority: \((row.task.priority ?? "medium").capitalized). Change")
+                    Spacer(minLength: 0)
                 }
-                .accessibilityLabel("Assigned to \(row.assigneeName ?? "nobody"). Change")
 
-                Spacer(minLength: 0)
-
-                if let nudge {
-                    Button(action: onNudge) {
-                        Label(nudge == .sent ? "Nudged" : "Nudge", systemImage: nudge == .sent ? "checkmark" : "bell")
-                            .font(GS.font(.subheadline, .semibold))
-                            .foregroundStyle(nudge == .sent ? GS.mutedForeground : GS.primary)
-                            .frame(minHeight: 44)
+                GSWrap(lineSpacing: typeSize.isAccessibilitySize ? GS.Space.s : 0) {
+                    if !["done", "cancelled"].contains(row.task.status) {
+                        let due = row.task.dueWords()
+                        NewDateMenu(about: row.task.title, now: .now, due: row.task.dueDate, soon: true, clear: due == nil ? nil : { onDue(nil) }, move: { onDue($0) }) {
+                            chip(due == nil ? "Due date" : row.task.dueDate.flatMap(WSDay.label).map { "\(due?.isLate == true ? "Was due" : "Due") \($0)" } ?? "Due date",
+                                 due?.isLate == true ? "exclamationmark.circle.fill" : "calendar", tint: due?.isLate == true ? GS.status("blocked") : GS.foreground)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(due.map { "\($0.text). Change" } ?? "Give the task a due date")
+                        .accessibilityInputLabels(["Due date"])
                     }
-                    .disabled(nudge != .ready)
-                    .accessibilityHint("Asks \(row.assigneeName ?? "the agent") for an update")
+                    if let onPause {
+                        PutOffMenu(choose: onPause) { chip("Pause", "pause.circle") }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Pause the task")
+                            .accessibilityInputLabels(["Pause"])
+                    }
+                    if let deliverablesCount, deliverablesCount > 0 {
+                        Button(action: onDeliverables) { chip("Deliverables · \(deliverablesCount)", "shippingbox") }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Deliverables, \(deliverablesCount)")
+                            .accessibilityHint("Jumps to the task's deliverables")
+                    }
+                }
+
+                GSAdaptiveStack(spacing: 8) {
+                    Menu {
+                        Picker("Who has it", selection: Binding(get: { assigneeTag }, set: assign)) {
+                            if let me { Label("Me", systemImage: "person.crop.circle").tag("user:\(me.id)") }
+                            ForEach(agents) { Text($0.name).tag("agent:\($0.id)") }
+                            Text("Nobody").tag("")
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if let name = row.assigneeName {
+                                Avatar(name: name, who: row.task.assigneeUserId, imagePath: row.agent?.avatarPath, size: 24, live: row.isWorking)
+                                Text(row.isWorking ? "\(name) is working" : name).lineLimit(1)
+                            } else {
+                                Text("Nobody has it").foregroundStyle(GS.mutedForeground)
+                            }
+                            chevron
+                        }
+                        .font(GS.font(.subheadline, .medium))
+                        .foregroundStyle(GS.foreground)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Assigned to \(row.assigneeName ?? "nobody"). Change")
+
+                    Spacer(minLength: 0)
+
+                    if let nudge {
+                        Button(action: onNudge) {
+                            Label(nudge == .sent ? "Nudged" : "Nudge", systemImage: nudge == .sent ? "checkmark" : "bell")
+                                .font(GS.font(.subheadline, .semibold))
+                                .foregroundStyle(nudge == .sent ? GS.mutedForeground : GS.primary)
+                                .frame(minHeight: 44)
+                        }
+                        .disabled(nudge != .ready)
+                        .accessibilityHint("Asks \(row.assigneeName ?? "the agent") for an update")
+                    }
                 }
             }
 
-            if let description = row.task.description?.trimmingCharacters(in: .whitespacesAndNewlines), !description.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(markdown(description))
-                        .font(GS.font(.subheadline))
-                        .foregroundStyle(GS.foreground)
-                        .lineLimit(expanded ? nil : 6)
-                        .textSelection(.enabled)
-                    if description.count > 280 {
-                        Button(expanded ? "Show less" : "Show more") { expanded.toggle() }
-                            .font(GS.font(.subheadline, .semibold))
-                            .foregroundStyle(GS.primary)
-                    }
+            if let text = text?.trimmed, !text.isEmpty {
+                // Agents write for agents: three plain sentences, written on the phone.
+                if text.count > 600 {
+                    DecisionExplainBox(subject: .task(text)) { ExplainDecision.input(task: row.task.title, text: text, wordCap: $0) }
                 }
+                FoldingText(text: text, issuePrefixes: Set([row.company.issuePrefix].compactMap { $0 }))
             }
         }
         .padding(GS.Space.l)
@@ -642,6 +865,17 @@ struct TaskCard: View {
         .background(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).fill(GS.card))
         .overlay(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).strokeBorder(GS.border))
         .padding(.top, GS.Space.s)
+    }
+
+    private func chip(_ title: String, _ symbol: String, tint: Color = GS.foreground) -> some View {
+        Label(title, systemImage: symbol)
+            .font(GS.font(size: 12, .semibold, relativeTo: .caption))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(GS.muted))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
     }
 
     private var chevron: some View {
@@ -667,12 +901,14 @@ struct TaskCard: View {
             onAssign(nil, nil)
         }
     }
+}
 
-    private func markdown(_ text: String) -> AttributedString {
-        let text = AppLink.linkifyTaskIds(text, prefixes: Set([row.company.issuePrefix].compactMap { $0 }))
-        return (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
-    }
+/// A new task that comes from somewhere, such as a call: whose it is and what is known so far.
+struct TaskStart {
+    let company: Company
+    var agent: Agent?
+    var title = ""
+    var details = ""
 }
 
 /// New task: a title, optionally who does it, how urgent and which project.
@@ -681,27 +917,46 @@ struct NewTaskSheet: View {
     @State private var failure: String?
     let model: TasksModel
     let session: Session
-    let onCreated: (TaskRow) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var title = ""
-    @State private var details = ""
+    /// The agent it was opened from, already chosen.
+    let agent: AgentRow?
+    let start: TaskStart?
+    /// Create stays off until it is done.
+    let onCreated: (TaskRow) async -> Void
+    @State private var title: String
+    @State private var details: String
     @State private var companyId: String
-    @State private var agentId = ""
+    @State private var agentId: String
     @State private var priority = "medium"
     @State private var projectId = ""
     @State private var projects: [WSProject] = []
+    @State private var choicesMissing = false
     @State private var saving = false
     @FocusState private var titleFocused: Bool
 
-    init(model: TasksModel, session: Session, onCreated: @escaping (TaskRow) -> Void) {
+    init(model: TasksModel, session: Session, to agent: AgentRow? = nil, from start: TaskStart? = nil, onCreated: @escaping (TaskRow) async -> Void) {
         self.model = model
         self.session = session
+        self.agent = agent
+        self.start = start
         self.onCreated = onCreated
-        _companyId = State(initialValue: session.companies.first?.id ?? "")
+        _title = State(initialValue: start?.title ?? "")
+        _details = State(initialValue: start?.details ?? "")
+        _companyId = State(initialValue: agent?.company.id ?? start?.company.id ?? session.companies.first?.id ?? "")
+        _agentId = State(initialValue: agent?.agent.id ?? start?.agent?.id ?? "")
     }
 
     private var company: Company? { session.companies.first { $0.id == companyId } }
-    private var agents: [Agent] { model.agents.first { $0.company.id == companyId }?.agents ?? [] }
+    /// The server refuses work for an agent that still waits for approval.
+    private var agents: [Agent] {
+        (model.agents.first { $0.company.id == companyId }?.agents ?? [agent?.agent ?? start?.agent].compactMap(\.self)).filter { $0.status != "pending_approval" }
+    }
+
+    private var unsaved: Bool { CancelButton.typed(title == start?.title ? "" : title, details == start?.details ? "" : details) }
+
+    private var whatHappens: String {
+        if agentId.isEmpty { return "It waits in the list until someone takes it." }
+        return agents.first { $0.id == agentId }?.status == "paused" ? "The agent is paused. It starts once you resume it." : "The agent starts on it right away."
+    }
 
     var body: some View {
         NavigationStack {
@@ -715,7 +970,7 @@ struct NewTaskSheet: View {
                         .font(GS.font(.body))
                         .lineLimit(3 ... 8)
                 }
-                if session.companies.count > 1 {
+                if session.companies.count > 1, agent == nil, start == nil {
                     SettingsSection("Company") {
                         SettingsPicker("Company", selection: $companyId) {
                             ForEach(session.companies) { Text($0.name).tag($0.id) }
@@ -729,16 +984,17 @@ struct NewTaskSheet: View {
                             .foregroundStyle(GS.destructive)
                     }
                 }
+                if choicesMissing { ChoicesMissing { await loadChoices() } }
                 SettingsSection {
                     SettingsPicker("Give to", selection: $agentId) {
                         Text("Nobody yet").tag("")
                         ForEach(agents) { Text($0.name).tag($0.id) }
                     }
                 } footer: {
-                    Text(agentId.isEmpty ? "It waits in the list until someone takes it." : "The agent starts on it right away.")
+                    Text(whatHappens)
                 }
                 SettingsSection {
-                    SettingsPicker("Priority", selection: $priority) {
+                    SettingsPicker("Priority", selection: $priority, current: priority.capitalized) {
                         ForEach(TaskItem.priorityOrder, id: \.self) { priority in
                             Label(priority.capitalized, systemImage: TaskItem.prioritySymbol(priority)).tag(priority)
                         }
@@ -754,9 +1010,7 @@ struct NewTaskSheet: View {
             .navigationTitle("New task")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(unsaved: unsaved) }
                 ToolbarItem(placement: .confirmationAction) {
                     if saving {
                         ProgressView()
@@ -766,15 +1020,23 @@ struct NewTaskSheet: View {
                     }
                 }
             }
-            .onAppear { titleFocused = true }
-            .onChange(of: companyId) { agentId = ""; projectId = "" }
-            .task(id: companyId) {
-                guard let company else { return }
-                await model.loadAgents(for: company)
-                projects = ((try? await session.client.wsProjects(companyId: company.id)) ?? []).filter { $0.archivedAt == nil }
-            }
+            // Filled in already: the whole form shows, no keyboard over it.
+            .onAppear { titleFocused = title.isEmpty }
+            .onChange(of: companyId) { agentId = ""; projectId = ""; projects = [] }
+            .task(id: companyId) { await loadChoices() }
         }
         .presentationDetents([.large])
+        .interactiveDismissDisabled(unsaved || saving)
+    }
+
+    private func loadChoices() async {
+        guard let company else { return }
+        async let team = model.loadAgents(for: company)
+        let projects = await choices { try await session.client.wsProjects(companyId: company.id) }
+        let arrived = await team && projects != nil
+        guard !Task.isCancelled else { return }
+        if let projects { self.projects = projects.filter { $0.archivedAt == nil } }
+        choicesMissing = !arrived
     }
 
     private func create() async {
@@ -789,7 +1051,7 @@ struct NewTaskSheet: View {
             priority: priority,
             projectId: projectId.isEmpty ? nil : projectId
         ) {
-            onCreated(row)
+            await onCreated(row)
         } else {
             // Keep the sheet and what was typed; say why here.
             failure = model.actionError ?? "Could not create the task."

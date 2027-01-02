@@ -124,13 +124,24 @@ try {
     $row.latestCheckIn.checkIn.platform.os -eq "windows"
   } 240
   Check $seen "the install checked in with the hub as a Windows install (check-in v4)"
+  # The hub is not needed past here. Stopped now, it cannot be left running if
+  # this script ends early during the uninstall (GRE-10371).
+  Stop-Tree $hubProc.Id
+  $hubProc = $null
 
-  # 4. Uninstall: the tasks go, the data stays.
+  # 4. Uninstall: the tasks go, the data stays. unins000.exe copies itself to
+  # TEMP, starts that copy and exits at once, so its exit is not the end of the
+  # uninstall: gsam.ps1 uninstall (stop, then the tasks) is still to run. The
+  # copy deletes unins000.exe as its last step, so wait for that (GRE-10371).
   $uninstaller = Get-ChildItem $appHome -Filter "unins*.exe" | Select-Object -First 1
   if ($uninstaller) {
-    $u = Start-Process -FilePath $uninstaller.FullName -PassThru -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+    $u = Start-Process -FilePath $uninstaller.FullName -PassThru -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=""$work\uninstall.log"""
     $null = $u.Handle; $null = $u.WaitForExit(10 * 60 * 1000)
+    $gone = WaitFor { -not (Test-Path $uninstaller.FullName) } 600
+    Check $gone "the uninstaller finished within 10 minutes"
   }
+  # Inno ignores how gsam.ps1 uninstall ends, so a step that died early looked finished (GRE-10571).
+  Check ("$(Get-Content (Join-Path $appHome 'setup.log') -Raw -ErrorAction SilentlyContinue)" -match "uninstall: done") "gsam.ps1 uninstall ran to its end"
   Check (-not (Get-ScheduledTask -TaskName "co.greatstone.gsam" -ErrorAction SilentlyContinue)) "the uninstaller removed the scheduled tasks"
   Check (Test-Path (Join-Path $inst "fleet\spoke.json")) "the uninstaller kept the data folder"
   Check (-not (WaitFor { (Health 3479).status } 15)) "GSAM stopped with the uninstall"
@@ -142,7 +153,7 @@ try {
   # Every log, for the job to keep (the standard user may write in the checkout).
   $keep = Join-Path $repo "installer-logs"
   New-Item -ItemType Directory -Force -Path $keep | Out-Null
-  $logs = @("$work\install.log", "$env:LOCALAPPDATA\GSAM\setup.log", "$env:USERPROFILE\GSAM-data\gsam.log") + @(Get-ChildItem "$work\hub-*.log" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+  $logs = @("$work\install.log", "$work\uninstall.log", "$env:LOCALAPPDATA\GSAM\setup.log", "$env:USERPROFILE\GSAM-data\gsam.log") + @(Get-ChildItem "$work\hub-*.log" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
   foreach ($f in $logs) {
     if (Test-Path $f) { Copy-Item $f (Join-Path $keep (Split-Path $f -Leaf)) -Force }
   }

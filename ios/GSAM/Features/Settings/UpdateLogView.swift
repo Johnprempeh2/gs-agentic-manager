@@ -76,8 +76,7 @@ struct UpdateLogRow: View {
                     Button("Try it") { onTry(link) }
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.primary)
-                        .buttonStyle(.borderless)
-                        .frame(minHeight: 44)
+                        .buttonStyle(.gsTap)
                         .accessibilityLabel("Try \(build.headline)")
                 }
             }

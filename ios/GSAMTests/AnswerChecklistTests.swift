@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import GSAM
 
 /// APP-17: Answer opens a native checklist of the card's asks, not the chat.
@@ -51,6 +52,47 @@ import Testing
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
+    // MARK: The document it is about
+
+    @Test func aPlanToApproveCanBeReadFromItsApproval() async throws {
+        func ask(_ target: String) throws -> AgentQuestionSet {
+            let json = #"{"id":"p","kind":"request_checkbox_confirmation","status":"pending","payload":{"version":1,"prompt":"Approve this plan","options":[{"id":"a","label":"A"}],"target":\#(target)}}"#
+            return try GSAMClient.decoder.decode(AgentQuestionSet.self, from: Data(json.utf8))
+        }
+        let plan = try #require(AnswerDocument(try ask(#"{"type":"issue_document","key":"plan","revisionId":"r1","label":"Plan v2"}"#), issueId: "i1"))
+        #expect(plan.title == "Read the plan")
+        #expect(plan.issueId == "i1")
+        let brief = try #require(AnswerDocument(try ask(#"{"type":"issue_document","issueId":"i9","key":"brief","label":"Launch brief"}"#), issueId: "i1"))
+        #expect(brief.title == "Read Launch brief")
+        #expect(brief.issueId == "i9")
+        // A connection to approve is not a document.
+        #expect(AnswerDocument(try ask(#"{"type":"custom","key":"connection:gmail","label":"Gmail"}"#), issueId: "i1") == nil)
+
+        transport.on("GET /api/issues/i1/documents/plan", json: #"{"id":"d1","key":"plan","title":"Launch","body":"Go"}"#)
+        #expect(try await client().taskDocument(issueId: plan.issueId, key: plan.key).body == "Go")
+    }
+
+    /// The card stays in plain words and names one saved version of a document with the exact change.
+    @Test func theExactChangeIsTheVersionTheCardNames() async throws {
+        func ask(_ extra: String) throws -> AgentQuestionSet {
+            let json = #"{"id":"p","kind":"request_confirmation","status":"pending","payload":{"version":1,"prompt":"Change the rule?"\#(extra)}}"#
+            return try GSAMClient.decoder.decode(AgentQuestionSet.self, from: Data(json.utf8))
+        }
+        let change = try #require(AnswerDocument(exactChangeIn: try ask(#","proofDocument":{"key":"exact-change","revisionId":"r1"}"#), issueId: "i1"))
+        #expect(change.title == "Open the exact change")
+        #expect(change.issueId == "i1")
+        #expect(change.revisionId == "r1")
+        // Without one, a card looks as it did.
+        #expect(AnswerDocument(exactChangeIn: try ask(""), issueId: "i1") == nil)
+        #expect(AnswerDocument(exactChangeIn: try ask(#","proofDocument":null"#), issueId: "i1") == nil)
+
+        // Edited since: still the version the card names. Gone: nothing, and never the newest.
+        transport.on("GET /api/issues/i1/documents/exact-change/revisions", json: #"[{"id":"r2","body":"Later"},{"id":"r1","body":"Approved"}]"#)
+        #expect(try await client().taskDocumentText(issueId: "i1", key: "exact-change", revisionId: "r1") == "Approved")
+        #expect(try await client().taskDocumentText(issueId: "i1", key: "exact-change", revisionId: "r0") == nil)
+        #expect(!transport.sent.contains { $0.url?.path().hasSuffix("/documents/exact-change") == true })
+    }
+
     // MARK: Decoding
 
     @Test func decodesEveryKind() throws {
@@ -70,6 +112,9 @@ import Testing
         #expect(byId["int-d"]?.payload?.body == "Hello")
         #expect(byId["int-s"]?.payload?.steps?.first?.link?.label == "DNS")
         #expect(byId["int-s"]?.headline == "Add the DNS record")
+        // Neither is about a document.
+        #expect(AnswerDocument(try #require(byId["int-c"]), issueId: "i1") == nil)
+        #expect(AnswerDocument(try #require(byId["int-b"]), issueId: "i1") == nil)
         // Desk asks and answered ones are not answered here.
         #expect(all.filter(\.isAnswerableHere).map(\.id) == ["int-q", "int-c", "int-b", "int-t", "int-v", "int-d", "int-s"])
     }
@@ -81,6 +126,7 @@ import Testing
             let decision = try Self.decision(items: [Self.item("int", kind)])
             #expect(decision.card.answerRefs == [QuestionRef(issueId: "i1", interactionId: "int", kind: kind)])
             #expect(decision.card.primaryAction?.label == "Answer")
+            #expect(decision.card.swipeYes == nil)
             #expect(TriageStep.for(decision.card.primaryAction) == .ask(.answerQuestions))
         }
         // Only a kind the app does not know falls back, and says so.
@@ -119,10 +165,20 @@ import Testing
         #expect(transport.sent.last?.url?.path == "/api/issues/i1/interactions/int-v/verdicts")
         let verdicts = body(transport.sent.last)?["verdicts"] as? [[String: String]]
         #expect(verdicts == [["id": "i-1", "verdict": "approve"]])
+        try await client.answer(ref("int-v"), with: .verdicts([ItemVerdict(id: "i-1", verdict: "reject", reason: "Too long")]))
+        #expect(body(transport.sent.last)?["verdicts"] as? [[String: String]] == [["id": "i-1", "verdict": "reject", "reason": "Too long"]])
 
         try await client.answer(ref("int-q"), with: .questions([QuestionAnswer(questionId: "q1", optionIds: ["y"])]))
         #expect(transport.sent.last?.url?.path == "/api/issues/i1/interactions/int-q/respond")
         #expect(transport.sent.allSatisfy { $0.httpMethod == "POST" })
+    }
+
+    /// As the server checks: a reject needs a reason unless the agent says otherwise.
+    @Test func aRejectNeedsAReasonUnlessTheAgentSaysOtherwise() {
+        var payload = AgentQuestionSet.Payload()
+        #expect(payload.needsReason("reject") && !payload.needsReason("approve") && !payload.needsReason(nil))
+        payload.requireReasonOn = ["defer"]
+        #expect(!payload.needsReason("reject") && payload.needsReason("defer"))
     }
 
     @Test func childTasksNeedTheirParent() {
@@ -233,7 +289,7 @@ import Testing
         locked.isUnlocked = { false }
         await locked.load()
         #expect(locked.send(.accept(), for: locked.items[0], label: "Ship") == nil)
-        #expect(locked.error == "Unlock your iPhone to answer.")
+        #expect(locked.error == "Unlock your \(UIDevice.current.model) to answer.")
 
         let noToken = AnswerChecklistModel(decision: decision, client: client(token: nil), authenticator: FakeAuthenticator(.approved))
         noToken.isUnlocked = { true }

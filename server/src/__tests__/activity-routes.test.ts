@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockActivityService = vi.hoisted(() => ({
   list: vi.fn(),
+  forUser: vi.fn(),
   forIssue: vi.fn(),
   runsForIssue: vi.fn(),
   issuesForRun: vi.fn(),
@@ -222,6 +223,36 @@ describe.sequential("activity routes", () => {
       since: undefined,
       limit: 100,
     });
+  });
+
+  it("lists updates for the signed-in person only", async () => {
+    mockActivityService.forUser.mockResolvedValue([{ id: "a1" }]);
+
+    const app = await createApp();
+    const res = await requestApp(app, (baseUrl) =>
+      request(baseUrl).get("/api/companies/company-1/activity/mine?limit=20&since=2026-12-01T00:00:00Z&userId=someone-else"),
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual([{ id: "a1" }]);
+    expect(mockActivityService.forUser).toHaveBeenCalledWith({
+      companyId: "company-1",
+      userId: "user-1",
+      since: new Date("2026-12-01T00:00:00Z"),
+      limit: 20,
+    });
+  });
+
+  it("keeps a person's updates from agents, other companies and bad queries", async () => {
+    const asAgent = await requestApp(await createApp({ type: "agent", agentId: "agent-1", companyId: "company-1", source: "agent_key" }), (baseUrl) =>
+      request(baseUrl).get("/api/companies/company-1/activity/mine"));
+    expect(asAgent.status).toBe(403);
+    const app = await createApp();
+    const elsewhere = await requestApp(app, (baseUrl) => request(baseUrl).get("/api/companies/company-2/activity/mine"));
+    expect(elsewhere.status).toBe(403);
+    const tooMany = await requestApp(app, (baseUrl) => request(baseUrl).get("/api/companies/company-1/activity/mine?limit=500"));
+    expect(tooMany.status).toBe(400);
+    expect(mockActivityService.forUser).not.toHaveBeenCalled();
   });
 
   it("rejects malformed agentId filters on company activity lists", async () => {

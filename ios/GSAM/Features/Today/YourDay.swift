@@ -75,6 +75,8 @@ final class YourDayModel: FreshLoading {
     @ObservationIgnored var freshness = Freshness()
     private(set) var lines: [DayLine] = []
     private(set) var doneCount = 0
+    /// What is due today or late and has no line of its own.
+    private(set) var moreDue = 0
     private(set) var loaded = false
     @ObservationIgnored private let session: Session
     @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
@@ -107,6 +109,7 @@ final class YourDayModel: FreshLoading {
         let ordered = session.companies.compactMap { company in all.first { $0.0.id == company.id } }
         lines = ordered.flatMap { Self.lines(for: $0.1, company: $0.0, today: today) }
         doneCount = ordered.reduce(0) { $0 + $1.1.finished.count }
+        moreDue = ordered.reduce(0) { $0 + $1.1.dueToday.count } - lines.count { [.due, .late].contains($0.kind) }
         loaded = true
         freshness.mark()
     }
@@ -126,8 +129,8 @@ final class YourDayModel: FreshLoading {
         }
         for item in summary.dueToday.items.prefix(3) {
             let late = (item.dueDate ?? today) < today
-            lines.append(DayLine(id: "due-\(item.id)", kind: late ? .late : .due, title: item.title,
-                                 detail: late ? "Late" : "Due today", href: href(item)))
+            lines.append(DayLine(id: "due-\(item.id)", kind: late ? .late : .due, title: item.title.withoutReference(like: item.identifier),
+                                 detail: late ? "Was due \(WSDay.label(item.dueDate) ?? "earlier")" : "Due today", href: href(item)))
         }
         for item in (summary.dealNextSteps?.items ?? []).prefix(2) {
             lines.append(DayLine(id: "step-\(item.id)", kind: .dealStep, title: item.title, detail: "Deal next step due", href: href(item)))
@@ -138,7 +141,7 @@ final class YourDayModel: FreshLoading {
                                  href: "\(prefix)/pipelines/\(deal.pipelineId)/cases/\(deal.id)"))
         }
         for item in summary.finished.items.prefix(3) {
-            lines.append(DayLine(id: "done-\(item.id)", kind: .done, title: item.title, detail: "Done", href: href(item)))
+            lines.append(DayLine(id: "done-\(item.id)", kind: .done, title: item.title.withoutReference(like: item.identifier), detail: "Done", href: href(item)))
         }
         return lines
     }
@@ -152,6 +155,8 @@ final class YourDayModel: FreshLoading {
 struct YourDayCard: View {
     let model: YourDayModel
     let onOpen: (String) -> Void
+    /// Opens the tasks that have a due date.
+    let onDue: () -> Void
     @State private var expanded = false
 
     var body: some View {
@@ -174,6 +179,13 @@ struct YourDayCard: View {
                     .font(GS.font(.subheadline, .semibold))
                     .foregroundStyle(GS.primary)
                     .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                if model.moreDue > 0 {
+                    Divider().overlay(GS.border)
+                    Button("\(model.moreDue) more \(model.moreDue == 1 ? "task is" : "tasks are") due", action: onDue)
+                        .font(GS.font(.subheadline, .semibold))
+                        .foregroundStyle(GS.primary)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                 }
             }
             .padding(.vertical, 4)

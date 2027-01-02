@@ -479,6 +479,7 @@ import {
   createIntelligenceRecommendationSchema,
   createIntelligenceRecommendationTaskSchema,
   createOrganisationContactSchema,
+  createOrganisationTimelineEntrySchema,
   createOrganisationSchema,
   createPipelineFieldSchema,
   createWebsitePropertySchema,
@@ -597,6 +598,7 @@ import {
   createProjectLinkSchema,
   updateCaseContactSchema,
 } from "./pipelines-schemas.js";
+import { wakeClaudeChatSchema } from "./claude-wake.js";
 
 type JsonSchema = Record<string, unknown>;
 type OpenApiResponse = Record<string, unknown>;
@@ -4307,6 +4309,23 @@ registry.registerPath({
   summary: "What reviewed decisions say about a person's judgement: hit rate, calibration, categories, lessons and advice",
   request: { query: z.object({ userId: z.string().optional() }) },
   responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/agents/me/claude-chats/status",
+  tags: ["agents"],
+  summary: "Whether this server can wake a Claude chat (a Claude scheduled task's fire URL and token are set)",
+  responses: { 200: r.ok(), 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/agents/me/claude-chats",
+  tags: ["agents"],
+  summary: "Wake a new Claude chat with a brief, through the owner's Claude scheduled task; returns the chat's claude.ai link",
+  request: { body: { content: { "application/json": { schema: wakeClaudeChatSchema } } } },
+  responses: { 201: r.ok(), 401: r.unauthorized, 409: r.conflict, 422: r.unprocessable, 429: r.ok(), 502: r.ok() },
 });
 
 registry.registerPath({
@@ -8586,6 +8605,21 @@ registry.registerPath({
 
 registry.registerPath({
   method: "get",
+  path: "/api/companies/{companyId}/activity/mine",
+  tags: ["activity"],
+  summary: "List what others did on the signed-in person's own tasks",
+  request: {
+    params: z.object({ companyId: z.string() }),
+    query: z.object({
+      since: z.string().datetime().optional(),
+      limit: z.coerce.number().int().min(1).max(200).optional(),
+    }),
+  },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
   path: "/api/companies/{companyId}/audit/agent-actions",
   tags: ["activity"],
   summary: "List agent action audit entries",
@@ -8864,6 +8898,18 @@ registry.registerPath({
   summary: "This week at the company: finished work by agent, stuck tasks, pipeline moves, what needs the caller and spend by agent",
   request: { params: z.object({ companyId: z.string() }) },
   responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/year-report",
+  tags: ["inbox"],
+  summary: "A calendar year (UTC) in totals: finished work by month and agent, the caller's decisions, deals won and lost, and spend",
+  request: {
+    params: z.object({ companyId: z.string() }),
+    query: z.object({ year: z.coerce.number().int().min(2000).optional() }),
+  },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
 });
 
 registry.registerPath({
@@ -11031,7 +11077,7 @@ registry.registerPath({
   tags: ["issues"],
   summary: "Edit a queued issue comment",
   request: {
-    params: z.object({ id: z.string(), commentId: z.string() }),
+    params: z.object({ id: z.string(), commentId: z.string().uuid() }),
     body: jsonBody(
       z.object({
         queueId: z.string().min(1),
@@ -11079,7 +11125,7 @@ registry.registerPath({
   tags: ["issues"],
   summary: "Delete a queued issue comment",
   request: {
-    params: z.object({ id: z.string(), commentId: z.string() }),
+    params: z.object({ id: z.string(), commentId: z.string().uuid() }),
     body: jsonBody(
       z.object({
         queueId: z.string().min(1),
@@ -11107,7 +11153,7 @@ registry.registerPath({
       z.object({
         queueId: z.string().min(1),
         revision: z.string().min(1),
-        targetRunId: z.string().min(1),
+        targetRunId: z.string().uuid().nullable(),
       }),
     ),
   },
@@ -11127,12 +11173,12 @@ registry.registerPath({
   tags: ["issues"],
   summary: "Steer a queued issue comment into the active native run",
   request: {
-    params: z.object({ id: z.string(), commentId: z.string() }),
+    params: z.object({ id: z.string(), commentId: z.string().uuid() }),
     body: jsonBody(
       z.object({
         queueId: z.string().min(1),
         revision: z.string().min(1),
-        targetRunId: z.string().min(1),
+        targetRunId: z.string().uuid(),
       }),
     ),
   },
@@ -16774,6 +16820,23 @@ registerCurrentRoute({
   path: "/api/companies/{companyId}/organisations/{organisationId}/contacts/{contactId}/archive",
   tags: ["organisations"],
   summary: "Archive an organisation's contact (Work cases)",
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registerCurrentRoute({
+  method: "post",
+  path: "/api/companies/{companyId}/organisations/{organisationId}/timeline",
+  tags: ["organisations"],
+  summary: "Write a call, meeting or note on an organisation's timeline (Work cases)",
+  body: createOrganisationTimelineEntrySchema,
+  responses: { 201: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
+});
+
+registerCurrentRoute({
+  method: "delete",
+  path: "/api/companies/{companyId}/organisations/{organisationId}/timeline/{entryId}",
+  tags: ["organisations"],
+  summary: "Remove a timeline entry written in GSAM; entries from a CRM import stay (Work cases)",
   responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
 });
 

@@ -29,6 +29,16 @@ struct HomeView: View {
             case .projects: "folder"
             }
         }
+
+        var link: DeepLink {
+            switch self {
+            case .today: .today
+            case .messages: .messages
+            case .needsYou: .decisions
+            case .calendar: .calendar
+            case .projects: .projects
+            }
+        }
     }
 
     /// Where a link lands: a tab and, in Projects, a segment (and Tasks' segment).
@@ -46,8 +56,9 @@ struct HomeView: View {
         case .inbox: Route(tab: .projects, projects: .myTasks, tasks: .updates)
         case .projects, .project: Route(tab: .projects, projects: .projects)
         case .decisions, .decision: Route(tab: .needsYou)
-        case .messages, .agent, .chat: Route(tab: .messages)
-        case .today, .briefing, .week: Route(tab: .today)
+        case .messages, .newMessage, .agent, .chat: Route(tab: .messages)
+        case .search: Route(tab: current)
+        case .today, .briefing, .intelligence, .week: Route(tab: .today)
         case .calendar: Route(tab: .calendar)
         case let .open(href): href.contains("/projects/") ? Route(tab: .projects, projects: .projects) : Route(tab: current)
         }
@@ -68,6 +79,7 @@ struct HomeView: View {
     @State private var inbox: InboxModel
     /// A GSAM screen asked for from outside (a notification, a widget).
     @State private var link: AppLink?
+    @State private var searches = false
     /// Tabs opened so far. The others stay empty until first opened, so
     /// launch builds only the tab on screen, not Calendar and Projects too.
     @State private var opened: Set<Tab> = []
@@ -98,18 +110,26 @@ struct HomeView: View {
         #if DEBUG
         let _ = LaunchProbe.homeBody()
         #endif
+        // A tab bar on iPhone; on iPad the same tabs can open as a sidebar.
         TabView(selection: $tab) {
+            // SwiftUI.Tab (not .tabItem) so the iPad sidebar lists the same
+            // five destinations, in order, with the same badges.
             ForEach(Tab.allCases) { tab in
-                Group {
+                SwiftUI.Tab(value: tab) {
                     if opened.contains(tab) || tab == self.tab { screen(tab) } else { Color.clear }
+                } label: {
+                    Label(tab.title, systemImage: tab.symbol).environment(\.symbolVariants, .none)
                 }
-                    .tabItem { Label(tab.title, systemImage: tab.symbol).environment(\.symbolVariants, .none) }
-                    .badge(badge(tab))
-                    .tag(tab)
+                .badge(badge(tab))
             }
         }
+        .tabViewStyle(.sidebarAdaptable)
+        // Outline tab icons from the first frame, as on the website (explicit
+        // ".fill" names inside screens are unaffected).
+        .environment(\.symbolVariants, .none)
         .tint(GS.primary)
         .gsMinimizesTabBar()
+        .gsMiniPlayer(open: openPlaying)
         .sensoryFeedback(.selection, trigger: tab)
         .onChange(of: tab, initial: true) { opened.insert(tab) }
         .onChange(of: NotificationRouter.shared.openDecisions) { tab = .needsYou }
@@ -119,19 +139,47 @@ struct HomeView: View {
         }
         .onChange(of: decisions.count) { WidgetBridge.refresh() }
         .onChange(of: NotificationRouter.shared.decided) { Task { await decisions.load() } }
-        .task { WidgetBridge.publish(server: session.client.baseURL, token: session.client.token) }
-        .task { await Spotlight.indexProjects(session) }
+        .onChange(of: NotificationRouter.shared.teamChanged) {
+            Task {
+                async let a: Void = agents.load()
+                async let m: Void = messages.load()
+                _ = await (a, m)
+            }
+        }
+        .task {
+            WidgetBridge.publish(server: session.client.baseURL, token: session.isSample ? nil : session.client.token)
+            #if DEBUG
+            await DemoAlert.post()
+            #endif
+        }
+        // The tab bar's counts. Today asks for the same and shares the answers, but an alert or a link opens elsewhere.
+        .task {
+            async let d: Void = decisions.loadIfStale()
+            async let i: Void = inbox.loadIfStale()
+            async let m: Void = messages.loadIfStale()
+            _ = await (d, i, m)
+        }
+        .task {
+            await messages.loadPeople()
+            Spotlight.replace(.pages, with: Spotlight.pages)
+            await Spotlight.indexProjects(session)
+            await Spotlight.indexClients(session)
+        }
         // A link or quick action, including one that came in while signing in (RootView takes the URLs).
         // Held while locked, and opened after Unlock.
         .onChange(of: NotificationRouter.shared.pendingLink, initial: true) { openPendingLink() }
+        // Already signed in: an address link must not wait for the next sign-out.
+        .onChange(of: NotificationRouter.shared.offeredServer, initial: true) { NotificationRouter.shared.offeredServer = nil }
         .onChange(of: AppLock.shared.isLocked) { openPendingLink() }
         // A GSAM result tapped in iPhone search: its id is the same link.
         .onContinueUserActivity(CSSearchableItemActionType) { activity in
-            if let link = Spotlight.link(from: activity) { NotificationRouter.shared.pendingLink = link }
+            if let link = Spotlight.link(from: activity) { NotificationRouter.shared.openFromOutside(link) }
         }
         .appLink($link, session: session, onSessionEnded: { store.sessionEnded() })
+        .fullScreenCover(isPresented: $searches) { search }
         // Back from the background: what was decided or said elsewhere shows at once.
         .onChange(of: phase) { _, new in if new == .active { Task { await refresh() } } }
+        .task(id: phase) { if phase == .active { await MeetingReminder.sync() } }
         // While open, the counts that matter stay current.
         .task(id: phase) {
             while phase == .active {
@@ -150,7 +198,22 @@ struct HomeView: View {
         ))
     }
 
+    private var search: some View {
+        SearchView(agents: agents, decisions: decisions, messages: messages, tasks: tasks, session: session,
+                   onSessionEnded: { store.sessionEnded() })
+            .askAboutHost(session: session, messages: messages, onSessionEnded: { store.sessionEnded() })
+    }
+
     private func openPendingLink() {
+        guard link != nil || searches else { return openNow() }
+        // A page Home showed clears `link` or `searches` once it has closed, and would clear the new one with it.
+        Task {
+            for _ in 0..<30 where link != nil || searches { try? await Task.sleep(for: .milliseconds(50)) }
+            openNow()
+        }
+    }
+
+    private func openNow() {
         if let link = NotificationRouter.shared.takeLink(locked: AppLock.shared.isLocked) { open(link) }
     }
 
@@ -168,7 +231,7 @@ struct HomeView: View {
                 DecisionsView(model: decisions, session: session, tasks: tasks)
             }
         case .calendar:
-            CalendarTab(session: session, agents: agents)
+            CalendarTab(session: session, agents: agents, isCovered: link != nil)
         case .projects:
             ProjectsHome(segment: $projectsSegment, tasksSection: $tasksSection, tasksToken: tasksToken,
                          tasks: tasks, inbox: inbox, session: session, onSessionEnded: { store.sessionEnded() })
@@ -198,15 +261,30 @@ struct HomeView: View {
         _ = await (d, i, m)
     }
 
+    /// Where what is being read came from; an agent's answer has no page.
+    private var openPlaying: (() -> Void)? {
+        switch BriefingPlayer.shared.title {
+        case BriefingPlayer.briefingTitle: { tab = .today }
+        case let title where title.hasPrefix(BriefingPlayer.newsTitle): { open(.intelligence) }
+        default: nil
+        }
+    }
+
     private func open(_ deepLink: DeepLink) {
         apply(Self.route(deepLink, from: tab))
         switch deepLink {
         case .briefing:
             BriefingPlayer.shared.start(client: session.client)
+        case .intelligence:
+            NotificationRouter.shared.opensIntelligence = true
         case .week:
             WeekRecapLauncher.shared.isPresented = true
         case .newTask:
             tasks.opensNewTask = true
+        case .newMessage:
+            messages.opensNewMessage = true
+        case .search:
+            searches = true
         case let .decision(id):
             NotificationRouter.shared.openCardId = id
         case let .project(id):
@@ -228,153 +306,6 @@ struct HomeView: View {
         if let section = route.tasks {
             tasksSection = section
             tasksToken += 1
-        }
-    }
-
-    private func issuePath(company: Company, issue: IssueRef) -> String? {
-        guard let prefix = company.issuePrefix, let identifier = issue.identifier else { return nil }
-        return "/\(prefix)/issues/\(identifier)"
-    }
-
-}
-
-struct AttentionRow: View {
-    let item: AttentionItem
-    let url: URL?
-
-    var body: some View {
-        RowLink(url: url) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline) {
-                    SeverityBadge(severity: item.severity)
-                    if let identifier = item.subject.identifier {
-                        Text(identifier)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(Color.secondary)
-                    }
-                    Spacer()
-                    Text(item.activityAt, format: .relative(presentation: .named))
-                        .font(.caption)
-                        .foregroundStyle(Color.secondary)
-                }
-                Text(item.subject.title ?? item.whyNow)
-                    .font(GS.font(.body, .semibold))
-                    .foregroundStyle(Color.primary)
-                if item.subject.title != nil {
-                    Text(item.whyNow)
-                        .font(GS.font(.subheadline))
-                        .foregroundStyle(Color.secondary)
-                        .lineLimit(3)
-                }
-            }
-            .padding(.vertical, 2)
-        }
-    }
-}
-
-struct BlockedRow: View {
-    let item: BlockedWorkItem
-    let url: URL?
-
-    var body: some View {
-        RowLink(url: url) {
-            VStack(alignment: .leading, spacing: 4) {
-                if let identifier = item.issue.identifier {
-                    Text(identifier)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(Color.secondary)
-                }
-                Text(item.issue.title)
-                    .font(GS.font(.body, .semibold))
-                    .foregroundStyle(Color.primary)
-                HStack(spacing: 4) {
-                    Image(systemName: ownerSymbol)
-                        .accessibilityHidden(true)
-                    Text(ownerText)
-                    if let since = item.waitingSince {
-                        Text("·").accessibilityHidden(true)
-                        Text("blocked \(since, format: .relative(presentation: .named))")
-                    }
-                }
-                .font(GS.font(.subheadline))
-                .foregroundStyle(Color.secondary)
-            }
-            .padding(.vertical, 2)
-        }
-    }
-
-    private var ownerText: String {
-        switch item.owner.type {
-        case .agent: "Waiting on an agent"
-        case .user: "Waiting on a person"
-        case .board: "Waiting on you"
-        case .nobody: "No one is named to act"
-        }
-    }
-
-    private var ownerSymbol: String {
-        switch item.owner.type {
-        case .agent: "cpu"
-        case .user: "person"
-        case .board: "person.crop.circle.badge.exclamationmark"
-        case .nobody: "questionmark.circle"
-        }
-    }
-}
-
-/// A row that opens its GSAM page in Safari, or plain text when it has none.
-/// A `Link` tints `.primary` and `.secondary`, so rows use `Color.primary` and `Color.secondary`.
-private struct RowLink<Content: View>: View {
-    let url: URL?
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        if let url {
-            Link(destination: url) { content }
-                .accessibilityElement(children: .combine)
-                .accessibilityHint("Opens in GSAM")
-        } else {
-            content
-                .accessibilityElement(children: .combine)
-        }
-    }
-}
-
-struct SeverityBadge: View {
-    let severity: AttentionItem.Severity
-
-    var body: some View {
-        // Words and a symbol, not colour alone.
-        Label(text, systemImage: symbol)
-            .font(GS.font(.caption, .semibold))
-            .foregroundStyle(color)
-            .labelStyle(.titleAndIcon)
-            .accessibilityLabel("\(text) priority")
-    }
-
-    private var text: String {
-        switch severity {
-        case .critical: "Critical"
-        case .high: "High"
-        case .medium: "Medium"
-        case .low: "Low"
-        }
-    }
-
-    private var symbol: String {
-        switch severity {
-        case .critical: "exclamationmark.octagon.fill"
-        case .high: "exclamationmark.triangle.fill"
-        case .medium: "circle.fill"
-        case .low: "circle"
-        }
-    }
-
-    private var color: Color {
-        switch severity {
-        case .critical, .high: GS.destructive
-        case .medium: GS.primary
-        case .low: GS.mutedForeground
         }
     }
 }

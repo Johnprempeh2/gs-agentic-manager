@@ -7,13 +7,23 @@ struct ChatDecisionCardView: View {
     let decision: CompanyDecision
     let model: ChatActionsModel
     @State private var isExpanded = false
+    @State private var askAlerts = false
 
     var body: some View {
         Group {
             if let receipt = model.receipt(for: decision) {
-                ChatDecisionReceipt(title: decision.card.title, receipt: receipt,
-                                    onUndo: model.isHeld(decision) ? { model.undo() } : nil)
-                    .gsTransition(.opacity.combined(with: .scale(scale: 0.96)))
+                VStack(spacing: GS.Space.m) {
+                    // An answer names the question: several on one task would all read the same.
+                    ChatDecisionReceipt(title: receipt.verb == "answered" ? decision.card.decision : decision.card.title, receipt: receipt,
+                                        onUndo: model.isHeld(decision) ? { model.undo() } : nil)
+                    // The agent works now: the moment an alert is worth having.
+                    if askAlerts, model.isLatestAnswer(decision) {
+                        AlertsPrompt(title: "Know when \(decision.card.waiting?.name ?? "your agent") needs you",
+                                     message: "You can close the app while it works.") { askAlerts = false }
+                    }
+                }
+                .task { askAlerts = await FirstRun.alertStatus() == .notDetermined }
+                .gsTransition(.opacity.combined(with: .scale(scale: 0.96)))
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     // The card shows its own pictures and files.
@@ -53,7 +63,7 @@ struct ChatDecisionReceipt: View {
                 Button("Undo", action: onUndo)
                     .font(GS.font(.footnote, .bold))
                     .foregroundStyle(GS.primary)
-                    .frame(minWidth: 44, minHeight: 44)
+                    .buttonStyle(.gsTap(minWidth: GS.Size.control))
             }
         }
         .padding(.horizontal, 14)
@@ -70,12 +80,8 @@ struct ChatDecisionReceipt: View {
 struct ChatLinkCardView: View {
     let link: ChatLink
     let onOpen: () -> Void
-    @Environment(\.gsamClient) private var client
-    /// The task's title, once the session's cache has it.
-    @State private var known: TaskTitles.Entry?
 
     var body: some View {
-        let shown = link.shown(known ?? link.taskRef.flatMap { client?.taskTitles.entry($0) })
         Button(action: onOpen) {
             HStack(spacing: 12) {
                 Image(systemName: link.symbol)
@@ -84,16 +90,14 @@ struct ChatLinkCardView: View {
                     .frame(width: 36, height: 36)
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(GS.limeWash))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(shown.title)
+                    Text(link.title)
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.foreground)
                         .lineLimit(1)
-                    if !shown.subtitle.isEmpty {
-                        Text(shown.subtitle)
-                            .font(GS.font(.caption))
-                            .foregroundStyle(GS.mutedForeground)
-                            .lineLimit(1)
-                    }
+                    Text(link.subtitle)
+                        .font(GS.font(.caption))
+                        .foregroundStyle(GS.mutedForeground)
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
@@ -109,13 +113,9 @@ struct ChatLinkCardView: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(shown.subtitle.isEmpty ? shown.title : "\(shown.title), \(shown.subtitle)")
+        .accessibilityLabel("\(link.title), \(link.subtitle)")
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Opens in GSAM")
-        .task(id: link.taskRef) {
-            guard let ref = link.taskRef, let client else { return }
-            known = await client.taskTitles([ref])[ref]
-        }
     }
 }
 

@@ -1,4 +1,5 @@
 import SwiftUI
+import TipKit
 
 /// Today: the one screen to open first. What needs John, who is working, what
 /// is stuck, and the money, in a thumb's reach. Everything opens in place.
@@ -31,10 +32,20 @@ struct TodayView: View {
     @State private var toast: String?
     /// A GSAM link from a decision, opened as an app screen.
     @State private var link: AppLink?
+    @Namespace private var zoom
     /// The server's summary of the day (due, done, deals, where you left off).
     @State private var day: YourDayModel?
     /// Today's headline from Intelligence, for a company that has it.
     @State private var intelligence: IntelligenceModel?
+    @State private var plan: PlanNoticeModel?
+    /// What the agents did since the person last looked.
+    @State private var away: AwayModel?
+    /// Open deals past their date, due soon or gone quiet.
+    @State private var deals: DealWatchModel?
+    /// Goals past their date, behind plan or due soon.
+    @State private var goals: GoalWatchModel?
+    @State private var lookBack: YearRecapModel?
+    @AppStorage("yearRecapPlayed") private var playedYear = 0
     @State private var showsTeamLive = false
     @Bindable private var week = WeekRecapLauncher.shared
     /// Search, open with what is typed in it first (the demo's "deck").
@@ -44,6 +55,8 @@ struct TodayView: View {
     @State private var showsNewProject = false
     /// John's open focus sessions ("Pick up where you left off"); made on first load, not in init.
     @State private var pickUp: PickUpModel?
+    /// Until the first load lands, what shows is from the last visit.
+    @State private var updating = true
     /// New focus session, open with what is typed in it first (the demo's goal).
     @State private var newSession: TypedRequest?
     /// "Your team today" open; read here, written only by its tap.
@@ -57,7 +70,7 @@ struct TodayView: View {
         #if DEBUG
         let _ = LaunchProbe.todayBody()
         #endif
-        NavigationStack(path: $path) {
+        GSStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: GS.Space.section) {
                     ForEach(TodaySection.blocks(TodaySection.order), id: \.self) { block in
@@ -72,21 +85,26 @@ struct TodayView: View {
                 .padding(.bottom, GS.Space.xxl)
             }
             .contentMargins(.bottom, GS.Space.xl, for: .scrollContent)
+            .gsReadableWidth()
             .scrollIndicators(.hidden)
             .gsScrollEdgeFade(page: GS.todayBackground)
             // Ask the lead agent, by the thumb; on this screen only, so it
             // never sits under a chat's own composer. A bar, not a plain
             // inset, so the content under it fades instead of showing through.
             .gsBottomBar {
-                AskLeadAccessory(messages: messages, session: session, onSessionEnded: onSessionEnded)
-                    .frame(minHeight: 48)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .gsGlass(cornerRadius: GS.Space.xl, interactive: true)
-                    .padding(.horizontal, GS.Space.margin)
-                    .padding(.bottom, GS.Space.s)
+                VStack(spacing: GS.Space.s) {
+                    TipView(GSTips.HoldToTalk()).gsTip()
+                    AskLeadAccessory(messages: messages, session: session, onSessionEnded: onSessionEnded)
+                        .frame(minHeight: 48)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .gsGlass(cornerRadius: GS.Space.xl, interactive: true)
+                }
+                .frame(maxWidth: Adaptive.readableWidth - 2 * GS.Space.margin)
+                .padding(.horizontal, GS.Space.margin)
+                .padding(.bottom, GS.Space.s)
             }
-            .background { AuroraBackground(vivid: true).overlay { TideWaves() } }
-            .refreshable {
+            .background { AuroraBackground(vivid: true).overlay { Backdrop() } }
+            .gsRefreshable {
                 session.client.agentsStore.clear()
                 await loadAll(force: true)
             }
@@ -112,13 +130,25 @@ struct TodayView: View {
             }
             .fullScreenCover(isPresented: $week.isPresented) {
                 WeekRecapView(session: session, messages: messages, onSessionEnded: onSessionEnded)
+                    .navigationTransition(.zoom(sourceID: "week", in: zoom))
+            }
+            .fullScreenCover(item: $week.year, onDismiss: { playedYear = lookBack?.stats?.year?.year ?? playedYear }) { stats in
+                WeekRecapView(session: session, messages: messages, year: stats, onSessionEnded: onSessionEnded)
+                    .navigationTransition(.zoom(sourceID: "year", in: zoom))
             }
             .fullScreenCover(item: $search) { request in
                 SearchView(agents: agents, decisions: decisions, messages: messages, tasks: tasks, session: session, onSessionEnded: onSessionEnded,
                            query: request.text, sessions: pickUp?.all ?? [])
+                    // Search covers Today, so it needs its own "Ask <lead>" sheet.
+                    .askAboutHost(session: session, messages: messages, onSessionEnded: onSessionEnded)
             }
             .fullScreenCover(isPresented: $showsTeamLive) {
                 TeamLiveView(agents: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: onSessionEnded)
+            }
+            .onChange(of: NotificationRouter.shared.opensIntelligence, initial: true) { _, opens in
+                guard opens else { return }
+                NotificationRouter.shared.opensIntelligence = false
+                path = NavigationPath([TodayRoute.workspace(.intelligence)])
             }
             .navigationDestination(for: TodayRoute.self) { route in
                 switch route {
@@ -126,6 +156,12 @@ struct TodayView: View {
                     AgentsView(model: agents, tasks: tasks, messages: messages, session: session, onSessionEnded: onSessionEnded, embedded: true)
                 case .blocked:
                     BlockedListView(model: blocked, session: session)
+                case .away:
+                    if let away { SinceLastVisitView(model: away) }
+                case .deals:
+                    if let deals { DealWatchView(model: deals) }
+                case .goals:
+                    if let goals { GoalWatchView(model: goals) }
                 case let .workspace(destination):
                     WorkspaceDestinationView(destination: destination, session: session, onSessionEnded: onSessionEnded)
                 }
@@ -208,6 +244,7 @@ struct TodayView: View {
         // Back from a step (the lead picker, Settings, iOS Settings): tick it off.
         .onChange(of: path.isEmpty) { _, empty in if empty { reloadFirstRun() } }
         .onChange(of: link == nil) { _, closed in if closed { reloadFirstRun() } }
+        .onChange(of: NotificationRouter.shared.teamChanged) { reloadFirstRun() }
         .onChange(of: scenePhase) { _, phase in if phase == .active { reloadFirstRun() } }
         .whatsNew()
     }
@@ -221,20 +258,31 @@ struct TodayView: View {
             // At accessibility sizes the tiles say it all; the sentence would fill the screen.
             if !typeSize.isAccessibilitySize { header }
         case .firstRun:
-            if let firstRun, firstRun.phase != .hidden {
+            if SampleCompany.isOpen {
+                SampleGuideCard(guide: .shared)
+            } else if let firstRun, firstRun.phase != .hidden {
                 FirstRunCard(model: firstRun) { perform($0) }
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
             }
         case .hero: heroCard
         case .decideNext: if hero != .decision { youreClear }
+        case .plan: if let plan { PlanNoticeCard(model: plan) { link = .settings("billing") } }
         case .pickUp: pickUpCard
-        case .briefing: if hero != .briefing { BriefingCard(session: session, agents: agents, compact: true) }
+        case .briefing: if hero != .briefing, !agents.noneYet { BriefingCard(session: session, agents: agents, compact: true) }
         // In the grouped card; `grouped(_:)` draws them.
+        case .away: awayRow
+        case .stuck: stuckRow
         case .team: teamRow
         case .tasks: yourTasks
         case .meetings: MeetingsCard(session: session, agents: agents) { go(.calendar) }
+        case .deals: WatchEntry(symbol: "briefcase", title: DealWatchView.title, summary: deals?.summary, route: TodayRoute.deals)
+        case .goals: WatchEntry(symbol: "target", title: GoalWatchView.title, summary: goals?.summary, route: TodayRoute.goals)
         case .intelligence: if let intelligence { IntelligenceRow(model: intelligence) }
-        case .week: WeekEntryCard { week.isPresented = true }
+        // Near the top until it has been played, then a row by the week's.
+        case .year: if playedYear != lookBack?.stats?.year?.year { yearCard(prominent: true) }
+        case .week:
+            if playedYear == lookBack?.stats?.year?.year { yearCard(prominent: false) }
+            WeekEntryCard { week.isPresented = true }.matchedTransitionSource(id: "week", in: zoom)
         // The Get started card asks for alerts itself.
         case .alerts: if askAlerts, firstRun?.phase != .steps { alertsPrompt }
         case .unread: unread
@@ -262,9 +310,53 @@ struct TodayView: View {
         }
     }
 
+    @ViewBuilder
+    private func yearCard(prominent: Bool) -> some View {
+        if let stats = lookBack?.stats {
+            WeekEntryCard(title: stats.title, detail: "Your year with your agents", prominent: prominent) { week.year = stats }
+                .matchedTransitionSource(id: "year", in: zoom)
+        }
+    }
+
+    /// There only when something was finished, asked or went wrong while the person was away.
+    @ViewBuilder
+    private var awayRow: some View {
+        if let away, let summary = away.summary {
+            NavigationLink(value: TodayRoute.away) {
+                TodayRow(symbol: "clock.arrow.circlepath", title: SinceLastVisitView.title, detail: summary) {
+                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(GS.mutedForeground).accessibilityHidden(true)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    /// There only while an agent is stopped on a problem: to its page, or to the team for more than one.
+    @ViewBuilder
+    private var stuckRow: some View {
+        let stuck = agents.stuck
+        if let line = TeamToday.stuckLine(stuck.map(\.agent.name)), let first = stuck.first {
+            Button { if stuck.count == 1 { path.append(first) } else { path.append(TodayRoute.agents) } } label: {
+                TodayRow(symbol: "exclamationmark.bubble", title: line.title, detail: line.detail) {
+                    Avatar(name: first.agent.name, imagePath: first.agent.avatarPath, size: GS.Size.icon)
+                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(GS.mutedForeground)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(line.title), \(line.detail)")
+            .accessibilityAddTraits(.isButton)
+        }
+    }
+
     /// The agents' side of the day in one line, opened in place on a tap.
     private var teamRow: some View {
-        let summary = TeamToday.summary(working: agents.workingCount, moved: TeamToday.movedToday(inbox), blocked: blocked.total)
+        let summary = switch agents.state {
+        case .loading: "Checking who is working"
+        case .failed: "Could not check your team"
+        case .loaded: TeamToday.summary(working: agents.workingCount, moved: TeamToday.movedToday(inbox), blocked: blocked.total)
+        }
         return Button {
             withAnimation(reduceMotion ? nil : .snappy) { teamOpen = TeamToday.toggle(teamOpen) }
         } label: {
@@ -304,7 +396,23 @@ struct TodayView: View {
         let intelligence = intelligence ?? IntelligenceModel(session: session, onSessionEnded: onSessionEnded)
         self.intelligence = intelligence
         async let i: Void = load(intelligence)
-        _ = await (a, b, c, d, e, f, g, h, i)
+        let plan = plan ?? PlanNoticeModel(session: session)
+        self.plan = plan
+        async let j: Void = load(plan)
+        let deals = deals ?? DealWatchModel(session: session, onSessionEnded: onSessionEnded)
+        self.deals = deals
+        async let k: Void = load(deals)
+        let away = away ?? AwayModel(session: session, onSessionEnded: onSessionEnded)
+        self.away = away
+        async let l: Void = load(away)
+        let lookBack = lookBack ?? YearRecapModel(session: session)
+        self.lookBack = lookBack
+        async let m: Void = lookBack.load(force: force)
+        let goals = goals ?? GoalWatchModel(session: session, onSessionEnded: onSessionEnded)
+        self.goals = goals
+        async let n: Void = load(goals)
+        _ = await (a, b, c, d, e, f, g, h, i, j, k, l, m, n)
+        updating = false
         if case let .loaded(rows) = agents.state {
             LiveActivityController.sync(rows: rows, decisions: decisions.count)
         }
@@ -315,13 +423,24 @@ struct TodayView: View {
     private func perform(_ action: FirstRunAction) {
         switch action {
         case .newProject: showsNewProject = true
+        case .firstConversation:
+            Task {
+                guard let firstRun else { return }
+                if let task = await firstRun.startConversation() {
+                    openSession(SessionLink(task: task))
+                    reloadFirstRun()
+                } else if firstRun.startError == nil, !firstRun.isStarting {
+                    showsNewProject = true
+                }
+            }
+        case .quickStarts: path.append(TodayRoute.workspace(.quickStarts))
         case .turnOnAlerts:
             Task {
                 await FirstRun.turnOnAlerts { link = $0 }
                 askAlerts = false
                 reloadFirstRun()
             }
-        case .chooseLead, .hireAgent, .addConnector:
+        case .chooseLead, .hireAgent, .addConnector, .invite:
             link = action.link(prefix: firstRun?.company?.issuePrefix)
         }
     }
@@ -349,8 +468,9 @@ struct TodayView: View {
     }
 
     private func leadName(_ task: TaskItem) -> String {
-        guard case let .loaded(rows) = agents.state, let id = task.assigneeAgentId else { return "The lead" }
-        return rows.first { $0.agent.id == id }?.agent.name ?? "The lead"
+        let unknown = task.parentId == nil ? "The lead" : "An agent"
+        guard case let .loaded(rows) = agents.state, let id = task.assigneeAgentId else { return unknown }
+        return rows.first { $0.agent.id == id }?.agent.name ?? unknown
     }
 
     /// A session opens inside Projects, on its project (HomeView switches tabs).
@@ -364,7 +484,10 @@ struct TodayView: View {
     private var yourDay: some View {
         if let day, day.loaded, !day.lines.isEmpty {
             section("Your day", trailing: day.doneCount > 0 ? "\(day.doneCount) done" : nil, action: nil)
-            YourDayCard(model: day) { href in openLink(href) }
+            YourDayCard(model: day, onOpen: { openLink($0) }) {
+                tasks.filter = .due
+                openTasks(.tasks)
+            }
         }
     }
 
@@ -378,7 +501,7 @@ struct TodayView: View {
             TodayRow(symbol: "checkmark.circle", title: "Your tasks",
                      detail: unread.isEmpty
                         ? "Everything you're part of"
-                        : "\(unread.count) \(unread.count == 1 ? "update" : "updates"): \(unread[0].task.title)") {
+                        : "\(unread.count) \(unread.count == 1 ? "update" : "updates"): \(unread[0].task.listTitle)") {
                 if tasksBadge > 0 { CountBadge(count: tasksBadge) }
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.bold))
@@ -398,16 +521,18 @@ struct TodayView: View {
         if case .failed = decisions.state {
             return "Could not reach GSAM, so this may be out of date. Pull down to try again."
         }
+        // The first visit, with nothing saved: zero means not known yet.
+        if case .loading = decisions.state { return "Checking in with your agents." }
         let sessions = pickUp?.all.filter { !$0.session.isDone }.count ?? 0
         return TodayBrief.sentence(decisions: decisions.count, working: agents.workingCount, blocked: blocked.total,
-                                   unread: messages.unreadCount, sessions: sessions)
+                                   unread: messages.unreadCount, sessions: sessions, hasAgents: !agents.noneYet)
     }
 
     private var header: some View {
         let counts = glance
         return VStack(alignment: .leading, spacing: GS.Space.l) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(Date(), format: .dateTime.weekday(.wide).day().month(.wide))
+                Text(Date().formatted(.dateTime.weekday(.wide).day().month(.wide)) + (updating ? " · Updating" : ""))
                     .font(GS.font(.footnote, .semibold))
                     .textCase(.uppercase)
                     .kerning(1.2)
@@ -460,57 +585,16 @@ struct TodayView: View {
     private var pulse: some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
         return layout {
-            PulseTile(value: decisions.count, label: "Decide", symbol: "checklist", hot: decisions.count > 0) { go(.needsYou) }
-            PulseTile(value: agents.workingCount, label: "Working", symbol: "sparkles", hot: false, live: agents.workingCount > 0) { path.append(TodayRoute.agents) }
-            PulseTile(value: blocked.total, label: "Blocked", symbol: "hand.raised", hot: blocked.total > 0) {
+            PulseTile(value: decisions.knownCount, label: "Decide", symbol: "checklist", hot: decisions.count > 0) { go(.needsYou) }
+            PulseTile(value: agents.knownWorking, label: "Working", symbol: "sparkles", hot: false, live: agents.workingCount > 0) { path.append(TodayRoute.agents) }
+            PulseTile(value: blocked.knownTotal, label: "Blocked", symbol: "hand.raised", hot: blocked.total > 0) {
                 path.append(TodayRoute.blocked)
             }
         }
     }
 
     private var alertsPrompt: some View {
-        let text = VStack(alignment: .leading, spacing: 2) {
-            Text("Know when you're needed")
-                .font(GS.font(.subheadline, .bold))
-                .foregroundStyle(GS.foreground)
-            Text("Approve from the alert, without opening the app.")
-                .font(GS.font(.footnote))
-                .foregroundStyle(GS.mutedForeground)
-        }
-        let icon = Image(systemName: "bell.badge.fill")
-            .font(.title3)
-            .foregroundStyle(GS.primary)
-            .symbolEffect(.wiggle, options: .nonRepeating)
-            .accessibilityHidden(true)
-        let button = Button {
-            Task {
-                _ = await DecisionAlerts.requestPermission()
-                await RemotePush.start()
-                withAnimation { askAlerts = false }
-                await DecisionAlerts.check()
-            }
-        } label: {
-            Text("Turn on").padding(.horizontal, 16).frame(minHeight: 44)
-        }
-        .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
-        return Group {
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 10) { icon; text }
-                    button
-                }
-            } else {
-                HStack(spacing: 12) {
-                    icon
-                    text
-                    Spacer(minLength: 4)
-                    button
-                }
-            }
-        }
-        .padding(14)
-        .gsClearCard(cornerRadius: 20)
-        .transition(.opacity.combined(with: .scale(scale: 0.95)))
+        AlertsPrompt { askAlerts = false }
     }
 
     // MARK: Hero
@@ -528,7 +612,8 @@ struct TodayView: View {
         case .decision: decideNext
         case let .session(id):
             if let row = pickUp?.all.first(where: { $0.id == id }) { sessionHero(row) }
-        case .briefing: BriefingCard(session: session, agents: agents)
+        // Nobody to write or read one yet.
+        case .briefing: if !agents.noneYet { BriefingCard(session: session, agents: agents) }
         }
     }
 
@@ -543,13 +628,13 @@ struct TodayView: View {
                 VStack(alignment: .leading, spacing: GS.Space.s) {
                     HStack(spacing: GS.Space.s) {
                         Circle().fill(GS.live).frame(width: GS.Space.s, height: GS.Space.s)
-                        Text("\(leadName(row.session.task)) is working")
+                        Text("\(leadName(row.session.workingTask ?? row.session.task)) is working")
                             .font(GS.font(.caption, .bold))
                             .foregroundStyle(GS.live)
                         Spacer(minLength: GS.Space.xs)
                         ProjectChip(project: row.project.item)
                     }
-                    Text(row.session.task.title)
+                    Text(row.session.task.listTitle)
                         .font(GS.font(.title3, .bold))
                         .foregroundStyle(GS.foreground)
                         .multilineTextAlignment(.leading)
@@ -559,6 +644,15 @@ struct TodayView: View {
                             .foregroundStyle(GS.mutedForeground)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
+                    }
+                    if let progress = row.session.progress {
+                        HStack(spacing: GS.Space.s) {
+                            ProjectProgressBar(fraction: Double(progress.done) / Double(progress.total))
+                            Text(progress.count)
+                                .font(GS.font(.caption, .semibold))
+                                .foregroundStyle(GS.mutedForeground)
+                                .fixedSize()
+                        }
                     }
                     Label("Open session", systemImage: "arrow.right")
                         .labelStyle(.titleAndIcon)
@@ -615,6 +709,14 @@ struct TodayView: View {
                     Text(next.card.title)
                         .font(GS.font(.title3, .bold))
                         .foregroundStyle(GS.foreground)
+                    // The button below decides in one tap: say what it decides.
+                    if let ask = next.card.ask {
+                        Text(LongAsk.short(ask))
+                            .font(GS.font(.subheadline))
+                            .foregroundStyle(GS.foreground)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+                        LongAskHint(text: ask)
+                    }
                     if let text = next.card.recommendation?.text, !text.isEmpty {
                         Label {
                             Text(text)
@@ -628,7 +730,7 @@ struct TodayView: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(next.card.spokenSummary(company: session.companies.count > 1 ? next.company.name : nil))
-                .accessibilityValue(next.card.recommendation?.text ?? "")
+                .accessibilityValue([next.card.ask, next.card.recommendation?.text].compactMap { $0 }.joined(separator: " "))
                 .accessibilityInputLabels([next.card.title])
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint("Opens the decision")
@@ -652,8 +754,7 @@ struct TodayView: View {
                             Button(notNow.label) { act(notNow, on: next) }
                                 .font(GS.font(.body, .semibold))
                                 .foregroundStyle(GS.foreground)
-                                .padding(.horizontal, 16)
-                                .frame(minWidth: 96, maxWidth: stacked ? .infinity : nil, minHeight: 44)
+                                .buttonStyle(.gsTap(inset: 16, minWidth: 96, maxWidth: stacked ? .infinity : nil))
                                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border))
                         }
                     }
@@ -672,6 +773,8 @@ struct TodayView: View {
             // Tap anywhere off the buttons: the whole decision, and its agent to talk to.
             .contentShape(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous))
             .onTapGesture { focus = FocusedDecision(id: next.id) }
+            // The next decision comes up in the same place.
+            .settles(on: next.id)
             .transition(reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .scale(scale: 0.9).combined(with: .opacity)))
             .id(next.id)
             .animation(.snappy, value: next.id)
@@ -696,7 +799,7 @@ struct TodayView: View {
                 Button("Desk") { go(.needsYou) }
                     .font(GS.font(.subheadline, .semibold))
                     .foregroundStyle(GS.primary)
-                    .frame(minHeight: GS.Size.control)
+                    .buttonStyle(.gsTap)
                     .accessibilityHint("Opens Desk")
             }
             .padding(.horizontal, GS.Space.l)
@@ -736,10 +839,11 @@ struct TodayView: View {
                                     .font(GS.font(.subheadline, .semibold))
                                     .foregroundStyle(GS.foreground)
                                     .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                                Text(decision.card.primaryAction?.label ?? decision.card.kindLabel)
+                                Text(decision.card.ask.map(LongAsk.short) ?? decision.card.primaryAction?.label ?? decision.card.kindLabel)
                                     .font(GS.font(.footnote))
                                     .foregroundStyle(GS.mutedForeground)
-                                    .lineLimit(1)
+                                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                                    .multilineTextAlignment(.leading)
                             }
                             Spacer(minLength: 0)
                             Image(systemName: "chevron.right")
@@ -754,6 +858,7 @@ struct TodayView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(decision.card.spokenSummary(company: session.companies.count > 1 ? decision.company.name : nil))
+                    .accessibilityValue(decision.card.ask ?? "")
                     .accessibilityInputLabels([decision.card.title])
                     .accessibilityHint("Opens the decision")
                     if decision.id != rest.last?.id { Divider().overlay(GS.border).padding(.leading, GS.Space.l + 28 + 10) }
@@ -793,7 +898,7 @@ struct TodayView: View {
     @ViewBuilder
     private var workingNow: some View {
         if case let .loaded(rows) = agents.state, !rows.isEmpty {
-            let ordered = rows.sorted { ($0.agent.isWorking ? 0 : 1, $0.agent.name) < ($1.agent.isWorking ? 0 : 1, $1.agent.name) }
+            let ordered = TeamToday.ordered(rows)
             section("Your team", trailing: "All") { path.append(TodayRoute.agents) }
             ScrollView(.horizontal) {
                 HStack(spacing: 10) {
@@ -912,17 +1017,20 @@ struct TypedRequest: Identifiable {
 enum TodayRoute: Hashable {
     case agents
     case blocked
+    case away
+    case deals
+    case goals
     case workspace(WorkspaceDestination)
 }
 
 /// Today's sections, top to bottom: John's own work first, then the
 /// agents folded into one card, then the rest.
 enum TodaySection: CaseIterable {
-    case header, firstRun, hero, decideNext, pickUp, briefing, team, tasks, meetings, intelligence, week, alerts, unread, workspace, spend
+    case header, firstRun, hero, decideNext, plan, pickUp, year, briefing, away, stuck, team, tasks, meetings, deals, goals, intelligence, week, alerts, unread, workspace, spend
     static let order = allCases
 
     /// Compact rows that share one card when they sit next to each other.
-    static let grouped: Set<TodaySection> = [.team, .tasks, .meetings, .intelligence]
+    static let grouped: Set<TodaySection> = [.away, .stuck, .team, .tasks, .meetings, .deals, .goals, .intelligence]
 
     /// `order` as Today draws it: each grouped run one block (one card), every other section its own.
     static func blocks(_ order: [TodaySection]) -> [[TodaySection]] {
@@ -958,28 +1066,37 @@ struct TodayRow<Trailing: View>: View {
     let symbol: String
     let title: String
     let detail: String
+    /// The end is words, not a sign: at the largest text sizes they go under the lines.
+    var endsInWords = false
     @ViewBuilder var trailing: Trailing
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        let below = endsInWords && typeSize.isAccessibilitySize
+        let layout = below ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: GS.Space.m))
         HStack(spacing: GS.Space.m) {
             Image(systemName: symbol)
                 .font(GS.font(.subheadline, .semibold))
+                .dynamicTypeSize(...DynamicTypeSize.xLarge) // it sits in a circle that does not grow
                 .foregroundStyle(GS.primary)
                 .frame(width: GS.Size.icon, height: GS.Size.icon)
                 .background(Circle().fill(GS.limeWash))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(GS.font(.subheadline, .bold))
-                    .foregroundStyle(GS.foreground)
-                Text(detail)
-                    .font(GS.font(.footnote))
-                    .foregroundStyle(GS.mutedForeground)
-                    .lineLimit(2)
-                    .contentTransition(.numericText())
+            layout {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(GS.font(.subheadline, .bold))
+                        .foregroundStyle(GS.foreground)
+                    Text(detail)
+                        .font(GS.font(.footnote))
+                        .foregroundStyle(GS.mutedForeground)
+                        .gsLineLimit(2)
+                        .contentTransition(.numericText())
+                }
+                if !below { Spacer(minLength: GS.Space.xs) }
+                HStack(spacing: GS.Space.m) { trailing }
             }
-            Spacer(minLength: GS.Space.xs)
-            trailing
+            if below { Spacer(minLength: 0) }
         }
         .contentShape(Rectangle())
     }
@@ -995,6 +1112,21 @@ enum TeamToday {
     static func toggle(_ open: Bool, defaults: UserDefaults = .standard) -> Bool {
         defaults.set(!open, forKey: openKey)
         return !open
+    }
+
+    /// Who needs a hand first, then who works, then the rest by name.
+    static func ordered(_ rows: [AgentRow]) -> [AgentRow] {
+        func rank(_ row: AgentRow) -> Int { row.agent.status == "error" ? 0 : row.agent.isWorking ? 1 : 2 }
+        return rows.sorted { (rank($0), $0.agent.name) < (rank($1), $1.agent.name) }
+    }
+
+    /// The row for who needs help: one by name, more as a count with the names under it.
+    static func stuckLine(_ names: [String]) -> (title: String, detail: String)? {
+        switch names.count {
+        case 0: nil
+        case 1: ("\(names[0]) needs help", "Stopped on a problem")
+        default: ("\(names.count) agents need help", names.formatted(.list(type: .and)))
+        }
     }
 
     /// "3 agents working · 12 tasks moved today · 2 blocked": agents always,
@@ -1017,14 +1149,14 @@ enum TeamToday {
 /// The one-line brief under the greeting: what needs John and his sessions,
 /// the agents last.
 enum TodayBrief {
-    static func sentence(decisions: Int, working: Int, blocked: Int, unread: Int, sessions: Int = 0) -> String {
+    static func sentence(decisions: Int, working: Int, blocked: Int, unread: Int, sessions: Int = 0, hasAgents: Bool = true) -> String {
         var parts: [String] = []
         if decisions > 0 { parts.append("\(decisions) \(decisions == 1 ? "decision waits" : "decisions wait") on you") }
         if unread > 0 { parts.append("\(unread) unread \(unread == 1 ? "message" : "messages")") }
         if sessions > 0 { parts.append("\(sessions) focus \(sessions == 1 ? "session is" : "sessions are") open") }
         if working > 0 { parts.append("\(working) \(working == 1 ? "agent is" : "agents are") working") }
         if blocked > 0 { parts.append("\(blocked) \(blocked == 1 ? "task is" : "tasks are") blocked") }
-        guard !parts.isEmpty else { return "All quiet. Your agents have nothing for you." }
+        guard !parts.isEmpty else { return hasAgents ? "All quiet. Your agents have nothing for you." : "Hire your first agent, and its work shows here." }
         if parts.count == 1 { return parts[0].prefix(1).uppercased() + parts[0].dropFirst() + "." }
         let head = parts.dropLast().joined(separator: ", ")
         let sentence = head + " and " + parts.last!
@@ -1098,7 +1230,8 @@ struct GlanceTile: View {
 }
 
 struct PulseTile: View {
-    let value: Int
+    /// Nil when it is not known: still loading, or GSAM was not reached. Never a made-up zero.
+    let value: Int?
     let label: String
     let symbol: String
     let hot: Bool
@@ -1112,7 +1245,7 @@ struct PulseTile: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(value) \(label)")
+        .accessibilityLabel(value.map { "\($0) \(label)" } ?? "\(label), not known")
         .accessibilityHint("Opens \(label)")
     }
 
@@ -1123,10 +1256,10 @@ struct PulseTile: View {
                 .foregroundStyle(hot ? GS.primary : GS.foreground.opacity(0.7))
             // Number above the word, so a long word never breaks mid-way.
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(value)")
+                Text(value.map(String.init) ?? "–")
                     .font(GS.font(.title, .bold))
                     .foregroundStyle(GS.foreground)
-                    .contentTransition(.numericText(value: Double(value)))
+                    .contentTransition(.numericText(value: Double(value ?? 0)))
                 Text(label)
                     .font(GS.font(.body, .semibold))
                     .foregroundStyle(GS.mutedForeground)
@@ -1152,10 +1285,10 @@ struct PulseTile: View {
                         Circle().fill(GS.live).frame(width: 7, height: 7)
                     }
                 }
-                Text("\(value)")
+                Text(value.map(String.init) ?? "–")
                     .font(GS.font(size: 32, .bold, relativeTo: .title))
                     .foregroundStyle(GS.foreground)
-                    .contentTransition(.numericText(value: Double(value)))
+                    .contentTransition(.numericText(value: Double(value ?? 0)))
                     .animation(.snappy, value: value)
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
@@ -1214,12 +1347,12 @@ struct AgentChip: View {
                     Text(row.agent.name)
                         .font(GS.font(.subheadline, .bold))
                         .foregroundStyle(GS.foreground)
-                    Text(row.agent.isWorking ? "Working" : row.isPaused ? "Paused" : "Idle")
+                    Text(row.agent.statusLabel)
                         .font(GS.font(.caption))
-                        .foregroundStyle(row.agent.isWorking ? GS.live : GS.mutedForeground)
+                        .foregroundStyle(row.agent.isWorking ? GS.live : row.agent.status == "error" ? GS.destructive : GS.mutedForeground)
                 }
             }
-            Text(row.current?.task.title ?? "No task started")
+            Text(row.current?.task.listTitle ?? "No task started")
                 .font(GS.font(.caption))
                 .foregroundStyle(row.current == nil ? GS.mutedForeground : GS.foreground)
                 .lineLimit(2, reservesSpace: true)

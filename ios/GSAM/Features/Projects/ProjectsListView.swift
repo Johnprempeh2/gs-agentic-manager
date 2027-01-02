@@ -4,10 +4,23 @@ import SwiftUI
 /// and a task. One type, so these never clash with the destinations of the
 /// stack that holds the list.
 enum ProjectRoute: Hashable {
-    case project(WSLink<WSProject>)
+    /// `opening`: a session in it that a link opened.
+    case project(WSLink<WSProject>, opening: SessionLink? = nil)
     case map(TaskMapSource)
     case task(TaskRow)
     case session(FocusRoute)
+}
+
+extension Notification.Name {
+    /// A project's page saved a change: an edit, archived or brought back.
+    static let gsamProjectEdited = Notification.Name("gsam.projectEdited")
+}
+
+extension View {
+    /// Where a project's page goes, for every stack that can open one.
+    func projectRoutes(session: Session, tasks: TasksModel, onSessionEnded: @escaping @MainActor () -> Void) -> some View {
+        modifier(ProjectRoutes(session: session, tasks: tasks, onSessionEnded: onSessionEnded))
+    }
 }
 
 /// What a task map shows: a project's tree or one task's.
@@ -44,95 +57,107 @@ enum TaskMapSource: Hashable {
 struct ProjectsListView: View {
     let session: Session
     let onSessionEnded: @MainActor () -> Void
+    /// Side by side (iPad): a row selects its project for the detail column
+    /// instead of pushing it. Nil on a phone.
+    var selection: Binding<ProjectRoute?>? = nil
+    /// Opens a project from code (a link, a new one) on the navigator's own path.
+    let open: (ProjectRoute) -> Void
     @State private var model: ProjectsListModel
     @State private var tasks: TasksModel
-    /// A project a link (the Projects widget) opened.
-    @State private var linked: Linked?
     @State private var showsNewProject = false
     @FocusState private var searchFocused: Bool
 
-    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
+    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}, selection: Binding<ProjectRoute?>? = nil, open: @escaping (ProjectRoute) -> Void) {
         self.session = session
         self.onSessionEnded = onSessionEnded
+        self.selection = selection
+        self.open = open
         _model = State(initialValue: ProjectsListModel(session: session, onSessionEnded: onSessionEnded))
         _tasks = State(initialValue: TasksModel(session: session, onSessionEnded: onSessionEnded))
     }
 
     var body: some View {
-        List {
-            VStack(spacing: GS.Space.s) {
-                SearchField(text: $model.search, prompt: "Search projects", focused: $searchFocused)
-                    .padding(.horizontal, GS.Space.margin)
-                WSChips(chips: ProjectFilter.allCases.map { filter in
-                    WSChips.Chip(id: filter.rawValue, label: filter.label, count: model.cards.isEmpty ? nil : model.cards.filter(filter.keeps).count)
-                }, selection: Binding(get: { model.filter.rawValue }, set: { model.filter = ProjectFilter(rawValue: $0) ?? .active }))
-            }
-            .wsHeaderRow()
-
-            if case .loading = model.state {
-                ForEach(0 ..< 4, id: \.self) { _ in ProjectRowView.skeleton.wsRow() }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Loading projects")
-            }
-            if !model.pinned.isEmpty {
-                Section { rows(model.pinned) } header: { WSSectionHeader(title: "Pinned") }
-            }
-            if !model.unpinned.isEmpty {
-                Section { rows(model.unpinned) } header: {
-                    if !model.pinned.isEmpty { WSSectionHeader(title: "Projects") }
-                }
+        Group {
+            if let selection {
+                List(selection: selection) { content }
+            } else {
+                List { content }
+                    .modifier(ProjectRoutes(session: session, tasks: tasks, onSessionEnded: onSessionEnded))
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .gsScrollEdgeFade()
-        .background(GS.background)
         .animation(.snappy, value: model.visible.map(\.id))
         .animation(.snappy, value: model.pinned.map(\.id))
         .overlay { overlay }
-        .refreshable { await model.load() }
+        .overlay(alignment: .bottomTrailing) {
+            // As on Tasks and Messages: away while searching, and an empty list has its own button.
+            if model.search.isEmpty, !searchFocused, !model.cards.isEmpty {
+                GSNewButton("New project") { showsNewProject = true }
+            }
+        }
+        .gsRefreshable { await model.load() }
         .task { await model.load() }
+        // Side by side, this list never leaves the screen: a change has to reach it.
+        .onReceive(NotificationCenter.default.publisher(for: .gsamProjectEdited)) { _ in Task { await model.load() } }
         .alert("Something went wrong", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.actionError ?? "")
         }
-        .navigationDestination(for: ProjectRoute.self) { route in
-            switch route {
-            case let .project(link): ProjectView(link: link, session: session, onSessionEnded: onSessionEnded)
-            case let .map(source): TaskTreeView(source: source, session: session, onSessionEnded: onSessionEnded)
-            case let .task(row): TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
-            case let .session(route): FocusSessionView(route: route, session: session, onSessionEnded: onSessionEnded)
-            }
-        }
-        .navigationDestination(item: $linked) {
-            ProjectView(link: $0.project, session: session, onSessionEnded: onSessionEnded, opening: $0.session).id($0)
-        }
         .sheet(isPresented: $showsNewProject) {
             NewProjectSheet(session: session) { created in
                 showsNewProject = false
-                linked = Linked(project: created)
+                open(.project(created))
                 Task { await model.load() }
             }
         }
-        .onChange(of: NotificationRouter.shared.openProjectId, initial: true) { openLinked() }
-        .onChange(of: NotificationRouter.shared.openSession, initial: true) { openLinked() }
-        .onChange(of: model.cards.map(\.id)) { openLinked() }
+        .onChange(of: NotificationRouter.shared.openProjectId, initial: true) { Task { await openLinked() } }
+        .onChange(of: NotificationRouter.shared.openSession, initial: true) { Task { await openLinked() } }
+        .onChange(of: model.cards.map(\.id)) { Task { await openLinked() } }
         .environment(\.gsamClient, session.client)
     }
 
-    /// A project a link opened, and the session in it to open; another session is another page.
-    private struct Linked: Hashable {
-        var project: WSLink<WSProject>
-        var session: SessionLink?
+    @ViewBuilder
+    private var content: some View {
+        VStack(spacing: GS.Space.s) {
+            SearchField(text: $model.search, prompt: "Search projects", focused: $searchFocused)
+                .padding(.horizontal, GS.Space.margin)
+            WSChips(chips: ProjectFilter.allCases.map { filter in
+                WSChips.Chip(id: filter.rawValue, label: filter.label, count: model.cards.isEmpty ? nil : model.cards.filter(filter.keeps).count)
+            }, selection: Binding(get: { model.filter.rawValue }, set: { model.filter = ProjectFilter(rawValue: $0) ?? .active }))
+        }
+        .wsHeaderRow()
+
+        if case .loading = model.state {
+            ForEach(0 ..< 4, id: \.self) { _ in ProjectRowView.skeleton.wsCardRow() }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Loading projects")
+        }
+        if !model.cards.isEmpty, model.visible.isEmpty { GSNoMatch(title: "No projects match") }
+        if !model.pinned.isEmpty {
+            Section { rows(model.pinned) } header: { WSSectionHeader(title: "Pinned") }
+        }
+        if !model.unpinned.isEmpty {
+            Section { rows(model.unpinned) } header: {
+                if !model.pinned.isEmpty { WSSectionHeader(title: "Projects") }
+            }
+        }
+        GSNewButton.Room()
     }
 
-    private func openLinked() {
-        if let (project, session) = model.takeLinkedSession() {
-            linked = Linked(project: project, session: session)
+    private func openLinked() async {
+        if let (project, session) = await model.takeLinkedSession() {
+            open(.project(project, opening: session))
         } else if let link = model.takeLinkedProject() {
-            linked = Linked(project: link)
+            open(.project(link))
         }
+    }
+
+    /// Open beside the list.
+    private func isOpen(_ card: ProjectCard) -> Bool {
+        if case let .project(link, _) = selection?.wrappedValue { link.id == card.link.id } else { false }
     }
 
     private func rows(_ cards: [ProjectCard]) -> some View {
@@ -153,7 +178,7 @@ struct ProjectsListView: View {
                 }
                 AskAboutButton(AskAbout.project(card.link))
             }
-            .wsRow()
+            .wsCardRow(selected: isOpen(card))
             .gsTransition(.opacity.combined(with: .move(edge: .top)))
         }
     }
@@ -168,7 +193,7 @@ struct ProjectsListView: View {
                 Button("Try again") { Task { await model.load() } }.buttonStyle(GSPrimaryButtonStyle())
             }
         case .loaded:
-            if model.cards.isEmpty {
+            if model.cards.isEmpty, model.visible.isEmpty {
                 GSEmptyState(
                     title: "Start your first project", symbol: "folder.badge.plus",
                     message: "A project gives your agents a goal. Your lead plans the tasks and keeps them moving."
@@ -176,8 +201,6 @@ struct ProjectsListView: View {
                     Button("New project") { showsNewProject = true }
                         .buttonStyle(GSPrimaryButtonStyle())
                 }
-            } else if model.visible.isEmpty {
-                GSEmptyState(title: "No projects match", symbol: "magnifyingglass", message: "Try another word or filter.")
             }
         }
     }
@@ -291,7 +314,7 @@ struct ProjectRowView: View {
                     }
                 }
                 GSAdaptiveStack(spacing: 6) {
-                    if let health = card.health() { health.pill }
+                    if project.archivedAt != nil { WSPill.archived } else if let health = card.health() { health.pill }
                     if card.blocked > 0 {
                         WSPill(text: "\(card.blocked) blocked", symbol: "hand.raised.fill", color: GS.status("blocked"))
                     }
@@ -332,5 +355,93 @@ struct ProjectRowView: View {
         }
         .padding(.vertical, 2)
         .redacted(reason: .placeholder)
+    }
+}
+
+/// Where a ProjectRoute goes, for whichever stack holds the Projects screens.
+struct ProjectRoutes: ViewModifier {
+    let session: Session
+    let tasks: TasksModel
+    let onSessionEnded: @MainActor () -> Void
+
+    func body(content: Content) -> some View {
+        content.navigationDestination(for: ProjectRoute.self) { route in
+            switch route {
+            case let .project(link, opening): ProjectView(link: link, session: session, onSessionEnded: onSessionEnded, opening: opening)
+            case let .map(source): TaskTreeView(source: source, session: session, onSessionEnded: onSessionEnded)
+            case let .task(row): TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
+            case let .session(route): FocusSessionView(route: route, session: session, onSessionEnded: onSessionEnded)
+            }
+        }
+    }
+}
+
+/// The Projects screens. A phone pushes list → project → task map in one
+/// stack. A wide screen (iPad) keeps the list on the left and the open
+/// project, its map and its tasks in the detail column. One path either way
+/// (its first entry is the open project), so resizing keeps what is open.
+struct ProjectsNavigator: View {
+    let session: Session
+    let onSessionEnded: @MainActor () -> Void
+    @Binding var path: [ProjectRoute]
+    /// The list's large title; the Projects tab shows its picker instead.
+    var title: String? = nil
+    /// The Projects tab's Projects | Tasks | Updates picker, on the list
+    /// column's root only (never the detail column).
+    var picker: ProjectsPicker? = nil
+    @State private var tasks: TasksModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void, path: Binding<[ProjectRoute]>, title: String? = nil, picker: ProjectsPicker? = nil) {
+        self.session = session
+        self.onSessionEnded = onSessionEnded
+        _path = path
+        self.title = title
+        self.picker = picker
+        _tasks = State(initialValue: TasksModel(session: session, onSessionEnded: onSessionEnded))
+    }
+
+    var body: some View {
+        Group {
+            if sizeClass == .regular {
+                NavigationSplitView {
+                    titled(ProjectsListView(session: session, onSessionEnded: onSessionEnded, selection: Binding(
+                        get: { path.first },
+                        set: { path = $0.map { [$0] } ?? [] }
+                    ), open: { path = [$0] }))
+                } detail: {
+                    NavigationStack(path: Binding(get: { Array(path.dropFirst()) }, set: { path = Array(path.prefix(1)) + $0 })) {
+                        Group {
+                            if case let .project(link, opening) = path.first {
+                                ProjectView(link: link, session: session, onSessionEnded: onSessionEnded, opening: opening).id(path.first)
+                            } else {
+                                GSEmptyState(title: "Pick a project", symbol: "folder", message: "Choose a project on the left to see its tasks and its map.")
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .gsTopGlow(height: 320)
+                            }
+                        }
+                        .modifier(ProjectRoutes(session: session, tasks: tasks, onSessionEnded: onSessionEnded))
+                    }
+                }
+                // Up behind the tab bar, which was left white.
+                .ignoresSafeArea(.container, edges: .top)
+            } else {
+                NavigationStack(path: $path) {
+                    titled(ProjectsListView(session: session, onSessionEnded: onSessionEnded, open: { path.append($0) }))
+                }
+            }
+        }
+        .environment(\.gsamClient, session.client)
+    }
+
+    @ViewBuilder
+    private func titled(_ list: ProjectsListView) -> some View {
+        if let picker {
+            list.gsScreen("Projects", controls: { picker })
+        } else if let title {
+            list.navigationTitle(title).navigationBarTitleDisplayMode(.large)
+        } else {
+            list
+        }
     }
 }

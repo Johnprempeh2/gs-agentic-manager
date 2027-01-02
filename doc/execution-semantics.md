@@ -634,6 +634,8 @@ Because `serviceName` and `notes` remain visible in issue activity and wake cont
 
 Monitor bounds are enforced. GS Agentic Manager rejects attempts to re-arm a monitor whose `timeoutAt` or `maxAttempts` is already exhausted. When a scheduled monitor reaches an exhausted bound at trigger time, GS Agentic Manager clears it and follows `recoveryPolicy`: `wake_owner` queues a bounded recovery wake for the assignee, `create_recovery_issue` opens visible issue-backed recovery work, and `escalate_to_board` records a board-visible escalation comment/activity.
 
+A monitor set with no `maxAttempts` and no `timeoutAt` gets a default bound: 8 checks or 6 weeks, whichever comes first (GRE-9910). The stored monitor carries `defaultBound: true`, and the reply says so (`monitorNotice` on `PATCH /api/issues/{id}`, `boundNotice` from the `set_task_monitor` tool). Re-arming the same wait keeps its first deadline. When the next check would pass the bound, GS Agentic Manager clears the monitor and gives the assignee's manager (or the company lead when there is no manager) one recovery task with the check count and the last result. After that, an unbounded re-arm of the same wait is refused; send an explicit `maxAttempts` or `timeoutAt` to keep waiting. A monitor stored without a bound before this change gets the default at its next check. Server-owned waits (provider quota, review wait) keep their own limits.
+
 Use `blocked` instead of a monitor when no GS Agentic Manager assignee owns a responsible polling path. In that case, name the external owner/action or create first-class recovery/blocker work.
 
 ### `blocked`

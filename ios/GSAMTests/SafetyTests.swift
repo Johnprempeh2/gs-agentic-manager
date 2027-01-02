@@ -51,7 +51,7 @@ import Testing
             userInfo: ["senderName": "Everest", "senderAgentId": "ag1", "issueId": "i1", "senderAvatarUrl": "/api/agent-avatars/a1.png"],
             category: AgentMessageSender.category
         ))
-        #expect(sender?.avatarRequest(server: server, token: "t")?.url?.host() == "gsam.example.ts.net")
+        #expect(sender?.pictures.first.flatMap { AgentMessageSender.request($0, server: server, token: "t") }?.url?.host() == "gsam.example.ts.net")
     }
 
     // MARK: Sign-out and a 401 leave nothing behind
@@ -76,6 +76,7 @@ import Testing
         cache.store(Data("{}".utf8), for: Fixtures.baseURL)
         RecentSearches(defaults: defaults).add("payroll")
         defaults.set(["card1"], forKey: DecisionAlerts.seenKey)
+        defaults.set(Data("[]".utf8), forKey: SavedStory.key)
         DailyRhythm.save(.init(decisions: 3, at: .now), defaults: defaults)
         WidgetBridge.publishProjects(.sample)
         #expect(ProjectsSnapshot.read() == .sample)
@@ -89,6 +90,7 @@ import Testing
         #expect(RecentSearches(defaults: defaults).items.isEmpty)
         #expect(defaults.object(forKey: DecisionAlerts.seenKey) == nil)
         #expect(defaults.object(forKey: DailyRhythm.countsKey) == nil)
+        #expect(defaults.object(forKey: SavedStory.key) == nil)
         #expect(WidgetCredential.read() == nil)
         #expect(ProjectsSnapshot.read() == nil)
     }
@@ -240,13 +242,16 @@ import Testing
         ]))
         let model = DecisionsModel(session: session)
         await model.load()
-        let deck = model.phoneCards
-        try #require(deck.count == 2)
+        let cards = model.phoneCards
+        try #require(cards.count == 2)
+        var deck = TriageDeck(cards)
 
-        #expect(TriageView.index(after: deck[0].id, in: deck, at: 0) == 1)
+        deck.decide(cards[0].id)
+        deck.pass(cards[0].id)
+        #expect(deck.current?.id == cards[1].id)
         // Face ID began on "a"; the deck is on "b" when it answers: "b" stays.
-        #expect(TriageView.index(after: deck[0].id, in: deck, at: 1) == 1)
-        #expect(TriageView.index(after: deck[1].id, in: deck, at: 2) == 2)
+        deck.pass(cards[0].id)
+        #expect(deck.current?.id == cards[1].id)
     }
 
     /// L10: sign-out deletes the files saved for Quick Look and the review screen.

@@ -8,26 +8,56 @@ enum DemoWorkspace {
         if method == "POST" {
             if path.hasPrefix("/api/cases/"), path.hasSuffix("/transition") { return "{}" }
             if path.contains("/deliverables/"), path.hasSuffix("/opened") { return "{}" }
+            if path.hasSuffix("/agent-work-digest/visit") { return "{}" }
+            if path.contains("/organisations/"), path.hasSuffix("/timeline") {
+                return #"{"id":"e9","source":"gsam","kind":"activity","activityType":"call","body":"They said yes.","done":true,"ownerName":"John","occurredAt":"\#(ago(60))"}"#
+            }
             return nil
         }
+        if path.hasPrefix("/api/cases/"), path.hasSuffix("/contacts") { return "[]" }
         switch path {
         case "/api/companies/c1/organisations":
             return organisationPage(empty ? "[]" : organisations(ago), query)
         case "/api/companies/c1/organisations/counts":
             return organisationCounts(empty ? "[]" : organisations(ago))
         case let p where p.hasPrefix("/api/companies/c1/organisations/"):
+            if p.hasSuffix("/history") {
+                return clientHistory(ago)
+            }
             let id = String(p.split(separator: "/").last ?? "")
             return organisationDetail(id: id, ago)
         case "/api/companies/c1/pipelines":
             return empty ? "[]" : "[\(pipeline(withStages: true, ago))]"
-        case "/api/pipelines/p1":
+        case let p where p.hasPrefix("/api/companies/") && p.hasSuffix("/pipelines"):
+            return empty ? "[]" : "[\(pipeline(withStages: true, ago))]".replacing(#""id":"p1""#, with: #""id":"c2-p1""#)
+        case "/api/pipelines/p1", "/api/pipelines/c2-p1":
             return pipeline(withStages: true, ago)
-        case "/api/pipelines/p1/cases":
+        case let p where p.hasPrefix("/api/cases/") && p.hasSuffix("/crm-history"): return clientHistory(ago)
+        case let p where p.hasPrefix("/api/cases/") && p.hasSuffix("-links"): return "[]"
+        case let p where p.hasSuffix("/year-report"):
+            return empty ? #"{"year":2026,"finished":0,"finishedByMonth":[0,0,0,0,0,0,0,0,0,0,0,0],"busiestDay":null,"agents":[],"decisions":{"count":0,"medianSeconds":null,"fastestSeconds":null},"deals":null,"spentCents":0}"# : yearReport
+        case let p where p.hasSuffix("/agent-work-digest"):
+            return empty ? #"{"since":"\#(ago(60_000))","sinceSource":"last_visit","agents":[]}"# : digest(ago)
+        case let p where p.hasSuffix("/search/closing-deals"):
+            return empty ? #"{"days":30,"deals":[],"total":0,"overdueCount":0}"# : ownDeals(closingDeals, p)
+        case let p where p.hasSuffix("/search/pipeline-summary"):
+            return empty ? #"{"total":0,"valueByCurrency":[],"stages":[],"topDeals":[],"owners":[],"missing":{"closeDate":0,"value":0,"owner":0,"organisation":0,"deals":[]}}"# : ownDeals(openSales, p)
+        case let p where p.hasSuffix("/search/won-lost"):
+            return empty ? #"{"days":30,"won":{"count":0,"valueByCurrency":[],"deals":[]},"lost":{"count":0,"valueByCurrency":[],"deals":[],"reasons":[]}}"# : ownDeals(closedSales, p).replacing(#""days":30"#, with: #""days":\#(query.firstMatch(of: /days=(\d+)/)?.1 ?? "30")"#)
+        case let p where p.hasSuffix("/search/recent-client-activity"):
+            return empty ? #"{"days":7,"activity":[],"total":0,"clientCount":0,"byKind":[]}"# : recentContact(ago, days: query.firstMatch(of: /days=(\d+)/).flatMap { Double($0.1) } ?? 7)
+        case let p where p.hasSuffix("/search/quiet-clients"):
+            return empty ? #"{"days":30,"clients":[],"total":0}"# : ownDeals(quietDeals(ago), p)
+        case "/api/pipelines/p1/cases", "/api/pipelines/c2-p1/cases":
             return empty ? "[]" : deals(ago)
         case "/api/companies/c1/projects":
             return empty ? "[]" : DemoMode.timelineDemo ? timelineProjects : projects
         case "/api/companies/c1/goals":
             return empty ? "[]" : "[\(goals.joined(separator: ","))]"
+        case let p where p.hasPrefix("/api/companies/") && p.hasSuffix("/goals"):
+            return "[]"
+        case let p where p.hasPrefix("/api/goals/") && p.hasSuffix("/check-ins"):
+            return #"[{"id":"k1","authorUserId":"u1","body":"Three signed. Two more calls this week.","progressPercent":60,"blockers":[],"createdAt":"\#(ago(90_000))"}]"#
         case let p where p.hasPrefix("/api/goals/"):
             return goalDetail
         case "/api/companies/c1/deliverables":
@@ -37,10 +67,27 @@ enum DemoWorkspace {
         }
     }
 
+    /// As an import from another CRM leaves it: files with and without a copy, and a planned call.
+    private static func clientHistory(_ ago: (TimeInterval) -> String) -> String {
+        """
+        {"lastContactAt":"\(ago(90_000))",
+         "cases":[{"id":"d4","title":"Harbour Innovation Day 2027","pipelineId":"p1","pipelineName":"New business","stageName":"Negotiation","terminalKind":null,
+                   "projects":[{"id":"pr1","name":"Innovation Day","status":"in_progress"}],
+                   "tasks":[{"id":"t1","identifier":"GRE-4210","title":"Launch the client portal","status":"in_progress"},{"id":"t2","identifier":"GRE-4198","title":"Send the running order","status":"done"}]}],
+         "timeline":[{"id":"e1","kind":"activity","activityType":"call","subject":"Agree the running order","body":null,"occurredAt":"\(ago(-86_400))","durationMinutes":30,"done":false,"ownerName":"John","contactName":"Sarah Okafor"},
+                     {"id":"e2","kind":"note","subject":null,"body":"Sarah wants two student speakers.","occurredAt":"\(ago(90_000))"},
+                     {"id":"e3","kind":"field_change","subject":"Value changed","occurredAt":"\(ago(95_000))"}],
+         "files":[{"id":"pdf1","name":"Running order 2026.pdf","contentType":"application/pdf","byteSize":48210,"addedAt":"\(ago(900_000))","contentPath":"/api/attachments/pdf1/content","remoteUrl":null},
+                  {"id":"f2","name":"Venue plan","contentType":null,"byteSize":null,"addedAt":"\(ago(1_900_000))","contentPath":null,"remoteUrl":"https://harbour.example/plan"},
+                  {"id":"f3","name":"Old contract.docx","contentType":null,"byteSize":null,"addedAt":null,"contentPath":null,"remoteUrl":null}]}
+        """
+    }
+
     private static func organisations(_ ago: (TimeInterval) -> String) -> String {
         """
         [{"id":"o1","name":"Harbour Business School","status":"client","website":"https://harbour.example","industry":"Education","country":"United Kingdom",
           "domain":"harbour.example","phone":"+44 20 7946 0123","email":"partners@harbour.example","tags":["Innovation Day","Telesales"],"updatedAt":"\(ago(3600))",
+          "notes":"Sarah signs, James runs the day. Term starts on 11 January.","crmFields":[{"key":"a1","label":"Lead source","value":"Referral"},{"key":"a2","label":"Interests","value":["Events","Telesales"]},{"key":"a3","label":"Students","value":2400}],
           "keyContacts":[{"id":"k1","name":"Sarah Okafor","role":"Head of Partnerships","email":"sarah@harbour.example","phone":"+44 7700 900123"}],"contactCount":3,
           "pipelines":[{"caseId":"d4","pipelineId":"p1","pipelineName":"New business","stageId":"s4","stageName":"Negotiation"}]},
          {"id":"o2","name":"Meridian","status":"client","website":"meridian.example","industry":"Professional services","country":"United Kingdom",
@@ -97,7 +144,7 @@ enum DemoWorkspace {
                    {"id":"s2","key":"qualified","name":"Qualified","position":1,"openCaseCount":1},
                    {"id":"s3","key":"proposal","name":"Proposal","position":2,"openCaseCount":2},
                    {"id":"s4","key":"negotiation","name":"Negotiation","position":3,"openCaseCount":1},
-                   {"id":"s5","key":"won","name":"Won","kind":"terminal","position":4,"openCaseCount":0}]}
+                   {"id":"s5","key":"won","name":"Won","kind":"done","position":4,"openCaseCount":0}]}
         """
     }
 
@@ -124,6 +171,105 @@ enum DemoWorkspace {
         ].joined(separator: ",") + "]"
     }
 
+    /// Everest finished six tasks (more than a card opens with), Mica met one error three times and asked one question.
+    private static func digest(_ ago: (TimeInterval) -> String) -> String {
+        func item(_ kind: String, _ label: String, _ hours: Double, _ task: String?) -> String {
+            let id = task.map { "\"\($0)\"" } ?? "null"
+            return #"{"kind":"\#(kind)","label":"\#(label)","at":"\#(ago(hours * 3_600))","issueId":\#(id),"issueIdentifier":\#(id),"runId":null}"#
+        }
+        let everest = [("GRE-4211", "Run the release checks on staging"), ("GRE-4212", "Write the release notes"), ("GRE-4213", "Check the rollback steps"),
+                       ("GRE-4117", "Send the November invoices"), ("GRE-4122", "Check the Pipedrive export"), ("GRE-4150", "Move the backups to the new disk")]
+            .enumerated().map { item("task_finished", "Finished \($1.0): \($1.1)", Double($0) * 2 + 1, $1.0) }
+            + [item("task_started", "Started GRE-4211: Run the release checks on staging", 3, "GRE-4211"), item("task_started", "Started GRE-4222: Book the venue for Innovation Day", 4, "GRE-4222")]
+        let mica = [item("decision_raised", "Asked you a question on GRE-4101: Pick the new board header and build it in the design system", 2, "GRE-4101")]
+            + [5.0, 6, 7].map { item("run_failed", "Run failed on GRE-4131: Choose the photo for the January newsletter", $0, "GRE-4131") }
+        return #"""
+        {"since":"\#(ago(60_000))","sinceSource":"last_visit","agents":[
+          {"agentId":"ag1","agentName":"Everest","items":[\#(everest.joined(separator: ","))]},
+          {"agentId":"ag2","agentName":"Mica","items":[\#(mica.joined(separator: ","))]}]}
+        """#
+    }
+
+    private static let yearReport = """
+    {"year":2026,"finished":3184,"finishedByMonth":[62,88,121,164,190,233,248,276,341,498,452,511],"busiestDay":{"date":"2026-10-14","finished":47},
+     "agents":[{"agentId":"ag1","name":"Everest","finished":1130},{"agentId":"ag2","name":"Mica","finished":874},{"agentId":"ag3","name":"Ridge","finished":602},
+       {"agentId":"ag4","name":"Summit","finished":341},{"agentId":"ag5","name":"Quill","finished":237}],
+     "decisions":{"count":418,"medianSeconds":2460,"fastestSeconds":8},
+     "deals":{"won":14,"lost":9,"wonValueByCurrency":[{"currency":"GBP","value":186400},{"currency":"EUR","value":22000}]},"spentCents":684250}
+    """
+
+    /// With several companies (`-GSAMTwoCompanies YES`) each has the same deals under its own ids.
+    private static func ownDeals(_ body: String, _ path: String) -> String {
+        path.contains("/c1/") ? body : body.replacingOccurrences(of: #""caseId":""#, with: #""caseId":"\#(path.split(separator: "/")[2])-"#)
+    }
+
+    /// The board's six deals; four of them without what the numbers need.
+    private static let openSales = """
+    {"ownerFilter":null,"total":6,"valueByCurrency":[{"currency":"GBP","value":60500,"count":2},{"currency":null,"value":0,"count":4}],"stages":[
+      {"pipelineId":"p1","pipelineName":"New business","stageName":"Lead","count":2,"valueByCurrency":[]},
+      {"pipelineId":"p1","pipelineName":"New business","stageName":"Qualified","count":1,"valueByCurrency":[]},
+      {"pipelineId":"p1","pipelineName":"New business","stageName":"Proposal","count":2,"valueByCurrency":[{"currency":"GBP","value":12500}]},
+      {"pipelineId":"p1","pipelineName":"New business","stageName":"Negotiation","count":1,"valueByCurrency":[{"currency":"GBP","value":48000}]}],
+     "topDeals":[],"owners":[{"owner":null,"count":6,"valueByCurrency":[]}],"missing":{"closeDate":4,"value":4,"owner":6,"organisation":0,"deals":[
+      {"caseId":"d1","title":"Northwind AI readiness review","pipelineName":"New business","stageName":"Lead","missing":["closeDate","value","owner"],"href":"/GRE/pipelines/p1/items/d1"},
+      {"caseId":"d6","title":"Ashford Capital re-engagement","pipelineName":"New business","stageName":"Lead","missing":["closeDate","value","owner"],"href":"/GRE/pipelines/p1/items/d6"},
+      {"caseId":"d5","title":"Meridian agent rollout, phase 2","pipelineName":"New business","stageName":"Qualified","missing":["closeDate","value","owner"],"href":"/GRE/pipelines/p1/items/d5"},
+      {"caseId":"d3","title":"Harbour telesales automation","pipelineName":"New business","stageName":"Proposal","missing":["closeDate","value","owner"],"href":"/GRE/pipelines/p1/items/d3"},
+      {"caseId":"d2","title":"Lumen Events event operations","pipelineName":"New business","stageName":"Proposal","missing":["owner"],"href":"/GRE/pipelines/p1/items/d2"}]}}
+    """
+
+    private static var closedSales: String {
+        func day(_ ago: Double) -> String { YourDayModel.isoDay(Date().addingTimeInterval(-ago * 86_400)) }
+        return """
+        {"days":30,"won":{"count":2,"valueByCurrency":[{"currency":"GBP","value":31000},{"currency":"EUR","value":4200}],"deals":[
+          {"caseId":"w1","title":"Meridian support contract","pipelineName":"New business","organisationName":"Meridian","closedOn":"\(day(3))","value":31000,"currency":"GBP","lostReason":null,"href":"/GRE/pipelines/p1/items/w1"},
+          {"caseId":"w2","title":"Lumen Events pilot","pipelineName":"New business","organisationName":"Lumen Events","closedOn":"\(day(17))","value":4200,"currency":"EUR","lostReason":null,"href":"/GRE/pipelines/p1/items/w2"}]},
+         "lost":{"count":3,"valueByCurrency":[{"currency":"GBP","value":9000}],"deals":[
+          {"caseId":"l1","title":"Harbour alumni portal","pipelineName":"New business","organisationName":"Harbour Business School","closedOn":"\(day(9))","value":9000,"currency":"GBP","lostReason":"No budget this year","href":"/GRE/pipelines/p1/items/l1"}],
+          "reasons":[{"reason":"No budget this year","count":2},{"reason":"Chose another supplier","count":1}]}}
+        """
+    }
+
+    /// One past its date, one due soon that also went quiet.
+    private static var closingDeals: String {
+        func day(_ offset: Double) -> String { YourDayModel.isoDay(Date().addingTimeInterval(offset * 86_400)) }
+        return """
+        {"days":30,"total":2,"overdueCount":1,"valueByCurrency":[{"currency":"GBP","value":60500,"count":2}],"deals":[
+          {"caseId":"d2","title":"Lumen Events event operations","pipelineName":"New business","stageName":"Proposal","organisationName":"Lumen Events",
+           "expectedCloseDate":"\(day(-12))","overdue":true,"value":12500,"currency":"GBP","href":"/GRE/pipelines/p1/items/d2"},
+          {"caseId":"d4","title":"Harbour Innovation Day 2027","pipelineName":"New business","stageName":"Negotiation","organisationName":"Harbour Business School",
+           "expectedCloseDate":"\(day(9))","overdue":false,"value":48000,"currency":"GBP","href":"/GRE/pipelines/p1/items/d4"}]}
+        """
+    }
+
+    private static func recentContact(_ ago: (TimeInterval) -> String, days: Double) -> String {
+        let all: [(hours: Double, kind: String, title: String, client: String, owner: String, path: String)] = [
+            (3, "Call", "Pricing for the second site", "Northwind AI readiness review", "Ben", "pipelines/p1/items/d1"),
+            (5, "Email", "Dates for the workshop", "Harbour Business School", "Ada", "organisations/o1"),
+            (27, "Meeting", "Quarterly review", "Harbour Business School", "John", "organisations/o1"),
+            (76, "Note", "Prefers a call to an email", "Harbour Business School", "John", "organisations/o1"),
+            (460, "Call", "First call", "Lumen Events event operations", "Ben", "pipelines/p1/items/d2"),
+        ]
+        let listed = all.filter { $0.hours <= days * 24 }
+        return #"{"days":\#(Int(days)),"total":\#(listed.count),"clientCount":\#(Set(listed.map(\.client)).count),"byKind":[],"activity":["# + listed.enumerated().map { index, one in
+            #"{"id":"rc\#(index)","kindLabel":"\#(one.kind)","title":"\#(one.title)","clientName":"\#(one.client)","ownerName":"\#(one.owner)","occurredAt":"\#(ago(one.hours * 3_600))","href":"/GRE/\#(one.path)"}"#
+        }.joined(separator: ",") + "]}"
+    }
+
+    private static func quietDeals(_ ago: (TimeInterval) -> String) -> String {
+        func deal(_ id: String, _ title: String, _ stage: String, _ client: String, days: Int, last: String?) -> String {
+            """
+            {"caseId":"\(id)","title":"\(title)","pipelineId":"p1","pipelineName":"New business","stageName":"\(stage)","organisationName":"\(client)",
+             "lastTouchAt":\(last == nil ? "null" : "\"\(ago(Double(days) * 86_400))\""),"lastTouchLabel":\(last.map { "\"\($0)\"" } ?? "null"),"quietDays":\(days),"href":"/GRE/pipelines/p1/items/\(id)"}
+            """
+        }
+        return #"{"days":30,"total":3,"clients":["# + [
+            deal("d6", "Ashford Capital re-engagement", "Lead", "Ashford Capital", days: 63, last: "Email: Hello from the new CFO"),
+            deal("d2", "Lumen Events event operations", "Proposal", "Lumen Events", days: 45, last: "Call: Budget sign-off"),
+            deal("d1", "Northwind AI readiness review", "Lead", "Northwind Logistics", days: 41, last: nil),
+        ].joined(separator: ",") + "]}"
+    }
+
     private static let projects = """
     [{"id":"pr1","urlKey":"innovation-day","name":"Innovation Day","description":"Harbour Innovation Day: agenda, decks and live demos.",
       "status":"in_progress","targetDate":"2027-01-22","taskCount":24,"doneTaskCount":17},
@@ -135,13 +281,14 @@ enum DemoWorkspace {
 
     /// Dates around today, so the statuses hold whenever the demo runs:
     /// on track, at risk, late, done and ongoing.
+    private static func day(_ offset: Int) -> String {
+        let date = Calendar.current.date(byAdding: .day, value: offset, to: Date()) ?? Date()
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
     private static var timelineProjects: String {
         let ago = DemoExtra.ago
-        func day(_ offset: Int) -> String {
-            let date = Calendar.current.date(byAdding: .day, value: offset, to: Date()) ?? Date()
-            let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
-            return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
-        }
         func project(_ id: String, _ name: String, status: String, started: Int, due: Int?, done: Int, of total: Int, lead: String, color: String) -> String {
             let target = due.map { #""targetDate":"\#(day($0))","# } ?? ""
             return """
@@ -162,13 +309,18 @@ enum DemoWorkspace {
         ].joined(separator: ",") + "]"
     }
 
-    private static let goals = [
-        #"{"id":"g1","title":"Win 5 new clients this quarter","level":"company","status":"active","targetDate":"2027-03-31","targetValue":"5","currentValue":"3","unit":"clients","ragRollup":{"status":"green","red":0,"amber":0,"green":1},"progress":{"percent":60,"done":6,"open":4,"blocked":0,"total":10}}"#,
-        #"{"id":"g2","title":"Ship the GSAM iPhone app","level":"team","status":"active","targetDate":"2027-02-14","ragRollup":{"status":"amber","red":0,"amber":1,"green":0},"progress":{"percent":55,"done":22,"open":16,"blocked":2,"total":40}}"#,
-        #"{"id":"g3","title":"Deliver Innovation Day","level":"team","status":"active","ragRollup":{"status":"red","red":1,"amber":0,"green":0},"progress":{"percent":71,"done":17,"open":7,"blocked":1,"total":24}}"#,
-        #"{"id":"g4","title":"Book 20 discovery calls","parentId":"g1","status":"active","targetValue":20,"currentValue":14,"unit":"calls","progress":{"percent":70,"done":7,"open":3,"blocked":0,"total":10}}"#,
-        #"{"id":"g5","title":"Publish the Greatstone method","status":"achieved","progress":{"percent":100,"done":5,"open":0,"blocked":0,"total":5}}"#,
-    ]
+    /// One late, one behind plan (which turns the goal above it red), one due soon and one nobody has touched.
+    private static var goals: [String] {
+        let ago = DemoExtra.ago
+        return [
+            #"{"id":"g1","title":"Win 5 new clients this quarter","level":"company","status":"active","targetDate":"\#(day(90))","targetValue":"5","currentValue":"3","unit":"clients","updatedAt":"\#(ago(90_000))","ragRollup":{"status":"red","red":1,"amber":0,"green":0},"progress":{"percent":60,"done":6,"open":4,"blocked":0,"total":10}}"#,
+            #"{"id":"g2","title":"Ship the GSAM iPhone app","level":"team","status":"active","targetDate":"\#(day(45))","updatedAt":"\#(ago(41 * 86_400))","progress":{"percent":55,"done":22,"open":16,"blocked":2,"total":40}}"#,
+            #"{"id":"g3","title":"Deliver Innovation Day","level":"team","status":"active","targetDate":"\#(day(6))","progress":{"percent":71,"done":17,"open":7,"blocked":1,"total":24}}"#,
+            #"{"id":"g4","title":"Book 20 discovery calls","parentId":"g1","status":"active","kind":"kpi","targetValue":20,"currentValue":11,"unit":"calls","targetDate":"\#(day(30))","kpiStatus":{"status":"red","reason":"behind_plan","gapPercent":24.5,"plannedValue":14,"latestDate":"\#(day(-3))"},"progress":{"percent":55,"done":7,"open":3,"blocked":0,"total":10}}"#,
+            #"{"id":"g5","title":"Publish the Greatstone method","status":"achieved","progress":{"percent":100,"done":5,"open":0,"blocked":0,"total":5}}"#,
+            #"{"id":"g6","title":"Renew the Meridian agreement","level":"team","status":"active","targetDate":"\#(day(-5))","progress":{"percent":100,"done":4,"open":0,"blocked":0,"total":4}}"#,
+        ]
+    }
 
     private static var goalDetail: String {
         let detail = goals[0].dropLast()

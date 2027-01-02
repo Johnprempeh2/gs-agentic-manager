@@ -32,7 +32,9 @@ enum DemoProjects {
         case "/api/companies/c1/projects": return Data(projects.utf8)
         case "/api/companies/c1/resource-memberships/me": return Data(#"{"starredProjectIds":["pr1","pr3"],"projectMemberships":{}}"#.utf8)
         case "/api/companies/c1/issues":
-            return Data((query.contains("projectId=pr1") ? "[" + (tasks.map(\.json) + DemoFocus.sessions).joined(separator: ",") + "]" : openTasks).utf8)
+            guard query.contains("projectId=pr1") else { return Data(openTasks.utf8) }
+            let all: [String] = tasks.map(\.json) + DemoFocus.sessions + [String(DemoFocus.work(query: "descendantOf=s1").dropFirst())]
+            return Data("[\(all.joined(separator: ","))".utf8)
         case "/api/projects/pr1/tree": return Data((wide ? wideTree : tree).utf8)
         case "/api/companies/c1/deliverables/wpd1": return Data(deck.utf8)
         case "/api/companies/c1/deliverables": return Data(deliverables(query: query).utf8)
@@ -269,11 +271,7 @@ enum DemoProjects {
         var body: some View {
             Group {
                 if case let .signedIn(session) = store.state {
-                    NavigationStack(path: $path) {
-                        ProjectsListView(session: session)
-                            .navigationTitle("Projects")
-                            .navigationBarTitleDisplayMode(.large)
-                    }
+                    ProjectsNavigator(session: session, onSessionEnded: {}, path: $path, title: "Projects")
                     .task {
                         guard path.isEmpty, screen != .projectslist,
                               let list = try? await session.client.wsProjects(companyId: "c1"),

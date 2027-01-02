@@ -52,7 +52,7 @@ struct ConnectorsView: View {
         }
         .searchable(text: $model.query, prompt: "Search connectors")
         .settingsPage("Connectors")
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .navigationDestination(isPresented: $showsAccess) {
             if let client = context.client, let companyId = context.companyId { AgentAccessView(client: client, companyId: companyId) }
         }
@@ -420,7 +420,11 @@ struct ConnectorDetailView: View {
                     Text("No agents yet").foregroundStyle(GS.mutedForeground)
                 } else {
                     ForEach(installs, id: \.targetId) { install in
-                        Label(agentNames[install.targetId] ?? "An agent", systemImage: "person.crop.circle")
+                        let name = agentNames[install.targetId] ?? "An agent"
+                        HStack(spacing: 12) {
+                            Avatar(name: name, who: install.targetId, size: 32)
+                            Text(name)
+                        }
                     }
                 }
             } else {

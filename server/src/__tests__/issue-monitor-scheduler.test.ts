@@ -598,6 +598,142 @@ describeEmbeddedPostgres("issue monitor scheduler", () => {
     expect(activity.find((row) => row.action === "issue.monitor_triggered")?.details).not.toHaveProperty("externalRef");
   });
 
+  describe("GRE-9910: a monitor set with no bound", () => {
+    const tickAt = new Date("2026-04-11T12:31:00.000Z");
+
+    async function addAgent(companyId: string, name: string, reportsTo: string | null = null) {
+      const id = randomUUID();
+      await db.insert(agents).values({
+        id,
+        companyId,
+        name,
+        role: "general",
+        status: "active",
+        reportsTo,
+        adapterType: "process",
+        adapterConfig: { command: process.execPath, args: ["-e", ""], cwd: process.cwd() },
+        runtimeConfig: { heartbeat: { enabled: false, wakeOnDemand: true } },
+        permissions: {},
+      });
+      seededAgentIds.add(id);
+      return id;
+    }
+
+    async function recoveryIssuesFor(issueId: string) {
+      return db.select().from(issues).where(eq(issues.originId, issueId));
+    }
+
+    it("hands a wait that used its 8 default checks to the manager once, with the count and the last result", async () => {
+      const { companyId, issueId, agentId } = await seedFixture({ monitorAttemptCount: 8 });
+      const managerId = await addAgent(companyId, "Manager");
+      await db.update(agents).set({ reportsTo: managerId }).where(eq(agents.id, agentId));
+      await db.insert(issueComments).values({
+        companyId, issueId, authorAgentId: agentId, body: "Checked again: nothing arrived.",
+      });
+      const heartbeat = heartbeatService(db);
+
+      const result = await heartbeat.tickTimers(tickAt);
+
+      expect(result.enqueued).toBe(0);
+      const issue = await db.select().from(issues).where(eq(issues.id, issueId)).then((rows) => rows[0]!);
+      expect(issue.monitorNextCheckAt).toBeNull();
+      expect(parseIssueExecutionState(issue.executionState)?.monitor).toMatchObject({
+        status: "cleared",
+        clearReason: "max_attempts_exhausted",
+        maxAttempts: 8,
+        defaultBound: true,
+      });
+      const [recovery, ...others] = await recoveryIssuesFor(issueId);
+      expect(others).toHaveLength(0);
+      expect(recovery).toMatchObject({ parentId: issueId, assigneeAgentId: managerId });
+      expect(recovery?.description).toContain("Checks run: 8");
+      expect(recovery?.description).toContain("Checked again: nothing arrived.");
+      const wakeups = await db.select().from(agentWakeupRequests);
+      expect(wakeups).toHaveLength(1);
+      expect(wakeups[0]).toMatchObject({
+        agentId: managerId,
+        reason: "issue_monitor_recovery_issue",
+        payload: {
+          issueId: recovery!.id,
+          sourceIssueId: issueId,
+          monitorAttemptCount: 8,
+          clearReason: "max_attempts_exhausted",
+          monitorNotes: "Check deploy",
+          lastAssigneeComment: "Checked again: nothing arrived.",
+          handOffRole: "manager",
+        },
+      });
+
+      // A second due check on the same issue does not wake the manager again.
+      await db.update(issues).set({
+        executionPolicy: { mode: "normal", commentRequired: true, stages: [], monitor: {
+          nextCheckAt: "2026-04-18T12:30:00.000Z", notes: "Check deploy", scheduledBy: "assignee",
+          maxAttempts: 8, timeoutAt: "2026-05-23T12:30:00.000Z", defaultBound: true,
+        } },
+        monitorNextCheckAt: new Date("2026-04-18T12:30:00.000Z"),
+      }).where(eq(issues.id, issueId));
+      await heartbeat.tickTimers(new Date("2026-04-18T12:31:00.000Z"));
+
+      expect(await db.select().from(agentWakeupRequests)).toHaveLength(1);
+      expect(await recoveryIssuesFor(issueId)).toHaveLength(1);
+      const handOffs = await db.select().from(activityLog).where(eq(activityLog.entityId, issueId))
+        .then((rows) => rows.filter((row) => row.action === "issue.monitor_default_bound_handed_off"));
+      expect(handOffs.map((row) => (row.details as Record<string, unknown>).skipped ?? null)).toEqual([null, "already_handed_off"]);
+    });
+
+    it("hands it to the company lead when the assignee has no manager", async () => {
+      const { companyId, issueId } = await seedFixture({
+        monitorAttemptCount: 3,
+        monitor: { maxAttempts: 8, timeoutAt: "2026-04-01T00:00:00.000Z", defaultBound: true },
+      });
+      const leadId = await addAgent(companyId, "Lead");
+      await addAgent(companyId, "Report", leadId);
+
+      await heartbeatService(db).tickTimers(tickAt);
+
+      const [recovery] = await recoveryIssuesFor(issueId);
+      expect(recovery).toMatchObject({ assigneeAgentId: leadId });
+      expect(recovery?.description).toContain("Checks run: 3");
+      const wakeups = await db.select().from(agentWakeupRequests);
+      expect(wakeups).toHaveLength(1);
+      expect(wakeups[0]).toMatchObject({
+        agentId: leadId,
+        payload: { monitorAttemptCount: 3, clearReason: "timeout_exceeded", handOffRole: "company_lead" },
+      });
+    });
+
+    it("gives a monitor stored with no bound the default from its next check", async () => {
+      const { issueId, agentId } = await seedFixture({ monitorAttemptCount: 6 });
+
+      const result = await heartbeatService(db).tickTimers(tickAt);
+
+      expect(result.enqueued).toBe(1);
+      const wakeup = await db.select().from(agentWakeupRequests).then((rows) => rows[0]);
+      expect(wakeup).toMatchObject({ agentId, reason: "issue_monitor_due", payload: { monitorAttemptCount: 7, maxAttempts: 8 } });
+      const issue = await db.select().from(issues).where(eq(issues.id, issueId)).then((rows) => rows[0]!);
+      expect(parseIssueExecutionState(issue.executionState)?.monitor).toMatchObject({
+        status: "triggered",
+        attemptCount: 7,
+        maxAttempts: 8,
+        timeoutAt: new Date(tickAt.getTime() + 6 * 7 * 24 * 60 * 60 * 1000).toISOString(),
+        defaultBound: true,
+      });
+    });
+
+    it("leaves an explicitly bounded monitor with its owner wake", async () => {
+      const { companyId, issueId, agentId } = await seedFixture({ monitorAttemptCount: 1, monitor: { maxAttempts: 1 } });
+      const managerId = await addAgent(companyId, "Manager");
+      await db.update(agents).set({ reportsTo: managerId }).where(eq(agents.id, agentId));
+
+      await heartbeatService(db).tickTimers(tickAt);
+
+      const wakeups = await db.select().from(agentWakeupRequests);
+      expect(wakeups).toHaveLength(1);
+      expect(wakeups[0]).toMatchObject({ agentId, reason: "issue_monitor_recovery", payload: { maxAttempts: 1 } });
+      expect(await recoveryIssuesFor(issueId)).toHaveLength(0);
+    });
+  });
+
   describe("GRE-100: cancelling a monitor-started run", () => {
     async function startMonitorRun(input?: { maxAttempts?: number }) {
       const fixture = await seedFixture({

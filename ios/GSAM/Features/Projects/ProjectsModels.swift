@@ -174,7 +174,14 @@ enum ProjectFilter: String, CaseIterable, Identifiable, Sendable {
 final class ProjectsListModel {
     private(set) var state: LoadState<[ProjectCard]> = .loading
     var filter: ProjectFilter = .active
-    var search = ""
+    /// Typing looks through every project; without words it is the list as it was.
+    var search = "" {
+        didSet {
+            guard oldValue.isEmpty != search.isEmpty else { return }
+            if search.isEmpty { filter = listed } else { (listed, filter) = (filter, .all) }
+        }
+    }
+    @ObservationIgnored private var listed: ProjectFilter = .active
     var actionError: String?
 
     @ObservationIgnored let session: Session
@@ -196,11 +203,14 @@ final class ProjectsListModel {
         return cards
     }
 
+    /// Archived projects, shown only to a search: that is how one is found again.
+    private(set) var archived: [ProjectCard] = []
+
     var visible: [ProjectCard] {
         let query = search.trimmingCharacters(in: .whitespaces)
-        return cards.filter { card in
-            filter.keeps(card) && (query.isEmpty || card.project.name.localizedCaseInsensitiveContains(query)
-                || (card.project.description ?? "").localizedCaseInsensitiveContains(query))
+        guard !query.isEmpty else { return cards.filter(filter.keeps) }
+        return (cards.filter(filter.keeps) + archived).filter {
+            $0.project.name.localizedCaseInsensitiveContains(query) || ($0.project.description ?? "").localizedCaseInsensitiveContains(query)
         }
     }
 
@@ -209,24 +219,27 @@ final class ProjectsListModel {
 
     func load() async {
         if case .failed = state { state = .loading }
+        await SavedAnswers.first(if: state == .loading) { await load() }
         let client = session.client
         let me = session.account.userId
         do {
             let perCompany = try await withThrowingTaskGroup(of: (Int, [ProjectCard], [Agent]).self) { group in
                 for (index, company) in session.companies.enumerated() {
                     group.addTask {
-                        async let projects = client.wsProjects(companyId: company.id)
+                        async let projects = client.wsProjects(companyId: company.id, archived: true)
                         // ponytail: one page of open tasks per company; counts on a project past 200 open tasks read low.
                         async let tasks = client.tasks(companyId: company.id, statuses: TaskItem.openStatuses, limit: 200)
                         async let agents = client.agents(companyId: company.id)
                         // Stars and agents only decorate the rows: a failure leaves them off, not the list.
                         async let memberships = try? client.projectMemberships(companyId: company.id)
-                        let (list, open) = try await (projects, tasks)
+                        async let unread = client.unreadTaskIds(companyId: company.id)
+                        let (list, found) = try await (projects, tasks)
+                        let open = found.marked(unread: await unread)
                         let team = (try? await agents) ?? []
                         let marks = await memberships
                         let starred = Set(marks?.starredProjectIds ?? [])
                         let byProject = Dictionary(grouping: open.filter { $0.projectId != nil }, by: { $0.projectId! })
-                        let cards = list.filter { $0.archivedAt == nil }.map { project in
+                        let cards = list.map { project in
                             ProjectCard.make(
                                 company: company, project: project, tasks: byProject[project.id] ?? [], agents: team, me: me,
                                 starred: starred.contains(project.id), joined: marks?.projectMemberships?[project.id] == "joined"
@@ -240,8 +253,10 @@ final class ProjectsListModel {
                 return results.sorted { $0.0 < $1.0 }
             }
             agentNames = Dictionary(perCompany.flatMap(\.2).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
-            state = .loaded(Self.ordered(perCompany.flatMap(\.1)))
-            updateWidget()
+            let all = Self.ordered(perCompany.flatMap(\.1))
+            archived = all.filter { $0.project.archivedAt != nil }
+            state = .loaded(all.filter { $0.project.archivedAt == nil })
+            if !SavedAnswers.only { updateWidget() }
         } catch is CancellationError {
             return
         } catch GSAMError.signedOut {
@@ -288,11 +303,13 @@ final class ProjectsListModel {
     }
 
     /// A focus session a link, Today or Search asked for, with its project,
-    /// taken once the list has loaded. Nil while loading; one whose project
-    /// the list does not have (archived, or gone) is dropped and the list stays.
-    func takeLinkedSession(router: NotificationRouter = .shared) -> (project: WSLink<WSProject>, session: SessionLink)? {
+    /// taken once the list has loaded. Nil while loading. A project the list
+    /// does not have may be a moment old, so it looks once more; one that is
+    /// archived, or gone, is dropped and the list stays.
+    func takeLinkedSession(router: NotificationRouter = .shared) async -> (project: WSLink<WSProject>, session: SessionLink)? {
         guard let link = router.openSession, case .loaded = state else { return nil }
         router.openSession = nil
+        if !cards.contains(where: { $0.id == link.task.projectId }) { await load() }
         guard let project = cards.first(where: { $0.id == link.task.projectId })?.link else { return nil }
         return (project, link)
     }

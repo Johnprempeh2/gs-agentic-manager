@@ -15,7 +15,12 @@ struct ProjectsProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<ProjectsEntry>) -> Void) {
-        completion(Timeline(entries: [ProjectsEntry(date: Date(), state: .load())], policy: .never))
+        var state = ProjectsWidgetState.load()
+        #if DEBUG && targetEnvironment(simulator)
+        // As NeedsYouProvider: a simulator shows the sample.
+        if case .signedOut = state { state = .projects(ProjectsSnapshot.sample.projects) }
+        #endif
+        completion(Timeline(entries: [ProjectsEntry(date: Date(), state: state)], policy: .never))
     }
 }
 
@@ -23,7 +28,7 @@ struct ProjectsWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "Projects", provider: ProjectsProvider()) { entry in
             ProjectsWidgetView(entry: entry)
-                .containerBackground(for: .widget) { WidgetBackground() }
+                .widgetPage()
         }
         .configurationDisplayName("Projects")
         .description("Your pinned projects: how far along they are, and what is holding them up.")

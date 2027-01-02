@@ -305,7 +305,7 @@ struct TaskEmailSection: View {
                     delivery(written)
                     if let task = written.issueId {
                         Button("Open its task") { if let url = URL(string: "/issues/\(task)") { openURL(url) } }
-                            .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary).frame(minHeight: 44)
+                            .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary).buttonStyle(.gsTap)
                     }
                 }
                 Button { replying = true } label: {
@@ -331,11 +331,11 @@ struct TaskEmailSection: View {
                 .font(GS.font(.subheadline)).foregroundStyle(GS.foreground)
                 .lineLimit(expanded ? nil : 5)
                 .textSelection(.enabled)
-                .padding(.top, 4)
+                .padding(.top, 10)
             if message.text.count > 220 {
                 Button(expanded ? "Show less" : "Show more") { expanded.toggle() }
                     .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary)
-                    .frame(minHeight: 44)
+                    .buttonStyle(.gsTap)
             }
         }
     }
@@ -355,8 +355,8 @@ struct TaskEmailSection: View {
             // Only what is still in the task's own thread can be settled.
             if delivery.outcome == "uncertain", model.thread != nil {
                 GSAdaptiveStack(spacing: 16) {
-                    Button("It was not sent") { Task { await model.settle(delivery) } }.frame(minHeight: 44)
-                    Button("It was sent") { messageId = ""; settling = delivery }.frame(minHeight: 44)
+                    Button("It was not sent") { Task { await model.settle(delivery) } }.buttonStyle(.gsTap)
+                    Button("It was sent") { messageId = ""; settling = delivery }.buttonStyle(.gsTap)
                 }
                 .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary)
                 .disabled(model.sending)
@@ -366,7 +366,7 @@ struct TaskEmailSection: View {
 
     private func words(of delivery: TaskEmailThread.Delivery, title: String, symbol: String, color: Color) -> some View {
         Label {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text(title).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
                 if let error = delivery.error { Text(error).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground) }
                 if let text = delivery.request?.text { Text(text).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground).lineLimit(2) }
@@ -400,12 +400,12 @@ private struct TaskEmailCompose: View {
                     }
                     .font(GS.font(.subheadline)) }
                     if model.hasMoreRecipients {
-                        Toggle("Reply to everyone on the email", isOn: $model.toEveryone).font(GS.font(.subheadline)).foregroundStyle(GS.foreground).tint(GS.primary)
+                        Toggle("Reply to everyone on the email", isOn: $model.toEveryone).font(GS.font(.subheadline)).foregroundStyle(GS.foreground)
                     }
                     if let agentWords, model.text.isEmpty {
                         Button { model.text = TaskEmailModel.plain(agentWords) } label: {
                             Label("Start from \(agentName)'s last message", systemImage: "text.insert")
-                                .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary).frame(minHeight: 44)
+                                .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary).frame(minHeight: 44).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }

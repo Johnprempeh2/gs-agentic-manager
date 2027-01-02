@@ -591,7 +591,7 @@ function ConnectionCheck({
           <p className="text-destructive">We couldn't run the check. Try again.</p>
         ) : result?.ok ? (
           <p className="flex items-start gap-1.5 text-foreground">
-            <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+            <Check className="mt-0.5 h-4 w-4 shrink-0 text-status-success" />
             <span>
               <span className="font-medium">Works.</span> {result.message}
             </span>
@@ -1296,7 +1296,7 @@ function AllowedResult({
   return (
     <div className="rounded-md border border-emerald-500/40 bg-emerald-500/5 p-4">
       <div className="flex items-center gap-2">
-        <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+        <Check className="h-4 w-4 text-status-success" />
         <span className="text-sm font-medium text-foreground">{successHeadline(value, entry, appName)}</span>
       </div>
       <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">

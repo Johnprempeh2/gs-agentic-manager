@@ -48,8 +48,8 @@
 # doc/upstream-adapt.txt lists commits Beacon decided to adapt (port by hand).
 # A pending commit listed there gets "adapt (since <date>) <task>", and the
 # header says "Carried adapt: N, oldest X days." so it cannot drop out of view.
-# --adapt-only prints only that header and the carried lines (no commit walk,
-# for the daily note). --today sets the day the age is counted to. It also
+# --adapt-only prints only that header and the carried lines (no commit walk
+# and no trailer warnings, for the daily note). --today sets the day the age is counted to. It also
 # reads each carried row's task status from the GSAM API (GSAM_API_URL and
 # GSAM_API_KEY, read-only GET) and adds "orphan adapt: N rows on a closed task
 # (<task>, ...)" when a task is done or cancelled; nothing when all are open.
@@ -97,7 +97,7 @@
 # doc/upstream-taken.txt row names <our commit>. --check prints only those lines
 # on stdout, exits 1 when there is one, and needs no upstream ref (the shas are
 # compared as recorded, by prefix).
-# Any other run that prints a "no taken|partial word" or "port with no
+# Any other run but --adapt-only that prints a "no taken|partial word" or "port with no
 # trailer" warning exits 2 when it would exit 0, so a sync cannot ship with one.
 # --not-live prints one line for the daily note: the merged "Security sync" pull
 # requests on <main> (first-parent commits whose message says "security sync")
@@ -132,7 +132,11 @@
 # Upstream-Commit or Upstream-PR line with no taken|partial word and exits 1,
 # or prints "ok: ..." and exits 0. A commit with no Upstream line passes. The
 # taken and skip files do not excuse a line here: a new commit must be right.
-# Needs no upstream ref.
+# When the upstream ref exists (GRE-10036), it also prints "not on upstream
+# master: <commit> <sha>" and exits 1 for each Upstream-Commit sha that is not
+# an ancestor of it (for example the head sha of an open upstream PR; a port of
+# an open PR uses only "Upstream-PR: #<PR> taken|partial"). With no upstream
+# ref, that check is skipped.
 set -euo pipefail
 
 BASE="01d9a1218"
@@ -177,7 +181,7 @@ while [ "$#" -gt 0 ]; do
     --sort-issue) SORT_ISSUE="$2"; shift 2 ;;
     --sort-key) SORT_KEY="$2"; shift 2 ;;
     --check-range) CHECK_RANGE="$2"; shift 2 ;;
-    -h|--help) sed -n '2,135p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,139p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -283,20 +287,45 @@ bare_trailers() {
     }'
 }
 
-# --check-range: the bare-line check on <range> only, with no exceptions.
+# "<our full sha> <upstream sha>" for each Upstream-Commit line in range $1.
+commit_trailer_shas() {
+  git log --format='%x1e%H%n%B' "$1" | awk '
+    /^\036/ { c = substr($0, 2); next }
+    match($0, /^[[:space:]]*Upstream-Commit:[[:space:]]+[0-9a-fA-F]+/) {
+      s = substr($0, 1, RLENGTH); sub(/^[[:space:]]*Upstream-Commit:[[:space:]]+/, "", s); print c, s
+    }'
+}
+
+# --check-range: the bare-line check on <range> only, with no exceptions, and
+# (when the upstream ref exists) the Upstream-Commit sha ancestor check.
 if [ -n "$CHECK_RANGE" ]; then
   if ! lines="$(bare_trailers "$CHECK_RANGE")"; then
     echo "error: --check-range $CHECK_RANGE is not a commit range here." >&2
     exit 2
   fi
-  if [ -z "$lines" ]; then
+  off=""
+  if git rev-parse --verify --quiet "$UPSTREAM^{commit}" >/dev/null; then
+    while read -r ours sha; do
+      [ -n "$ours" ] || continue
+      git merge-base --is-ancestor "$sha" "$UPSTREAM" 2>/dev/null || off+="$ours $sha$NL"
+    done <<< "$(commit_trailer_shas "$CHECK_RANGE")"
+  fi
+  if [ -z "$lines" ] && [ -z "$off" ]; then
     echo "ok: no Upstream-Commit or Upstream-PR line in $CHECK_RANGE lacks taken|partial."
     exit 0
   fi
-  while read -r ours line; do
-    echo "no taken|partial word: $(git rev-parse --short "$ours") $line"
-  done <<< "$lines"
-  echo "Each Upstream-Commit or Upstream-PR line must end in taken or partial (doc/GREATSTONE-WAY-OF-WORKING.md, \"Taking upstream code\")." >&2
+  if [ -n "$lines" ]; then
+    while read -r ours line; do
+      echo "no taken|partial word: $(git rev-parse --short "$ours") $line"
+    done <<< "$lines"
+    echo "Each Upstream-Commit or Upstream-PR line must end in taken or partial (doc/GREATSTONE-WAY-OF-WORKING.md, \"Taking upstream code\")." >&2
+  fi
+  if [ -n "$off" ]; then
+    while read -r ours sha; do
+      [ -z "$ours" ] || echo "not on upstream master: $(git rev-parse --short "$ours") $sha"
+    done <<< "$off"
+    echo "Each Upstream-Commit sha must be on $UPSTREAM. A port of an open upstream PR uses only \"Upstream-PR: #<PR> taken|partial\"." >&2
+  fi
   exit 1
 fi
 
@@ -579,6 +608,18 @@ for ref in "$UPSTREAM" "$MAIN" "$BASE"; do
   fi
 done
 
+# For each line on stdin, the full sha of its field $1, or "-" when one
+# `git cat-file --batch-check` for all the lines does not find a commit (it
+# answers one line per line). A loop reads it on fd 3, line for line with its
+# own input, and calls resolve only for a "-" (same result and warning). One
+# `git rev-parse` per row took over 2 minutes on the ~1,800 skip, taken and
+# trailer rows (GRE-10153).
+full_column() {
+  awk -v f="$1" '{ print (NF >= f ? $f : "-") "^{commit}" }' \
+    | git cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null \
+    | awk '{ print (NF == 2 && $2 == "commit") ? $1 : "-" }'
+}
+
 # Full sha of a recorded short sha, or empty with a warning.
 resolve() {
   local full
@@ -588,6 +629,129 @@ resolve() {
     echo "warning: $2 names $1, which is not a commit here" >&2
   fi
 }
+
+DATE_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+# doc/upstream-adapt.txt: "<sha> <YYYY-MM-DD decided> <task> <note>".
+# ADAPT holds "<full sha> <date> <task>" lines.
+ADAPT=""
+if [ -f "$ADAPT_FILE" ]; then
+  while read -r sha since task _; do
+    case "$sha" in ''|'#'*) continue ;; esac
+    if ! [[ "$since" =~ $DATE_RE ]]; then
+      echo "warning: doc/upstream-adapt.txt: $sha has date '$since', not YYYY-MM-DD" >&2
+      continue
+    fi
+    full="$(resolve "$sha" "doc/upstream-adapt.txt")"
+    if [ -n "$full" ]; then ADAPT="$ADAPT$full $since ${task:-?}$NL"; fi
+  done < "$ADAPT_FILE"
+fi
+
+if ! [[ "$TODAY" =~ $DATE_RE ]]; then echo "error: --today $TODAY is not YYYY-MM-DD" >&2; exit 2; fi
+
+# Day number of a YYYY-MM-DD date (days from civil, no `date -d` on macOS).
+day_number() {
+  local y=$((10#${1:0:4})) m=$((10#${1:5:2})) d=$((10#${1:8:2})) era yoe doy
+  [ "$m" -le 2 ] && y=$((y - 1))
+  era=$((y / 400)); yoe=$((y - era * 400))
+  if [ "$m" -gt 2 ]; then doy=$(((153 * (m - 3) + 2) / 5 + d - 1)); else doy=$(((153 * (m + 9) + 2) / 5 + d - 1)); fi
+  echo $((era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy))
+}
+TODAY_N="$(day_number "$TODAY")"
+
+# Sets MARK to "  adapt (since <date>) <task>" when $1 (full sha) is in ADAPT,
+# else to nothing. Counts it in CARRIED and keeps the oldest date in OLDEST.
+# Call it outside $(...) so the count stays.
+CARRIED=0 OLDEST="" MARK=""
+adapt_mark() {
+  local entry since
+  MARK=""
+  case "$NL$ADAPT" in *"$NL$1 "*) ;; *) return 0 ;; esac
+  entry="${ADAPT#*"$1 "}"; entry="${entry%%"$NL"*}"
+  since="${entry%% *}"
+  CARRIED=$((CARRIED + 1))
+  if [ -z "$OLDEST" ] || [[ "$since" < "$OLDEST" ]]; then OLDEST="$since"; fi
+  MARK="  adapt (since $since) ${entry#* }"
+}
+carried_line() {
+  if [ "$CARRIED" -eq 0 ]; then echo "Carried adapt: 0."; return 0; fi
+  echo "Carried adapt: $CARRIED, oldest $((TODAY_N - $(day_number "$OLDEST"))) days."
+}
+
+# The status of task $1 (an identifier like GRE-5527) from the GSAM API
+# (read-only GET), or nothing when there is no API or the lookup fails.
+task_status() {
+  local base="${GSAM_API_URL%/}" json
+  base="${base%/api}"
+  json="$(curl -sf -H "Authorization: Bearer $GSAM_API_KEY" "$base/api/issues/$1")" || return 0
+  printf '%s' "$json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).status??""))}catch{}})'
+}
+# "orphan adapt: N rows on a closed task (<task>, ...)" for the carried rows in
+# `tasks` whose task is done or cancelled: the Monday sync starts from open
+# "Upstream adapt" tasks, so those rows have no owner. Nothing when every task is
+# open. Needs GSAM_API_URL and GSAM_API_KEY; without them it warns on stderr.
+orphan_line() {
+  local t st n=0 closed=""
+  [ "${#tasks[@]}" -gt 0 ] || return 0
+  if [ -z "${GSAM_API_URL:-}" ] || [ -z "${GSAM_API_KEY:-}" ]; then
+    echo "warning: no GSAM_API_URL/GSAM_API_KEY, orphan adapt check skipped" >&2
+    return 0
+  fi
+  while read -r t; do
+    st="$(task_status "$t")"
+    case "$st" in
+      done|cancelled)
+        n=$((n + $(printf '%s\n' "${tasks[@]}" | grep -cxF -- "$t")))
+        closed="$closed${closed:+, }$t" ;;
+      '') echo "warning: orphan adapt check: no status for task $t" >&2 ;;
+    esac
+  done < <(printf '%s\n' "${tasks[@]}" | sort -u)
+  [ "$n" -eq 0 ] || echo "orphan adapt: $n rows on a closed task ($closed)"
+}
+
+# True when commit $1 (full sha) is recorded taken or skipped: a row in
+# doc/upstream-skipped.txt, a taken row in doc/upstream-taken.txt (by sha, or by
+# the "(#<PR>)" at the end of its subject), or an "Upstream-Commit: <sha> taken"
+# or "Upstream-PR: #<PR> taken" line on $MAIN. One `git rev-list --grep` per
+# question, not the trailer scans below (GRE-10055).
+adapt_decided() {
+  local full="$1" alt="" i pr files=()
+  [ ! -f "$SKIP_FILE" ] || files+=("$SKIP_FILE")
+  [ ! -f "$TAKEN_FILE" ] || files+=("$TAKEN_FILE")
+  if [ "${#files[@]}" -gt 0 ] && awk -v f="$(printf '%s' "$full" | tr 'A-F' 'a-f')" -v skip="$SKIP_FILE" '
+    FILENAME == skip || $2 == "taken" {
+      s = tolower($1)
+      if (length(s) >= 7 && s !~ /[^0-9a-f]/ && index(f, s) == 1) { found = 1; exit }
+    }
+    END { exit !found }' "${files[@]}"; then
+    return 0
+  fi
+  for ((i = 40; i >= 7; i--)); do alt="${alt:+$alt|}${full:0:i}"; done
+  [ -z "$(git rev-list -1 -E -i --grep="^[[:space:]]*Upstream-Commit:[[:space:]]+($alt)[[:space:]]+taken[[:space:]]*$" "$BASE..$MAIN")" ] || return 0
+  pr="$(git show -s --format=%s "$full" | sed -nE 's/.*\(#([0-9]+)\)[[:space:]]*$/\1/p')"
+  [ -n "$pr" ] || return 1
+  if [ -f "$TAKEN_FILE" ] && awk -v p="#$pr" '$1 == p && $2 == "taken" { found = 1; exit } END { exit !found }' "$TAKEN_FILE"; then
+    return 0
+  fi
+  [ -n "$(git rev-list -1 -E --grep="^[[:space:]]*Upstream-PR:[[:space:]]+#?$pr[[:space:]]+taken[[:space:]]*$" "$BASE..$MAIN")" ]
+}
+
+# --adapt-only: the carried adapt commits not yet in main, taken or skipped.
+# It reads doc/upstream-adapt.txt and asks git about those rows only: no walk
+# of every message on $MAIN, so no trailer warnings and exit 0 (GRE-10055).
+if [ "$ADAPT_ONLY" -eq 1 ]; then
+  lines=() tasks=()
+  while read -r full _; do
+    [ -n "$full" ] || continue
+    if git merge-base --is-ancestor "$full" "$MAIN" || adapt_decided "$full"; then continue; fi
+    adapt_mark "$full"
+    lines+=("$(git show -s --format='%h %cs %s' "$full")$MARK")
+    tasks+=("${MARK##* }")
+  done <<< "$ADAPT"
+  carried_line
+  orphan_line
+  [ "${#lines[@]}" -eq 0 ] || printf '%s\n' "${lines[@]}"
+  exit 0
+fi
 
 # Sets of full shas, one per line (bash 3.2 on macOS has no associative arrays).
 TAKEN="$NL" PARTIAL="$NL" SKIPPED="$NL"
@@ -602,17 +766,20 @@ PR_KINDS=""
 # "Upstream-Commit: <sha> taken|partial" and "Upstream-PR: #<PR> taken|partial"
 # anywhere in a message, so the line still counts after a squash merge folds
 # it into the body.
+TRAILER_LINES="$(git log --format=%B "$BASE..$MAIN" \
+  | sed -nE 's/^[[:space:]]*Upstream-Commit:[[:space:]]+([0-9a-fA-F]{7,40})[[:space:]]+(taken|partial)[[:space:]]*$/SHA \1 \2/p
+      s/^[[:space:]]*Upstream-PR:[[:space:]]+#?([0-9]+)[[:space:]]+(taken|partial)[[:space:]]*$/PR \1 \2/p')"
 while read -r what id kind; do
+  read -r full <&3 || full="-"
+  [ -n "$what" ] || continue
   if [ "$what" = "PR" ]; then PR_KINDS="$PR_KINDS$kind $id$NL"; continue; fi
   sha="$id"
   [ "$kind" != "taken" ] || DECIDED="$DECIDED$sha$NL"
   [ "$CHECK" -eq 0 ] || continue
-  full="$(resolve "$sha" "an Upstream-Commit line on $MAIN")"
+  [ "$full" != "-" ] || full="$(resolve "$sha" "an Upstream-Commit line on $MAIN")"
   [ -n "$full" ] || continue
   if [ "$kind" = "taken" ]; then add TAKEN "$full"; else add PARTIAL "$full"; fi
-done < <(git log --format=%B "$BASE..$MAIN" \
-  | sed -nE 's/^[[:space:]]*Upstream-Commit:[[:space:]]+([0-9a-fA-F]{7,40})[[:space:]]+(taken|partial)[[:space:]]*$/SHA \1 \2/p
-      s/^[[:space:]]*Upstream-PR:[[:space:]]+#?([0-9]+)[[:space:]]+(taken|partial)[[:space:]]*$/PR \1 \2/p')
+done <<< "$TRAILER_LINES" 3< <([ "$CHECK" -eq 1 ] || printf '%s\n' "$TRAILER_LINES" | full_column 2)
 
 # doc/upstream-taken.txt: "<sha> taken|partial <our commit> <note>", or
 # "#<PR> taken|partial <our commit> <note>" for a port from an open upstream PR.
@@ -620,6 +787,7 @@ done < <(git log --format=%B "$BASE..$MAIN" \
 TAKEN_OURS=""
 if [ -f "$TAKEN_FILE" ]; then
   while read -r sha kind ours _; do
+    read -r full <&3 || full="-"
     if [[ "$sha" =~ ^#[0-9]+$ ]]; then
       TAKEN_OURS="$TAKEN_OURS$ours$NL"
       case "$kind" in
@@ -632,14 +800,14 @@ if [ -f "$TAKEN_FILE" ]; then
     TAKEN_OURS="$TAKEN_OURS$ours$NL"
     [ "$kind" != "taken" ] || DECIDED="$DECIDED$sha$NL"
     [ "$CHECK" -eq 0 ] || continue
-    full="$(resolve "$sha" "doc/upstream-taken.txt")"
+    [ "$full" != "-" ] || full="$(resolve "$sha" "doc/upstream-taken.txt")"
     [ -n "$full" ] || continue
     case "$kind" in
       taken) add TAKEN "$full" ;;
       partial) add PARTIAL "$full" ;;
       *) echo "warning: doc/upstream-taken.txt: $sha has kind '$kind', not taken|partial" >&2 ;;
     esac
-  done < "$TAKEN_FILE"
+  done < "$TAKEN_FILE" 3< <([ "$CHECK" -eq 1 ] || full_column 1 < "$TAKEN_FILE")
 fi
 
 # A port from an open upstream PR names the PR, not a sha: upstream merges it
@@ -663,12 +831,13 @@ fi
 SKIP_LINES=""
 if [ -f "$SKIP_FILE" ]; then
   while read -r sha reason; do
+    read -r full <&3 || full="-"
     case "$sha" in ''|'#'*) continue ;; esac
     DECIDED="$DECIDED$sha$NL"
     [ "$CHECK" -eq 0 ] || continue
-    full="$(resolve "$sha" "doc/upstream-skipped.txt")"
+    [ "$full" != "-" ] || full="$(resolve "$sha" "doc/upstream-skipped.txt")"
     if [ -n "$full" ]; then add SKIPPED "$full"; SKIP_LINES="$SKIP_LINES$full $sha $reason$NL"; fi
-  done < "$SKIP_FILE"
+  done < "$SKIP_FILE" 3< <([ "$CHECK" -eq 1 ] || full_column 1 < "$SKIP_FILE")
 fi
 
 # The shas a commit subject on $MAIN names as "upstream <sha>[, <sha>...]": a
@@ -757,22 +926,6 @@ if { [ "$CLASH" -eq 1 ] && [ "$COUNT_ONLY" -eq 0 ]; } || [ "$REVISIT" -eq 1 ]; t
   done <<< "$SKIP_LINES"
 fi
 
-# doc/upstream-adapt.txt: "<sha> <YYYY-MM-DD decided> <task> <note>".
-# ADAPT holds "<full sha> <date> <task>" lines.
-DATE_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-ADAPT=""
-if [ -f "$ADAPT_FILE" ]; then
-  while read -r sha since task _; do
-    case "$sha" in ''|'#'*) continue ;; esac
-    if ! [[ "$since" =~ $DATE_RE ]]; then
-      echo "warning: doc/upstream-adapt.txt: $sha has date '$since', not YYYY-MM-DD" >&2
-      continue
-    fi
-    full="$(resolve "$sha" "doc/upstream-adapt.txt")"
-    if [ -n "$full" ]; then ADAPT="$ADAPT$full $since ${task:-?}$NL"; fi
-  done < "$ADAPT_FILE"
-fi
-
 # --sorted: "<sha> <YYYY-MM-DD> take|adapt|skip <reason>". SORTED holds
 # "<full sha> <verdict> <date> <reason>" lines; the last one for a sha wins.
 # "sorted-through <sha> <YYYY-MM-DD> <task> [note]" is the baseline: the daily
@@ -810,84 +963,6 @@ THROUGH_MARK=""
 if [ -n "$THROUGH" ]; then
   read -r through_sha through_date through_task <<< "$THROUGH"
   THROUGH_MARK="  [sorted: through $(git rev-parse --short "$through_sha") $through_date $through_task]"
-fi
-
-if ! [[ "$TODAY" =~ $DATE_RE ]]; then echo "error: --today $TODAY is not YYYY-MM-DD" >&2; exit 2; fi
-
-# Day number of a YYYY-MM-DD date (days from civil, no `date -d` on macOS).
-day_number() {
-  local y=$((10#${1:0:4})) m=$((10#${1:5:2})) d=$((10#${1:8:2})) era yoe doy
-  [ "$m" -le 2 ] && y=$((y - 1))
-  era=$((y / 400)); yoe=$((y - era * 400))
-  if [ "$m" -gt 2 ]; then doy=$(((153 * (m - 3) + 2) / 5 + d - 1)); else doy=$(((153 * (m + 9) + 2) / 5 + d - 1)); fi
-  echo $((era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy))
-}
-TODAY_N="$(day_number "$TODAY")"
-
-# Sets MARK to "  adapt (since <date>) <task>" when $1 (full sha) is in ADAPT,
-# else to nothing. Counts it in CARRIED and keeps the oldest date in OLDEST.
-# Call it outside $(...) so the count stays.
-CARRIED=0 OLDEST="" MARK=""
-adapt_mark() {
-  local entry since
-  MARK=""
-  case "$NL$ADAPT" in *"$NL$1 "*) ;; *) return 0 ;; esac
-  entry="${ADAPT#*"$1 "}"; entry="${entry%%"$NL"*}"
-  since="${entry%% *}"
-  CARRIED=$((CARRIED + 1))
-  if [ -z "$OLDEST" ] || [[ "$since" < "$OLDEST" ]]; then OLDEST="$since"; fi
-  MARK="  adapt (since $since) ${entry#* }"
-}
-carried_line() {
-  if [ "$CARRIED" -eq 0 ]; then echo "Carried adapt: 0."; return 0; fi
-  echo "Carried adapt: $CARRIED, oldest $((TODAY_N - $(day_number "$OLDEST"))) days."
-}
-
-# The status of task $1 (an identifier like GRE-5527) from the GSAM API
-# (read-only GET), or nothing when there is no API or the lookup fails.
-task_status() {
-  local base="${GSAM_API_URL%/}" json
-  base="${base%/api}"
-  json="$(curl -sf -H "Authorization: Bearer $GSAM_API_KEY" "$base/api/issues/$1")" || return 0
-  printf '%s' "$json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).status??""))}catch{}})'
-}
-# "orphan adapt: N rows on a closed task (<task>, ...)" for the carried rows in
-# `tasks` whose task is done or cancelled: the Monday sync starts from open
-# "Upstream adapt" tasks, so those rows have no owner. Nothing when every task is
-# open. Needs GSAM_API_URL and GSAM_API_KEY; without them it warns on stderr.
-orphan_line() {
-  local t st n=0 closed=""
-  [ "${#tasks[@]}" -gt 0 ] || return 0
-  if [ -z "${GSAM_API_URL:-}" ] || [ -z "${GSAM_API_KEY:-}" ]; then
-    echo "warning: no GSAM_API_URL/GSAM_API_KEY, orphan adapt check skipped" >&2
-    return 0
-  fi
-  while read -r t; do
-    st="$(task_status "$t")"
-    case "$st" in
-      done|cancelled)
-        n=$((n + $(printf '%s\n' "${tasks[@]}" | grep -cxF -- "$t")))
-        closed="$closed${closed:+, }$t" ;;
-      '') echo "warning: orphan adapt check: no status for task $t" >&2 ;;
-    esac
-  done < <(printf '%s\n' "${tasks[@]}" | sort -u)
-  [ "$n" -eq 0 ] || echo "orphan adapt: $n rows on a closed task ($closed)"
-}
-
-# --adapt-only: the carried adapt commits not yet in main, taken or skipped.
-if [ "$ADAPT_ONLY" -eq 1 ]; then
-  lines=() tasks=()
-  while read -r full _; do
-    [ -n "$full" ] || continue
-    if has "$TAKEN" "$full" || has "$SKIPPED" "$full" || git merge-base --is-ancestor "$full" "$MAIN"; then continue; fi
-    adapt_mark "$full"
-    lines+=("$(git log -1 --format='%h %cs %s' "$full")$MARK")
-    tasks+=("${MARK##* }")
-  done <<< "$ADAPT"
-  carried_line
-  orphan_line
-  [ "${#lines[@]}" -eq 0 ] || printf '%s\n' "${lines[@]}"
-  finish
 fi
 
 # Identical patches already on main (plain cherry-picks).
@@ -1117,7 +1192,15 @@ pending=$(( ${#security[@]} + ${#other[@]} ))
 total="$(git rev-list --count --no-merges "$BASE..$UPSTREAM")"
 echo "Upstream $(git rev-parse --short "$UPSTREAM") vs $MAIN $(git rev-parse --short "$MAIN"), since $BASE"
 # The newest upstream commit in main: the last sync merge, or the fork point.
-echo "Synced to: $(git rev-parse --short "$(git merge-base "$MAIN" "$UPSTREAM")")"
+# A shallow clone (every GSAM worktree) cuts the history merge-base needs; a
+# blank field read as "synced, nothing to check" (GRE-10430).
+if synced="$(git merge-base "$MAIN" "$UPSTREAM" 2>/dev/null)"; then
+  echo "Synced to: $(git rev-parse --short "$synced")"
+elif [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+  echo "Synced to: unknown (shallow clone: run git fetch --unshallow)"
+else
+  echo "Synced to: unknown (no common ancestor)"
+fi
 echo "Upstream commits: $total. Pending: $pending. Partial: ${#partial[@]}."
 [ -z "$SORTED_FILE" ] || echo "Unsorted: $UNSORTED."
 [ -z "$THROUGH" ] || echo "Sorted through: $(git rev-parse --short "$through_sha") ($through_date, $through_task)."

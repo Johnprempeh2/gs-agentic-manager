@@ -17,6 +17,8 @@ import Testing
 
     @Test func briefReadsAsOneSentence() {
         #expect(TodayBrief.sentence(decisions: 0, working: 0, blocked: 0, unread: 0) == "All quiet. Your agents have nothing for you.")
+        #expect(TodayBrief.sentence(decisions: 0, working: 0, blocked: 0, unread: 0, hasAgents: false) == "Hire your first agent, and its work shows here.")
+        #expect(TodayBrief.sentence(decisions: 1, working: 0, blocked: 0, unread: 0, hasAgents: false) == "1 decision waits on you.")
         #expect(TodayBrief.sentence(decisions: 1, working: 0, blocked: 0, unread: 0) == "1 decision waits on you.")
         #expect(TodayBrief.sentence(decisions: 2, working: 1, blocked: 3, unread: 0)
             == "2 decisions wait on you, 1 agent is working and 3 tasks are blocked.")
@@ -57,6 +59,37 @@ import Testing
         await model.undoArchive()
         #expect(model.unreadCount == 1)
         #expect(transport.sent.contains { $0.httpMethod == "DELETE" && $0.url?.path() == "/api/issues/t1/inbox-archive" })
+    }
+
+    @Test func anUndoThatDidNotReachGSAMSaysSo() async throws {
+        transport.on("GET /api/companies/c1/agents", json: "[]")
+        let one = """
+        [{"id":"t1","companyId":"c1","identifier":"GRE-1","title":"New","description":null,"status":"todo","priority":"low",
+          "assigneeAgentId":null,"assigneeUserId":null,"executionRunId":null,"updatedAt":"2026-12-15T10:00:00.000Z","lastActivityAt":null,"isUnreadForMe":true}]
+        """
+        transport.on("GET /api/companies/c1/issues", .init(body: one), .init(body: "[]"))
+        let (held, answer) = AsyncStream<Void>.makeStream()
+        transport.on("POST /api/issues/t1/inbox-archive", .init(body: "{}", hold: held))
+        transport.on("DELETE /api/issues/t1/inbox-archive", .init(error: URLError(.notConnectedToInternet)))
+        let model = InboxModel(session: session)
+        await model.load()
+        guard case let .loaded(rows) = model.state else { Issue.record("not loaded"); return }
+
+        let archived = Task { await model.archive(rows[0]) }
+        while model.lastArchived == nil { await Task.yield() }
+        let undone = Task { await model.undoArchive() }
+        while model.lastArchived != nil { await Task.yield() }
+        for _ in 0..<50 { await Task.yield() }
+        // The archive is still on its way: Undo waits for it, or it would lose.
+        #expect(!transport.sent.contains { $0.httpMethod == "DELETE" })
+        answer.finish()
+        await archived.value
+        await undone.value
+
+        #expect(model.actionError?.hasPrefix("Could not bring it back.") == true)
+        // The list is as GSAM has it: still archived.
+        guard case let .loaded(now) = model.state else { Issue.record("not loaded"); return }
+        #expect(now.isEmpty)
     }
 
     @Test func groupsByDay() throws {

@@ -193,7 +193,9 @@ describe("call tools", () => {
 
   // GRE-9453: "what do I need to decide" must read cards on tasks, not only approvals.
   describe("waiting_on_me", () => {
-    const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+    // One clock for every card: cards with the same age must tie, or the newest-first order flakes (GRE-9956).
+    const now = Date.now();
+    const hoursAgo = (hours: number) => new Date(now - hours * 3_600_000).toISOString();
     const task = { kind: "issue", id: "i1", companyId: "c1", identifier: "GRE-483", title: "Register", status: "in_review", href: "/GRE/issues/GRE-483" };
     function card(id: string, overrides: { status?: string; kind?: string; addresseeUserId?: string | null; resolverUserIds?: string[]; hours?: number } = {}) {
       return {

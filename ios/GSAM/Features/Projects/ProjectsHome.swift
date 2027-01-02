@@ -59,16 +59,13 @@ struct ProjectsHome: View {
     let inbox: InboxModel
     let session: Session
     let onSessionEnded: @MainActor () -> Void
+    @State private var projectsPath: [ProjectRoute] = []
 
     var body: some View {
         switch segment {
         case .projects:
-            NavigationStack {
-                ProjectsListView(session: session, onSessionEnded: onSessionEnded)
-                    .gsScreen("Projects", controls: {
-                        ProjectsPicker(segment: $segment, section: $tasksSection)
-                    })
-            }
+            ProjectsNavigator(session: session, onSessionEnded: onSessionEnded, path: $projectsPath,
+                              picker: ProjectsPicker(segment: $segment, section: $tasksSection))
         case .myTasks:
             TasksView(model: tasks, session: session, onSessionEnded: onSessionEnded, inbox: inbox,
                       section: $tasksSection, segment: $segment)

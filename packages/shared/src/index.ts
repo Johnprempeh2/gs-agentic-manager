@@ -3389,6 +3389,7 @@ export type {
   WeeklyReportPipelineMove,
   WeeklyReportStuckTask,
   WeeklyReportTask,
+  YearReport,
 } from "./types/weekly-report.js";
 export type {
   AgentDailyDigest,

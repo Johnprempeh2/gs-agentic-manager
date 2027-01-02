@@ -45,7 +45,6 @@ enum OrgChart {
 struct OrgChartView: View {
     let rows: [AgentRow]
     let model: AgentsModel
-    let messages: ConversationsModel
     let showsCompany: Bool
     @State private var changing: String?
     @State private var leadError: String?
@@ -103,9 +102,7 @@ struct OrgChartView: View {
                     OrgChartRow(row: row, depth: node.depth, manager: row.agent.reportsTo.flatMap { names[$0] })
                 }
                 .gsHidesDisclosure()
-                .listRowBackground(GS.background)
-                .listRowSeparatorTint(GS.border)
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                .wsCardRow()
             }
         }
     }
@@ -143,11 +140,10 @@ struct OrgChartView: View {
                 }
             }
             .font(GS.font(.subheadline, .semibold))
-            .contentShape(Rectangle())
+            .wsCard()
         }
         .disabled(changing != nil)
-        .listRowBackground(GS.background)
-        .listRowSeparatorTint(GS.border)
+        .wsCardPlace()
         .accessibilityLabel("Lead agent, \(lead?.agent.name ?? "none")")
         .accessibilityHint("New chats, Ask, the widget and Siri go to the lead")
     }
@@ -156,8 +152,7 @@ struct OrgChartView: View {
         changing = row.id
         defer { changing = nil }
         do {
-            let company = try await model.makeLead(row)
-            await messages.apply(company)
+            try await model.makeLead(row)
         } catch {
             leadError = error.localizedDescription
         }

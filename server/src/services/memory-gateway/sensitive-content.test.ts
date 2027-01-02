@@ -41,3 +41,15 @@ describe("detectSensitiveContent (GRE-868)", () => {
     expect(error.message).toMatch(/pattern-based/);
   });
 });
+
+describe("blocked topics (GSAM_MEMORY_BLOCKED_TERMS)", () => {
+  const env = { GSAM_MEMORY_BLOCKED_TERMS: "Acme Uni, Zed" };
+  it("refuses a whole-word mention, any case", () => {
+    expect(detectSensitiveContent("Call with acme uni about intake", env)).toContain("blocked_topic");
+    expect(detectSensitiveContent("ZED renewal", env)).toContain("blocked_topic");
+  });
+  it("leaves other words and an unset list alone", () => {
+    expect(detectSensitiveContent("Zedd and Acme University", env)).toEqual([]);
+    expect(detectSensitiveContent("Call with Zed", {})).toEqual([]);
+  });
+});

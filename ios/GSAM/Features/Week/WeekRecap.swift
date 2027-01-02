@@ -17,7 +17,8 @@ struct WeekDeals: Equatable, Sendable {
 /// Everything the recap is built from, as fetched. The stats are worked out
 /// from it by `WeekRecap.stats`, a pure function the tests can drive.
 struct WeekInput: Equatable, Sendable {
-    var company = "Greatstone"
+    /// Whose week it is, after "Your week at" (`WeekRecap.place`).
+    var company = ""
     /// Done tasks touched this week (the server filters on `updatedAt`).
     var finished: [TaskItem] = []
     var agents: [Agent] = []
@@ -30,7 +31,8 @@ struct WeekInput: Equatable, Sendable {
     /// Open tasks with a due date.
     var upcoming: [TaskItem] = []
     /// Decisions waiting on John now.
-    var waitingOnYou = 0
+    /// Nil when it could not be checked.
+    var waitingOnYou: Int? = 0
 }
 
 struct WeekStats: Equatable, Sendable {
@@ -63,17 +65,24 @@ struct WeekStats: Equatable, Sendable {
     var budgetMonthCents: Int
     var spentWeekCents: Int?
     var dueNextWeek: [Due]
-    var waitingOnYou: Int
+    var waitingOnYou: Int?
+    /// Set when these are a year's numbers (`YearRecap.stats`); `spentWeekCents` is then the year's spend.
+    var year: RecapYear?
 
+    var title: String { year.map { "Your \($0.year)" } ?? "Your week" }
+    var planMessage: String { year.map { "Let's plan \($0.year + 1)" } ?? WeekRecap.planMessage }
     var busiest: AgentWork? { team.first }
     var hasPipelines: Bool { deals != nil }
+    var isQuiet: Bool { shipped == 0 && decisions == 0 }
     /// Share of the month's budget spent; nil with no budget.
     var budgetShare: Double? { budgetMonthCents > 0 ? Double(spentMonthCents) / Double(budgetMonthCents) : nil }
 }
 
+extension WeekStats: Identifiable { var id: Date { start } }
+
 /// The recap's cards, in order.
 enum RecapCard: String, CaseIterable, Identifiable, Sendable {
-    case intro, shipped, team, decisions, deals, spend, next
+    case intro, shipped, months, team, decisions, deals, spend, next
     var id: String { rawValue }
 }
 
@@ -97,7 +106,7 @@ enum WeekRecap {
         let names = Dictionary(input.agents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let counts = Dictionary(grouping: done.compactMap(\.assigneeAgentId), by: { $0 }).mapValues(\.count)
         let team = counts.compactMap { id, count in
-            names[id].map { WeekStats.AgentWork(id: id, name: $0.name, avatarPath: $0.avatarPath, finished: count) }
+            names[id].map { WeekStats.AgentWork(id: id, name: $0.name, avatarPath: $0.awakePath, finished: count) }
         }
         .sorted { ($0.finished, $1.name) > ($1.finished, $0.name) }
 
@@ -158,16 +167,27 @@ enum WeekRecap {
         return tasks.compactMap { task -> WeekStats.Due? in
             guard !["done", "cancelled"].contains(task.status), let text = task.dueDate,
                   let due = day(text, calendar: calendar), due >= week.start, due < week.end else { return nil }
-            return WeekStats.Due(id: task.id, title: task.title, due: due)
+            return WeekStats.Due(id: task.id, title: task.listTitle, due: due)
         }
         .sorted { ($0.due, $0.title) < ($1.due, $1.title) }
     }
 
     // MARK: Cards
 
-    /// The cards to show: the deals card only for a company with pipelines.
+    /// The cards to show: only those with something on them, so a new
+    /// company's first week is not a row of zeros.
     static func cards(for stats: WeekStats) -> [RecapCard] {
-        RecapCard.allCases.filter { $0 != .deals || stats.hasPipelines }
+        RecapCard.allCases.filter { card in
+            switch card {
+            case .shipped: stats.shipped > 0
+            case .team: stats.busiest != nil
+            case .decisions: stats.decisions > 0
+            case .months: stats.year != nil
+            case .deals: stats.year == nil ? stats.hasPipelines : (stats.deals.map { $0.won + $0.lost } ?? 0) > 0
+            case .spend: stats.year == nil || (stats.spentWeekCents ?? 0) >= 100
+            case .intro, .next: true
+            }
+        }
     }
 
     /// The recap is the headline on Today from Friday 15:00 through Sunday.
@@ -177,6 +197,13 @@ enum WeekRecap {
     }
 
     // MARK: Words
+
+    /// One company by name, two by both names, more by how many.
+    static func place(_ companies: [String]) -> String {
+        companies.count > 2 ? "your \(companies.count) companies" : companies.formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
+    }
+
+    static let quiet = "A quiet week. Give your agents something to ship."
 
     static func range(_ stats: WeekStats, calendar: Calendar, locale: Locale = .current, wide: Bool = false) -> String {
         let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
@@ -205,9 +232,11 @@ enum WeekRecap {
 
     /// What VoiceOver reads for a card: the whole card in one go.
     static func spoken(_ card: RecapCard, _ stats: WeekStats, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        if let year = stats.year, let words = YearRecap.spoken(card, stats, year, calendar: calendar) { return words }
         switch card {
+        case .months: return "" // A year's card only.
         case .intro:
-            return "Your week at \(stats.company), \(range(stats, calendar: calendar, locale: locale, wide: true))."
+            return "Your week at \(stats.company), \(range(stats, calendar: calendar, locale: locale, wide: true)).\(stats.isQuiet ? " \(quiet)" : "")"
         case .shipped:
             guard stats.shipped > 0 else { return "No tasks finished this week yet." }
             return "Your agents finished \(count(stats.shipped, "task")) this week. Top: \(list(stats.topTitles))."
@@ -234,9 +263,8 @@ enum WeekRecap {
             let due = stats.dueNextWeek.isEmpty
                 ? "Nothing is due next week."
                 : "\(stats.dueNextWeek.count == 1 ? "1 task is" : "\(stats.dueNextWeek.count) tasks are") due next week: \(list(stats.dueNextWeek.prefix(3).map(\.title)))."
-            let waiting = stats.waitingOnYou == 0 ? "Nothing waits on you."
-                : "\(stats.waitingOnYou == 1 ? "1 decision waits" : "\(stats.waitingOnYou) decisions wait") on you."
-            return "\(due) \(waiting)"
+            let waiting = stats.waitingOnYou.map { $0 == 0 ? " Nothing waits on you." : $0 == 1 ? " 1 decision waits on you." : " \($0) decisions wait on you." }
+            return due + (waiting ?? "")
         }
     }
 

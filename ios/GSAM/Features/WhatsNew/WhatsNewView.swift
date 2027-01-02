@@ -46,7 +46,7 @@ struct WhatsNewSheet: View {
                         .font(GS.font(size: 30, .bold, relativeTo: .largeTitle))
                         .foregroundStyle(GS.foreground)
                         .accessibilityAddTraits(.isHeader)
-                    Text("Since your last update")
+                    Text("The best of what is new since you last looked")
                         .font(GS.font(.subheadline, .medium))
                         .foregroundStyle(GS.mutedForeground)
                 }
@@ -66,6 +66,8 @@ struct WhatsNewSheet: View {
             .padding(.bottom, 24)
         }
         .scrollIndicators(.hidden)
+        // iPad: a form sheet, its column capped; a phone is unaffected.
+        .gsReadableWidth(560)
         .gsBottomBar {
             Button { close(nil) } label: {
                 Text("Continue").frame(maxWidth: .infinity)
@@ -73,8 +75,10 @@ struct WhatsNewSheet: View {
             .buttonStyle(GSPrimaryButtonStyle())
             .padding(.horizontal, 20)
             .padding(.bottom, 12)
+            .frame(maxWidth: 560)
         }
         .background { AuroraBackground().ignoresSafeArea() }
+        .presentationSizing(.form)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
     }
@@ -87,7 +91,7 @@ struct WhatsNewRow: View {
     var onTry: ((WhatsNew.Try) -> Void)?
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
+        GSAdaptiveStack(horizontal: .top, spacing: 14) {
             Image(systemName: entry.symbol)
                 .font(GS.font(.title3, .semibold))
                 .foregroundStyle(GS.primary)
@@ -110,7 +114,7 @@ struct WhatsNewRow: View {
                     Button("Try it") { onTry(link) }
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.primary)
-                        .frame(minHeight: 44)
+                        .buttonStyle(.gsTap)
                         // Six rows each say "Try it": name which one.
                         .accessibilityLabel("Try \(entry.title)")
                         .accessibilityInputLabels(["Try it", entry.title])

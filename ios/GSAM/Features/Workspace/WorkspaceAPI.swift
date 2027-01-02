@@ -14,6 +14,19 @@ struct WSContact: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let role: String?
     let email: String?
     let phone: String?
+    var archivedAt: Date? = nil
+}
+
+/// A client's deal, as its history lists it.
+struct WSClientDeal: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let title: String
+    let pipelineId: String
+    let pipelineName: String?
+    let stageName: String?
+    let terminalKind: String?
+    var projects: [WSLinkedWork.Project]?
+    var tasks: [WSLinkedWork.Task]?
 }
 
 /// One pipeline an organisation has a deal in, and where that deal stands.
@@ -43,7 +56,18 @@ struct WSOrganisation: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let contactCount: Int?
     let pipelines: [WSOrgPipeline]?
 
+    var archivedAt: Date? = nil
+    var notes: String? = nil
+    /// What an import from another CRM brought that has no place of its own, in that CRM's words and order.
+    var crmFields: [WSCRMField]? = nil
+
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+struct WSCRMField: Decodable, Equatable, Sendable {
+    let key: String
+    let label: String
+    let value: JSONValue
 }
 
 /// The organisation detail: the organisation and all its contacts. Reads
@@ -64,7 +88,8 @@ struct WSOrganisationDetail: Decodable, Equatable, Sendable {
         let container = try decoder.container(keyedBy: Keys.self)
         organisation = try container.decodeIfPresent(WSOrganisation.self, forKey: .organisation)
             ?? WSOrganisation(from: decoder)
-        contacts = try container.decodeIfPresent([WSContact].self, forKey: .contacts) ?? []
+        // The server sends the archived ones too.
+        contacts = (try container.decodeIfPresent([WSContact].self, forKey: .contacts) ?? []).filter { $0.archivedAt == nil }
     }
 }
 
@@ -90,8 +115,29 @@ struct WSPipeline: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let lastActivityAt: Date?
     let archivedAt: Date?
     let stages: [WSStage]?
+    /// The fields its owner set up; only in the pipeline's own answer.
+    var fieldDefinitions: [WSPipelineField]?
+
+    /// What a deal's form asks for: its owner's fields, and a closing date when they set none up.
+    var dealFields: [WSPipelineField] {
+        let own = fieldDefinitions ?? []
+        return own.contains { $0.key == WSPipelineField.closingDate.key } ? own : own + [.closingDate]
+    }
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+/// One of a pipeline's own fields. `type` is the server's: text, long_text, number, boolean, date, select, multi_select, email, phone or url.
+struct WSPipelineField: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let key: String
+    let label: String
+    let type: String
+    var required: Bool?
+    var options: [String]?
+
+    /// Where every deal keeps the day it should close: the server's lists of late and closing deals read this name.
+    static let closingDate = WSPipelineField(id: "expectedCloseDate", key: "expectedCloseDate", label: "Closing date", type: "date")
 }
 
 /// A deal.
@@ -108,6 +154,22 @@ struct WSCase: Decodable, Equatable, Hashable, Identifiable, Sendable {
     var pendingSuggestion: JSONValue?
     /// The pipeline's own fields (intake form answers).
     var fields: [String: JSONValue]?
+    /// `done` or `cancelled` once it is finished.
+    var terminalKind: String?
+
+    /// Where a deal keeps its value and currency, in the order the server's totals look.
+    static let valueKeys = ["dealValue", "leadValue", "value", "amount", "deal_value"]
+    static let currencyKeys = ["dealCurrency", "leadCurrency", "currency"]
+
+    /// The key its value is under, when it has one.
+    var valueKey: String? { Self.valueKeys.first { fields?[$0]?.wsNumber != nil } }
+
+    var currency: String? {
+        Self.currencyKeys.lazy.compactMap { key -> String? in
+            guard case let .string(code) = fields?[key], code.count == 3 else { return nil }
+            return code.uppercased()
+        }.first
+    }
 
     func hash(into hasher: inout Hasher) {
         hasher.combine(id)
@@ -135,21 +197,21 @@ struct WSCaseRow: Decodable, Equatable, Hashable, Identifiable, Sendable {
     /// server's own `attentionCount` rule).
     var needsYou: Bool { `case`.pendingSuggestion != nil || stage?.kind == "review" }
 
-    /// In its stage for more than two weeks.
+    /// In its stage for more than two weeks, and not finished.
     func isStale(now: Date = Date()) -> Bool {
-        guard let entered = stageEnteredAt else { return false }
+        guard `case`.terminalKind == nil, let entered = stageEnteredAt else { return false }
         return now.timeIntervalSince(entered) > 14 * 86_400
     }
 
-    /// The deal's value, when its fields carry one ("value", "amount" or
-    /// "dealValue", with an optional "currency" code).
+    /// The deal's value, when its fields carry one, with its currency code.
     var amount: (value: Double, currency: String?)? {
-        guard let fields = `case`.fields,
-              let value = ["value", "amount", "dealValue", "deal_value"].lazy.compactMap({ fields[$0]?.wsNumber }).first
-        else { return nil }
-        if case let .string(code) = fields["currency"], code.count == 3 { return (value, code.uppercased()) }
-        return (value, nil)
+        `case`.valueKey.flatMap { `case`.fields?[$0]?.wsNumber }.map { ($0, `case`.currency) }
     }
+
+    /// "£8,400", or the bare number when the deal names no currency.
+    var amountText: String? { amount.map { Self.money($0.value, $0.currency) } }
+
+    static func money(_ value: Double, _ currency: String?) -> String { SalesMoney.text(value, currency) }
 }
 
 private struct WSTransitionResult: Decodable {
@@ -205,6 +267,22 @@ struct WSMilestone: Decodable, Equatable, Identifiable, Sendable {
     let status: String?
 }
 
+/// How a goal is going, as a person or an agent wrote it.
+struct WSCheckIn: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let authorAgentId: String?
+    let authorUserId: String?
+    let body: String
+    let progressPercent: Double?
+    let blockers: [String]?
+    let createdAt: Date?
+}
+
+/// A number recorded on a KPI goal.
+struct WSReading: Decodable, Equatable, Sendable {
+    let createdAt: Date?
+}
+
 struct WSGoal: Decodable, Equatable, Hashable, Identifiable, Sendable {
     let id: String
     let title: String
@@ -227,8 +305,23 @@ struct WSGoal: Decodable, Equatable, Hashable, Identifiable, Sendable {
     var ownerAgentId: String? = nil
     var baselineDate: String? = nil
     var createdAt: Date? = nil
+    /// "kpi" when the goal is measured by dated readings.
+    var kind: String? = nil
+    /// "down" when lower is better; anything else means up.
+    var kpiDirection: String? = nil
+    var baselineValue: JSONValue? = nil
+    /// The newest word on it, and the newest number; lists carry both.
+    var latestCheckIn: WSCheckIn? = nil
+    var latestReading: WSReading? = nil
+    var kpiStatus: WSKpiStatus? = nil
+    var updatedAt: Date? = nil
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
+
+    var aimsLower: Bool { kpiDirection == "down" }
+    var isOver: Bool { status == "achieved" || status == "cancelled" }
+    /// Whether a check-in can give the goal a new number.
+    var takesNumber: Bool { target != nil || kind == "kpi" }
 
     var target: Double? { targetValue?.wsNumber }
     var current: Double? { currentValue?.wsNumber }
@@ -236,6 +329,12 @@ struct WSGoal: Decodable, Equatable, Hashable, Identifiable, Sendable {
     /// Progress 0...1: the KPI's reading against its target when it is a KPI,
     /// else the server's task-based percent.
     var fraction: Double? {
+        if aimsLower, let target, let current {
+            // Lower is better: how much of the way down from where it started. Current over target would call a bad number done.
+            if current <= target { return 1 }
+            guard let start = baselineValue?.wsNumber, start > target else { return nil }
+            return max(0, min(1, (start - current) / (start - target)))
+        }
         if let target, target != 0, let current { return max(0, min(1, current / target)) }
         guard let percent = progress?.percent else { return nil }
         return max(0, min(1, percent / 100))
@@ -246,7 +345,7 @@ extension JSONValue {
     var wsNumber: Double? {
         switch self {
         case let .number(value): value
-        case let .string(text): Double(text)
+        case let .string(text): Double(text.replacing(/[£$€,\s]/, with: "")) // "£1,200", as the server reads it
         default: nil
         }
     }
@@ -323,6 +422,9 @@ extension GSAMClient {
         try await send("GET", "/api/companies/\(companyId)/organisations/\(id)")
     }
 
+    /// One deal, on the board or finished.
+    func wsDeal(id: String) async throws -> WSCaseRow { try await send("GET", "/api/cases/\(id)") }
+
     func wsPipelines(companyId: String) async throws -> [WSPipeline] {
         try await send("GET", "/api/companies/\(companyId)/pipelines")
     }
@@ -344,13 +446,32 @@ extension GSAMClient {
         return result.case
     }
 
-    func wsProjects(companyId: String) async throws -> [WSProject] {
-        try await send("GET", "/api/companies/\(companyId)/projects")
+    /// Saves an edit. A 409 means it changed since `expectedVersion`, or an agent holds it.
+    func updateDeal(_ id: String, _ changes: [String: JSONValue]) async throws -> WSCase {
+        try await change("PATCH", "/api/cases/\(id)", changes)
+    }
+
+    /// The same over the version the person saw, with a refusal in words they can act on.
+    func editDeal(_ deal: WSCase, _ changes: [String: JSONValue]) async throws -> WSCase {
+        do {
+            return try await updateDeal(deal.id, changes.merging(["expectedVersion": .number(Double(deal.version))]) { $1 })
+        } catch let GSAMError.server(status, message) where status == 409 {
+            let isHeld = message?.localizedCaseInsensitiveContains("lease") == true
+            throw GSAMError.server(status: status, message: isHeld
+                ? "An agent is working on this deal right now. Try again in a few minutes."
+                : "Somebody else changed this deal just now. Save again to add your changes to theirs.")
+        }
+    }
+
+    func wsProjects(companyId: String, archived: Bool = false) async throws -> [WSProject] {
+        try await send("GET", "/api/companies/\(companyId)/projects", query: archived ? ["includeArchived": "true"] : [:])
     }
 
     func wsProjectTasks(companyId: String, projectId: String) async throws -> [TaskItem] {
         try await send("GET", "/api/companies/\(companyId)/issues", query: [
-            "view": "compact", "projectId": projectId, "limit": "100",
+            // Without an order the server cuts off the lowest priorities, however new.
+            // ponytail: one page; past 500 tasks the progress counts only these.
+            "view": "compact", "projectId": projectId, "sortField": "updated", "sortDir": "desc", "limit": "500",
         ])
     }
 
@@ -360,6 +481,11 @@ extension GSAMClient {
 
     func wsGoal(id: String) async throws -> WSGoal {
         try await send("GET", "/api/goals/\(id)")
+    }
+
+    /// Newest first.
+    func goalCheckIns(_ id: String) async throws -> [WSCheckIn] {
+        try await send("GET", "/api/goals/\(id)/check-ins")
     }
 
     /// Newest first. `limit` is at most 200 (DELIVERABLES_MAX_LIMIT on the server).

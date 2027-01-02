@@ -9,6 +9,23 @@ enum DemoSettings {
         body(path: path, method: method).map { Data($0.utf8) }
     }
 
+    /// The profile picture, kept until the app closes.
+    nonisolated(unsafe) private static var ownPicture: Data?
+
+    static func picture(_ request: URLRequest, path: String) -> Data? {
+        switch (request.httpMethod ?? "GET", path) {
+        case ("POST", "/api/companies/c1/assets/images"):
+            guard let body = request.httpBody, let start = body.range(of: Data([0xFF, 0xD8, 0xFF])) else { return nil }
+            ownPicture = body[start.lowerBound...]
+            return Data(#"{"assetId":"own","contentPath":"/api/assets/own/content"}"#.utf8)
+        case ("GET", "/api/assets/own/content"): return ownPicture
+        case ("PATCH", "/api/auth/profile"):
+            if let body = request.httpBody, String(decoding: body, as: UTF8.self).contains(#""image":null"#) { ownPicture = nil }
+            return response(path: path, method: "GET")
+        default: return nil
+        }
+    }
+
     private static func ago(_ seconds: TimeInterval) -> String { DemoExtra.ago(seconds) }
 
     private static func body(path: String, method: String) -> String? {
@@ -17,7 +34,7 @@ enum DemoSettings {
         case ("GET", "/api/cli-auth/me"):
             return #"{"user":{"id":"u1","name":"John","email":"john@example.com","twoFactorEnabled":true},"userId":"u1","companyIds":["c1"],"isInstanceAdmin":\#(DemoSettingsPages.role == "owner"),"memberships":[{"companyId":"c1","membershipRole":"\#(DemoSettingsPages.role)","status":"active"}],"source":"board_key","keyId":"k1"}"#
         case ("GET", "/api/companies/c1"):
-            return #"{"id":"c1","name":"Greatstone International","description":"AI-run consultancy for digital transformation.","issuePrefix":"GRE","status":"active","requireBoardApprovalForNewAgents":true,"budgetMonthlyCents":250000,"spentMonthlyCents":168400}"#
+            return #"{"id":"c1","name":"Greatstone International","description":"AI-run consultancy for digital transformation.","issuePrefix":"GRE"\#(logoField),"status":"active","requireBoardApprovalForNewAgents":true,"budgetMonthlyCents":250000,"spentMonthlyCents":168400}"#
         case ("GET", "/api/companies/c1/tools/connections"):
             return #"{"connections":[\#(connectors.joined(separator: ","))]}"#
         case ("GET", "/api/companies/c1/tools/gallery"):
@@ -41,7 +58,7 @@ enum DemoSettings {
         case ("GET", "/api/companies/c1/tools/agent-access"):
             return #"{"agents":[{"agentId":"ag1","name":"Everest","items":[{"kind":"connection","id":"i1","label":"Gmail","connectionId":"cn-gmail","state":"ok"},{"kind":"connection","id":"i2","label":"Microsoft 365","connectionId":"cn-m365","state":"failing","reason":"The sign-in expired"}]},{"agentId":"ag2","name":"Quartz","items":[{"kind":"secret","id":"i3","label":"FERNWAY_KEY","state":"expiring","reason":"Runs out in 6 days"}]}]}"#
         case ("GET", "/api/auth/profile"):
-            return #"{"id":"u1","name":"John","email":"john@example.com","image":null}"#
+            return #"{"id":"u1","name":"John","email":"john@example.com","image":\#(ownPicture == nil ? "null" : #""/api/assets/own/content""#)}"#
         case ("GET", "/api/auth/two-step-status"):
             return #"{"enabled":true,"available":false,"required":false}"#
         case ("GET", "/api/auth/sessions"):
@@ -162,6 +179,19 @@ enum DemoSettings {
 
     private static func connector(_ id: String) -> String? {
         connectors.first { $0.contains(#""id":"\#(id)""#) }
+    }
+
+    /// `-GSAMLogo YES`: the demo company has a logo, wide and light on a clear background. `-GSAMLogo dark`: with dark ink.
+    static var logoField: String { UserDefaults.standard.string(forKey: "GSAMLogo") == nil ? "" : #","logoUrl":"\#(companyLogoPath)""# }
+    static let companyLogoPath = "/api/assets/demo-logo/content"
+    static var companyLogo: Data {
+        let isDark = UserDefaults.standard.string(forKey: "GSAMLogo") == "dark"
+        let words = NSAttributedString(string: "northwind", attributes: [.font: UIFont.systemFont(ofSize: 72, weight: .black), .foregroundColor: isDark ? UIColor(rgb: 0x12305C) : UIColor(rgb: 0xFFE8A3)])
+        return UIGraphicsImageRenderer(size: CGSize(width: words.size().width + 90, height: 90)).pngData { _ in
+            (isDark ? UIColor(rgb: 0xE4572E) : UIColor(rgb: 0xC8FF00)).setFill()
+            UIBezierPath(ovalIn: CGRect(x: 4, y: 12, width: 66, height: 66)).fill()
+            words.draw(at: CGPoint(x: 84, y: 0))
+        }
     }
 
     /// Served by `DemoTransport`: a made-up brand mark, a lime leaf on green.

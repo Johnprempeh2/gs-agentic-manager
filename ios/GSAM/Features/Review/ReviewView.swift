@@ -30,8 +30,11 @@ struct ReviewView: View {
                 .padding(16)
                 .padding(.bottom, 24)
             }
+            // A page, not a banner, on iPad: the document stays centred and readable.
+            .gsReadableWidth(Adaptive.documentWidth)
             .background(GS.background)
             .navigationTitle("Review")
+            .pageLink(model.title, model.deliverable.map { "deliverables?open=\($0.id)" }, company: model.company, shares: false)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -45,7 +48,9 @@ struct ReviewView: View {
                     }
                 }
             }
-            .safeAreaInset(edge: .bottom) { verdictBar }
+            .safeAreaInset(edge: .bottom) {
+                verdictBar.frame(maxWidth: Adaptive.documentWidth)
+            }
         }
         .environment(\.gsamClient, model.session.client)
         .task { await model.load() }
@@ -61,7 +66,7 @@ struct ReviewView: View {
                 Task {
                     if await model.requestChanges(note: note) {
                         asksChanges = false
-                        finish("Changes requested. \(model.agentName ?? "The agent") is woken.")
+                        finish("Changes requested. \(model.agentName ?? "The agent") has your note.")
                     }
                 }
             }
@@ -92,18 +97,23 @@ struct ReviewView: View {
             Text(model.title)
                 .font(GS.font(size: 22, .bold, relativeTo: .title2))
                 .foregroundStyle(GS.foreground)
-            HStack(spacing: 8) {
+            GSWrap(spacing: 8, lineSpacing: 4) {
                 if let agent = model.agentName {
-                    Label(agent, systemImage: "person.crop.circle")
+                    HStack(spacing: 8) {
+                        Avatar(name: agent, who: model.agentId, size: 24)
+                        Text(agent)
+                    }
                 }
                 if let version = model.versionLabel {
                     Text(version)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 2)
                         .background(Capsule().fill(GS.limeWash))
+                        // As high as the picture, so the line reads level.
+                        .frame(minHeight: 24)
                 }
                 if let kind = model.deliverable?.kind {
-                    Text(WSDeliverable.kindLabel(kind))
+                    Text(WSDeliverable.kindLabel(kind)).frame(minHeight: 24)
                 }
             }
             .font(GS.font(.caption, .medium))
@@ -121,10 +131,7 @@ struct ReviewView: View {
                     .textCase(.uppercase)
                     .tracking(0.8)
                     .foregroundStyle(GS.mutedForeground)
-                Text(text)
-                    .font(GS.font(.subheadline))
-                    .foregroundStyle(GS.foreground)
-                    .textSelection(.enabled)
+                FoldingText(text: text)
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -158,7 +165,7 @@ struct ReviewView: View {
                         Image(uiImage: image).resizable().scaledToFit().accessibilityLabel(item.title)
                     } else { loading }
                 case .markdown:
-                    if let text = model.fileText { MarkdownDocument(text: text).padding(16) } else { loading }
+                    if let text = model.fileText { RichTextView(blocks: RichText.blocks(text), isDocument: true).frame(maxWidth: .infinity, alignment: .leading).padding(16) } else { loading }
                 case .text:
                     if let text = model.fileText {
                         Text(text)
@@ -299,7 +306,6 @@ struct RequestChangesSheet: View {
     let description: String
     let isSending: Bool
     let onSend: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
     @State private var note = ""
     @State private var dictation = Dictation()
     @FocusState private var focused: Bool
@@ -338,7 +344,7 @@ struct RequestChangesSheet: View {
             .navigationTitle("Request changes")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(unsaved: CancelButton.typed(note)) }
                 ToolbarItem(placement: .confirmationAction) {
                     if isSending {
                         ProgressView()
@@ -363,7 +369,7 @@ struct RequestChangesSheet: View {
             .onChange(of: focused) { _, isFocused in if isFocused { dictation.stop() } }
         }
         .presentationDetents([.medium, .large])
-        .interactiveDismissDisabled(isSending)
+        .interactiveDismissDisabled(isSending || CancelButton.typed(note))
     }
 
     private func dictate() {
@@ -387,83 +393,6 @@ private struct PDFPreview: UIViewRepresentable {
 
     func updateUIView(_ view: PDFView, context: Context) {
         if view.document?.documentURL != url { view.document = PDFDocument(url: url) }
-    }
-}
-
-/// Markdown, block by block: headings, bullets and paragraphs with their inline styles.
-struct MarkdownDocument: View {
-    let text: String
-
-    enum Block: Equatable {
-        case heading(level: Int, String)
-        case bullet(String)
-        case paragraph(String)
-        case code(String)
-    }
-
-    static func blocks(_ text: String) -> [Block] {
-        var blocks: [Block] = []
-        var paragraph: [String] = []
-        var code: [String]?
-        func flush() {
-            if !paragraph.isEmpty { blocks.append(.paragraph(paragraph.joined(separator: " "))) }
-            paragraph = []
-        }
-        for raw in text.components(separatedBy: .newlines) {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("```") {
-                if let lines = code { blocks.append(.code(lines.joined(separator: "\n"))); code = nil } else { flush(); code = [] }
-            } else if code != nil {
-                code?.append(raw)
-            } else if line.isEmpty {
-                flush()
-            } else if let hashes = line.firstIndex(where: { $0 != "#" }), line.hasPrefix("#"), line[hashes] == " " {
-                flush()
-                blocks.append(.heading(level: line.distance(from: line.startIndex, to: hashes), String(line[hashes...]).trimmingCharacters(in: .whitespaces)))
-            } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
-                flush()
-                blocks.append(.bullet(String(line.dropFirst(2))))
-            } else {
-                paragraph.append(line)
-            }
-        }
-        if let code { blocks.append(.code(code.joined(separator: "\n"))) }
-        flush()
-        return blocks
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(Self.blocks(text).enumerated()), id: \.offset) { _, block in
-                switch block {
-                case let .heading(level, text):
-                    Text(inline(text))
-                        .font(GS.font(level == 1 ? .title2 : level == 2 ? .title3 : .headline, .bold))
-                        .padding(.top, level == 1 ? 4 : 2)
-                case let .bullet(text):
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("•")
-                        Text(inline(text))
-                    }
-                    .font(GS.font(.body))
-                case let .paragraph(text):
-                    Text(inline(text)).font(GS.font(.body))
-                case let .code(text):
-                    Text(text)
-                        .font(.system(.footnote, design: .monospaced))
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(GS.muted))
-                }
-            }
-        }
-        .foregroundStyle(GS.foreground)
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func inline(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
     }
 }
 

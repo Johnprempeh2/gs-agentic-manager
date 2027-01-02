@@ -74,9 +74,12 @@ import UserNotifications
 
     @Test func registersReplyAndServerDecisionCategories() {
         let categories = Dictionary(uniqueKeysWithValues: DecisionAlerts.allCategories.map { ($0.identifier, $0) })
-        #expect(Set(categories.keys) == ["DECISION:Approve", "GSAM_DECISION", "GSAM_DECISION_REVIEW", "GSAM_AGENT_MESSAGE"])
+        #expect(Set(categories.keys) == ["DECISION:Approve", "GSAM_DECISION", "GSAM_DECISION_REVIEW", "GSAM_AGENT_MESSAGE", "GSAM_AGENT_STUCK", MeetingReminder.categoryId])
         #expect(categories["GSAM_DECISION"]?.actions.map(\.identifier) == ["APPROVE", "NOT_NOW", "OPEN"])
         #expect(categories["GSAM_DECISION"]?.actions.first?.options.contains(.authenticationRequired) == true)
+        let stuck = categories["GSAM_AGENT_STUCK"]?.actions
+        #expect(stuck?.map(\.title) == ["Try again", "Open"])
+        #expect(stuck?.first?.options == .authenticationRequired)
         let reply = categories["GSAM_AGENT_MESSAGE"]?.actions.first as? UNTextInputNotificationAction
         #expect(reply?.identifier == RemotePush.replyAction)
         #expect(reply?.textInputPlaceholder == "Reply…")
@@ -102,6 +105,29 @@ import UserNotifications
         #expect(post.url?.path() == "/api/issues/i9/comments")
         let body = try JSONSerialization.jsonObject(with: post.httpBody ?? Data()) as? [String: String]
         #expect(body == ["body": "Go ahead", "clientRequestId": "r1"])
+    }
+
+    @Test func tryAgainStartsTheFailedWorkAndSaysHowItWent() async throws {
+        let info = PushInfo(["url": "/GRE/agents/ag3", "companyId": "c1", "agentId": "ag3", "agentName": "Ridge"])
+        func run(_ status: String) -> String { #"[{"id":"r7","status":"\#(status)","createdAt":"2027-01-01T12:00:00.000Z"}]"# }
+        transport.on("GET /api/companies/c1/heartbeat-runs", [.init(body: run("running")), .init(body: run("failed"))])
+        transport.on("POST /api/agents/ag3/wakeup", [.init(body: #"{"id":"r8","status":"queued"}"#), .init(status: 403, body: #"{"error":"no"}"#)])
+
+        // The alert can be old: an agent that works again is left alone.
+        #expect(await RemotePush.retry(info, client: client).title == "Ridge is not stuck any more")
+        #expect(transport.sent.allSatisfy { $0.httpMethod == "GET" })
+
+        let started = await RemotePush.retry(info, client: client)
+        #expect(started.title == "Ridge is trying again")
+        #expect(started.userInfo["url"] as? String == "/GRE/agents/ag3")
+        let post = try #require(transport.sent.last)
+        let body = try JSONSerialization.jsonObject(with: post.httpBody ?? Data()) as? [String: String]
+        #expect(body?["failedRunId"] == "r7")
+
+        let refused = await RemotePush.retry(info, client: client)
+        #expect(refused.title == "Ridge did not start again")
+        #expect(refused.body == "Your role can't change this. Ask an owner or admin.")
+        #expect(await RemotePush.retry(info, client: nil).title == "Ridge did not start again")
     }
 
     @Test func approveReadsTheCardAgainAndRunsOnlyASafeAction() async {
@@ -141,5 +167,17 @@ import UserNotifications
         #expect(RemotePush.deepLink(forWebPath: "/GRE/decisions").absoluteString == "gsam://decisions")
         #expect(DeepLink(url: RemotePush.deepLink(forWebPath: "/GRE/pipelines/p1/cases/c1")) == .open("/GRE/pipelines/p1/cases/c1"))
         #expect(RemotePush.deepLink(forWebPath: "/GRE/today").absoluteString == "gsam://today")
+    }
+
+    /// Every link the server puts in an alert, and the app's own screen for it.
+    @Test func everyAlertHasItsScreen() {
+        for (path, link) in [
+            "/GRE/morning": DeepLink.today, "/GRE/morning?window=day": .today, "/GRE/weekly-report": .week,
+            "/GRE/chats/everest#comment-c1": .agent("everest"), "/GRE/approvals/ap1": .open("/GRE/approvals/ap1"),
+            "/GRE/billing": .open("/GRE/billing"), "/GRE/costs": .open("/GRE/costs"), "/GRE/settings/access": .open("/GRE/settings/access"),
+            "/GRE/apps/x1": .open("/GRE/apps/x1"), "/GRE/agents/a1/runs/r1": .open("/GRE/agents/a1/runs/r1"),
+            // No screen in the app: Today, not a website that asks for a sign-in.
+            "/": .today, "/GRE/something-new": .today,
+        ] { #expect(DeepLink(url: RemotePush.deepLink(forWebPath: path)) == link, "\(path)") }
     }
 }

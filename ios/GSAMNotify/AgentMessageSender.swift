@@ -1,46 +1,81 @@
+import ImageIO
+import Intents
 import UIKit
+import UserNotifications
 
-/// The agent behind a chat push, read from the payload the server sends
-/// (`senderName`, `senderAgentId`, `senderAvatarUrl`, `issueId`). Shared by
-/// GSAMNotify and the app (for tests).
+/// The agent or colleague behind a chat push, read from the payload the server
+/// sends (`senderName`, `senderAgentId` or `senderUserId`, `senderPhotoUrl`,
+/// `senderAvatarUrl`, `senderGroup`, `issueId`). An alert about an agent, stuck or done,
+/// is drawn the same way (`agentId`, `agentPictureUrl`). Shared by GSAMNotify and the app.
 struct AgentMessageSender: Equatable, Sendable {
     static let category = "GSAM_AGENT_MESSAGE"
 
     let name: String
-    let agentId: String
+    let senderId: String
     /// The chat: one conversation per chat issue, as iMessage groups them.
     let conversationId: String
-    /// Only the server's own avatar path, so the token never goes elsewhere.
-    let avatarPath: String?
+    /// The group or task it was written in; nil in a chat of two.
+    let group: String?
+    /// Their photo, then their gem. Only the server's own paths, so the token never goes elsewhere.
+    let pictures: [String]
+    /// False for an alert about an agent: nobody wrote it, so iOS does not learn it as a conversation.
+    let isMessage: Bool
 
-    /// Nil for anything but an agent's chat message: the push shows as sent.
-    init?(userInfo: [AnyHashable: Any], category: String) {
+    /// Nil for anything but a chat message with a known writer, or an alert about an agent with a picture: the push shows as sent.
+    init?(userInfo: [AnyHashable: Any], category: String, title: String = "") {
         func text(_ key: String) -> String? {
             guard let value = (userInfo[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
             return value
         }
-        guard category == Self.category, let name = text("senderName"), let agentId = text("senderAgentId"), let issueId = text("issueId") else { return nil }
+        func isPicture(_ path: String) -> Bool { path.hasPrefix("/api/agent-avatars/") || Self.isPhoto(path) }
+        if category != Self.category, let id = text("agentId"), let path = text("agentPictureUrl"), isPicture(path) {
+            // The name's place holds the whole title: "Ridge is stuck".
+            (name, senderId, conversationId, group, pictures, isMessage) = (title, id, "agent:\(id)", nil, [path], false)
+            return
+        }
+        guard category == Self.category, let name = text("senderName"), let senderId = text("senderAgentId") ?? text("senderUserId"), let issueId = text("issueId") else { return nil }
         self.name = name
-        self.agentId = agentId
+        self.senderId = senderId
         conversationId = issueId
-        avatarPath = text("senderAvatarUrl").flatMap { $0.hasPrefix("/api/agent-avatars/") ? $0 : nil }
+        group = text("senderGroup")
+        pictures = ["senderPhotoUrl", "senderAvatarUrl"].compactMap(text).filter(isPicture)
+        isMessage = true
     }
 
-    /// The avatar request, signed in with the app's token; 5 s, well inside the extension's ~30 s.
-    func avatarRequest(server: URL, token: String) -> URLRequest? {
-        guard let avatarPath, let url = SameServer.url(avatarPath, server: server) else { return nil }
+    static func isPhoto(_ path: String) -> Bool { path.hasPrefix("/api/assets/") }
+
+    /// A picture's request, signed in with the app's token; 5 s, well inside the extension's ~30 s.
+    static func request(_ path: String, server: URL, token: String) -> URLRequest? {
+        guard let url = SameServer.url(path, server: server) else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 5)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         return request
     }
 
-    /// The gem on a light disc, as the app's Avatar shows an agent.
-    static func avatarImage(gem: UIImage, size: CGFloat = 192) -> UIImage {
-        UIGraphicsImageRenderer(size: CGSize(width: size, height: size)).image { _ in
-            UIColor(white: 1, alpha: 1).setFill()
-            UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: size, height: size)).fill()
-            gem.draw(in: CGRect(x: 0, y: 0, width: size, height: size).insetBy(dx: size * 0.1, dy: size * 0.1))
+    /// A gem on a light disc, or a photo that fills it, as the app's Avatar shows them.
+    static func disc(_ picture: UIImage, photo: Bool, size: CGFloat = 192) -> UIImage {
+        let box = CGRect(x: 0, y: 0, width: size, height: size)
+        return UIGraphicsImageRenderer(size: box.size).image { _ in
+            let circle = UIBezierPath(ovalIn: box)
+            UIColor.white.setFill()
+            circle.fill()
+            // A gem's picture has its own empty edges, and its corners stay inside the circle.
+            guard photo else { return picture.draw(in: box) }
+            circle.addClip()
+            let scale = size / max(1, min(picture.size.width, picture.size.height))
+            let filled = CGSize(width: picture.size.width * scale, height: picture.size.height * scale)
+            picture.draw(in: CGRect(x: (size - filled.width) / 2, y: (size - filled.height) / 2, width: filled.width, height: filled.height))
         }
+    }
+
+    /// Read small: an alert has little memory, and a photo can be many megapixels.
+    static func decoded(_ data: Data) -> UIImage? {
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 600,
+        ] as CFDictionary
+        return CGImageSourceCreateWithData(data as CFData, nil)
+            .flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, options) }.map { UIImage(cgImage: $0) }
     }
 
     /// Initials on the name's tint, as the app's Avatar draws a name with no picture.
@@ -61,6 +96,62 @@ struct AgentMessageSender: Equatable, Sendable {
 
     private static func color(_ rgb: UInt32) -> UIColor {
         UIColor(red: CGFloat((rgb >> 16) & 0xFF) / 255, green: CGFloat((rgb >> 8) & 0xFF) / 255, blue: CGFloat(rgb & 0xFF) / 255, alpha: 1)
+    }
+}
+
+extension AgentMessageSender {
+    /// Their photo or gem from the server, signed in as the app; a writer with none gets initials.
+    private func picture() async -> UIImage? {
+        if let credential = WidgetCredential.read() {
+            for path in pictures {
+                guard let request = Self.request(path, server: credential.server, token: credential.token),
+                      let (data, response) = try? await URLSession.shared.data(for: request),
+                      (response as? HTTPURLResponse)?.statusCode == 200,
+                      let picture = Self.decoded(data)
+                else { continue }
+                return Self.disc(picture, photo: Self.isPhoto(path))
+            }
+        }
+        return isMessage ? Self.initialsImage(name: name) : nil
+    }
+
+    /// The alert as a message from this person; nil leaves it as sent.
+    func shown(_ content: UNNotificationContent) async -> UNNotificationContent? {
+        let picture = await picture()?.pngData().map { INImage(imageData: $0) }
+        guard isMessage || picture != nil else { return nil }
+        let person = INPerson(
+            personHandle: INPersonHandle(value: senderId, type: .unknown),
+            nameComponents: nil,
+            displayName: name,
+            image: picture,
+            contactIdentifier: nil,
+            customIdentifier: senderId
+        )
+        // iOS shows the group's name only when there is more than one reader.
+        let readers = ["you", "others"].map { id in
+            INPerson(personHandle: INPersonHandle(value: id, type: .unknown), nameComponents: nil, displayName: nil, image: nil, contactIdentifier: nil, customIdentifier: id)
+        }
+        let intent = INSendMessageIntent(
+            recipients: group == nil ? nil : readers,
+            outgoingMessageType: .outgoingMessageText,
+            content: content.body,
+            speakableGroupName: group.map(INSpeakableString.init(spokenPhrase:)),
+            conversationIdentifier: conversationId,
+            serviceName: nil,
+            sender: person,
+            attachments: nil
+        )
+        intent.setImage(picture, forParameterNamed: \.sender)
+        // A group's alert draws the group's picture, and the app's icon without one: the writer's says more.
+        if group != nil { intent.setImage(picture, forParameterNamed: \.speakableGroupName) }
+        let interaction = INInteraction(intent: intent, response: nil)
+        interaction.direction = .incoming
+        do {
+            if isMessage { try await interaction.donate() }
+            return try content.updating(from: intent)
+        } catch {
+            return nil
+        }
     }
 }
 

@@ -1,4 +1,4 @@
-import type { AgentAvatarSize, AgentGemCut, AgentGemStyle, CharacterState, GemAgentAppearance } from "./agent-appearance.js";
+import type { AgentAvatarSize, AgentGemCut, AgentGemStyle, CharacterState, Gem1AgentAppearance } from "./agent-appearance.js";
 import { CAP_V1_COLORS } from "./cliplab/palette-tokens.js";
 
 /**
@@ -97,11 +97,11 @@ function geometry(cut: AgentGemCut): Geometry {
   return { P, facets, T, fy: cy + 2 };
 }
 
-function star(x: number, y: number, r: number, fill: string, edge?: string) {
+export function star(x: number, y: number, r: number, fill: string, edge?: string) {
   return `<path d="M${x} ${y - r} Q${x} ${y} ${x + r} ${y} Q${x} ${y} ${x} ${y + r} Q${x} ${y} ${x - r} ${y} Q${x} ${y} ${x} ${y - r}Z" fill="${fill}"${edge ? ` stroke="${edge}" stroke-width="0.6"` : ""}/>`;
 }
 
-function props(mood: Mood, small: boolean, S: Style, bright: string) {
+export function props(mood: Mood, small: boolean, S: Style, bright: string) {
   if (small || mood === "rest" || mood === "working") return "";
   const c = S.props === "colour" ? { q: "#ffc857", z: "#b197fc", s: TWINKLE } : S.props === "glow" ? { q: bright, z: bright, s: bright } : { q: SUBTLE, z: SUBTLE, s: SUBTLE };
   const edge = c.s === TWINKLE ? TWINKLE_EDGE : undefined;
@@ -169,7 +169,7 @@ export interface GemSvgOptions {
 }
 
 /** A gem avatar as a standalone SVG document, `size * scale` pixels square. */
-export function renderGemSvg(appearance: GemAgentAppearance, size: AgentAvatarSize, scale: 1 | 2 = 1, state: CharacterState = "rest", muted = false, options: GemSvgOptions = {}): string {
+export function renderGemSvg(appearance: Gem1AgentAppearance, size: AgentAvatarSize, scale: 1 | 2 = 1, state: CharacterState = "rest", muted = false, options: GemSvgOptions = {}): string {
   const fillId = `${options.idPrefix ?? "gem"}-fill`, clipId = `${options.idPrefix ?? "gem"}-clip`;
   const colors = (CAP_V1_COLORS as Record<string, { a: string; b: string }>)[muted ? "muted-dream" : appearance.paletteId] ?? CAP_V1_COLORS["gs-lime"];
   const { a, b } = colors;

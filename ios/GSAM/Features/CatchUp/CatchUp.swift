@@ -24,8 +24,8 @@ protocol CatchUpSummarising: Sendable {
     func inbox(_ input: String) -> AsyncThrowingStream<InboxSummary, any Error>
     /// Three short replies to the chat's last message (SmartReplies.swift).
     func replies(_ input: String) async throws -> [String]
-    /// What a decision card asks, in plain words (ExplainDecision.swift).
-    func explain(_ input: String) -> AsyncThrowingStream<DecisionExplanation, any Error>
+    /// What a decision card asks, or what a task is about, in plain words (ExplainDecision.swift).
+    func explain(_ input: String, of subject: ExplainDecision.Subject) -> AsyncThrowingStream<DecisionExplanation, any Error>
 }
 
 /// "Catch me up": what goes in to the model and what comes out, as pure functions.
@@ -55,13 +55,14 @@ enum CatchUp {
 
     static let chatInstructions = """
     You summarise a work chat for its reader. Lines from "You" are the reader's. \
-    Give 3 to 5 bullets in all, each under 15 words, plain and factual. \
+    Give 3 to 5 bullets in all, each under 15 words, plain and factual. Say each thing once. \
     Use only what the chat says.
     """
 
     static let inboxInstructions = """
     You summarise unread work items for their reader. Write one short paragraph, \
-    at most 3 sentences. Then give the numbers of the 3 items most worth looking at first.
+    at most 3 sentences, on what happened. Use only what the items say: no guesses, nothing added. \
+    Then give the numbers of the 3 items most worth looking at first.
     """
 
     // MARK: Availability
@@ -124,6 +125,8 @@ enum CatchUp {
         var text = markdown
         let rules: [(String, String)] = [
             (#"```[^\n]*"#, ""),                    // code fences
+            (#"(?m)^\s*\|?[\s:|-]*-{3,}[\s:|-]*$"#, ""), // the line under a table's header, rules
+            (#"(?m)^\s*\|(.+)\|\s*$"#, "$1"),      // a table row's outer bars
             (#"!\[([^\]]*)\]\([^)]*\)"#, "$1"),    // images
             (#"\[([^\]]*)\]\([^)]*\)"#, "$1"),     // links
             (#"(?m)^\s{0,3}#{1,6}\s+"#, ""),       // headings
@@ -139,6 +142,39 @@ enum CatchUp {
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// The words of a message for a line or two in a list. What only a machine needs goes: code, long ids,
+    /// commit numbers, and the folders before a file's name. The message itself keeps them all.
+    static func gist(_ markdown: String) -> String {
+        // The start is plenty for a line, and keeps the patterns fast on a huge message.
+        let markdown = String(markdown.prefix(4_000))
+        var text = markdown
+        for (pattern, template) in gistRules {
+            text = pattern.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: template)
+        }
+        text = plainText(RichText.readableTimes(text)).replacingOccurrences(of: #"\s+([,.;:!?])(?=\s|$)"#, with: "$1", options: .regularExpression)
+        return text.isEmpty ? plainText(markdown) : text
+    }
+
+    /// Made once: Updates runs them over 200 messages.
+    private static let gistRules: [(NSRegularExpression, String)] = {
+        let id = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"
+        let short = "(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\\b"
+        let rules: [(String, String)] = [
+            (#"(?s):\s*```.*?(?:```|$)"#, ". "),                             // code, also when the server cut it short
+            (#"(?s)```.*?(?:```|$)"#, " "),
+            (#"!?\[([^\[\]\n]*)\]\([^)\n]*\)"#, "$1"),                       // a link
+            (#"\[([^\]\n]*)(\]\([^)\n]*)?$"#, "$1"),                         // a link it cut short
+            (#"https?://(?:www\.)?([^/\s)>\]]+)[^\s)>\]]*"#, "$1"),         // an address: its site
+            (#"(?<![\w/.:])(?:~|[A-Za-z]:)?(?:[/\\][\w.@%+-]+){2,}[/\\]([\w.@%+-]*\w)"#, "$1"), // a path: its last part
+            (#"(?<![\w/.@-])(?:[\w.@-]+/){2,}([\w.@+-]+\.\w{1,8})\b"#, "$1"),
+            (#"\s?\([^()\n]*"# + id + #"[^()\n]*\)"#, ""),                  // "(interaction 0366…, accepted …)"
+            (#"`?[\w:./#-]{0,60}"# + id + #"[\w:/#-]*`?"#, ""),
+            (#"\s?\((?:[\w -]{0,24} )?`?\b"# + short + #"`?\)"#, ""),
+            (#"\s(?:(?:as|at|in|on|from|commit)\s){0,2}`?\b"# + short + "`?", ""),
+        ]
+        return rules.compactMap { rule in (try? NSRegularExpression(pattern: rule.0)).map { ($0, rule.1) } }
+    }()
+
     static func truncate(_ text: String, words limit: Int) -> String {
         let words = text.split(whereSeparator: \.isWhitespace)
         guard words.count > limit else { return text }
@@ -151,16 +187,21 @@ enum CatchUp {
 
     // MARK: Output
 
-    /// The card's bullets in reading order, at most 5, empty ones dropped.
+    /// The card's bullets in reading order, at most 5. Empty ones go, and so does what a small
+    /// model writes to fill a list: "Nothing", or the same thing again under another heading
+    /// (what waits on the reader is kept, then what is being done).
     static func bullets(_ summary: ChatSummary) -> [(kind: BulletKind, text: String)] {
         let all = summary.decided.map { (BulletKind.decided, $0) }
             + summary.doing.map { (BulletKind.doing, $0) }
             + summary.waitingOnYou.map { (BulletKind.waitingOnYou, $0) }
-        return all
-            .map { ($0.0, $0.1.trimmingCharacters(in: .whitespacesAndNewlines)) }
-            .filter { !$0.1.isEmpty }
-            .prefix(5)
-            .map { (kind: $0.0, text: $0.1) }
+        var kept: [(kind: BulletKind, text: String)] = []
+        for (kind, raw) in all.reversed() {
+            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, text.wholeMatch(of: /(?i)(none|nothing|n\/a|no other .*)\.?/) == nil,
+                  !kept.contains(where: { ExplainDecision.repeats(text, $0.text, share: 0.8) }) else { continue }
+            kept.append((kind, text))
+        }
+        return Array(kept.reversed().prefix(5))
     }
 
     enum BulletKind: String, Sendable {
@@ -204,6 +245,16 @@ final class CatchUpModel<Summary: Equatable & Sendable> {
         case ready(Summary)
         case failed(String)
         case dismissed
+
+        /// What to show while it writes and once it is done. One value for both,
+        /// so the card fills in; two cases drawn apart slid over each other.
+        var card: (summary: Summary?, done: Bool)? {
+            switch self {
+            case let .working(summary): (summary, false)
+            case let .ready(summary): (summary, true)
+            case .idle, .failed, .dismissed: nil
+            }
+        }
     }
 
     private(set) var phase: Phase = .idle
@@ -213,22 +264,34 @@ final class CatchUpModel<Summary: Equatable & Sendable> {
         return false
     }
 
+    /// Goes up with every run and every dismiss: a run that is no longer the
+    /// latest says nothing more, so a card put away while it was being written stays away.
+    private var turn = 0
+
     func run(_ stream: AsyncThrowingStream<Summary, any Error>) async {
+        turn += 1
+        let mine = turn
         phase = .working(nil)
         do {
             var last: Summary?
             for try await summary in stream {
+                guard mine == turn else { return }
                 last = summary
                 phase = .working(summary)
             }
             try Task.checkCancellation()
+            guard mine == turn else { return }
             phase = last.map { .ready($0) } ?? .failed(CatchUp.failure)
         } catch {
+            guard mine == turn else { return }
             phase = CatchUp.failureMessage(for: error).map { .failed($0) } ?? .idle
         }
     }
 
-    func dismiss() { phase = .dismissed }
+    func dismiss() {
+        turn += 1
+        phase = .dismissed
+    }
 }
 
 #if DEBUG

@@ -28,10 +28,18 @@ describe("apns", () => {
 
   it("puts the alert, badge and link in the payload", () => {
     expect(apnsPayload(message)).toEqual({
-      aps: { alert: { title: message.title, body: message.body }, sound: "default", "thread-id": "card-1", badge: 2 },
+      aps: { alert: { title: message.title, body: message.body }, sound: "default", "thread-id": "card-1", "filter-criteria": "update", badge: 2 },
       url: "/GRE/decisions",
       companyId: "c1",
     });
+  });
+
+  it("says what each push is about, for the phone's Focus filter", () => {
+    const kind = (changes: Partial<typeof message> & { cardId?: string }) => apnsPayload({ ...message, ...changes }).aps;
+    expect(kind({ tag: "chat:i1" })).toMatchObject({ "filter-criteria": "message" });
+    expect(kind({ tag: "task:b", cardId: "task:b" })).toMatchObject({ "filter-criteria": "decision" });
+    expect(kind({ tag: "decisions" })).toMatchObject({ "filter-criteria": "decision" });
+    expect(kind({ tag: "finished-tasks" })).toMatchObject({ "filter-criteria": "update" });
   });
 
   it("gives a chat message the reply category and its chat issue id", () => {
@@ -92,6 +100,17 @@ describe("apns", () => {
   it("accepts only hex device tokens", () => {
     expect(apnsDeviceSchema.safeParse({ deviceToken: token }).data).toEqual({ deviceToken: token, environment: "production" });
     expect(apnsDeviceSchema.safeParse({ deviceToken: "not-hex/../" }).success).toBe(false);
+  });
+
+  it("wakes the app with a shown push, or silently at the priority Apple allows", async () => {
+    const plan = { ...message, companyId: "c1", tag: "finished:i1" };
+    expect(apnsPayload({ ...plan, wake: "also" }).aps).toMatchObject({ alert: { title: message.title }, "content-available": 1 });
+    expect(apnsPayload({ ...plan, wake: "only" })).toEqual({ aps: { "content-available": 1 } });
+    const headers: Record<string, string>[] = [];
+    const send = apnsSender({ config: () => config, post: async (_env, _device, sent) => { headers.push(sent); return { status: 200 }; } });
+    await send(apnsEndpoint("production", token), { ...plan, wake: "only" });
+    await send(apnsEndpoint("production", token), { ...plan, wake: "also" });
+    expect(headers.map((sent) => [sent["apns-push-type"], sent["apns-priority"]])).toEqual([["background", "5"], ["alert", "10"]]);
   });
 });
 

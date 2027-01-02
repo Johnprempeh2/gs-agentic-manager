@@ -32,15 +32,48 @@ struct AppLinkTests {
         #expect(AppLink(href: "/GRE/dashboard") == .tab("today"))
         #expect(AppLink(href: "/GRE") == .tab("today"))
         #expect(AppLink(href: "/GRE/issues") == .tab("tasks"))
+        #expect(AppLink(href: "/GRE/projects") == .tab("projects"))
+        #expect(AppLink(href: "/calendar") == .tab("calendar"))
+        #expect(AppLink(href: "/GRE/intelligence") == .tab("intelligence"))
+        #expect(AppLink(href: "/GRE/chats/my agent").tabURL == URL(string: "gsam://agent/my%20agent"))
         #expect(AppLink(href: "/GRE/decisions").tabURL == URL(string: "gsam://decisions"))
         #expect(AppLink(href: "/GRE/goals/g1").tabURL == nil)
     }
 
+    /// The Desk's plan, budget and join request cards.
+    @Test func settingsPagesOpenInTheApp() {
+        for (href, section) in ["/GRE/billing": "billing", "/billing": "billing", "/GRE/costs": "budgets", "/GRE/settings/access": "members",
+                                "/GRE/apps/x1": "connectors", "/apps": "connectors", "/GRE/apps/mailboxes": "mailboxes", "/GRE/apps/connect/slack": "addConnector",
+                                "/GRE/apps/access": "agentAccess", "/GRE/budgets": "budgets", "/GRE/routines/r1": "routines",
+                                "/company/settings/invites": "invites", "/GRE/company/settings/secrets": "secrets",
+                                "/company/settings/integrations": "integrations", "/company/settings/pipelines-access": "pipelineAccess",
+                                "/company/settings/get-help": "support", "/company/settings/instance/environments": "environments"] {
+            #expect(AppLink(href: href) == .settings(section), "\(href)")
+            #expect(SettingsView.path(forSection: section).count == 1, "\(section)")
+        }
+    }
+
+    /// Whole lists, with and without the company's prefix, and the app's own names for its pages.
+    @Test func wholeListsOpenInTheApp() {
+        for (href, page) in ["/GRE/clients": AppPage.clients, "/GRE/organisations": .clients, "/organisations": .clients, "/GRE/pipelines": .pipelines,
+                             "/pipelines?view=board": .pipelines, "/GRE/goals": .goals, "/GRE/deliverables": .deliverables, "/GRE/agents": .agents,
+                             "/GRE/agents/all": .agents, "/agents/paused": .agents] {
+            #expect(AppLink(href: href) == .page(page), "\(href)")
+            #expect(AppLink(href: href).isScreen, "\(href)")
+        }
+        #expect(AppLink(href: "/GRE/agents/new") == .settings("hire"))
+        for page in AppPage.allCases {
+            let text = "gsam://page/\(page.rawValue)"
+            #expect(AppLink(href: text) == .page(page))
+            #expect(DeepLink(url: URL(string: text)!) == .open(text))
+            #expect(!page.title.isEmpty && !page.symbol.isEmpty && !page.detail.isEmpty, "\(page)")
+        }
+    }
+
     @Test func keepsTheRestOnTheWeb() {
-        #expect(AppLink(href: "/GRE/settings/access") == .web("/GRE/settings/access"))
         #expect(AppLink(href: "/agents/ag3/runtime") == .web("/agents/ag3/runtime"))
-        #expect(AppLink(href: "/GRE/apps/x1") == .web("/GRE/apps/x1"))
-        #expect(!AppLink(href: "/GRE/costs").isScreen)
+        #expect(AppLink(href: "/GRE/appstore") == .web("/GRE/appstore"))
+        #expect(!AppLink(href: "/GRE/weekly-report").isScreen)
     }
 
     @Test func fullURLsOnlyOnThisServer() {
@@ -53,14 +86,13 @@ struct AppLinkTests {
 @Suite struct LeadLinkTests {
     let server = URL(string: "https://gsam.example.ts.net:3100")!
 
-    @Test func defaultLeadOpensTheNativeLeadPicker() {
+    @Test func defaultLeadOpensItsSettingsPage() {
         for text in ["gsam://settings/lead", "gsam://settings/default-lead"] {
-            #expect(AppLink(href: text) == .lead, "\(text)")
-            #expect(AppLink(opening: URL(string: text)!, server: server) == .lead, "\(text)")
+            #expect(AppLink(href: text) == .settings("lead"), "\(text)")
+            #expect(AppLink(opening: URL(string: text)!, server: server) == .settings("lead"), "\(text)")
             // From outside the app it arrives as `open`, through the same routing.
             #expect(DeepLink(url: URL(string: text)!) == .open(text))
         }
-        #expect(AppLink.lead.isScreen)
         #expect(AppLink(href: "gsam://settings/notifications") == .settings("notifications"))
     }
 }

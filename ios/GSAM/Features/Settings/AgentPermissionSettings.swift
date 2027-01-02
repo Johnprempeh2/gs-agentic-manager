@@ -133,7 +133,7 @@ struct AgentPermissionsView: View {
                         return await Loaded(agent: agent, memory: memory, pipelines: pipelines, sites: ((try? sites) ?? []).filter { $0.archivedAt == nil }, projects: [], tasks: [], extraProjects: [])
                     }
                     async let projects = client.named("projects", companyId: company)
-                    async let tasks = client.named("issues", companyId: company, query: ["limit": "200"])
+                    async let tasks = client.named("issues", companyId: company, query: ["sortField": "updated", "limit": "200"])
                     async let extra = client.projectAccess(agentId: agentId)
                     return await Loaded(agent: agent, memory: memory, pipelines: pipelines, sites: ((try? sites) ?? []).filter { $0.archivedAt == nil },
                                         projects: (try? projects) ?? [], tasks: (try? tasks) ?? [], extraProjects: (try? extra) ?? [])
@@ -313,7 +313,7 @@ struct PipelineAccessView: View {
                             }
                         }
                     } footer: {
-                        Text("View sees a pipeline. Work cases also works its cases. Administer also changes its stages and moves.")
+                        Text("\u{201C}View\u{201D} only looks. \u{201C}Work cases\u{201D} can also update the cards. \u{201C}Administer\u{201D} can also change the stages.")
                     }
                 }
             }

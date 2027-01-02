@@ -277,14 +277,12 @@ extension View {
 /// What the lock window shows: the cover, or the lock screen on the same aurora.
 struct LockLayer: View {
     let lock: AppLock
-    @AppStorage(AppearanceChoice.key) private var appearance = AppearanceChoice.system.rawValue
 
     var body: some View {
         // Always drawn, so the cover is already there the moment the window shows.
         LockScreen(lock: lock)
             .gsMotionState()
-            .tint(GS.primary)
-            .preferredColorScheme(AppearanceChoice(rawValue: appearance)?.scheme)
+            .gsTheme()
     }
 }
 
@@ -324,7 +322,7 @@ struct LockScreen: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Opaque under the aurora: nothing of the app shows through.
-        .background { GS.background.overlay { AuroraBackground() }.overlay { TideWaves() }.ignoresSafeArea() }
+        .background { GS.background.overlay { AuroraBackground() }.overlay { Backdrop() }.ignoresSafeArea() }
         .accessibilityElement(children: lock.isLocked ? .contain : .ignore)
         .accessibilityAddTraits(.isModal)
         .animation(.easeOut(duration: 0.25), value: lock.isLocked)

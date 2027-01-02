@@ -16,6 +16,17 @@ import type {
   CompanyRecentClientActivityResponse,
 } from "@greatstone/shared";
 
+/**
+ * The value and currency of the case `pc`: under the names an import writes, else under the ones a
+ * company gave its own pipeline fields. Text like "£1,250" counts too, as in `company-numbers.ts`.
+ */
+const dealValueSql = sql.raw(`coalesce(${["dealValue", "leadValue", "value", "amount"].map((key) => {
+  const digits = `regexp_replace(pc.fields->>'${key}', '[£$€,[:space:]]', '', 'g')`;
+  return `CASE WHEN ${digits} ~ '^-?[0-9]+([.][0-9]+)?$' THEN ${digits}::numeric END`;
+}).join(", ")})`);
+const dealCurrencySql = sql.raw(`upper(coalesce(${["dealCurrency", "leadCurrency", "currency"]
+  .map((key) => `nullif(trim(pc.fields->>'${key}'), '')`).join(", ")}))`);
+
 interface QuietClientRow {
   caseId: string;
   title: string;
@@ -272,11 +283,8 @@ export function quietClientsService(db: Db) {
         `) as unknown as Promise<Array<{ name: string; role: string | null; email: string | null; total: number }>>,
         db.execute(sql`
           SELECT pc.id, pc.title, pc.pipeline_id AS "pipelineId", st.name AS "stageName", p.name AS "pipelineName",
-            CASE
-              WHEN jsonb_typeof(pc.fields->'dealValue') = 'number' THEN (pc.fields->>'dealValue')::float8
-              WHEN jsonb_typeof(pc.fields->'leadValue') = 'number' THEN (pc.fields->>'leadValue')::float8
-            END AS value,
-            nullif(trim(coalesce(pc.fields->>'dealCurrency', pc.fields->>'leadCurrency')), '') AS currency,
+            ${dealValueSql}::float8 AS value,
+            ${dealCurrencySql} AS currency,
             CASE WHEN pc.fields->>'expectedCloseDate' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN pc.fields->>'expectedCloseDate' END AS "closeDate"
           FROM pipeline_cases pc
           JOIN pipelines p ON p.id = pc.pipeline_id AND p.archived_at IS NULL
@@ -323,8 +331,7 @@ export function quietClientsService(db: Db) {
     /**
      * Open deals and leads whose expected close date falls within `days`
      * (or has already passed), soonest first, with the window's value per
-     * currency. Reads the imported `expectedCloseDate`, `dealValue` or
-     * `leadValue` and currency fields.
+     * currency. Reads `expectedCloseDate`, `dealValueSql` and `dealCurrencySql`.
      */
     closing: async (
       companyId: string,
@@ -338,11 +345,8 @@ export function quietClientsService(db: Db) {
           SELECT pc.id, pc.title, pc.pipeline_id, p.name AS pipeline_name, st.name AS stage_name,
             o.name AS organisation_name,
             pc.fields->>'expectedCloseDate' AS close_date,
-            CASE
-              WHEN jsonb_typeof(pc.fields->'dealValue') = 'number' THEN (pc.fields->>'dealValue')::numeric
-              WHEN jsonb_typeof(pc.fields->'leadValue') = 'number' THEN (pc.fields->>'leadValue')::numeric
-            END AS value,
-            nullif(trim(coalesce(pc.fields->>'dealCurrency', pc.fields->>'leadCurrency')), '') AS currency
+            ${dealValueSql} AS value,
+            ${dealCurrencySql} AS currency
           FROM pipeline_cases pc
           JOIN pipelines p ON p.id = pc.pipeline_id AND p.archived_at IS NULL
           JOIN pipeline_stages st ON st.id = pc.stage_id AND st.kind IN ('working', 'review')
@@ -409,11 +413,8 @@ export function quietClientsService(db: Db) {
         SELECT pc.id, pc.title, pc.pipeline_id, p.name AS pipeline_name, st.name AS stage_name, st.position AS stage_position,
           o.name AS organisation_name,
           CASE WHEN pc.fields->>'expectedCloseDate' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN pc.fields->>'expectedCloseDate' END AS close_date,
-          CASE
-            WHEN jsonb_typeof(pc.fields->'dealValue') = 'number' THEN (pc.fields->>'dealValue')::numeric
-            WHEN jsonb_typeof(pc.fields->'leadValue') = 'number' THEN (pc.fields->>'leadValue')::numeric
-          END AS value,
-          nullif(trim(coalesce(pc.fields->>'dealCurrency', pc.fields->>'leadCurrency')), '') AS currency,
+          ${dealValueSql} AS value,
+          ${dealCurrencySql} AS currency,
           coalesce(nullif(trim(pc.fields->>'dealOwner'), ''), nullif(trim(pc.fields->>'leadOwner'), '')) AS owner,
           pc.organisation_id, pc.created_at
         FROM pipeline_cases pc
@@ -557,11 +558,8 @@ export function quietClientsService(db: Db) {
               CASE WHEN pc.fields->>'closedOn' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN pc.fields->>'closedOn' END,
               to_char(coalesce(pc.terminal_at, pc.updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD')
             ) AS closed_on,
-            CASE
-              WHEN jsonb_typeof(pc.fields->'dealValue') = 'number' THEN (pc.fields->>'dealValue')::numeric
-              WHEN jsonb_typeof(pc.fields->'leadValue') = 'number' THEN (pc.fields->>'leadValue')::numeric
-            END AS value,
-            nullif(trim(coalesce(pc.fields->>'dealCurrency', pc.fields->>'leadCurrency')), '') AS currency,
+            ${dealValueSql} AS value,
+            ${dealCurrencySql} AS currency,
             CASE WHEN st.kind = 'cancelled' THEN nullif(trim(pc.fields->>'lostReason'), '') END AS lost_reason
           FROM pipeline_cases pc
           JOIN pipelines p ON p.id = pc.pipeline_id AND p.archived_at IS NULL

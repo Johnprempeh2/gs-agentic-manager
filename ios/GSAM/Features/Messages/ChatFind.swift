@@ -80,9 +80,8 @@ final class ChatFindModel {
     func refresh() {
         let keep = currentId
         let server = chat.session.client.baseURL
-        let prefixes = chat.issuePrefixes
         matches = term.isEmpty ? [] : chat.messages.reversed()
-            .filter { ChatFind.matches(term, in: $0, server: server, prefixes: prefixes) }
+            .filter { ChatFind.matches(term, in: $0, server: server) }
             .map(\.id)
         current = keep.flatMap { matches.firstIndex(of: $0) } ?? 0
         openCurrent()
@@ -128,17 +127,17 @@ final class ChatFindModel {
 enum ChatFind {
     /// Case and accents ignored, across the words as typed, as rendered
     /// (Markdown marks and link addresses gone), file names and link card titles.
-    static func matches(_ term: String, in message: ChatModel.Message, server: URL?, prefixes: Set<String>) -> Bool {
+    static func matches(_ term: String, in message: ChatModel.Message, server: URL?) -> Bool {
         let needle = SearchText.fold(term)
         guard !needle.isEmpty else { return false }
-        return searchable(message, server: server, prefixes: prefixes).contains { SearchText.fold($0).contains(needle) }
+        return searchable(message, server: server).contains { SearchText.fold($0).contains(needle) }
     }
 
-    static func searchable(_ message: ChatModel.Message, server: URL?, prefixes: Set<String>) -> [String] {
+    static func searchable(_ message: ChatModel.Message, server: URL?) -> [String] {
         var fields = [message.body, rendered(message.body)]
         fields += message.files.compactMap(\.originalFilename)
         if let note = message.voiceNote?.originalFilename { fields.append(note) }
-        for card in ChatLinkCards.cards(for: message, server: server, prefixes: prefixes) {
+        for card in ChatLinkCards.cards(for: message, server: server) {
             fields += [card.title, card.subtitle]
         }
         return fields
@@ -218,7 +217,8 @@ struct ChatFindBar: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            HStack(spacing: 4) {
+            // Two rows at the largest text sizes: one was wider than the screen and pushed the chat off it.
+            GSAdaptiveStack(spacing: 4) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(GS.mutedForeground)
@@ -247,14 +247,16 @@ struct ChatFindBar: View {
                 .padding(.horizontal, 12)
                 .frame(minHeight: 44)
                 .background(Capsule().fill(GS.muted))
-                arrow("chevron.up", label: "Older match", action: find.next)
-                arrow("chevron.down", label: "Newer match", action: find.previous)
-                Button("Done", action: onDone)
-                    .font(GS.font(.body, .semibold))
-                    .foregroundStyle(GS.primary)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-                    .buttonStyle(.plain)
+                HStack(spacing: 4) {
+                    arrow("chevron.up", label: "Older match", action: find.next)
+                    arrow("chevron.down", label: "Newer match", action: find.previous)
+                    Button("Done", action: onDone)
+                        .font(GS.font(.body, .semibold))
+                        .foregroundStyle(GS.primary)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                }
             }
             olderRow
         }
@@ -272,7 +274,7 @@ struct ChatFindBar: View {
             Image(systemName: symbol)
                 .font(GS.font(.body, .semibold))
                 .foregroundStyle(find.matches.isEmpty ? GS.mutedForeground : GS.primary)
-                .frame(width: 44, height: 44)
+                .gsIconButton()
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -295,7 +297,7 @@ struct ChatFindBar: View {
         case let .failed(reason):
             Button { Task { await find.searchOlder() } } label: {
                 Label("Older messages did not load. Try again.", systemImage: "exclamationmark.circle")
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
             }
             .font(GS.font(.footnote, .semibold))
             .foregroundStyle(GS.destructive)

@@ -121,8 +121,8 @@ import Testing
 
     @Test func steeringShowsSendingUntilTheRunTakesIt() async {
         var slowSteer = Self.queue("temporarily_unavailable", holds: false)
-        // Long enough that a slow CI runner still sees the steer in flight.
-        slowSteer.delay = .seconds(5)
+        let (hold, answer) = AsyncStream.makeStream(of: Void.self)
+        slowSteer.hold = hold
         transport.on("POST /api/issues/chat1/queued-comments/c2/steer", slowSteer)
         transport.on("GET /api/issues/chat1/queued-comments", Self.queue("available"))
         transport.on("POST /api/issues/chat1/comments", Self.posted)
@@ -134,6 +134,7 @@ import Testing
         #expect(chat.messages.map(\.id) == ["c2"])
         #expect(chat.messages.first?.steer == .sending)
         #expect(ChatSteer.label(.sending, agent: "Everest") == "Sending to Everest…")
+        answer.finish()
         _ = await posting.value
         #expect(chat.messages.first?.steer == .added)
     }

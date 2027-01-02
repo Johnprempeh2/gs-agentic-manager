@@ -67,7 +67,7 @@ struct RunLimits: Equatable {
     func warning(after saved: RunLimits) -> SettingsWarning? {
         guard let new = values, let old = saved.values, new.runs < old.runs || new.memoryMb > old.memoryMb || new.diskGb > old.diskGb else { return nil }
         return SettingsWarning(title: "Let less run at once?",
-                               message: "New work waits when \(new.runs) \(new.runs == 1 ? "agent is" : "agents are") already running, or when less than \(new.memoryMb) MB of memory or \(new.diskGb) GB of disk is free. Set too tight, no agent starts at all. Work already running carries on.",
+                               message: "New work waits when \(new.runs) \(new.runs == 1 ? "agent is" : "agents are") already running, or when less than \(new.memoryMb) MB of memory or \(new.diskGb) GB of disk is free. If the limits are too low, no agent can start. Work already running carries on.",
                                confirm: "Save the limits")
     }
 }

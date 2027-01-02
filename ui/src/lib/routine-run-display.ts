@@ -39,6 +39,7 @@ const SKIP_REASON_LABELS: Record<string, string> = {
   no_external_activity: "Skipped: no activity since last run",
   block_check_empty: "Skipped: block check has no items",
   block_check_unchanged: "Skipped: block check unchanged since last run",
+  document_fresh: "Skipped: document is up to date",
   paused: "Skipped: routine paused",
   worktree_execution_cutoff: "Skipped: worktree execution cutoff",
 };

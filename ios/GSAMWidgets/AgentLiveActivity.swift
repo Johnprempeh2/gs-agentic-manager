@@ -6,12 +6,14 @@ import WidgetKit
 struct AgentLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: AgentActivityAttributes.self) { context in
+            let _ = ThemeChoice.readShared()
             LockScreenActivity(state: context.state, isStale: context.isStale)
                 .padding(16)
                 .activityBackgroundTint(Color(red: 0.07, green: 0.09, blue: 0.08).opacity(0.92))
-                .activitySystemActionForegroundColor(W.lime)
+                .activitySystemActionForegroundColor(W.night)
                 .widgetURL(DeepLink.today.url)
         } dynamicIsland: { context in
+            ThemeChoice.readShared()
             let state = context.state
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
@@ -22,17 +24,20 @@ struct AgentLiveActivity: Widget {
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 6) {
+                        if let plan = state.plan { PlanLine(plan: plan) }
                         ForEach(state.workers, id: \.id) { WorkerLine(worker: $0) }
                         if context.isStale { UpdatedLine(date: state.updatedAt) }
                     }
                     .padding(.top, 4)
                 }
             } compactLeading: {
-                if let lead = state.lead {
-                    Text(lead).font(W.font(13)).foregroundStyle(W.lime)
+                if let face = ActivityFace(WorkerFaces.lead) {
+                    face.frame(width: 22, height: 22)
+                } else if let lead = state.lead {
+                    Text(lead).font(W.font(13)).foregroundStyle(W.night)
                 } else {
                     Image("GreatstoneMark").renderingMode(.template).resizable().scaledToFit()
-                        .frame(height: 14).foregroundStyle(W.lime)
+                        .frame(height: 14).foregroundStyle(W.night)
                 }
             } compactTrailing: {
                 HStack(spacing: 4) {
@@ -40,10 +45,10 @@ struct AgentLiveActivity: Widget {
                     Text("\(state.working)").font(W.font(14)).foregroundStyle(.white)
                 }
             } minimal: {
-                Text("\(state.working)").font(W.font(14)).foregroundStyle(W.lime)
+                Text("\(state.working)").font(W.font(14)).foregroundStyle(W.night)
             }
             .widgetURL(state.decisions > 0 ? AgentActivityAttributes.decisionsLink : DeepLink.today.url)
-            .keylineTint(W.lime)
+            .keylineTint(W.night)
         }
     }
 }
@@ -56,11 +61,12 @@ struct LockScreenActivity: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image("GreatstoneMark").renderingMode(.template).resizable().scaledToFit()
-                    .frame(height: 16).foregroundStyle(W.lime)
+                    .frame(height: 16).foregroundStyle(W.night)
                 ActivityHeadline(state: state)
                 Spacer(minLength: 4)
                 NeedsYouBadge(count: state.decisions)
             }
+            if let plan = state.plan { PlanLine(plan: plan) }
             ForEach(state.workers, id: \.id) { WorkerLine(worker: $0) }
             if state.working > state.workers.count {
                 Text("+\(state.working - state.workers.count) more")
@@ -96,24 +102,64 @@ struct NeedsYouBadge: View {
                     .font(W.font(12, "Montserrat-SemiBold"))
                     .foregroundStyle(.black)
                     .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Capsule().fill(W.lime))
+                    .background(Capsule().fill(W.night))
             }
         }
     }
 }
 
-/// Initial on its tint, name, task and a live timer; opens the agent's chat.
+/// The followed plan and how far it is; opens its session.
+struct PlanLine: View {
+    let plan: AgentActivityAttributes.Plan
+
+    var body: some View {
+        Link(destination: plan.link) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 8) {
+                    Text(plan.title).font(W.font(13)).foregroundStyle(.white).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(plan.count).font(W.font(12, "Montserrat-SemiBold")).monospacedDigit()
+                        .foregroundStyle(W.night).lineLimit(1).fixedSize()
+                }
+                ProgressView(value: Double(plan.done), total: Double(max(plan.total, 1)))
+                    .progressViewStyle(.linear).tint(W.night)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(plan.title), \(plan.count)")
+    }
+}
+
+/// A picture the app left for the activity; nil when there is none.
+struct ActivityFace: View {
+    private let image: UIImage
+
+    init?(_ id: String) {
+        guard let image = WorkerFaces.read()[id].flatMap(UIImage.init) else { return nil }
+        self.image = image
+    }
+
+    var body: some View {
+        Image(uiImage: image).resizable().scaledToFit()
+    }
+}
+
+/// Its picture or initial, name, task and a live timer; opens the agent's chat.
 struct WorkerLine: View {
     let worker: AgentActivityAttributes.Worker
 
     var body: some View {
         Link(destination: worker.link) {
             HStack(spacing: 8) {
-                Text(worker.initial)
-                    .font(W.font(11))
-                    .foregroundStyle(Color(hex: worker.ink))
-                    .frame(width: 22, height: 22)
-                    .background(Circle().fill(Color(hex: worker.fill)))
+                if let face = ActivityFace(worker.id) {
+                    face.frame(width: 26, height: 26).accessibilityHidden(true)
+                } else {
+                    Text(worker.initial)
+                        .font(W.font(11))
+                        .foregroundStyle(Color(hex: worker.ink))
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(Color(hex: worker.fill)))
+                }
                 Text(worker.name).font(W.font(13)).foregroundStyle(.white).lineLimit(1).layoutPriority(1)
                 Text(worker.task).font(W.font(13, "Montserrat-Medium")).foregroundStyle(.white.opacity(0.7))
                     .lineLimit(1).truncationMode(.tail)
@@ -145,7 +191,7 @@ struct PulseDot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let dot = Image(systemName: "circle.fill").font(.system(size: 6)).foregroundStyle(working ? W.lime : .white.opacity(0.4))
+        let dot = Image(systemName: "circle.fill").font(.system(size: 6)).foregroundStyle(working ? W.night : .white.opacity(0.4))
         if working, !reduceMotion {
             dot.symbolEffect(.pulse, options: .repeating)
         } else {

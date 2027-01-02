@@ -19,7 +19,11 @@ struct SearchView: View {
     @State private var path = NavigationPath()
     @State private var link: AppLink?
     @State private var showsTeamLive = false
-    @State private var showsNewSession = false
+    @State private var creating: SearchHit.Create?
+    @State private var intelligence: IntelligenceModel
+    /// What everybody may open, until the server says who this is.
+    @State private var settings = SettingsCatalog.visible(access: .none, companyId: nil)
+    @AppStorage(SavedStory.key) private var savedStories = Data()
     @FocusState private var focused: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -41,6 +45,7 @@ struct SearchView: View {
         _query = State(initialValue: query)
         _model = State(initialValue: SearchModel(session: session, onSessionEnded: onSessionEnded))
         _recents = State(initialValue: RecentSearches().items)
+        _intelligence = State(initialValue: IntelligenceModel(session: session, onSessionEnded: onSessionEnded))
     }
 
     private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -49,7 +54,8 @@ struct SearchView: View {
         let rows: [AgentRow] = if case let .loaded(rows) = agents.state { rows } else { [] }
         let cards: [CompanyDecision] = if case let .loaded(cards) = decisions.state { cards } else { [] }
         let chats: [Conversation] = if case let .loaded(chats) = messages.state { chats } else { [] }
-        return SearchHit.local(trimmed, agents: rows, decisions: cards, chats: chats, sessions: sessions)
+        return SearchHit.pages(trimmed, settings: settings) + SearchHit.local(trimmed, agents: rows, decisions: cards, chats: chats, sessions: sessions)
+            + intelligence.find(trimmed, saved: SavedStory.stories(savedStories, companyId: intelligence.company?.id))
     }
 
     private var hits: [SearchHit] {
@@ -57,7 +63,7 @@ struct SearchView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        GSStack(path: $path) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if trimmed.isEmpty { emptyQuery } else { results }
@@ -66,6 +72,7 @@ struct SearchView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 32)
             }
+            .gsReadableWidth()
             .scrollDismissesKeyboard(.interactively)
             .scrollIndicators(.hidden)
             .safeAreaInset(edge: .top, spacing: 0) { searchBar }
@@ -86,14 +93,21 @@ struct SearchView: View {
                     showsCompany: session.companies.count > 1
                 )
             }
+            .navigationDestination(for: IntelFind.self) { IntelFindView(find: $0, model: intelligence, onSessionEnded: onSessionEnded) }
             .appLink($link, session: session, onSessionEnded: onSessionEnded, push: true)
         }
         .environment(\.gsamClient, session.client)
-        .sheet(isPresented: $showsNewSession) {
-            NewSessionSheet(session: session, preferredProjectId: PickUpModel.pickUp(sessions).first?.project.id,
-                            onSessionEnded: onSessionEnded) { link in
-                showsNewSession = false
-                open(.session(link))
+        .sheet(item: $creating) { kind in
+            switch kind {
+            case .session:
+                NewSessionSheet(session: session, preferredProjectId: PickUpModel.pickUp(sessions).first?.project.id,
+                                onSessionEnded: onSessionEnded) { link in
+                    creating = nil
+                    open(.session(link))
+                }
+            case .project: NewProjectSheet(session: session) { show(.project(prefix: $0.company.issuePrefix, id: $0.item.id)) }
+            case .goal: NewGoalSheet(session: session) { show(.goal(prefix: $0.company.issuePrefix, id: $0.item.id)) }
+            case .client: NewClientSheet(session: session) { show(.client(prefix: $0.company.issuePrefix, id: $0.item.id)) }
             }
         }
         .fullScreenCover(isPresented: $showsTeamLive) {
@@ -105,6 +119,18 @@ struct SearchView: View {
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
             await model.search(trimmed)
+        }
+        .task(id: trimmed.isEmpty) {
+            // Read once, when the first word is typed. One that fails leaves the other results up.
+            if !trimmed.isEmpty, intelligence.company == nil, intelligence.state == .loading { await intelligence.open() }
+        }
+        .task(id: trimmed.isEmpty) {
+            guard !trimmed.isEmpty else { return }
+            async let hidden = session.client.hiddenSettings()
+            guard let access = try? await session.client.settingsAccess() else { return }
+            let hide = await hidden
+            let allowed = Set(session.companies.flatMap { SettingsCatalog.visible(access: access, companyId: $0.id, hidden: hide) })
+            settings = SettingsCatalog.all.filter(allowed.contains)
         }
         .task {
             // Opened with words already in (a demo, a shortcut): results first, no keyboard.
@@ -122,7 +148,7 @@ struct SearchView: View {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(GS.mutedForeground)
                     .accessibilityHidden(true)
-                TextField("Tasks, agents, chats, clients", text: $query)
+                TextField("Tasks, chats, clients, settings", text: $query)
                     .font(GS.font(size: 17, .medium, relativeTo: .body))
                     .foregroundStyle(GS.foreground)
                     .focused($focused)
@@ -135,7 +161,7 @@ struct SearchView: View {
                     ProgressView().controlSize(.small).accessibilityLabel("Searching")
                 }
                 if !query.isEmpty {
-                    Button { query = "" } label: {
+                    Button { query = ""; focused = true } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(GS.mutedForeground)
                     }
                     .buttonStyle(.plain)
@@ -159,7 +185,9 @@ struct SearchView: View {
             .gsGlass(cornerRadius: 25, interactive: true)
             .accessibilityLabel("Close search")
         }
+        .gsClearsWindowButtons()
         .padding(.horizontal, 16)
+        .frame(maxWidth: Adaptive.readableWidth)
         .padding(.top, 8)
         .padding(.bottom, 10)
     }
@@ -181,7 +209,7 @@ struct SearchView: View {
                 }
                 .font(GS.font(.subheadline, .semibold))
                 .foregroundStyle(GS.primary)
-                .frame(minHeight: 44)
+                .buttonStyle(.gsTap)
                 .accessibilityLabel("Clear recent searches")
             }
             .padding(.top, 6)
@@ -198,7 +226,7 @@ struct SearchView: View {
                             Text(recent)
                                 .font(GS.font(.body, .medium))
                                 .foregroundStyle(GS.foreground)
-                                .lineLimit(1)
+                                .gsLineLimit(1)
                             Spacer(minLength: 0)
                             Image(systemName: "arrow.up.left")
                                 .font(.footnote.weight(.semibold))
@@ -222,14 +250,14 @@ struct SearchView: View {
     private var jumps: some View {
         let columns = [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 300 : 150), spacing: 10)]
         return LazyVGrid(columns: columns, spacing: 10) {
-            jump("Desk", symbol: "tray.full", detail: decisions.count > 0 ? "\(decisions.count) waiting" : "All clear") {
+            jump("Desk", symbol: "tray.full", detail: decisions.knownCount.map { $0 > 0 ? "\($0) waiting" : "All clear" } ?? "What waits on you") {
                 open(.deepLink(.decisions))
             }
             jump("Team view", symbol: "circle.hexagongrid", detail: agents.workingCount > 0 ? "\(agents.workingCount) working" : "The team map") {
                 showsTeamLive = true
             }
             jump("New session", symbol: "bubble.left.and.text.bubble.right", detail: "A goal, worked on with your lead") {
-                showsNewSession = true
+                creating = .session
             }
             jump("Tasks", symbol: "checkmark.circle", detail: "Yours, and updates on them") { open(.deepLink(.tasks)) }
             jump("New task", symbol: "plus.circle", detail: "Hand work to an agent") { open(.deepLink(.newTask)) }
@@ -289,7 +317,7 @@ struct SearchView: View {
                     Text("\(group.hits.count)")
                         .font(GS.font(.footnote, .semibold))
                         .foregroundStyle(GS.mutedForeground)
-                        .accessibilityLabel("\(group.hits.count) results")
+                        .accessibilityLabel(group.hits.count == 1 ? "1 result" : "\(group.hits.count) results")
                 }
                 VStack(spacing: 0) {
                     ForEach(Array(group.hits.enumerated()), id: \.element.id) { index, hit in
@@ -311,7 +339,7 @@ struct SearchView: View {
     private var statusNote: some View {
         switch model.status {
         case .offline:
-            note("wifi.slash", "You're offline. Showing matches from what's on this phone.")
+            note("wifi.slash", "GSAM is not answering. Showing matches from what's on this device.")
         case let .failed(message):
             note("exclamationmark.triangle", "Search could not reach every company. \(message)")
         default:
@@ -346,12 +374,21 @@ struct SearchView: View {
         recents = store.items
     }
 
+    /// Something just made: its sheet closes and its page opens.
+    private func show(_ made: AppLink) {
+        creating = nil
+        link = made
+    }
+
     private func open(_ target: SearchHit.Target) {
         if !trimmed.isEmpty { remember() }
         focused = false
         switch target {
         case let .screen(link): self.link = link
         case let .chat(conversation): path.append(conversation)
+        case let .intelligence(find): path.append(find)
+        case let .create(kind): creating = kind
+        case .teamView: showsTeamLive = true
         case let .session(link):
             // Sessions live in Projects: Search closes and Home opens it there.
             dismiss()
@@ -373,11 +410,13 @@ struct SearchHitRow: View {
     let hit: SearchHit
     let query: String
     var showsCompany = false
-    @ScaledMetric(relativeTo: .body) private var icon: CGFloat = 36
+    @ScaledMetric(relativeTo: .body) private var scaled: CGFloat = 36
+    private var icon: CGFloat { min(scaled, 56) }
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 12) {
+        // At the largest text sizes the picture stands above the words, which broke in the middle beside it.
+        GSAdaptiveStack(spacing: 12) {
             leading
             VStack(alignment: .leading, spacing: 3) {
                 Text(Self.highlighted(hit.title, query: query, bold: GS.font(size: 15, .bold, relativeTo: .subheadline)))
@@ -392,18 +431,20 @@ struct SearchHitRow: View {
                         .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                 }
             }
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(GS.mutedForeground.opacity(0.6))
-                .accessibilityHidden(true)
+            if !typeSize.isAccessibilitySize {
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(GS.mutedForeground.opacity(0.6))
+                    .accessibilityHidden(true)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .frame(minHeight: 56)
+        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel([hit.kind == .other ? nil : String(hit.kind.title.dropLast()), hit.title, hit.project.map { "in \($0.name)" }, detail]
+        .accessibilityLabel([hit.kind == .other || hit.kind == .page ? nil : hit.kind == .intelligence ? hit.kind.title : String(hit.kind.title.dropLast()), hit.title, hit.project.map { "in \($0.name)" }, detail]
             .compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
     }
@@ -417,10 +458,10 @@ struct SearchHitRow: View {
     private var leading: some View {
         if hit.kind == .agent || (hit.kind == .chat && hit.avatarPath != nil) {
             Avatar(name: hit.title, imagePath: hit.avatarPath, size: icon, live: hit.isWorking)
-        } else if hit.kind == .chat {
-            Avatar(name: hit.title, size: icon)
+        } else if case let .chat(chat) = hit.target {
+            ChatAvatar(chat: chat, size: icon)
         } else {
-            let symbol = hit.kind == .task ? TaskItem.statusSymbol(hit.status ?? "todo") : hit.kind.symbol
+            let symbol = hit.kind == .task ? TaskItem.statusSymbol(hit.status ?? "todo") : hit.symbol ?? hit.kind.symbol
             let tint = hit.kind == .task ? GS.status(hit.status ?? "todo") : GS.primary
             Image(systemName: symbol)
                 .font(.system(size: icon * 0.42, weight: .semibold))

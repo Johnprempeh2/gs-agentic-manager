@@ -46,7 +46,6 @@ struct SettingsView: View {
     @Environment(\.account) private var account
     @Environment(\.gsamClient) private var client
     @Environment(\.dismiss) private var dismiss
-    @AppStorage(AppearanceChoice.key) private var appearance = AppearanceChoice.system.rawValue
     @AppStorage(ReportProblem.shakeKey) private var shakeToReport = true
     @AppStorage(MeetingsModel.showKey) private var showsMeetings = true
     @State private var path: [SettingsRoute] = []
@@ -61,11 +60,11 @@ struct SettingsView: View {
     @State private var webPage: WebPage?
     @State private var confirmingSignOut = false
     @State private var showsTour = false
-    /// Pages to open once the company is known (a `gsam://settings/…` link).
-    private let startPath: [SettingsRoute]
+    /// Pages to open once the company is known (a `gsam://settings/…` link); emptied then, or Back would open them again.
+    @State private var startPath: [SettingsRoute]
 
     init(startPath: [SettingsRoute] = []) {
-        self.startPath = startPath
+        _startPath = State(initialValue: startPath)
     }
 
     /// The pages a settings link's section opens.
@@ -105,14 +104,12 @@ struct SettingsView: View {
                 }
 
                 SettingsSection {
-                    Button(role: .destructive) { confirmingSignOut = true } label: {
-                        Text("Sign out").font(GS.font(.body, .semibold)).frame(maxWidth: .infinity)
+                    // Nothing to lose in the sample company, so nothing to confirm.
+                    Button(role: .destructive) { if SampleCompany.isOpen { leave() } else { confirmingSignOut = true } } label: {
+                        Text(SampleCompany.isOpen ? "Leave the sample company" : "Sign out").font(GS.font(.body, .semibold)).frame(maxWidth: .infinity)
                     }
                         .confirmationDialog("Sign out of GSAM on this device?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
-                            Button("Sign out", role: .destructive) {
-                                dismiss()
-                                account.signOut()
-                            }
+                            Button("Sign out", role: .destructive, action: leave)
                         }
                 } footer: {
                     Text("GSAM \(Self.version) · by Greatstone")
@@ -149,6 +146,11 @@ struct SettingsView: View {
         .presentationDragIndicator(.visible)
     }
 
+    private func leave() {
+        dismiss()
+        account.signOut()
+    }
+
     // MARK: Header
 
     private var header: some View {
@@ -174,7 +176,7 @@ struct SettingsView: View {
 
             SettingsLink(value: SettingsRoute.profile) {
                 GSAdaptiveStack(spacing: 14) {
-                    Avatar(name: access.user?.name ?? account.name ?? "?", size: 52)
+                    Avatar(name: access.user?.name ?? account.name ?? "?", who: access.user?.id, size: 52)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(access.user?.name ?? account.name ?? "Signed in")
                             .font(GS.font(.headline, .bold))
@@ -182,7 +184,7 @@ struct SettingsView: View {
                         if let email = access.user?.email ?? account.email {
                             Text(email).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
                         }
-                        if let host = account.host {
+                        if let host = account.host, !SampleCompany.isOpen {
                             Label(host, systemImage: "lock.shield")
                                 .font(GS.font(.caption))
                                 .foregroundStyle(GS.mutedForeground)
@@ -197,9 +199,12 @@ struct SettingsView: View {
 
             if let company = context.company {
                 GSAdaptiveStack {
-                    Label(company.name, systemImage: "building.2")
-                        .font(GS.font(.subheadline, .semibold))
-                        .foregroundStyle(GS.foreground)
+                    GSAdaptiveStack(spacing: GS.Space.s) {
+                        if Faces.shared.path(company.id) == nil { Image(systemName: "building.2").accessibilityHidden(true) } else { CompanyLogo(id: company.id, name: company.name) }
+                        Text(company.shownName)
+                    }
+                    .font(GS.font(.subheadline, .semibold))
+                    .foregroundStyle(GS.foreground)
                     Spacer()
                     if let role = access.role(in: company.id) ?? (access.instanceAdmin ? "operator" : nil) {
                         Text(access.instanceAdmin && role != "owner" ? "Instance admin" : role.capitalized)
@@ -246,26 +251,24 @@ struct SettingsView: View {
         }
     }
 
+    /// The You rows that `youRows` draws in its own way or place; every other row follows them.
+    static let placedRows: Set<String> = ["profile", "personalKeys", "notifications", "appearance", "shake", "whatsnew"]
+
     /// You: the quick switches stay right here, as before.
     @ViewBuilder
     private func youRows(_ rows: [SettingsItem]) -> some View {
-        ForEach(rows.filter { ["profile", "notifications"].contains($0.id) }) { row($0) }
-        alertsRow
-        HStack {
-            SettingsLabel(title: "Appearance", symbol: "circle.lefthalf.filled")
-            Picker("Appearance", selection: $appearance) {
-                ForEach(AppearanceChoice.allCases) { Text($0.label).tag($0.rawValue) }
-            }
-            .labelsHidden()
-            .sensoryFeedback(.selection, trigger: appearance)
-        }
+        ForEach(rows.filter { ["profile", "personalKeys", "notifications"].contains($0.id) }) { row($0) }
+        if !SampleCompany.isOpen { alertsRow }
+        ForEach(rows.filter { $0.id == "appearance" }) { row($0) }
         Toggle(isOn: $showsMeetings) {
             SettingsLabel(title: "Show meetings on Today", symbol: "calendar")
         }
-        Toggle(isOn: $shakeToReport) {
-            SettingsLabel(title: "Shake to report", symbol: "iphone.gen3.radiowaves.left.and.right")
+        if !SampleCompany.isOpen {
+            Toggle(isOn: $shakeToReport) {
+                SettingsLabel(title: "Shake to report", symbol: "iphone.gen3.radiowaves.left.and.right")
+            }
         }
-        ForEach(rows.filter { ["report", "tour"].contains($0.id) }) { row($0) }
+        ForEach(rows.filter { !Self.placedRows.contains($0.id) }) { row($0) }
         WhatsNewSettingsRow { dismiss() }
     }
 
@@ -314,7 +317,7 @@ struct SettingsView: View {
     @ViewBuilder
     private func footer(for group: SettingsItem.Group) -> some View {
         switch group {
-        case .you: Text("Report a problem sends your lead a task with a screenshot and the app's details.")
+        case .you: if !SampleCompany.isOpen { Text("Report a problem sends your lead a task with a screenshot and the app's details.") }
         case .connectors: Text("Keys go straight to your GSAM server. They are never saved on this device.")
         case .server: Text("Settings for the whole GSAM server. Only its operators see these.")
         default: EmptyView()
@@ -373,9 +376,6 @@ struct SettingsView: View {
         switch action {
         case .reportProblem: ReportProblem.shared.open()
         case .tour: showsTour = true
-        case .defaultLead:
-            dismiss()
-            NotificationRouter.shared.pendingLink = .open("gsam://settings/lead")
         case .openWebsite:
             if let url = account.webURL { webPage = WebPage(url: url) }
         }
@@ -388,10 +388,15 @@ struct SettingsView: View {
         switch route {
         case .profile: ProfileSettingsView(context: context)
         case .notifications: NotificationSettingsView()
-        case .appearance: AppearanceSettingsView()
+        case .appearance: AppearanceSettingsView(company: context.company)
+        case .shareLook: ShareLookView()
+        case .widgets: WidgetsSettingsView()
+        case .siri: SiriSettingsView()
+        case .anotherDevice: AnotherDeviceView(context: context)
         case .problems: ProblemsSettingsView()
         case .whatsNew: WhatsNewList { dismiss() }
         case .company: CompanySettingsView(context: context)
+        case .lead: LeadSettingsView(context: context)
         case .stopCompany: CompanyStopSettingsView(context: context)
         case .exportCompany: ExportCompanyView(context: context)
         case .importCompany: ImportCompanyView(context: context)
@@ -486,11 +491,13 @@ struct SettingsView: View {
         async let companies = try? client.companies()
         async let access = try? client.settingsAccess()
         async let hidden = client.hiddenSettings()
-        self.companies = await companies ?? []
-        self.access = await access ?? .none
+        // Read again each time a page closes: one that fails keeps what is on screen.
+        if let companies = await companies { self.companies = companies }
+        if let access = await access { self.access = access }
         self.hidden = await hidden
+        guard !Task.isCancelled else { return }
         if companyId == nil { companyId = self.companies.first?.id }
-        if !startPath.isEmpty, path.isEmpty { path = startPath }
+        if !startPath.isEmpty { path = startPath; startPath = [] }
         #if DEBUG
         if !Task.isCancelled, let page = DemoMode.settingsPage {
             DemoMode.settingsPage = nil
@@ -514,10 +521,12 @@ struct SettingsLabel: View {
     let symbol: String
     var subtitle: String? = nil
     var opensOnWeb = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(spacing: GS.Space.m) {
-            SettingsIcon(symbol: symbol).settingsPicture(width: SettingsIcon.size)
+            // At the largest text sizes the words need the room: beside the picture, long ones broke in the middle.
+            if !typeSize.isAccessibilitySize { SettingsIcon(symbol: symbol).settingsPicture(width: SettingsIcon.size) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).foregroundStyle(GS.foreground)
                 if let subtitle {
@@ -554,16 +563,21 @@ struct SettingsIcon: View {
     var size: CGFloat = SettingsIcon.size
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: size * 0.5, weight: .semibold))
-            .dynamicTypeSize(.large)
-            .foregroundStyle(GS.primaryForeground)
-            .frame(width: size, height: size)
-            .background(
-                LinearGradient(colors: [GS.primary, GS.primary.opacity(0.78)], startPoint: .topLeading, endPoint: .bottomTrailing),
-                in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-            )
-            .accessibilityHidden(true)
+        // A wide picture, such as three people, is drawn smaller to stay inside its tile.
+        ViewThatFits(in: .horizontal) {
+            ForEach([0.5, 0.45, 0.4, 0.35], id: \.self) { scale in
+                Image(systemName: symbol).font(.system(size: size * scale, weight: .semibold))
+            }
+        }
+        .frame(width: size * 0.8)
+        .dynamicTypeSize(.large)
+        .foregroundStyle(GS.primaryForeground)
+        .frame(width: size, height: size)
+        .background(
+            LinearGradient(colors: [GS.primary, GS.primary.opacity(0.78)], startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+        )
+        .accessibilityHidden(true)
     }
 }
 
@@ -621,20 +635,38 @@ extension View {
 
 // MARK: - Greatstone containers (no plain grouped lists)
 
-/// A settings page: a scroll of glass cards over the emerald and lime aurora.
+/// A settings page: a scroll of glass cards over the person's background.
 struct SettingsScroll<Content: View>: View {
-    var waves = false
+    /// False for a page whose last card scrolls by itself, under parts that stay in view.
+    var scrolls = true
     @ViewBuilder var content: Content
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: GS.Space.section) { content }
-                .padding(.horizontal, GS.Space.margin)
-                .padding(.top, GS.Space.s)
-                .padding(.bottom, GS.Space.xxl)
+        Group {
+            if scrolls {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: GS.Space.section) { content }
+                        .padding(.horizontal, GS.Space.margin)
+                        // iPad: a readable column (the chat's 712pt), centred; a phone is narrower.
+                        .frame(maxWidth: ChatLayout.columnWidth)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, GS.Space.s)
+                        .padding(.bottom, GS.Space.xxl)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                // Several of these pages sit above the tab bar: nothing may read through it.
+                .gsScrollEdgeFade()
+            } else {
+                VStack(alignment: .leading, spacing: GS.Space.l) { content }
+                    .padding(.horizontal, GS.Space.margin)
+                    .padding(.vertical, GS.Space.s)
+                    .frame(maxWidth: ChatLayout.columnWidth)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
         }
-        .scrollDismissesKeyboard(.interactively)
-        .background { AuroraBackground().overlay { if waves { TideWaves(strength: 0.45) } }.ignoresSafeArea() }
+        // A row that sets no font of its own would fall back to the system's.
+        .font(GS.font(.body))
+        .background { AuroraBackground().overlay { Backdrop(strength: 0.45) }.ignoresSafeArea() }
     }
 }
 
@@ -665,7 +697,8 @@ struct SettingsSection<Content: View, Header: View, Footer: View>: View {
     }
 
     var body: some View {
-        Group(subviews: content) { rows in
+        // The style goes on the content: set on a row below, it never reaches the button.
+        Group(subviews: content.buttonStyle(SettingsRowButtonStyle())) { rows in
             if !rows.isEmpty {
                 // The shared section header's look, lined up with the rows' text.
                 VStack(alignment: .leading, spacing: GS.Space.s) {
@@ -673,6 +706,7 @@ struct SettingsSection<Content: View, Header: View, Footer: View>: View {
                         .font(GS.font(.footnote, .semibold))
                         .foregroundStyle(GS.mutedForeground)
                         .textCase(nil)
+                        .gsOffLines()
                         .padding(.horizontal, GS.Space.l)
                         .accessibilityAddTraits(.isHeader)
                     VStack(spacing: 0) {
@@ -693,10 +727,26 @@ struct SettingsSection<Content: View, Header: View, Footer: View>: View {
                     footer
                         .font(GS.font(.caption))
                         .foregroundStyle(GS.mutedForeground)
+                        .gsOffLines()
                         .padding(.horizontal, GS.Space.l)
                 }
             }
         }
+    }
+}
+
+/// A plain button that is a row of its own answers a tap anywhere in the row,
+/// not only on its words. One beside something else sets `.borderless`.
+private struct SettingsRowButtonStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button(role: configuration.role, action: configuration.trigger) {
+            configuration.label
+                .frame(maxWidth: .infinity, minHeight: GS.Size.control, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        // The row's own padding already sits above and below.
+        .padding(.vertical, -GS.Space.s)
     }
 }
 
@@ -757,29 +807,46 @@ struct SettingsChevron<Label: View>: View {
 struct SettingsPicker<Value: Hashable, Options: View>: View {
     let title: String
     @Binding var selection: Value
+    /// The chosen value's word, for options with an icon: iOS jams that icon against it.
+    let current: String?
     @ViewBuilder var options: Options
+    @Environment(\.isEnabled) private var isEnabled
 
-    init(_ title: String, selection: Binding<Value>, @ViewBuilder options: () -> Options) {
+    init(_ title: String, selection: Binding<Value>, current: String? = nil, @ViewBuilder options: () -> Options) {
         self.title = title
+        self.current = current
         _selection = selection
         self.options = options()
     }
 
+    /// The whole row opens the menu, not only its value. A menu picker writes its value in the
+    /// system's font and nothing changes that, so the button is ours.
     var body: some View {
-        // A menu picker does not report the height of a wrapped value, so rows
-        // overlapped: a value too long for the line goes under its title.
-        ViewThatFits(in: .horizontal) {
-            HStack { name; Spacer(minLength: GS.Space.s); picker.fixedSize() }
-            VStack(alignment: .leading, spacing: 0) { name; picker.fixedSize() }
-            VStack(alignment: .leading, spacing: 0) { name; picker.lineLimit(1) }
+        Menu {
+            Picker(title, selection: $selection) { options }.pickerStyle(.inline).labelsHidden()
+        } label: {
+            // A value too long for the line goes under its title.
+            ViewThatFits(in: .horizontal) {
+                HStack { name; Spacer(minLength: GS.Space.s); value.fixedSize() }
+                VStack(alignment: .leading, spacing: 0) { name; value }
+            }
+            .font(GS.font(.body)).foregroundStyle(GS.foreground).multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, minHeight: GS.Size.control, alignment: .leading)
+            .contentShape(Rectangle())
         }
+        .accessibilityLabel { value in Text(title); value }
     }
 
     private var name: some View { Text(title).accessibilityHidden(true) }
 
-    private var picker: some View {
-        Picker(title, selection: $selection) { options }
-            .labelsHidden()
-            .pickerStyle(.menu)
+    private var value: some View {
+        HStack(spacing: GS.Space.xs) {
+            if let current { Text(current) } else {
+                Group(subviews: options) { all in all.first { $0.containerValues.tag(for: Value.self) == selection } }
+            }
+            Image(systemName: "chevron.up.chevron.down")
+                .font(GS.font(.footnote, .semibold)).foregroundStyle(GS.primary).accessibilityHidden(true)
+        }
+        .opacity(isEnabled ? 1 : 0.5)
     }
 }

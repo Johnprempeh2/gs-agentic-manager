@@ -53,6 +53,22 @@ describe("issue body validators refuse unknown fields", () => {
     expect(plan.success).toBe(false);
   });
 
+  // GRE-10119: a top-level monitor was refused with no hint, so a run gave up
+  // and the task was left with no monitor set.
+  it("points a top-level monitor at executionPolicy.monitor", () => {
+    const result = updateIssueSchema.safeParse({
+      monitor: { nextCheckAt: "2026-12-27T09:00:00.000Z" },
+    });
+    expect(result.success).toBe(false);
+    expect(messages(result)).toContain(
+      'Unknown issue field: "monitor" (did you mean executionPolicy.monitor?)',
+    );
+    expect(describeUnknownIssueFields(["monitorNextCheckAt", "nextCheckAt"])).toBe(
+      'Unknown issue fields: "monitorNextCheckAt" (did you mean executionPolicy.monitor.nextCheckAt?), ' +
+        '"nextCheckAt" (did you mean executionPolicy.monitor.nextCheckAt?)',
+    );
+  });
+
   it("lists every unknown field in one message", () => {
     expect(describeUnknownIssueFields(["blockers", "foo"])).toBe(
       'Unknown issue fields: "blockers" (did you mean blockedByIssueIds?), "foo"',

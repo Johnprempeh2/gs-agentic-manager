@@ -13,10 +13,11 @@
  *      (the database survived the stop and PostgreSQL started again),
  *   6. stops again.
  *
- * On Windows the stop is the stop a Windows service manager gives: the whole
- * tree ends at once (taskkill /T /F, see doc/plans/2026-11-25-gsam-for-windows.md),
- * so step 5 also proves PostgreSQL recovers from it. Elsewhere it is SIGTERM to
- * the dev runner, which stops its server and PostgreSQL in order.
+ * On Windows the stop is the one `gsam.ps1 stop` gives: the whole tree is
+ * forced to end at once (see doc/plans/2026-11-25-gsam-for-windows.md), with
+ * what it forks while it ends (scripts/windows/stop-tree.mjs), so step 5 also
+ * proves PostgreSQL recovers from it. Elsewhere it is SIGTERM to the dev
+ * runner, which stops its server and PostgreSQL in order.
  *
  * Used by .github/workflows/windows-ci.yml; runs on any OS:
  *   node scripts/native-install-smoke.mjs [--port 3197] [--data-dir <dir>]
@@ -29,6 +30,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+
+import { stopTree } from "./windows/stop-tree.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const isWindows = process.platform === "win32";
@@ -196,8 +199,10 @@ async function stop(server) {
     // Already gone; nothing to stop.
   } else if (isWindows) {
     // No POSIX signals on Windows: end the whole tree (pnpm, tsx, the server,
-    // embedded PostgreSQL) the way Task Scheduler or a service manager would.
-    spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "inherit" });
+    // embedded PostgreSQL) as gsam.ps1 stop does. Not taskkill /T /F: it misses
+    // a postgres child forked while the tree ends (GRE-10588).
+    const { left } = await stopTree(child.pid);
+    if (left.length > 0) log(`still running after the stop: pids ${left.join(", ")}`);
   } else {
     child.kill("SIGTERM");
   }

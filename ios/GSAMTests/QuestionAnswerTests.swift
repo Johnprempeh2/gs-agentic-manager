@@ -105,7 +105,7 @@ import Testing
         let company = try GSAMClient.decoder.decode([Company].self, from: Data(Fixtures.companies.utf8))[0]
         let question = try Self.triageQuestion(interaction: "ask_user_questions", actions: "[\(DecisionsTests.notNow)]")
         let next = try Self.triageQuestion(id: "r", interaction: "ask_user_questions", actions: "[\(DecisionsTests.notNow)]")
-        let deck = [question, next].map { CompanyDecision(company: company, card: $0, agents: []) }
+        var deck = TriageDeck([question, next].map { CompanyDecision(company: company, card: $0, agents: []) })
 
         let ref = try #require(question.questionRef)
         try await client.answerQuestions(ref, answers: [QuestionAnswer(questionId: "q1", optionIds: ["y"])])
@@ -113,7 +113,10 @@ import Testing
         #expect(sent.httpMethod == "POST")
         #expect(sent.url?.path == "/api/issues/i1/interactions/intq/respond")
         // The sheet's onAnswered decides the card it opened for: the next card is on top.
-        #expect(TriageView.index(after: deck[0].id, in: deck, at: 0) == 1)
+        let answered = try #require(deck.current?.id)
+        deck.decide(answered)
+        deck.pass(answered)
+        #expect(deck.current?.id == deck.cards[1].id)
     }
 
     @Test func oldServersWithoutItemsStillDecode() throws {

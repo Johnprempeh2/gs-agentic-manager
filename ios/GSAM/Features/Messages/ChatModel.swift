@@ -29,6 +29,7 @@ final class ChatModel {
         let fromMe: Bool
         /// Who wrote it, for messages from others.
         let author: String?
+        var authorId: String? = nil
         var status: Status = .sent
         /// A voice note: the audio, with `body` as its transcript.
         var voiceNote: ChatAttachment? = nil
@@ -38,18 +39,26 @@ final class ChatModel {
         var steer: ChatSteer.Note? = nil
     }
 
-    private(set) var conversation: Conversation
+    var conversation: Conversation
 
     /// Someone joined or the reader muted it. A person who left keeps their name on old messages.
     func membersChanged(_ chat: TeamChatSummary) {
         for member in chat.members { conversation.names[member.id] = member.name }
+        conversation.faces = ConversationsModel.faces(in: chat, me: session.account.userId)
         conversation.muted = chat.muted
+    }
+
+    /// The session's tasks changed: its chat shows the cards of the new ones too.
+    func scopeChanged(_ ids: Set<String>) {
+        if conversation.scopeTaskIds != ids { conversation.scopeTaskIds = ids }
     }
 
     private(set) var messages: [Message] = []
     private(set) var isLoading = true
     /// The last page was full, so there may be older messages (Find in chat loads them).
     private(set) var mayHaveOlder = false
+    /// How often the last visit's messages all made way for other ones.
+    private(set) var replacements = 0
     private(set) var loadError: String?
     var draft = "" {
         didSet { noteTyping() }
@@ -161,9 +170,20 @@ final class ChatModel {
             isLoading = false
             return
         }
+        // The last visit's messages while the new ones load; `isLoading` still waits for the server.
+        if messages.isEmpty, let saved = try? await SavedAnswers.read({ try await session.client.comments(issueId: issueId, limit: Self.pageSize) }) {
+            messages = saved.reversed().compactMap(message(from:))
+            await SavedAnswers.read { await attachFiles(issueId: issueId) }
+            syncOutbox()
+        }
         do {
             let comments = try await session.client.comments(issueId: issueId, limit: Self.pageSize)
-            messages = comments.reversed().compactMap(message(from:))
+            // What is written meanwhile stays, below the newest.
+            let writing = messages.filter { message in message.status != .sent && !comments.contains { $0.id == message.id } }
+            let newest = comments.reversed().compactMap(message(from:)) + writing
+            let before = messages.filter { $0.status == .sent }.map(\.id)
+            if !before.isEmpty, Set(before).isDisjoint(with: comments.map(\.id)) { replacements += 1 }
+            messages = newest
             mayHaveOlder = comments.count >= Self.pageSize
             loadError = nil
             isLoading = false
@@ -447,7 +467,7 @@ final class ChatModel {
         } catch GSAMError.signedOut {
             onSessionEnded()
             return nil
-        } catch GSAMError.cannotReach {
+        } catch let error as GSAMError where error.isNoAnswer {
             queue(text, requestId: requestId, files: files)
             return nil
         } catch {
@@ -477,7 +497,8 @@ final class ChatModel {
             body: comment.body,
             createdAt: comment.createdAt,
             fromMe: fromMe,
-            author: fromMe ? nil : authorId.flatMap { conversation.names[$0] } ?? (comment.authorType == "agent" ? "Agent" : nil)
+            author: fromMe ? nil : authorId.flatMap { conversation.names[$0] ?? Faces.shared.name($0) } ?? (comment.authorType == "agent" ? "Agent" : nil),
+            authorId: authorId
         )
     }
 }

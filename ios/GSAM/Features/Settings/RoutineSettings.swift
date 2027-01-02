@@ -168,7 +168,8 @@ struct Routine: Decodable, Identifiable, Sendable {
         let when = on.isEmpty ? (triggers.contains { $0.kind == "webhook" && $0.enabled } ? "When a webhook calls it" : "Only when you start it")
             : on.count > 1 ? "\(on.count) times set" : RoutineSchedule(cron: on[0].cronExpression ?? "").words
         let next = status == "active" ? on.compactMap(\.nextRunAt).min() : nil
-        return [agent ?? "No agent", when, next.map { "next \($0.formatted(date: .abbreviated, time: .shortened))" }].compactMap { $0 }.joined(separator: " · ")
+        // An agent whose name did not load is left out: "No agent" is a routine with nobody on it.
+        return [agent ?? (assigneeAgentId == nil ? "No agent" : nil), when, next.map { "next \($0.formatted(date: .abbreviated, time: .shortened))" }].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -314,8 +315,8 @@ struct RoutinesView: View {
             if let client = context.client, let company = context.companyId {
                 SettingsLoad {
                     async let routines = client.routines(companyId: company)
-                    let agents = (try? await client.agents(companyId: company)) ?? []
-                    return (try await routines, Dictionary(agents.map { ($0.id, $0.name) }, uniquingKeysWith: { $1 }))
+                    async let agents = client.agents(companyId: company)
+                    return (try await routines, Dictionary(try await agents.map { ($0.id, $0.name) }, uniquingKeysWith: { $1 }))
                 } content: { loaded, _ in
                     let (routines, names) = loaded
                     SettingsSection {
@@ -511,7 +512,8 @@ private struct RoutineForm: View {
     }
 
     private func start(_ saved: Routine) -> some View {
-        SettingsSection {
+        let missing = saved.variables.first { $0.required && (values[$0.name] ?? "").isEmpty }
+        return SettingsSection {
             ForEach(saved.variables) { variable in
                 let text = Binding(get: { values[variable.name] ?? "" }, set: { values[variable.name] = $0 })
                 if variable.choices.isEmpty {
@@ -529,10 +531,10 @@ private struct RoutineForm: View {
                 started = run.status == "failed" || run.status == "skipped" || run.status == "coalesced" ? run.words : "Started"
                 await reload()
             }
-            .disabled(saved.assigneeAgentId == nil || saved.variables.contains { $0.required && (values[$0.name] ?? "").isEmpty })
+            .disabled(saved.assigneeAgentId == nil || missing != nil)
             if let started { Label(started, systemImage: "checkmark.circle.fill").foregroundStyle(GS.mutedForeground) }
         } footer: {
-            Text(saved.assigneeAgentId == nil ? "Choose who does it first, then save." : editor.dirty ? "This runs it as last saved." : "Starts once, as well as its set times.")
+            Text(saved.assigneeAgentId == nil ? "Choose who does it first, then save." : missing.map { "Fill in \($0.label ?? $0.name) first." } ?? (editor.dirty ? "This runs it as last saved." : "Starts once, as well as its set times."))
         }
     }
 

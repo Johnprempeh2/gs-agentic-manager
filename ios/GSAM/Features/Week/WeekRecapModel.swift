@@ -7,6 +7,8 @@ import Observation
 final class WeekRecapLauncher {
     static let shared = WeekRecapLauncher()
     var isPresented = false
+    /// A year's numbers to play instead of the week (Today's "Your 2026").
+    var year: WeekStats?
 }
 
 /// An approval, as much as the recap needs (packages/shared/src/types/approval.ts).
@@ -36,7 +38,7 @@ extension GSAMClient {
     /// Open tasks due on or before `day` ("YYYY-MM-DD").
     func tasksDue(companyId: String, onOrBefore day: String) async throws -> [TaskItem] {
         try await send("GET", "/api/companies/\(companyId)/issues", query: [
-            "view": "compact", "status": "backlog,todo,in_progress,in_review,blocked", "dueBefore": day, "limit": "100",
+            "view": "compact", "status": "backlog,todo,in_progress,in_review,blocked", "dueBefore": day, "limit": "500",
         ])
     }
 
@@ -56,12 +58,18 @@ final class WeekRecapModel {
     @ObservationIgnored private let session: Session
     @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
 
-    init(session: Session, onSessionEnded: @escaping @MainActor () -> Void) {
+    /// `ready`: numbers already worked out (a year's), so nothing is asked for.
+    init(session: Session, ready: WeekStats? = nil, onSessionEnded: @escaping @MainActor () -> Void) {
         self.session = session
         self.onSessionEnded = onSessionEnded
+        if let ready { state = .loaded(ready) }
+        isReady = ready != nil
     }
 
+    @ObservationIgnored private let isReady: Bool
+
     func load(now: Date = .now, calendar: Calendar = .current) async {
+        guard !isReady else { return }
         if case .failed = state { state = .loading }
         do {
             let input = try await Self.fetch(session: session, now: now, calendar: calendar)
@@ -85,27 +93,31 @@ final class WeekRecapModel {
             .flatMap { calendar.date(byAdding: .day, value: -1, to: $0.end) } ?? now.addingTimeInterval(14 * 86_400)
         let lastDue = WeekRecap.isoDay(lastDay, calendar: calendar)
 
-        var input = WeekInput(company: session.companies.count == 1 ? session.companies[0].name : "Greatstone")
+        let names = await MainActor.run { session.companies.map { $0.shownName } }
+        var input = WeekInput(company: WeekRecap.place(names))
         try await withThrowingTaskGroup(of: WeekInput.self) { group in
             for company in session.companies {
                 group.addTask {
                     let id = company.id
                     async let done = client.doneTasks(companyId: id, since: since)
                     async let agents = client.agents(companyId: id)
-                    async let approvals = try? client.approvals(companyId: id)
+                    async let approvals = client.approvals(companyId: id)
                     async let report = try? client.weeklyReport(companyId: id)
                     async let pipelines = try? client.wsPipelines(companyId: id)
                     async let summary = try? client.morningSummary(companyId: id)
                     async let feed = try? client.decisionsFeed(companyId: id)
-                    async let due = try? client.tasksDue(companyId: id, onOrBefore: lastDue)
+                    async let due = client.tasksDue(companyId: id, onOrBefore: lastDue)
 
                     let active = (await pipelines ?? []).filter { $0.archivedAt == nil }
                     let weekly = await report
                     let daily = await summary
+                    // A role may not see approvals. Any other failure must not read as "no decisions".
+                    let answered: [WeekApproval]
+                    do { answered = try await approvals } catch GSAMError.forbidden { answered = [] }
                     return WeekInput(
                         finished: try await done,
                         agents: try await agents,
-                        decisions: (await approvals ?? []).compactMap { approval in
+                        decisions: answered.compactMap { approval in
                             guard let at = approval.decidedAt, approval.decidedByUserId == me else { return nil }
                             return WeekDecision(askedAt: approval.createdAt, answeredAt: at)
                         },
@@ -117,8 +129,8 @@ final class WeekRecapModel {
                             open: active.compactMap(\.openCaseCount).reduce(0, +)
                         ),
                         weekSpentCents: weekly?.costs?.totalCents,
-                        upcoming: await due ?? [],
-                        waitingOnYou: await feed?.count ?? 0
+                        upcoming: try await due,
+                        waitingOnYou: await feed?.count
                     )
                 }
             }
@@ -134,7 +146,7 @@ final class WeekRecapModel {
                 }
                 if let cents = part.weekSpentCents { input.weekSpentCents = (input.weekSpentCents ?? 0) + cents }
                 input.upcoming += part.upcoming
-                input.waitingOnYou += part.waitingOnYou
+                input.waitingOnYou = input.waitingOnYou.flatMap { all in part.waitingOnYou.map { all + $0 } }
             }
         }
         return input

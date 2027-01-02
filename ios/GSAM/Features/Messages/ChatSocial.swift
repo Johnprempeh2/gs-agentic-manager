@@ -306,6 +306,8 @@ struct NewPollView: View {
     @State private var failure: String?
     @Environment(\.dismiss) private var dismiss
 
+    private var unsaved: Bool { CancelButton.typed(question, options.joined()) }
+
     /// The answers to send, or nil while it is not a poll yet (the server's own limits).
     static func ready(_ question: String, _ options: [String]) -> [String]? {
         let kept = options.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
@@ -339,13 +341,13 @@ struct NewPollView: View {
             .navigationTitle("New poll")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(unsaved: unsaved) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Send") { send() }.disabled(sending || Self.ready(question, options) == nil)
                 }
             }
         }
-        .interactiveDismissDisabled(sending || !question.isEmpty)
+        .interactiveDismissDisabled(sending || unsaved)
     }
 
     private func send() {

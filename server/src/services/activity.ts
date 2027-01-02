@@ -4,6 +4,7 @@ import type { Db } from "@greatstone/db";
 import {
   activityLog,
   agents,
+  authUsers,
   documentRevisions,
   documents,
   environmentLeases,
@@ -13,12 +14,15 @@ import {
   issueComments,
   issueDocuments,
   issues,
+  issueThreadInteractions,
   issueWorkProducts,
   workspaceOperations,
 } from "@greatstone/db";
-import { hasWorkspaceRestoreFailure, safeWorkspaceRestorePath, ISSUE_CONTINUATION_SUMMARY_DOCUMENT_KEY } from "@greatstone/shared";
+import { hasWorkspaceRestoreFailure, isUuidLike, safeWorkspaceRestorePath, ISSUE_CONTINUATION_SUMMARY_DOCUMENT_KEY, SYSTEM_ISSUE_DOCUMENT_KEYS } from "@greatstone/shared";
 import { logger } from "../middleware/logger.js";
+import { createActivityDetailsRedactor } from "./activity-log.js";
 import { visibleIssueCondition } from "./issue-visibility.js";
+import { touchedByUserCondition } from "./issues.js";
 import { classifyRunLiveness } from "./run-liveness.js";
 
 export interface ActivityFilters {
@@ -32,6 +36,19 @@ export interface ActivityFilters {
   since?: Date;
   limit?: number;
 }
+
+/** What a person wants to hear about on their own tasks: words, files, questions and status changes. */
+const MY_UPDATE_ACTIONS = [
+  "issue.created",
+  "issue.updated",
+  "issue.comment_added",
+  "issue.thread_interaction_created",
+  "issue.work_product_created",
+  "issue.document_created",
+  "issue.document_updated",
+  "issue.attachment_added",
+];
+const MY_UPDATE_WORDS_LENGTH = 600;
 
 const DEFAULT_ACTIVITY_LIMIT = 100;
 const MAX_ACTIVITY_LIMIT = 500;
@@ -388,6 +405,128 @@ export function activityService(db: Db) {
             ? { ...r.activityLog, issueIdentifier: r.issueIdentifier, issueTitle: r.issueTitle }
             : r.activityLog
         )));
+    },
+
+    /**
+     * What others did on the tasks this person made, holds or took part in, newest first.
+     * Small rows for a phone: the last words of each, never the raw details.
+     */
+    forUser: async (input: { companyId: string; userId: string; since: Date; limit: number }) => {
+      const { companyId, userId } = input;
+      const detail = (key: string) => sql<string | null>`${activityLog.details} ->> ${key}::text`;
+      const previousStatus = sql<string | null>`${activityLog.details} -> '_previous' ->> 'status'`;
+      const givenToMe = sql<boolean>`(
+        ${activityLog.action} = 'issue.updated'
+        and ${detail("assigneeUserId")} = ${userId}
+        and jsonb_exists(${activityLog.details} -> '_previous', 'assigneeUserId')
+      )`;
+      const mine = db.$with("my_issues").as(
+        db.select({ issueId: sql<string>`${issues.id}::text`.as("issue_id") })
+          .from(issues)
+          .where(and(
+            eq(issues.companyId, companyId),
+            visibleIssueCondition(),
+            // Chats are read as messages.
+            isNull(issues.conversationAgentId),
+            touchedByUserCondition(companyId, userId),
+          )),
+      );
+      const rows = await db
+        .with(mine)
+        .select({
+          id: activityLog.id,
+          issueId: activityLog.entityId,
+          action: activityLog.action,
+          actorType: activityLog.actorType,
+          actorId: activityLog.actorId,
+          agentName: agents.name,
+          userName: authUsers.name,
+          status: detail("status"),
+          previousStatus,
+          givenToMe: sql<boolean>`coalesce(${givenToMe}, false)`,
+          commentId: detail("commentId"),
+          interactionId: detail("interactionId"),
+          workProductId: detail("workProductId"),
+          title: detail("title"),
+          filename: detail("originalFilename"),
+          createdAt: activityLog.createdAt,
+        })
+        .from(activityLog)
+        .innerJoin(mine, eq(activityLog.entityId, mine.issueId))
+        .leftJoin(agents, and(eq(agents.companyId, companyId), sql`${agents.id}::text = ${activityLog.actorId}`))
+        .leftJoin(authUsers, eq(authUsers.id, activityLog.actorId))
+        .where(and(
+          eq(activityLog.companyId, companyId),
+          eq(activityLog.entityType, "issue"),
+          inArray(activityLog.action, MY_UPDATE_ACTIONS),
+          gte(activityLog.createdAt, input.since),
+          inArray(activityLog.actorType, ["agent", "user"]),
+          sql`not (${activityLog.actorType} = 'user' and ${activityLog.actorId} = ${userId})`,
+          sql`(${detail("key")} is null or ${detail("key")} not in (${sql.join(SYSTEM_ISSUE_DOCUMENT_KEYS.map((key) => sql`${key}`), sql`, `)}))`,
+          sql`(
+            ${activityLog.action} <> 'issue.updated'
+            or ${givenToMe}
+            or (${previousStatus} is not null and ${detail("status")} is not null and ${detail("status")} <> ${previousStatus})
+          )`,
+        ))
+        .orderBy(desc(activityLog.createdAt), desc(activityLog.id))
+        .limit(input.limit);
+
+      const ids = (action: string, key: "commentId" | "interactionId" | "workProductId") => [
+        ...new Set(rows.flatMap((row) => (row.action === action && row[key] && isUuidLike(row[key]) ? [row[key]] : []))),
+      ];
+      const commentIds = ids("issue.comment_added", "commentId");
+      const interactionIds = ids("issue.thread_interaction_created", "interactionId");
+      const productIds = ids("issue.work_product_created", "workProductId");
+      const [comments, interactions, products, redact] = await Promise.all([
+        commentIds.length === 0 ? [] : db
+          .select({ id: issueComments.id, body: sql<string>`left(${issueComments.body}, ${MY_UPDATE_WORDS_LENGTH})` })
+          .from(issueComments)
+          .where(and(
+            eq(issueComments.companyId, companyId),
+            isNull(issueComments.deletedAt),
+            inArray(issueComments.id, commentIds),
+          )),
+        interactionIds.length === 0 ? [] : db
+          .select({ id: issueThreadInteractions.id, kind: issueThreadInteractions.kind, title: issueThreadInteractions.title, summary: issueThreadInteractions.summary })
+          .from(issueThreadInteractions)
+          .where(and(eq(issueThreadInteractions.companyId, companyId), inArray(issueThreadInteractions.id, interactionIds))),
+        productIds.length === 0 ? [] : db
+          .select({ id: issueWorkProducts.id, title: issueWorkProducts.title })
+          .from(issueWorkProducts)
+          .where(and(eq(issueWorkProducts.companyId, companyId), inArray(issueWorkProducts.id, productIds))),
+        createActivityDetailsRedactor(db),
+      ]);
+      const commentById = new Map(comments.map((row) => [row.id, row]));
+      const interactionById = new Map(interactions.map((row) => [row.id, row]));
+      const productById = new Map(products.map((row) => [row.id, row]));
+
+      return rows.flatMap((row) => {
+        const comment = row.commentId ? commentById.get(row.commentId) : undefined;
+        // A deleted comment has nothing left to tell.
+        if (row.action === "issue.comment_added" && !comment) return [];
+        const interaction = row.interactionId ? interactionById.get(row.interactionId) : undefined;
+        const product = row.workProductId ? productById.get(row.workProductId) : undefined;
+        const text = redact({
+          words: (row.action === "issue.comment_added" ? comment?.body : interaction?.summary) ?? null,
+          name: interaction?.title ?? product?.title ?? row.filename ?? (row.action.startsWith("issue.document_") ? row.title : null),
+        }) as { words: string | null; name: string | null };
+        return [{
+          id: row.id,
+          issueId: row.issueId,
+          action: row.action,
+          actorType: row.actorType,
+          actorId: row.actorId,
+          actorName: (row.actorType === "agent" ? row.agentName : row.userName) ?? null,
+          status: row.action === "issue.updated" ? row.status : null,
+          previousStatus: row.action === "issue.updated" ? row.previousStatus : null,
+          givenToMe: row.givenToMe,
+          interactionKind: interaction?.kind ?? null,
+          words: text.words,
+          name: text.name,
+          createdAt: row.createdAt,
+        }];
+      });
     },
 
     forIssue: (issueId: string) =>

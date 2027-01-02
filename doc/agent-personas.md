@@ -17,6 +17,34 @@ character on the same engine (ClipLab v0.2.0, see PROVENANCE.md). New agents get
 backfilled with the same ID-based mapping used by legacy clients. Duplicating
 an agent generates another assignment. Export/import preserves it.
 
+## Gems
+
+Every agent is drawn as a gem. A stored cap-v1 row shows as a gem in the same
+colours. Two versions are stored:
+
+- `gem-v1`: `{ paletteId, gemStyle, gemCut }`, the seven first cuts with a smile.
+- `gem-v2`: the same plus `mark`, for the newer shapes, the other faces
+  (`AGENT_GEM_FACES`), no face (`none`) or an agent icon as a symbol. Any look
+  that gem-v1 can express stays gem-v1, so older instances can read it.
+
+`gem-v2` may also have `photo`: the id of a PNG, JPEG, WebP or GIF in the
+company's own assets, shown instead of the gem. `Agent.avatarUrl` is then
+`/api/assets/<id>/content`, which needs a sign-in. Alerts, connected chat tools
+and exported companies use the gem under it, and so does the website when the
+photo cannot be loaded. The website crops and shrinks a photo before it uploads
+it.
+
+`GET /api/agent-avatars/gem-v2/<palette>/<style>.<cut>.<mark>.<pose>.png` is the
+3D gem, for both versions. The flat style keeps
+`/gem-v1/<palette>/flat.<cut>.<pose>.png` and its own drawing.
+
+The light in each shape is traced once, by `ios/scripts/bake-gems.swift`, into
+`server/src/gem-assets/<shape>.gem` (light, lean, shine and alpha, 512 x 512).
+`packages/shared/src/gem-art.ts` colours it. The iPhone app does the same with
+`GemArt.swift`: keep the two alike. The website shows the server's stone with
+`mark` `none` and draws the face or symbol on top, so that it can follow the
+pointer. `node scripts/sync-agent-gem-symbols.mjs` writes the symbols.
+
 ## Rendering and URLs
 
 `GET /api/agent-avatars/cap-v1/bubblegum-sky/rest.png?size=24&scale=2`
@@ -45,7 +73,7 @@ same key safely; successful writes are complete objects. ETags hash PNG bytes.
 A small `.png.json` sidecar stores the content digest and length; it is published
 after the complete PNG. Warm requests stream stored PNG bytes without re-rendering
 or buffering the image in the API process. Responses are immutable for one year.
-Cold renders are limited per client IP (32 outstanding keys and 256 new keys
+Cold renders are limited per client IP (64 outstanding keys and 512 new keys
 per minute per process); excess misses return 429 with Retry-After and no-store.
 Warm cache hits and requests joining the same in-flight key bypass admission.
 The route uses Express trust-proxy configuration, never an untrusted forwarded header. Render/storage failures return 503 with

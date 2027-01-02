@@ -100,10 +100,11 @@ struct AgentTimingView: View {
             if let client = context.client, let company = context.companyId, context.canManage {
                 SettingsLoad {
                     let agent = try await client.agentSetup(id: agentId)
-                    let places = (try? await client.otherPlaces(companyId: company, adapterType: agent.adapterType)) ?? []
+                    let places = await choices { try await client.otherPlaces(companyId: company, adapterType: agent.adapterType) }
                     return (agent: agent, places: places)
-                } content: { loaded, _ in
-                    AgentTimingForm(client: client, agent: loaded.agent, places: loaded.places)
+                } content: { loaded, reload in
+                    AgentTimingForm(client: client, agent: loaded.agent, places: loaded.places ?? [])
+                    if loaded.places == nil { ChoicesMissing(retry: reload) }
                 }
             } else {
                 SettingsSection { Text("Only owners and admins can change an agent's setup.").foregroundStyle(GS.mutedForeground) }
@@ -190,7 +191,7 @@ struct AgentVariablesView: View {
             if let client = context.client, let company = context.companyId, context.canManage {
                 SettingsLoad {
                     async let agent = client.agentSetup(id: agentId)
-                    let secrets = (try? await client.secrets(companyId: company)) ?? []
+                    let secrets = try await client.secretsToPick(companyId: company)
                     return try await (agent: agent, secrets: secrets)
                 } content: { loaded, _ in
                     AgentVariablesForm(client: client, companyId: company, agent: loaded.agent, secrets: loaded.secrets)

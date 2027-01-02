@@ -17,13 +17,16 @@ struct AgentsView: View {
     @State private var showsChart = false
     #endif
     @State private var showsTeamLive = false
+    @State private var makesPicture = false
+    @State private var dresses = false
 
     var body: some View {
         if embedded {
             content
-                .background(GS.background)
+                .gsReadableWidth()
+                .gsTopGlow(height: 420)
                 .navigationTitle("Agents")
-                .navigationBarTitleDisplayMode(.large)
+                .gsColumnTitle()
                 .toolbar { chartToggle }
                 .task { await model.loadIfStale() }
         } else {
@@ -34,9 +37,10 @@ struct AgentsView: View {
     private var standalone: some View {
         NavigationStack {
             content
-                .background(GS.background)
+                .gsReadableWidth()
+                .gsTopGlow(height: 420)
                 .navigationTitle("Agents")
-                .navigationBarTitleDisplayMode(.large)
+                .gsColumnTitle()
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { AccountMenu() }
                     chartToggle
@@ -87,14 +91,14 @@ struct AgentsView: View {
     private var content: some View {
         Group {
             if showsChart, case let .loaded(rows) = model.state {
-                OrgChartView(rows: rows, model: model, messages: messages, showsCompany: session.companies.count > 1)
+                OrgChartView(rows: rows, model: model, showsCompany: session.companies.count > 1)
             } else {
                 list
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .refreshable {
+        .gsRefreshable {
             session.client.agentsStore.clear()
             await model.load()
         }
@@ -112,7 +116,10 @@ struct AgentsView: View {
                 }
             case let .loaded(rows):
                 if rows.isEmpty {
-                    GSEmptyState(title: "No agents yet", symbol: "person.3", message: "Hire one in Settings, under Agents.")
+                    GSEmptyState(title: "No agents yet", symbol: "person.3", message: "Your first agent leads the team and hires the rest with you.") {
+                        Button("Hire an agent") { NotificationRouter.shared.openFromOutside(.open("gsam://settings/hire")) }
+                            .buttonStyle(GSPrimaryButtonStyle())
+                    }
                 }
             }
         }
@@ -124,16 +131,35 @@ struct AgentsView: View {
                 ForEach(rows) { row in
                     NavigationLink(value: row) {
                         AgentRowView(row: row, showsCompany: session.companies.count > 1)
-                            .alignmentGuide(.listRowSeparatorLeading) { _ in -16 }
                     }
                     .gsHidesDisclosure()
-                    .listRowSeparator(row.id == rows.last?.id ? .hidden : .visible, edges: .bottom)
-                    .listRowBackground(GS.background)
-                    .listRowSeparatorTint(GS.border)
-                    .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                    .wsCardRow()
+                }
+                if !rows.isEmpty {
+                    Button { makesPicture = true } label: {
+                        Label("Make a team picture", systemImage: "photo.on.rectangle.angled")
+                            .font(GS.font(.subheadline, .semibold))
+                            .frame(maxWidth: .infinity, minHeight: GS.Size.control)
+                    }
+                    .buttonStyle(.borderless)
+                    .tint(GS.primary)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .sheet(isPresented: $makesPicture) { TeamPictureSheet(rows: rows, client: session.client) }
+                    Button { dresses = true } label: {
+                        Label("Dress the team", systemImage: "paintbrush")
+                            .font(GS.font(.subheadline, .semibold))
+                            .frame(maxWidth: .infinity, minHeight: GS.Size.control)
+                    }
+                    .buttonStyle(.borderless)
+                    .tint(GS.primary)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .sheet(isPresented: $dresses) { TeamLooksSheet(rows: rows, client: session.client) }
                 }
             }
         }
+        .gsScrollEdgeFade()
     }
 }
 
@@ -182,9 +208,9 @@ struct AgentRowView: View {
 
     private var nowLine: String {
         if let current = row.current {
-            return "\(current.task.identifier.map { "\($0) " } ?? "")\(current.task.title)"
+            return current.task.listTitle
         }
-        if row.isPaused { return "Paused. Takes no new work." }
+        if let standstill = row.standstill { return standstill }
         let open = row.tasks.count
         return open == 0 ? "No open tasks" : "\(open) open task\(open == 1 ? "" : "s"), none started"
     }

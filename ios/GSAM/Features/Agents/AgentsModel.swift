@@ -12,6 +12,8 @@ struct AgentRow: Equatable, Hashable, Identifiable, Sendable {
     var id: String { agent.id }
     var current: TaskRow? { tasks.first { $0.task.status == "in_progress" } ?? tasks.first { $0.isWorking } }
     var isPaused: Bool { agent.status == "paused" }
+    /// Why it is not taking work, when it is not.
+    var standstill: String? { isPaused ? "Paused. Takes no new work." : agent.status == "error" ? "Stopped on a problem." : nil }
 
     /// Spend this month as a share of budget, when there is a budget.
     var budgetShare: Double? {
@@ -33,20 +35,28 @@ struct AgentRow: Equatable, Hashable, Identifiable, Sendable {
 final class AgentsModel: FreshLoading {
     /// When the last load landed, so a screen coming back skips a fresh one.
     @ObservationIgnored var freshness = Freshness()
+    var opensFromSaved: Bool { true }
     private(set) var state: LoadState<[AgentRow]> = .loading
     private(set) var working: Set<String> = []
     var actionError: String?
 
     @ObservationIgnored let session: Session
-    /// The session's companies, with any lead changed here since sign-in.
-    @ObservationIgnored private var companies: [Company]
     @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
 
     init(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) {
         self.session = session
-        companies = session.companies
         self.onSessionEnded = onSessionEnded
         freshness = Freshness(now: session.client.now)
+    }
+
+    /// Who meetings are prepped with and written up to.
+    var lead: AgentRow? {
+        if case let .loaded(rows) = state { rows.first(where: \.isLead) } else { nil }
+    }
+
+    /// Loaded, and nobody is there: a brand-new company.
+    var noneYet: Bool {
+        if case let .loaded(rows) = state { rows.isEmpty } else { false }
     }
 
     var workingCount: Int {
@@ -54,18 +64,29 @@ final class AgentsModel: FreshLoading {
         return rows.filter { $0.agent.isWorking }.count
     }
 
+    /// Agents that stopped on a problem.
+    var stuck: [AgentRow] {
+        guard case let .loaded(rows) = state else { return [] }
+        return rows.filter { $0.agent.status == "error" }
+    }
+
+    /// Nil when the team is not loaded.
+    var knownWorking: Int? {
+        if case .loaded = state { workingCount } else { nil }
+    }
+
     func load() async {
         if case .failed = state { state = .loading }
         let client = session.client
         let me = session.account.userId
         let myName = session.account.user?.name ?? "You"
-        let companies = companies
+        let companies = session.companies
         do {
             let rows = try await Self.rows(client: client, companies: companies, me: me, myName: myName)
             state = .loaded(rows)
             freshness.mark()
             QuickAction.update(lead: rows.first(where: \.isLead)?.agent.name)
-            Spotlight.replace(.agents, with: Spotlight.agents(rows))
+            Spotlight.replace(.agents, with: Spotlight.agents(rows), client: client)
         } catch is CancellationError {
             return
         } catch GSAMError.signedOut {
@@ -122,12 +143,7 @@ final class AgentsModel: FreshLoading {
             let updated = paused
                 ? try await session.client.pauseAgent(id: row.id)
                 : try await session.client.resumeAgent(id: row.id)
-            if case var .loaded(rows) = state, let index = rows.firstIndex(where: { $0.id == row.id }) {
-                var agent = updated
-                if agent.avatarUrl == nil { agent.avatarUrl = row.agent.avatarUrl }
-                rows[index].agent = agent
-                state = .loaded(Self.ordered(rows))
-            }
+            put(updated, for: row)
             return true
         } catch GSAMError.signedOut {
             onSessionEnded()
@@ -138,26 +154,35 @@ final class AgentsModel: FreshLoading {
         }
     }
 
-    /// Makes `row` its company's lead: who new chats, Ask, the widget and
-    /// Siri go to. Answers the changed company, for Messages to follow.
-    /// Nothing changes here when the server refuses or is too old.
-    func makeLead(_ row: AgentRow) async throws -> Company {
-        let client = session.client
+    private func put(_ updated: Agent, for row: AgentRow) {
+        guard case var .loaded(rows) = state, let index = rows.firstIndex(where: { $0.id == row.id }) else { return }
+        var agent = updated
+        if agent.avatarUrl == nil { agent.avatarUrl = row.agent.avatarUrl }
+        rows[index].agent = agent
+        state = .loaded(Self.ordered(rows))
+    }
+
+    /// Someone dealt with what stopped it: back to idle, and nothing starts.
+    func clearError(_ row: AgentRow) async throws {
         do {
-            // Servers before the setting (PR 1524) have no such route.
-            try await client.defaultChatAgent(companyId: row.company.id)
-            try await client.setDefaultChatAgent(companyId: row.company.id, agentId: row.id)
-        } catch GSAMError.server(status: 404, _) {
-            throw LeadChangeError.serverTooOld
+            put(try await session.client.clearAgentError(id: row.id), for: row)
         } catch GSAMError.signedOut {
             onSessionEnded()
             throw GSAMError.signedOut
         }
-        var company = companies.first { $0.id == row.company.id } ?? row.company
-        company.defaultChatAgentId = row.id
-        if let index = companies.firstIndex(where: { $0.id == company.id }) { companies[index] = company }
+        NotificationRouter.shared.teamChanged += 1
+    }
+
+    /// Makes an agent the lead; Home's own lists follow, also when this page has another copy of them.
+    func makeLead(_ row: AgentRow) async throws {
+        do {
+            try await session.client.makeLead(row.id, companyId: row.company.id)
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+            throw GSAMError.signedOut
+        }
+        NotificationRouter.shared.teamChanged += 1
         await load()
-        return company
     }
 
     func row(id: String) -> AgentRow? {
@@ -194,7 +219,7 @@ extension Agent {
         case "running": "Working"
         case "idle", "active": "Idle"
         case "paused": "Paused"
-        case "error": "Error"
+        case "error": "Needs help"
         case "pending_approval": "Waiting for approval"
         default: (status ?? "Unknown").replacingOccurrences(of: "_", with: " ").capitalized
         }

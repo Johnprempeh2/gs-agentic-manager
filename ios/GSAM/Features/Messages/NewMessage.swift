@@ -36,7 +36,7 @@ struct NewMessageSheet: View {
                                     start(person, in: entry.company)
                                 } label: {
                                     HStack(spacing: 12) {
-                                        Avatar(name: person.name, size: 40)
+                                        Avatar(name: person.name, who: person.id, size: 40)
                                         Text(person.name)
                                             .font(GS.font(.body, .semibold))
                                             .foregroundStyle(GS.foreground)
@@ -51,16 +51,19 @@ struct NewMessageSheet: View {
                             }
                         }
                     }
-                    SettingsSection(header(entry, "Agents")) {
-                        ForEach(filtered(entry.agents)) { agent in
-                            Button {
-                                onPick(model.conversation(for: agent, in: entry.company))
-                            } label: {
-                                AgentPickRow(agent: agent)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .contentShape(Rectangle())
+                    let agents = filtered(entry.agents)
+                    if !agents.isEmpty {
+                        SettingsSection(header(entry, "Agents")) {
+                            ForEach(agents) { agent in
+                                Button {
+                                    onPick(model.conversation(for: agent, in: entry.company))
+                                } label: {
+                                    AgentPickRow(agent: agent)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -163,13 +166,13 @@ struct NewGroupView: View {
             if !everyone.isEmpty {
                 SettingsSection("People") {
                     ForEach(everyone) { person in
-                        ChatPickRow(name: person.name, picked: people.contains(person.id)) { people.formSymmetricDifference([person.id]) }
+                        ChatPickRow(name: person.name, who: person.id, picked: people.contains(person.id)) { people.formSymmetricDifference([person.id]) }
                     }
                 }
             }
             SettingsSection("Agents") {
                 ForEach(agents.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { agent in
-                    ChatPickRow(name: agent.name, picked: chosenAgents.contains(agent.id)) { chosenAgents.formSymmetricDifference([agent.id]) }
+                    ChatPickRow(name: agent.name, who: agent.id, picked: chosenAgents.contains(agent.id)) { chosenAgents.formSymmetricDifference([agent.id]) }
                 }
             }
         }
@@ -185,6 +188,7 @@ struct NewGroupView: View {
                 }
             }
         }
+        .interactiveDismissDisabled(CancelButton.typed(title) || !people.isEmpty || !chosenAgents.isEmpty)
         .alert("Could not make the group", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {

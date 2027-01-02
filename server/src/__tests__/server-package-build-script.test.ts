@@ -39,6 +39,7 @@ describe("server package build script", () => {
       "cp -R src/onboarding-assets/. dist/onboarding-assets/",
     );
     expect(buildScript).toContain("cp -R src/built-ins/. dist/built-ins/");
+    expect(buildScript).toContain("cp -R src/gem-assets/. dist/gem-assets/");
   });
 
   it("vendors the private runner runtime without a production workspace dependency", () => {

@@ -101,6 +101,11 @@ struct WSDeliverablesView: View {
     private var query: String { search.trimmingCharacters(in: .whitespaces) }
     private var visible: [WSLink<WSDeliverable>] { model.all.filter { $0.item.matches(query) } }
 
+    private var noMatch: Bool {
+        guard case .loaded = model.state else { return false }
+        return !model.isOff && visible.isEmpty && !(query.isEmpty && kind.isEmpty)
+    }
+
     private var chips: [WSChips.Chip] {
         [.init(id: "", label: "All")] + WSDeliverable.kinds.map {
             .init(id: $0, label: WSDeliverable.kindLabel($0), symbol: WSDeliverable.kindSymbol($0))
@@ -113,6 +118,7 @@ struct WSDeliverablesView: View {
                 SearchField(text: $search, prompt: "Search deliverables", focused: $searchFocused)
                     .padding(.horizontal, 16)
                 WSChips(chips: chips, selection: $kind)
+                if noMatch { GSNoMatch(title: "No deliverables match") }
                 // One column at accessibility sizes, so titles have room to wrap.
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 12) {
                     ForEach(visible) { link in
@@ -129,12 +135,14 @@ struct WSDeliverablesView: View {
             }
             .padding(.bottom, 24)
         }
+        .gsScrollEdgeFade()
         .scrollDismissesKeyboard(.immediately)
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .overlay {
             WSListOverlay(
-                model: model, noun: "deliverables", isEmpty: visible.isEmpty, isFiltered: !query.isEmpty || !kind.isEmpty,
-                emptySymbol: "shippingbox", emptyMessage: "Reports, decks and proposals your agents finish show here."
+                model: model, noun: "deliverables", isEmpty: visible.isEmpty && !noMatch, isFiltered: false,
+                emptySymbol: "shippingbox", emptyMessage: "Reports, decks and proposals your agents finish show here.",
+                ask: .deliverable(session)
             )
             .padding(.top, 120)
         }
@@ -227,13 +235,15 @@ struct WSDeliverableCard: View {
                     Text(context)
                         .font(GS.font(.caption))
                         .foregroundStyle(GS.mutedForeground)
-                        .lineLimit(1)
+                        .gsLineLimit(1)
                 }
                 Spacer(minLength: 0)
-                HStack(spacing: 6) {
+                GSAdaptiveStack(spacing: 6) {
                     if let stage = deliverable.stageParts {
-                        Image(systemName: stage.symbol).foregroundStyle(stage.color)
-                        Text(stage.label)
+                        HStack(spacing: 6) {
+                            Image(systemName: stage.symbol).foregroundStyle(stage.color)
+                            Text(stage.label)
+                        }
                     }
                     Spacer(minLength: 0)
                     if let updated = deliverable.updatedAt {

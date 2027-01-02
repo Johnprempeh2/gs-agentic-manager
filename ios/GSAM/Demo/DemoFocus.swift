@@ -17,6 +17,33 @@ enum DemoFocus {
         """
     }
 
+    /// The tasks the opening-deck session set off; the other sessions have none.
+    static func work(query: String) -> String {
+        guard query.contains("descendantOf=s1&") || query.hasSuffix("descendantOf=s1") else { return "[]" }
+        let finished = UserDefaults.standard.bool(forKey: "GSAMWorkDone")
+        func task(_ id: String, _ key: String, _ title: String, _ agent: String, status: String, running: Bool = false) -> String {
+            session(id, key, title, status: status, age: 600, unread: false, running: running)
+                .replacingOccurrences(of: #""parentId":null"#, with: #""parentId":"s1""#)
+                .replacingOccurrences(of: #""assigneeAgentId":"ag1""#, with: "\"assigneeAgentId\":\"\(agent)\"")
+                .replacingOccurrences(of: #""createdByUserId":"u1""#, with: #""createdByUserId":null"#)
+        }
+        return "[" + [
+            task("s1a", "GRE-323", "Pull the two case studies", "ag1", status: "done"),
+            task("s1b", "GRE-324", "Polish the case study slides", "ag2", status: finished ? "done" : "in_progress", running: !finished),
+            task("s1c", "GRE-325", "Export the final deck", "ag1", status: finished ? "done" : "todo"),
+        ].joined(separator: ",") + "]"
+    }
+
+    /// One of a session's tasks by its path, so a tap on it opens.
+    static func workItem(path: String) -> Data? {
+        // A link names a session by its number.
+        if let session = sessions.first(where: { json in path.hasPrefix("/api/issues/GRE-") && json.contains("\"\(path.dropFirst("/api/issues/".count))\"") }) { return Data(session.utf8) }
+        let lists = [work(query: "descendantOf=s1"), DemoFirstRun.work]
+        let all = lists.flatMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [[String: Any]] ?? [] }
+        guard let task = all.first(where: { path.hasPrefix("/api/issues/\($0["id"] ?? "")") }), let id = task["id"] as? String else { return nil }
+        return path == "/api/issues/\(id)" ? try? JSONSerialization.data(withJSONObject: task) : Data("[]".utf8)
+    }
+
     /// Open ones first, as the projects list's open-task load sees them.
     static var sessions: [String] {
         [

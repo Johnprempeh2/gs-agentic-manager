@@ -1,5 +1,5 @@
 import { agentAvatarUrl } from "@/lib/agent-avatar-url";
-import { resolveAgentAppearance } from "@greatstone/shared";
+import { agentPhoto, agentPictureUrl, resolveAgentAppearance } from "@greatstone/shared";
 /**
  * Work Timeline — custom-SVG Gantt (board-locked Direction C, PAP-12422).
  *
@@ -178,9 +178,9 @@ function ActorGlyph({
   r: number;
   clipId: string;
 }) {
-  if (actor.type === "agent") {
+  const appearance = actor.type === "agent" ? resolveAgentAppearance(actor.appearance, actor.id.replace(/^agent:/, "")) : null;
+  if (appearance && !agentPhoto(appearance)) {
     const size = r > 10 ? 24 : 16;
-    const appearance = resolveAgentAppearance(actor.appearance, actor.id.replace(/^agent:/, ""));
     return <image data-testid="timeline-agent-icon" href={agentAvatarUrl(appearance, size, 2)}
       x={cx - size / 2} y={cy - size / 2} width={size} height={size} preserveAspectRatio="xMidYMid meet" />;
   }
@@ -189,7 +189,8 @@ function ActorGlyph({
   const fill = actor.type === "system" ? "var(--color-muted)" : "var(--color-card)";
   const label = shortLabel(actor.name);
 
-  if (actor.type === "user" && actor.avatar) {
+  const photo = appearance ? agentPictureUrl(appearance) : actor.type === "user" ? actor.avatar : null;
+  if (photo) {
     return (
       <g>
         <defs>
@@ -198,8 +199,8 @@ function ActorGlyph({
           </clipPath>
         </defs>
         <image
-          data-testid="timeline-user-avatar-image"
-          href={actor.avatar}
+          data-testid={`timeline-${actor.type}-avatar-image`}
+          href={photo}
           x={cx - r}
           y={cy - r}
           width={2 * r}

@@ -66,6 +66,7 @@ struct TaskBoardView: View {
             .animation(.snappy, value: columns)
         }
         .padding(.top, 4)
+        .reloadsWhenBack { await model.load() } // here, not once for each column
         .overlay {
             switch model.state {
             case .loading:
@@ -89,6 +90,7 @@ private struct BoardColumn: View {
     let model: TasksModel
     let onMove: (TaskRow, String) -> Void
     @State private var targeted = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
     /// Counted for the light taps when a card is picked up and dropped.
     @State private var pickups = 0
     @State private var drops = 0
@@ -138,6 +140,9 @@ private struct BoardColumn: View {
             Text(TaskItem.statusLabel(column.status))
                 .font(GS.font(.subheadline, .bold))
                 .foregroundStyle(GS.foreground)
+                // iPad fits five narrow columns: one line, a touch smaller, never split mid-word.
+                .lineLimit(sizeClass == .regular ? 1 : nil)
+                .minimumScaleFactor(sizeClass == .regular ? 0.7 : 1)
             Text("\(column.rows.count)")
                 .font(GS.font(.caption, .bold))
                 .monospacedDigit()
@@ -147,11 +152,11 @@ private struct BoardColumn: View {
                 .background(Capsule().fill(GS.status(column.status).opacity(0.14)))
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, sizeClass == .regular ? 10 : 14)
         .padding(.top, 14)
         .padding(.bottom, 10)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(TaskItem.statusLabel(column.status)), \(column.rows.count) tasks")
+        .accessibilityLabel("\(TaskItem.statusLabel(column.status)), \(column.rows.count) task\(column.rows.count == 1 ? "" : "s")")
         .accessibilityAddTraits(.isHeader)
     }
 
@@ -216,7 +221,7 @@ private struct BoardCard: View {
             HStack(spacing: 6) {
                 if let identifier = row.task.identifier {
                     Text(identifier)
-                        .font(.caption.monospaced().weight(.medium))
+                        .font(GS.font(.caption, .medium).monospacedDigit())
                         .foregroundStyle(GS.mutedForeground)
                 }
                 if showsCompany {
@@ -237,15 +242,16 @@ private struct BoardCard: View {
                         .accessibilityLabel("\(priority.capitalized) priority")
                 }
             }
-            Text(row.task.title)
+            Text(row.task.listTitle)
                 .font(GS.font(size: 15, row.task.isUnreadForMe == true ? .bold : .semibold, relativeTo: .subheadline))
                 .foregroundStyle(GS.foreground)
                 .multilineTextAlignment(.leading)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            DueLine(task: row.task)
             HStack(spacing: 8) {
                 if let name = row.assigneeName {
-                    Avatar(name: name, imagePath: row.agent?.avatarPath, size: 24, live: row.isWorking)
+                    Avatar(name: name, who: row.task.assigneeUserId, imagePath: row.agent?.avatarPath, size: 24, live: row.isWorking)
                     Text(row.isWorking ? "\(name) working" : name)
                         .font(GS.font(size: 12, .medium, relativeTo: .caption))
                         .foregroundStyle(row.isWorking ? GS.foreground : GS.mutedForeground)

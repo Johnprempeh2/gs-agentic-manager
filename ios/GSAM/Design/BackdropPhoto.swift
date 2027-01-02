@@ -1,0 +1,65 @@
+import SwiftUI
+import UIKit
+
+/// The person's own picture behind the pages. It stays on this device.
+@MainActor @Observable final class BackdropPhoto {
+    static let shared = BackdropPhoto(file: .applicationSupportDirectory.appending(path: "gsam-backdrop.jpg"))
+
+    private(set) var image: UIImage?
+    /// Its darkest and lightest colours, which decide how much page goes over it.
+    private(set) var ends: (dark: SIMD3<Double>, light: SIMD3<Double>) = (.zero, .one)
+    private let file: URL
+
+    init(file: URL) {
+        self.file = file
+        show(try? Data(contentsOf: file))
+    }
+
+    /// False when the picture cannot be read or kept.
+    func use(_ data: Data) -> Bool {
+        guard let jpeg = ChatPhoto.jpeg(data) else { return false }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard (try? jpeg.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil else { return false }
+        show(jpeg)
+        return image != nil
+    }
+
+    func remove() {
+        try? FileManager.default.removeItem(at: file)
+        image = nil
+    }
+
+    private func show(_ data: Data?) {
+        guard let picture = data.flatMap(UIImage.init(data:)) else { return }
+        image = picture.preparingForDisplay() ?? picture
+        ends = Self.ends(of: picture)
+    }
+
+    /// Read from a small copy without its last twentieth at each end: one dark rock
+    /// does not fade the whole view.
+    private static func ends(of picture: UIImage) -> (dark: SIMD3<Double>, light: SIMD3<Double>) {
+        guard let bytes = picture.pixels(side: 32, quality: .medium) else { return (.zero, .one) }
+        // In small steps: GitHub's Macs give up on this as one expression.
+        var colours: [SIMD3<Double>] = []
+        for at in stride(from: 0, to: bytes.count, by: 4) {
+            let rgb: UInt32 = UInt32(bytes[at]) << 16 | UInt32(bytes[at + 1]) << 8 | UInt32(bytes[at + 2])
+            colours.append(rgb.parts)
+        }
+        colours.sort { Readable.light($0) < Readable.light($1) }
+        return (colours[colours.count / 20], colours[colours.count - 1 - colours.count / 20])
+    }
+}
+
+extension Readable {
+    /// The least of a theme's page to lay over a picture, 0 to 1, so that every
+    /// word on it can still be read.
+    static func veil(_ shade: ThemeShade, over ends: (dark: SIMD3<Double>, light: SIMD3<Double>)) -> Double {
+        let page = shade.page.parts
+        return stride(from: 0.3, to: 1, by: 0.02).first { veil in
+            [ends.dark, ends.light].allSatisfy { end in
+                let under: SIMD3<Double> = end + (page - end) * veil
+                return contrast(shade.ink.parts, under) >= 7 && contrast(shade.soft.parts, under) >= 4.5 && contrast(shade.accent.parts, under) >= 4.5
+            }
+        } ?? 1
+    }
+}

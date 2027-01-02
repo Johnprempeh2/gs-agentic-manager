@@ -75,9 +75,9 @@ struct ShareSheetView: View {
     let done: () -> Void
     let cancel: () -> Void
     @FocusState private var noteFocused: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
-    private static let accent = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark
-        ? UIColor(red: 0.784, green: 1, blue: 0, alpha: 1) : UIColor(red: 0.106, green: 0.314, blue: 0.224, alpha: 1) })
+    private static let accent = Color(uiColor: UIColor { UIColor(rgb: ThemeChoice.current.shade(dark: $0.userInterfaceStyle == .dark).accent) })
 
     var body: some View {
         NavigationStack {
@@ -185,7 +185,8 @@ struct ShareSheetView: View {
                 Text("Lead").font(.caption2).foregroundStyle(.secondary)
             }
         }
-        .frame(width: 68)
+        // At the largest text sizes as wide as the name, which was cut to a letter.
+        .frame(width: typeSize.isAccessibilitySize ? nil : 68)
         .contentShape(Rectangle())
     }
 

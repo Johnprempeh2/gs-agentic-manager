@@ -89,27 +89,52 @@ enum RemotePush {
         return (try? await client.postComment(issueId: issueId, body: body, clientRequestId: requestId)) != nil
     }
 
-    /// Where a push's web link opens in the app: tabs for lists, the
-    /// screen itself for a task, deal, project or goal.
-    static func deepLink(forWebPath path: String) -> URL {
-        let parts = path.split(separator: "/").map(String.init)
-        if parts.count > 2, ["issues", "pipelines", "projects", "goals", "organisations", "clients", "agents"].contains(parts[1]) {
-            return DeepLink.open(path).url
-        }
-        return tabLink(forWebPath: path)
+    // MARK: Try again from the notification
+
+    /// The server's alert for one agent that stopped (`agentId` and `agentName` in the payload).
+    static let stuckCategoryId = "GSAM_AGENT_STUCK"
+    static let retryAction = "TRY_AGAIN"
+
+    static func stuckCategory() -> UNNotificationCategory {
+        let retry = UNNotificationAction(identifier: retryAction, title: "Try again", options: [.authenticationRequired])
+        let open = UNNotificationAction(identifier: "OPEN", title: "Open", options: [.foreground])
+        return UNNotificationCategory(identifier: stuckCategoryId, actions: [retry, open], intentIdentifiers: [], options: [])
     }
 
-    private static func tabLink(forWebPath path: String) -> URL {
-        let parts = path.split(separator: "/").map(String.init)
-        let screen = parts.dropFirst().first ?? ""
-        let target = switch screen {
-        case "decisions": "decisions"
-        case "inbox": "inbox"
-        case "issues": "tasks"
-        case "messages", "chats": "messages"
-        default: "today"
+    /// Starts the agent's failed work again, as "Try again" on its page does, and says how that went.
+    /// An agent that is no longer stuck is left alone: the alert can be hours old.
+    @MainActor
+    static func retry(_ info: PushInfo, client: GSAMClient? = try? SiriCommands.live().client) async -> UNMutableNotificationContent {
+        let background = UIApplication.shared.beginBackgroundTask(withName: "retry")
+        defer { UIApplication.shared.endBackgroundTask(background) }
+        let note = UNMutableNotificationContent()
+        // A tap opens the agent, as the alert itself does.
+        note.userInfo = ["url": info.url ?? "", "companyId": info.companyId]
+        let name = info.agentName.isEmpty ? "Your agent" : info.agentName
+        do {
+            guard let client, !info.agentId.isEmpty else { throw GSAMError.signedOut }
+            let last = try await client.agentRuns(companyId: info.companyId, agentId: info.agentId, limit: 1).first
+            guard let last, last.failed else {
+                note.title = "\(name) is not stuck any more"
+                note.body = "Nothing was started. Tap to see what it is doing."
+                return note
+            }
+            try await client.retryRun(last.id, agentId: info.agentId)
+            note.title = "\(name) is trying again"
+            note.body = "Tap to see how it goes."
+        } catch {
+            note.title = "\(name) did not start again"
+            note.body = settingsReason(error)
         }
-        return URL(string: "gsam://\(target)")!
+        return note
+    }
+
+    /// Where a push's web link opens in the app, as any link in GSAM does.
+    /// Today when the app has no screen for it.
+    static func deepLink(forWebPath path: String) -> URL {
+        let link = AppLink(href: path)
+        if case .web = link { return DeepLink.today.url }
+        return link.tabURL ?? DeepLink.open(path).url
     }
 }
 
@@ -120,12 +145,16 @@ struct PushInfo: Equatable {
     var companyId = ""
     var cardId = ""
     var issueId = ""
+    var agentId = ""
+    var agentName = ""
 
     init(_ info: [AnyHashable: Any]) {
         url = info["url"] as? String
         companyId = info["companyId"] as? String ?? ""
         cardId = info["cardId"] as? String ?? ""
         issueId = info["issueId"] as? String ?? ""
+        agentId = info["agentId"] as? String ?? ""
+        agentName = info["agentName"] as? String ?? ""
     }
 }
 
@@ -133,6 +162,7 @@ struct PushInfo: Equatable {
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         QuickAction.update(lead: nil)
+        OpenLinkIntent.open = { NotificationRouter.shared.openFromOutside($0) }
         return true
     }
 
@@ -151,12 +181,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 
     /// A silent push (`content-available`) runs the background refresh.
-    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
-        guard (userInfo["aps"] as? [String: Any])?["content-available"] as? Int == 1 else { return .noData }
-        switch await BackgroundRefresh.run() {
-        case .refreshed, .signedOut: return .newData
-        case .offline: return .failed
-        case nil: return .noData
+    /// The completion-handler form, so iOS gets its answer on the main thread (see NotificationRouter).
+    func application(
+        _ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler done: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        guard (userInfo["aps"] as? [String: Any])?["content-available"] as? Int == 1 else { return done(.noData) }
+        Task {
+            switch await BackgroundRefresh.run() {
+            case .refreshed, .signedOut: done(.newData)
+            case .offline: done(.failed)
+            case nil: done(.noData)
+            }
         }
     }
 

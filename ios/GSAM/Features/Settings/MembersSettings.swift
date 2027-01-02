@@ -24,6 +24,7 @@ struct PersonSummary: Decodable, Equatable, Hashable, Sendable {
     let id: String
     var name: String? = nil
     var email: String? = nil
+    var image: String? = nil
 
     var display: String { [name, email].compactMap { $0 }.first { !$0.isEmpty } ?? id }
 }
@@ -134,7 +135,9 @@ struct JoinRequest: Decodable, Equatable, Identifiable, Sendable {
 
 extension GSAMClient {
     func members(companyId: String, archived: Bool = false) async throws -> MemberList {
-        try await send("GET", "/api/companies/\(companyId)/members", query: archived ? ["includeArchived": "true"] : [:])
+        let list: MemberList = try await send("GET", "/api/companies/\(companyId)/members", query: archived ? ["includeArchived": "true"] : [:])
+        await Faces.shared.keep(list.members.map { ($0.principalId, $0.user?.name, $0.user?.image) })
+        return list
     }
 
     func updateMember(companyId: String, id: String, role: MemberRole?, status: String) async throws {
@@ -221,7 +224,7 @@ struct MembersSettingsView: View {
             ForEach(members) { member in
                 SettingsLink(value: .member(member.id)) {
                     HStack(spacing: GS.Space.m) {
-                        Avatar(name: member.name, size: 40).settingsPicture(width: 40)
+                        Avatar(name: member.name, who: member.principalId, size: 40).settingsPicture(width: 40)
                         SettingsFact(
                             title: member.name + (member.principalId == me ? " (you)" : ""),
                             detail: member.status == "active" ? member.user?.email : member.statusLabel,
@@ -239,9 +242,14 @@ private struct JoinRequestsSection: View {
     let companyId: String
     let runner: SettingsRunner
     @State private var requests: [JoinRequest] = []
+    @State private var failure: String?
 
     var body: some View {
         SettingsSection {
+            if let failure {
+                Text(failure).foregroundStyle(GS.mutedForeground)
+                TryAgainButton { await load() }
+            }
             ForEach(requests) { request in
                 VStack(alignment: .leading, spacing: GS.Space.xs) {
                     SettingsFact(title: request.name, detail: request.requestType == "agent" ? "An agent" : request.requesterUser?.email ?? request.requestEmailSnapshot)
@@ -258,7 +266,19 @@ private struct JoinRequestsSection: View {
             Text("Waiting to join")
         }
         // Nobody waiting, or a role that may not see them: the section draws nothing.
-        .task { requests = (try? await client.joinRequests(companyId: companyId)) ?? [] }
+        .task { await load() }
+    }
+
+    private func load() async {
+        do {
+            requests = try await client.joinRequests(companyId: companyId)
+            failure = nil
+        } catch GSAMError.forbidden {
+            requests = []
+        } catch is CancellationError {
+        } catch {
+            failure = error.localizedDescription
+        }
     }
 
     private func answer(_ request: JoinRequest, approve: Bool) async throws {
@@ -279,7 +299,7 @@ struct MemberSettingsView: View {
                 SettingsLoad(denied: "Only an owner can see and change members.") {
                     async let list = client.members(companyId: company, archived: true)
                     async let agents = client.agents(companyId: company)
-                    return (try await list, (try? await agents) ?? [])
+                    return try await (list, agents)
                 } content: { loaded, reload in
                     if let member = loaded.0.members.first(where: { $0.id == memberId }) {
                         MemberForm(client: client, companyId: company, member: member, list: loaded.0, agents: loaded.1, reload: reload)
@@ -329,7 +349,7 @@ private struct MemberForm: View {
     var body: some View {
         SettingsSection {
             HStack(spacing: GS.Space.m) {
-                Avatar(name: member.name, size: 52)
+                Avatar(name: member.name, who: member.principalId, size: 64)
                 SettingsFact(title: member.name, detail: member.user?.email)
             }
         }
@@ -524,6 +544,8 @@ struct InvitesSettingsView: View {
     @State private var role = MemberRole.operator
     @State private var made: NewInvite?
 
+    private var greeting: String { "Join \(context.company?.name ?? "us") on GSAM" }
+
     var body: some View {
         SettingsScroll {
             if let client = context.client, let company = context.companyId {
@@ -539,7 +561,9 @@ struct InvitesSettingsView: View {
                             await reload()
                         }
                         if let made, let url = URL(string: made.inviteUrl) {
-                            ShareLink(item: url) { Label("Send the link", systemImage: "square.and.arrow.up") }
+                            ShareLink(item: url, subject: Text(greeting), message: Text("\(greeting). The link works once.")) {
+                                Label("Send the link", systemImage: "square.and.arrow.up")
+                            }
                             if let expires = made.expiresAt {
                                 Text("Works once, until \(expires.formatted(date: .abbreviated, time: .shortened)). It is not shown again.")
                                     .font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
@@ -549,6 +573,9 @@ struct InvitesSettingsView: View {
                         Text("New invite")
                     } footer: {
                         Text(role.summary)
+                    }
+                    SettingsSection {
+                        SettingsLink(value: .anotherDevice) { SettingsLabel(title: "Get them on the app", symbol: "qrcode", subtitle: "Once they have joined") }
                     }
                     list(invites.filter { $0.state == "active" }, title: "Waiting to be used", client: client, reload: reload)
                     list(invites.filter { $0.state != "active" }, title: "Used or ended", client: client, reload: reload)

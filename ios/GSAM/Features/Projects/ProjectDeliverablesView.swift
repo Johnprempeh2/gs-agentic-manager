@@ -25,7 +25,7 @@ struct ProjectDeliverablesView: View {
                 Text(summary)
                     .font(GS.font(.footnote))
                     .foregroundStyle(GS.mutedForeground)
-                    .listRowBackground(GS.background)
+                    .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             }
@@ -34,27 +34,28 @@ struct ProjectDeliverablesView: View {
                     .buttonStyle(.plain)
                     .disabled(!item.item.canOpen)
                     .contextMenu { AskAboutButton(AskAbout.deliverable(item)) }
-                    .listRowBackground(GS.background)
+                    .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
             }
             DeliverablesMoreRow(feed: feed)
-                .listRowBackground(GS.background)
+                .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
         }
+        .gsScrollEdgeFade()
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(GS.background)
+        .gsTopGlow(height: 420)
         .overlay {
             WSListOverlay(
                 feed: feed, noun: "deliverables", isEmpty: feed.all.isEmpty, isFiltered: !feed.search.isEmpty,
-                emptySymbol: "shippingbox", emptyMessage: "No deliverables yet. They appear here when the team finishes work in this project."
+                emptySymbol: "shippingbox", emptyMessage: "They appear here when the team finishes work in this project."
             )
         }
         .navigationTitle("Deliverables")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search \(project.item.name)")
-        .refreshable { await feed.load() }
+        .gsRefreshable { await feed.load() }
         .task(id: search) {
             let words = search.trimmingCharacters(in: .whitespacesAndNewlines)
             let loaded: Bool = if case .loaded = feed.state { true } else { false }

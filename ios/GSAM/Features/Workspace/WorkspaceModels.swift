@@ -48,6 +48,7 @@ final class WorkspaceListModel<Item: Equatable & Identifiable & Sendable> where 
 
     func load() async {
         if case .failed = state { state = .loading }
+        await SavedAnswers.first(if: state == .loading) { await load() }
         let client = session.client
         let fetch = fetch
         let filter = filter
@@ -78,6 +79,24 @@ final class WorkspaceListModel<Item: Equatable & Identifiable & Sendable> where 
             onSessionEnded()
         } catch {
             state = .failed(message: error.localizedDescription)
+        }
+    }
+}
+
+extension Session {
+    /// One question to every company at the same time; the answers in the companies' order.
+    /// A company with the feature off is left out. Any other failure is thrown.
+    func eachCompany<Answer: Sendable>(_ ask: @escaping @Sendable (GSAMClient, Company) async throws -> Answer) async throws -> [(company: Company, answer: Answer)] {
+        let client = client, companies = companies
+        return try await withThrowingTaskGroup(of: (Int, Answer)?.self) { group in
+            for (index, company) in companies.enumerated() {
+                group.addTask {
+                    do { return (index, try await ask(client, company)) } catch let error as GSAMError where error.isFeatureOff { return nil }
+                }
+            }
+            var all: [(Int, Answer)] = []
+            for try await one in group { if let one { all.append(one) } }
+            return all.sorted { $0.0 < $1.0 }.map { (companies[$0.0], $0.1) }
         }
     }
 }
@@ -115,10 +134,10 @@ extension WorkspaceListModel where Item == WSProject {
 }
 
 extension WorkspaceListModel where Item == WSGoal {
-    /// Top-level goals (their sub-goals open from the goal), live ones first.
+    /// Every goal: the list shows the top ones (sub-goals open from theirs), "Goals to look after" counts them all.
     static func goals(session: Session, onSessionEnded: @escaping @MainActor () -> Void = {}) -> WorkspaceListModel {
         WorkspaceListModel(session: session, onSessionEnded: onSessionEnded) { client, company, _ in
-            try await WSGoalTree.roots(client.wsGoals(companyId: company.id))
+            try await client.wsGoals(companyId: company.id)
         }
     }
 }
@@ -168,10 +187,13 @@ final class PipelineBoardModel {
     private(set) var state: LoadState<[WSColumn]> = .loading
     private(set) var pipeline: WSPipeline
     private(set) var moving: Set<String> = []
-    /// The company's clients by id, for the deal cards; loaded once.
+    /// The company's clients by id, for the deal cards; loaded again when a deal names one that is not here.
     private(set) var organisations: [String: WSOrganisation] = [:]
+    /// A deal looked up by itself: the board has only open ones.
+    private var found: WSCaseRow?
     /// Bumps on each successful move, for the haptic.
     private(set) var moves = 0
+    var goodMoment: GoodMoment?
     /// A sentence for the person when a move did not land as asked.
     var notice: String?
 
@@ -201,6 +223,7 @@ final class PipelineBoardModel {
 
     func load() async {
         if case .failed = state { state = .loading }
+        await SavedAnswers.first(if: state == .loading) { await load() }
         let client = session.client
         let id = pipeline.id
         do {
@@ -209,11 +232,8 @@ final class PipelineBoardModel {
             let (loaded, rows) = try await (detail, deals)
             pipeline = loaded
             state = .loaded(Self.columns(stages: loaded.stages ?? pipeline.stages ?? [], deals: rows))
-            if organisations.isEmpty, let company, rows.contains(where: { $0.case.organisationId != nil }),
-               let orgs = try? await client.wsOrganisations(companyId: company.id, pipelineId: id) {
-                // Clients may be switched off; the cards just go without.
-                organisations = Dictionary(orgs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            }
+            if let found, !rows.contains(where: { $0.id == found.id }), let fresh = try? await client.wsDeal(id: found.id) { self.found = fresh }
+            await loadClients(of: rows + [found].compactMap { $0 })
         } catch is CancellationError {
             return
         } catch GSAMError.signedOut {
@@ -223,10 +243,45 @@ final class PipelineBoardModel {
         }
     }
 
+    private func loadClients(of rows: [WSCaseRow]) async {
+        guard let company, rows.contains(where: { $0.case.organisationId.map { organisations[$0] == nil } ?? false }),
+              // Clients may be switched off; the cards just go without.
+              let orgs = try? await session.client.wsOrganisations(companyId: company.id, pipelineId: pipeline.id) else { return }
+        organisations = Dictionary(orgs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// The deal as the board has it now, or as `find` got it.
+    func deal(_ id: String) -> WSCaseRow? {
+        columns.lazy.flatMap(\.deals).first { $0.id == id } ?? found.flatMap { $0.id == id ? $0 : nil }
+    }
+
+    /// Gets one deal without the board: a finished one, or any before the board is here.
+    func find(_ id: String) async throws {
+        let deal = try await session.client.wsDeal(id: id)
+        found = deal
+        await loadClients(of: [deal])
+    }
+
+    /// Saves an edit. `changes` gets the newest deal, so saving again after somebody else's change keeps both.
+    func edit(_ id: String, client: WSOrganisation?, _ changes: (WSCase) -> [String: JSONValue]) async throws -> WSCase {
+        guard var deal = deal(id) else { throw GSAMError.server(status: 404, message: "This deal is no longer open on the board.") }
+        let body = changes(deal.case)
+        guard !body.isEmpty else { return deal.case }
+        do {
+            deal.case = try await session.client.editDeal(deal.case, body)
+        } catch let error as GSAMError {
+            if case .server(409, _) = error { await load() }
+            throw error
+        }
+        if let client { organisations[client.id] = client }
+        apply(deal)
+        return deal.case
+    }
+
     /// Moves a deal to another stage: on the board now, then on the server.
     func move(_ deal: WSCaseRow, to stage: WSStage) async {
         guard !moving.contains(deal.id), deal.case.stageId != stage.id else { return }
-        let before = columns
+        let before = (state, found)
         moving.insert(deal.id)
         defer { moving.remove(deal.id) }
         var moved = deal
@@ -242,19 +297,25 @@ final class PipelineBoardModel {
             }
             apply(moved)
             moves += 1
+            // The stage's own name, since not every board sells: "Won", "Published".
+            if stage.kind == "done", let company {
+                goodMoment = GoodMoment(title: stage.name, detail: [deal.case.title, deal.amountText].compactMap { $0 }.joined(separator: "\n"), companyId: company.id)
+            }
         } catch GSAMError.signedOut {
-            state = .loaded(before)
+            (state, found) = before
             onSessionEnded()
         } catch let GSAMError.server(status, message) where status == 409 {
             notice = "“\(deal.case.title)” changed while you were looking\(message.map { " (\($0))" } ?? ""). The board is up to date now."
             await load()
         } catch {
-            state = .loaded(before)
+            (state, found) = before
             notice = "“\(deal.case.title)” was not moved. \(error.localizedDescription)"
         }
     }
 
     private func apply(_ deal: WSCaseRow) {
+        if found?.id == deal.id { found = deal }
+        guard case .loaded = state else { return }
         var rows = columns.flatMap(\.deals).filter { $0.id != deal.id }
         rows.append(deal)
         state = .loaded(Self.columns(stages: stages, deals: rows))

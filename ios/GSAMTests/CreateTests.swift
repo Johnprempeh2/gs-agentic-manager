@@ -17,6 +17,9 @@ import UIKit
         #expect(CreateCheck.problem([("a title", "Deal"), ("a client", "")]) == "Add a client.")
         #expect(CreateCheck.problem([("a title", "Deal"), ("a client", "o1")]) == nil)
         #expect(CreateCheck.optional("  ") == nil)
+        // Leaving a New sheet asks only when words would be lost.
+        #expect(!CancelButton.typed("", " \n"))
+        #expect(CancelButton.typed("", "Book the venue"))
         #expect(CreateCheck.optional(" Notes ") == "Notes")
     }
 
@@ -55,15 +58,15 @@ import UIKit
         ])
     }
 
-    @Test func aGoalSendsItsTitleAndDescription() async throws {
+    @Test func aGoalSendsItsTitleAndTargetDate() async throws {
         transport.on("POST /api/companies/c2/goals", json: #"{"id":"g9","title":"Win ten clients","status":"planned"}"#, status: 201)
 
-        let goal = try await client.createGoal(companyId: "c2", title: "Win ten clients", description: nil)
+        let goal = try await client.createGoal(companyId: "c2", title: "Win ten clients", description: nil, targetDate: "2027-03-31")
 
         #expect(goal.title == "Win ten clients")
         let request = try #require(transport.sent.first)
         #expect(request.url?.path() == "/api/companies/c2/goals")
-        #expect(try body(request) as? [String: String] == ["title": "Win ten clients"])
+        #expect(try body(request) as? [String: String] == ["title": "Win ten clients", "targetDate": "2027-03-31"])
     }
 
     @Test func aClientIsAnOrganisationWithAStatus() async throws {
@@ -77,12 +80,55 @@ import UIKit
         #expect(try body(request) as? [String: String] == ["name": "Northwind", "status": "prospect", "website": "northwind.com"])
     }
 
+    @Test func aContactGoesOnItsClient() async throws {
+        transport.on("POST /api/companies/c1/organisations/o9/contacts", json: #"{"id":"ct1","name":"Ada Brook","role":null,"email":"ada@northwind.com","phone":null}"#, status: 201)
+
+        var card = BusinessCard(lines: ["Ada Brook", "ada@northwind.com"])
+        #expect(card.website == "northwind.com")
+        card = card.person
+        #expect(card.website.isEmpty)
+        let org = try JSONDecoder().decode(WSOrganisation.self, from: Data(#"{"id":"o9","name":"Northwind","status":"client"}"#.utf8))
+        let company = Company(id: "c1", name: "Acme", issuePrefix: nil)
+        let contact = try await client.createContact(card, at: .client(WSLink(company: company, item: org)))
+
+        #expect(contact.id == "ct1")
+        let request = try #require(transport.sent.first)
+        #expect(try body(request) as? [String: String] == ["name": "Ada Brook", "email": "ada@northwind.com"])
+    }
+
+    @Test func aBusinessCardFillsInTheRightFields() {
+        let card = BusinessCard(lines: [
+            "HARBOUR STUDIO", "ADA BROOK", "Creative Director", "T 020 7946 0018", "M 07700 900123", "F 020 7946 0019",
+            "Ada.Brook@harbourstudio.co.uk", "www.harbourstudio.co.uk", "12 Dock Road, London",
+        ])
+        #expect(card.company == "HARBOUR STUDIO")
+        #expect(card.name == "Ada Brook")
+        #expect(card.role == "Creative Director")
+        #expect(card.phone == "07700 900123")
+        #expect(card.email == "ada.brook@harbourstudio.co.uk")
+        #expect(card.website == "www.harbourstudio.co.uk")
+
+        // The person first, no website, and a company known by its "Ltd".
+        let small = BusinessCard(lines: ["Tom O'Neil", "Owner", "O'Neil Roofing Ltd", "tom@oneilroofing.com"])
+        #expect(small.company == "O'Neil Roofing Ltd")
+        #expect(small.name == "Tom O'Neil")
+        #expect(small.role == "Owner")
+        #expect(small.website == "oneilroofing.com")
+
+        // A shared mail address says nothing about the company, so it is left to the person.
+        let alone = BusinessCard(lines: ["Mia Stone", "mia.stone@gmail.com"])
+        #expect(alone.website.isEmpty)
+        #expect(alone.company.isEmpty)
+        #expect(alone.name == "Mia Stone")
+        #expect(BusinessCard(lines: ["", "  "]).isEmpty)
+    }
+
     @Test func aDealGoesThroughTheBatchImportWithItsClient() async throws {
         transport.on("POST /api/pipelines/p1/cases/batch", json: """
         [{"ok":true,"created":true,"case":{"id":"d9","title":"Northwind rollout","stageId":"s1","version":1,"organisationId":"o9"}}]
         """)
 
-        let deal = try await client.createDeal(pipelineId: "p1", title: "Northwind rollout", organisationId: "o9", stageKey: "lead", summary: nil)
+        let deal = try await client.createDeal(pipelineId: "p1", ["title": .string("Northwind rollout"), "organisationId": .string("o9"), "stageKey": .string("lead")])
 
         #expect(deal.id == "d9")
         let request = try #require(transport.sent.first)
@@ -96,7 +142,7 @@ import UIKit
         [{"ok":false,"caseKey":null,"error":{"status":422,"message":"Budget is required"}}]
         """)
         await #expect(throws: GSAMError.server(status: 422, message: "Budget is required")) {
-            try await client.createDeal(pipelineId: "p1", title: "Deal", organisationId: "o9", stageKey: nil, summary: nil)
+            try await client.createDeal(pipelineId: "p1", ["title": .string("Deal"), "organisationId": .string("o9")])
         }
         #expect(GSAMError.server(status: 422, message: "Budget is required").localizedDescription == "GSAM said: Budget is required")
     }

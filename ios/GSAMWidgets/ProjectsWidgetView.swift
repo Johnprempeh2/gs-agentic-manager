@@ -16,7 +16,7 @@ extension ProjectsSnapshot {
               due: Calendar.current.date(byAdding: .day, value: 9, to: Date()),
               blocker: .init(text: "Approve the venue contract", taskId: "t1", waitingOn: "you")),
         .init(id: "p2", name: "Website relaunch", color: "#0EA5E9", done: 12, total: 15, health: "on_track",
-              blocker: .init(text: "Final copy for the pricing page", taskId: "t2", waitingOn: "Everest")),
+              blocker: .init(text: "Final copy for the pricing page", taskId: "t2", waitingOn: "Atlas")),
         .init(id: "p3", name: "Q1 hiring plan", color: "#F59E0B", done: 3, total: 9, health: "late"),
         .init(id: "p4", name: "Client onboarding", color: "#10B981", done: 5, total: 5, health: "done"),
     ])
@@ -27,10 +27,9 @@ struct ProjectsWidgetView: View {
     /// Set by the tests' renders; a widget reads its family from the environment.
     var family: WidgetFamily? = nil
     @Environment(\.widgetFamily) private var environmentFamily
-    @Environment(\.colorScheme) private var scheme
 
     private var size: WidgetFamily { family ?? environmentFamily }
-    private var accent: Color { scheme == .dark ? W.lime : W.emerald }
+    private let accent = W.accent
     private var projects: [ProjectsSnapshot.Project] {
         if case let .projects(list) = entry.state { return list }
         return []
@@ -107,20 +106,15 @@ struct ProjectsWidgetView: View {
     // MARK: Home Screen
 
     private var header: some View {
-        HStack(spacing: 6) {
-            Image("GreatstoneMark").renderingMode(.template).resizable().scaledToFit()
-                .frame(height: 14).foregroundStyle(accent)
-            Text("PROJECTS").font(W.font(10, "Montserrat-SemiBold")).kerning(1).foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-        }
-        .accessibilityHidden(true)
+        WidgetHeader(title: "PROJECTS")
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder private var messageView: some View {
         if let message {
             Spacer(minLength: 0)
             Text(message.title).font(W.font(15))
-            Text(message.detail).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.secondary).lineLimit(3)
+            Text(message.detail).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.soft).lineLimit(3)
             Spacer(minLength: 0)
         }
     }
@@ -135,7 +129,7 @@ struct ProjectsWidgetView: View {
                 Text(top.name).font(W.font(15)).lineLimit(2).privacySensitive()
                 HStack(spacing: 5) {
                     HealthDot(health: top.health, accent: accent)
-                    Text(top.doneText).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.secondary).lineLimit(1)
+                    Text(top.doneText).font(W.font(12, "Montserrat-Medium")).foregroundStyle(.soft).lineLimit(1)
                 }
             } else {
                 messageView
@@ -159,10 +153,10 @@ struct ProjectsWidgetView: View {
                     column(top, blocker: false)
                     VStack(alignment: .leading, spacing: 4) {
                         if let blocker = top.blocker {
-                            Text("Holding this up").font(W.font(11, "Montserrat-SemiBold")).foregroundStyle(.secondary)
+                            Text("Holding this up").font(W.font(11, "Montserrat-SemiBold")).foregroundStyle(.soft)
                             blockerLine(blocker, lines: 3)
                         } else {
-                            Text("Nothing is holding this up.").font(W.font(12, "Montserrat-Medium")).foregroundStyle(.secondary)
+                            Text("Nothing is holding this up.").font(W.font(12, "Montserrat-Medium")).foregroundStyle(.soft)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -185,7 +179,7 @@ struct ProjectsWidgetView: View {
                             .fixedSize(horizontal: false, vertical: true).privacySensitive()
                         HStack(spacing: 4) {
                             HealthDot(health: project.health, accent: accent)
-                            Text(project.doneText).font(W.font(11, "Montserrat-Medium")).foregroundStyle(.secondary).lineLimit(1)
+                            Text(project.doneText).font(W.font(11, "Montserrat-Medium")).foregroundStyle(.soft).lineLimit(1).minimumScaleFactor(0.8)
                         }
                     }
                     Spacer(minLength: 0)
@@ -228,7 +222,7 @@ struct ProjectsWidgetView: View {
                             Spacer(minLength: 0)
                             HealthDot(health: project.health, accent: accent)
                         }
-                        Text(detail(project)).font(W.font(11, "Montserrat-Medium")).foregroundStyle(.secondary).lineLimit(1)
+                        Text(detail(project)).font(W.font(11, "Montserrat-Medium")).foregroundStyle(.soft).lineLimit(1)
                     }
                 }
                 .foregroundStyle(Color.primary)
@@ -254,7 +248,7 @@ struct ProjectsWidgetView: View {
                 Text(blocker.line).font(W.font(11, "Montserrat-SemiBold")).lineLimit(lines).multilineTextAlignment(.leading)
                     .privacySensitive()
             }
-            .foregroundStyle(blocker.isYou ? W.blocked : Color.secondary)
+            .foregroundStyle(blocker.isYou ? AnyShapeStyle(W.blocked) : AnyShapeStyle(.soft))
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -296,13 +290,32 @@ struct ProjectRing: View {
 struct HealthDot: View {
     let health: String?
     let accent: Color
+    @Environment(\.widgetRenderingMode) private var mode
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var needsShape
 
     var body: some View {
         if let health {
-            Circle()
-                .fill(color(health))
-                .frame(width: 8, height: 8)
-                .accessibilityLabel(label(health))
+            if mode != .fullColor || needsShape {
+                // Where every dot is one colour, its shape says it.
+                Image(systemName: symbol(health))
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(color(health))
+                    .accessibilityLabel(label(health))
+            } else {
+                Circle()
+                    .fill(color(health))
+                    .frame(width: 8, height: 8)
+                    .accessibilityLabel(label(health))
+            }
+        }
+    }
+
+    private func symbol(_ health: String) -> String {
+        switch health {
+        case "late": "exclamationmark.circle"
+        case "at_risk": "exclamationmark.triangle"
+        case "done": "checkmark"
+        default: "circle"
         }
     }
 

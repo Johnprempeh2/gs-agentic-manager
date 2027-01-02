@@ -1,9 +1,8 @@
-import Intents
 import UIKit
 import UserNotifications
 
-/// Shows an agent's chat message like iMessage: the agent's face and name,
-/// grouped by chat. A decision push for a review card loses its one-tap
+/// Shows a chat message like iMessage: the writer's face and name, grouped by
+/// chat, with the group's name under it. An alert about an agent shows its picture. A decision push for a review card loses its one-tap
 /// Approve (Review opens the app). Anything else, or any failure, is delivered as sent.
 final class NotificationService: UNNotificationServiceExtension, @unchecked Sendable {
     private let lock = NSLock()
@@ -24,14 +23,12 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
             }
             return
         }
-        guard let sender = AgentMessageSender(userInfo: content.userInfo, category: content.categoryIdentifier) else {
+        guard let sender = AgentMessageSender(userInfo: content.userInfo, category: content.categoryIdentifier, title: content.title) else {
             return finish(content)
         }
         work = Task { [weak self] in
             guard let self, let content = lock.withLock({ self.original }) else { return }
-            let image = await Self.avatar(for: sender)
-            let updated = await Self.communication(content, sender: sender, image: image)
-            finish(updated ?? content)
+            finish(await sender.shown(content) ?? content)
         }
     }
 
@@ -66,48 +63,5 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         else { return content }
         updated.categoryIdentifier = ReviewCard.notificationCategory
         return updated
-    }
-
-    /// The gem from the server, signed in as the app; initials when there is none.
-    private static func avatar(for sender: AgentMessageSender) async -> UIImage {
-        if let credential = WidgetCredential.read(),
-           let request = sender.avatarRequest(server: credential.server, token: credential.token),
-           let (data, response) = try? await URLSession.shared.data(for: request),
-           (response as? HTTPURLResponse)?.statusCode == 200,
-           let gem = UIImage(data: data) {
-            return AgentMessageSender.avatarImage(gem: gem)
-        }
-        return AgentMessageSender.initialsImage(name: sender.name)
-    }
-
-    private static func communication(_ content: UNNotificationContent, sender: AgentMessageSender, image: UIImage) async -> UNNotificationContent? {
-        let picture = image.pngData().map { INImage(imageData: $0) }
-        let person = INPerson(
-            personHandle: INPersonHandle(value: sender.agentId, type: .unknown),
-            nameComponents: nil,
-            displayName: sender.name,
-            image: picture,
-            contactIdentifier: nil,
-            customIdentifier: sender.agentId
-        )
-        let intent = INSendMessageIntent(
-            recipients: nil,
-            outgoingMessageType: .outgoingMessageText,
-            content: content.body,
-            speakableGroupName: nil,
-            conversationIdentifier: sender.conversationId,
-            serviceName: nil,
-            sender: person,
-            attachments: nil
-        )
-        intent.setImage(picture, forParameterNamed: \.sender)
-        let interaction = INInteraction(intent: intent, response: nil)
-        interaction.direction = .incoming
-        do {
-            try await interaction.donate()
-            return try content.updating(from: intent)
-        } catch {
-            return nil
-        }
     }
 }

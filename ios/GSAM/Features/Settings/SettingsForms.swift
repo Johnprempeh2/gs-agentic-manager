@@ -41,6 +41,9 @@ final class SettingsEditor<Draft: Equatable> {
         }
     }
 
+    /// Something beside the save did not work; what was typed stays.
+    func fail(_ error: Error) { phase = .failed(settingsReason(error)) }
+
     /// Sets both sides, after reading the server again.
     func reset(to value: Draft) {
         saved = value
@@ -129,7 +132,7 @@ struct SettingsLoad<Value, Content: View>: View {
             } else if let failure {
                 SettingsSection {
                     Text(failure).foregroundStyle(GS.mutedForeground)
-                    Button("Try again") { Task { await read() } }
+                    TryAgainButton { await read() }
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity)
@@ -150,6 +153,29 @@ struct SettingsLoad<Value, Content: View>: View {
         } catch {
             // A failed refresh keeps what is on screen.
             failure = error.localizedDescription
+        }
+    }
+}
+
+/// A form's choices. Nil only when they did not arrive: a list this login may not see, or an older server does not have, is empty.
+func choices<Choice>(_ load: () async throws -> [Choice]) async -> [Choice]? {
+    do {
+        return try await load()
+    } catch GSAMError.forbidden, GSAMError.server(status: 404, _), is CancellationError {
+        return []
+    } catch {
+        return nil
+    }
+}
+
+/// Said on a form when some choices did not arrive, so an empty list does not look like there is nothing to choose.
+struct ChoicesMissing: View {
+    let retry: () async -> Void
+
+    var body: some View {
+        SettingsSection {
+            Text("Some choices could not load. What you typed is kept.").font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
+            TryAgainButton { await retry() }
         }
     }
 }
@@ -345,6 +371,27 @@ struct SettingsFact: View {
             if let value { Text(value).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground) }
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A switch, and with it on a date: kept as "2026-12-30", or "" for none.
+struct DayRows: View {
+    let toggle: String
+    let label: String
+    @Binding var day: String
+
+    var body: some View {
+        Toggle(toggle, isOn: Binding(get: { !day.isEmpty }, set: { day = $0 ? (day.isEmpty ? TaskEditSheet.day(.now) : day) : "" }))
+        if !day.isEmpty {
+            // Its own label breaks mid-word beside the date at the largest text.
+            GSAdaptiveStack {
+                Text(label).accessibilityHidden(true)
+                Spacer(minLength: 0)
+                DatePicker(label, selection: Binding(get: { TaskEditSheet.date(day) ?? .now }, set: { day = TaskEditSheet.day($0) }), displayedComponents: .date)
+                    .labelsHidden()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 

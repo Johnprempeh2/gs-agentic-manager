@@ -10,9 +10,24 @@ enum WidgetBridge {
     static let service = "com.greatstone.gsam.widget"
 
     static func publish(server: URL?, token: String?) {
+        #if DEBUG
+        // `-GSAMWidgetServer http://127.0.0.1:8787`: the widgets load from a test server on the Mac.
+        let test = UserDefaults.standard.string(forKey: "GSAMWidgetServer").flatMap(URL.init(string:))
+        let (server, token) = test.map { ($0, "widget-test") } ?? (server, token)
+        #endif
         let data = server.flatMap { server in token.flatMap { try? JSONEncoder().encode(["server": server.absoluteString, "token": $0]) } }
         store(data, service: service)
-        if data == nil { store(nil, service: ProjectsSnapshot.service) }
+        if data == nil {
+            store(nil, service: ProjectsSnapshot.service)
+            store(nil, service: WorkerFaces.service)
+        }
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    /// The widgets wear the person's theme. Not removed on sign out: it says nothing about anyone.
+    static func publish(theme: ThemeChoice) {
+        guard theme.worn != ThemeChoice.shared else { return }
+        store(Data(theme.worn.utf8), service: ThemeChoice.service)
         WidgetCenter.shared.reloadAllTimelines()
     }
 
@@ -20,8 +35,16 @@ enum WidgetBridge {
         WidgetCenter.shared.reloadAllTimelines()
     }
 
+    /// The Lock Screen activity's pictures. False when nothing changed.
+    static func publish(faces: [String: Data]) -> Bool {
+        guard faces != WorkerFaces.read() else { return false }
+        store(faces.isEmpty ? nil : try? JSONEncoder().encode(faces), service: WorkerFaces.service)
+        return true
+    }
+
     /// The Projects widget's snapshot (no server address, no token), then its reload.
     static func publishProjects(_ snapshot: ProjectsSnapshot) {
+        guard !SampleCompany.isOpen else { return }
         store(try? JSONEncoder().encode(snapshot), service: ProjectsSnapshot.service)
         WidgetCenter.shared.reloadTimelines(ofKind: "Projects")
     }

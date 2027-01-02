@@ -8,7 +8,26 @@ import UserNotifications
 struct Session: Equatable, Sendable {
     let client: GSAMClient
     let account: Account
-    let companies: [Company]
+    private let signedInTo: [Company]
+    /// With any lead chosen since sign-in, wherever it was chosen.
+    var companies: [Company] { signedInTo.map(client.leads.applied) }
+
+    init(client: GSAMClient, account: Account, companies: [Company]) {
+        self.client = client
+        self.account = account
+        signedInTo = companies
+    }
+
+    /// Home starts again when this changes: another person, or a company that joined, left or was renamed.
+    /// Not for a new logo: that would close the page someone just added it on.
+    var homeID: String {
+        let companies = signedInTo.map { company in
+            var company = company
+            company.logoUrl = nil
+            return "\(company)"
+        }
+        return ([account.userId] + companies).joined(separator: "\n")
+    }
 
     static func == (lhs: Session, rhs: Session) -> Bool {
         lhs.client.baseURL == rhs.client.baseURL && lhs.account == rhs.account && lhs.companies == rhs.companies
@@ -42,6 +61,7 @@ final class SessionStore {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private let protectedDataAvailable: @MainActor () -> Bool
+    @ObservationIgnored private let sampleOpened: @MainActor (Bool) -> Void
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var pendingChallenge: (client: GSAMClient, challenge: CLIAuthChallenge)?
     /// Signed in from the saved account because the server did not answer;
@@ -60,8 +80,10 @@ final class SessionStore {
         cache: ResponseCache? = nil,
         outbox: Outbox? = nil,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        protectedDataAvailable: @escaping @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
+        protectedDataAvailable: @escaping @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable },
+        sampleOpened: @escaping @MainActor (Bool) -> Void = { SampleCompany.isOpen = $0; if !$0 { SampleCompany.logo = nil; Faces.shared.keep([(SampleCompany.id, nil, nil)]) }; SampleGuide.shared.reset() }
     ) {
+        self.sampleOpened = sampleOpened
         self.protectedDataAvailable = protectedDataAvailable
         self.tokenStore = tokenStore
         self.transport = transport
@@ -81,7 +103,9 @@ final class SessionStore {
     nonisolated static func serverURL(from address: String) -> Result<URL, SignInError> {
         let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return .failure(.missingAddress) }
-        guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), url.host != nil else {
+        guard !text.contains(where: \.isWhitespace) else { return .failure(.invalidAddress) }
+        // People type "gsam.example.ts.net:3100", as a browser lets them.
+        guard let url = URL(string: text.contains("://") ? text : "https://" + text), let scheme = url.scheme?.lowercased(), url.host != nil else {
             return .failure(.invalidAddress)
         }
         guard scheme == "https" else { return .failure(.insecureAddress) }
@@ -98,7 +122,16 @@ final class SessionStore {
             state = .signedOut(message: nil)
             return
         }
-        await loadSession(client: GSAMClient(baseURL: url, token: token, transport: transport, cache: cache), offlineFallback: true)
+        let client = GSAMClient(baseURL: url, token: token, transport: transport, cache: cache)
+        // Home opens at once on what the last visit saved, as it does with no
+        // network, and the sign-in is checked behind it: a 401 still signs out.
+        if let account = savedAccount(), let companies = try? await SavedAnswers.read({ try await client.companies() }) {
+            isOfflineSession = true
+            state = .signedIn(Session(client: client, account: account, companies: companies))
+            await revalidate()
+            return
+        }
+        await loadSession(client: client, offlineFallback: true)
     }
 
     /// No saved address means a fresh install: deleting the app clears its
@@ -161,6 +194,9 @@ final class SessionStore {
 
     private func saveAccount(_ account: Account) {
         defaults.set(try? JSONEncoder().encode(account), forKey: Self.savedAccountKey)
+        // They have their GSAM now.
+        defaults.removeObject(forKey: GSAMEnquiry.askedKey)
+        defaults.removeObject(forKey: GSAMEnquiry.draftKey)
     }
 
     private func savedAccount() -> Account? {
@@ -275,11 +311,22 @@ final class SessionStore {
         }
     }
 
+    // MARK: The sample company
+
+    /// The whole app on a made-up company: no address, no token, nothing saved. Leaving it is `signOut`.
+    func openSample() async {
+        cancelPolling()
+        let client = GSAMClient(baseURL: SampleCompany.address, token: "sample", transport: SampleServer(did: { step in Task { @MainActor in SampleGuide.shared.did(step) } }))
+        guard let account = try? await client.account(), let companies = try? await client.companies() else { return }
+        sampleOpened(true)
+        state = .signedIn(Session(client: client, account: account, companies: companies))
+    }
+
     // MARK: Sign out
 
     func signOut() async {
         cancelPolling()
-        if case let .signedIn(session) = state {
+        if case let .signedIn(session) = state, !session.isSample {
             // Best effort: the token is gone from the phone either way.
             await RemotePush.unregister(client: session.client)
             try? await session.client.revokeCurrentToken()
@@ -299,8 +346,8 @@ final class SessionStore {
     /// Everything the sign-in left on the phone, for sign-out and a 401 alike:
     /// the token (the app's and the widgets'), the saved account, saved
     /// answers, the outbox, iPhone search, the Live Activity, alerts waiting or
-    /// shown (the daily rhythm too), the badge, recent searches, pictures and
-    /// the lead chat unpinned on this phone.
+    /// shown (the daily rhythm too), the badge, recent searches, saved
+    /// stories, pictures, an unsent meeting note, a sent enquiry and the lead chat unpinned on this phone.
     private func clearLocalData() {
         WidgetBridge.publish(server: nil, token: nil)
         Spotlight.clear()
@@ -310,9 +357,12 @@ final class SessionStore {
         cache?.clear()
         outbox?.clear()
         RecentSearches(defaults: defaults).clear()
-        for key in [DecisionAlerts.seenKey, DailyRhythm.countsKey, RemotePush.deliveringKey, ChatPins.leadUnpinnedKey] {
+        for key in [DecisionAlerts.seenKey, DailyRhythm.countsKey, SavedStory.key, FollowedRank.key, FollowedPlan.key, RemotePush.deliveringKey, ChatPins.leadUnpinnedKey, MeetingsModel.unsentKey] {
             defaults.removeObject(forKey: key)
         }
+        // Someone who asked for their own from inside the sample still has that enquiry.
+        if case let .signedIn(session) = state, session.isSample {} else { defaults.removeObject(forKey: GSAMEnquiry.sentKey) }
+        sampleOpened(false)
         let alerts = UNUserNotificationCenter.current()
         alerts.removeAllPendingNotificationRequests()
         alerts.removeAllDeliveredNotifications()

@@ -61,7 +61,7 @@ enum GSAMError: Error, Equatable, LocalizedError {
     case cannotReach
     /// The token is missing, expired or revoked.
     case signedOut
-    /// Signed in, but this login may not see that company or item.
+    /// Signed in, but this login may not see that company or item, or may not change it.
     case forbidden
     case server(status: Int, message: String?)
     case unreadableResponse
@@ -73,12 +73,21 @@ enum GSAMError: Error, Equatable, LocalizedError {
         case .signedOut:
             "Your GSAM sign-in has ended. Sign in again."
         case .forbidden:
-            "Your GSAM login cannot see this."
+            "Your role does not allow this. Ask an owner or admin."
         case let .server(status, message):
-            message.map { "GSAM said: \($0)" } ?? "GSAM answered with an error (\(status)). Try again."
+            ServerWords.say(message, status: status)
         case .unreadableResponse:
-            "GSAM sent an answer the app cannot read. Update the app or the server."
+            ServerWords.unreadable
         }
+    }
+
+    /// What stands in front of a server that is down or starting answers for it.
+    static let away = ServerWords.away
+
+    /// GSAM itself did not answer: no connection, or the server is away. Worth trying again as it is.
+    var isNoAnswer: Bool {
+        if case let .server(status, _) = self { return Self.away.contains(status) }
+        return self == .cannotReach
     }
 }
 
@@ -90,17 +99,23 @@ final class InFlightGETs: @unchecked Sendable {
     private let lock = NSLock()
     private var answers: [String: (task: Answer, waiters: Int)] = [:]
 
+    /// An answer landed and was saved after the caller looked for it.
+    struct AlreadySaved: Error {}
+
     /// `landed` runs once, before the answer stops being shared: what it saves
     /// is there for the next caller, with no moment in between to ask again.
-    func send(_ request: URLRequest, via transport: HTTPTransport, landed: (@Sendable (Data, URLResponse) -> Void)? = nil) async throws -> (Data, URLResponse) {
+    /// `isSaved` is asked just before a new request starts, for a caller that
+    /// looked before the answer landed and got here after.
+    func send(_ request: URLRequest, via transport: HTTPTransport, isSaved: (@Sendable () -> Bool)? = nil, landed: (@Sendable (Data, URLResponse) -> Void)? = nil) async throws -> (Data, URLResponse) {
         guard request.httpMethod == "GET", let key = request.url?.absoluteString else {
             return try await transport.send(request)
         }
-        let task: Answer = lock.withLock {
+        let task: Answer = try lock.withLock {
             if let shared = answers[key] {
                 answers[key]?.waiters += 1
                 return shared.task
             }
+            if isSaved?() == true { throw AlreadySaved() }
             let task = Task {
                 let answer = try await transport.send(request)
                 landed?(answer.0, answer.1)
@@ -159,6 +174,21 @@ final class AgentsStore: @unchecked Sendable {
 
 /// Talks to the GSAM API. Holds no state except the address, the token,
 /// the GETs on their way and the session's agents.
+/// The leads chosen since sign-in, by company. The session's list of companies was read before that.
+final class ChosenLeads: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ids: [String: String] = [:]
+
+    func choose(_ agentId: String, companyId: String) { lock.withLock { ids[companyId] = agentId } }
+
+    func applied(to company: Company) -> Company {
+        guard let id = lock.withLock({ ids[company.id] }) else { return company }
+        var company = company
+        company.defaultChatAgentId = id
+        return company
+    }
+}
+
 struct GSAMClient: Sendable {
     let baseURL: URL
     let token: String?
@@ -167,6 +197,7 @@ struct GSAMClient: Sendable {
     let cache: ResponseCache?
     let inFlight = InFlightGETs()
     let agentsStore: AgentsStore
+    let leads = ChosenLeads()
     /// Task titles for chats and link cards that name a task.
     let taskTitles: TaskTitles
     /// The clock screens judge freshness by (`Freshness`); tests stop it.
@@ -223,6 +254,7 @@ struct GSAMClient: Sendable {
     func companies() async throws -> [Company] {
         let companies: [Company] = try await send("GET", "/api/companies", query: ["scope": "accessible"])
         taskTitles.know(companies)
+        await Faces.shared.keep(companies.map { ($0.id, $0.name, CompanyLogo.picture($0.logoUrl)) })
         return companies
     }
 
@@ -238,9 +270,18 @@ struct GSAMClient: Sendable {
 
     func agents(companyId: String) async throws -> [Agent] {
         if let fresh = agentsStore.fresh(companyId) { return fresh }
-        let agents: [Agent] = try await send("GET", "/api/companies/\(companyId)/agents", landed: { [agentsStore] in agentsStore.keep($0, for: companyId) })
+        // A saved list is not fresh, so it stays out of the store.
+        if SavedAnswers.only { return try await send("GET", "/api/companies/\(companyId)/agents") }
+        let agents: [Agent]
+        do {
+            agents = try await send("GET", "/api/companies/\(companyId)/agents", isSaved: { [agentsStore] in agentsStore.fresh(companyId) != nil },
+                                    landed: { [agentsStore] in agentsStore.keep($0, for: companyId) })
+        } catch is InFlightGETs.AlreadySaved {
+            return try await self.agents(companyId: companyId)
+        }
         // Again for an answer saved from before, when the server is out of reach.
         agentsStore.keep(agents, for: companyId)
+        await Faces.shared.keep(agents.map { ($0.id, $0.name, $0.avatarPath) })
         return agents
     }
 
@@ -321,7 +362,27 @@ struct GSAMClient: Sendable {
         let _: Ignored = try await send(request.method, path, rawBody: data)
     }
 
+    /// Tasks put off with Not now, the soonest back first.
+    func putOffTasks(companyId: String) async throws -> [TaskItem] {
+        try await send("GET", "/api/companies/\(companyId)/tabled-issues")
+    }
+
     // MARK: Writes
+
+    /// Pauses a task: no agent works on it until the day given, or until a person brings it back.
+    func putOff(taskId: String, until day: Date?) async throws -> TaskItem {
+        try await send("POST", "/api/issues/\(taskId)/table", body: day.map { ["returnAt": $0.formatted(.iso8601)] } ?? [:])
+    }
+
+    /// Puts a paused task back where it was, and wakes its agent.
+    func bringBack(taskId: String) async throws -> TaskItem {
+        do {
+            return try await send("POST", "/api/issues/\(taskId)/bring-back")
+        } catch GSAMError.server(status: 409, _) {
+            // Back already: its day came, or someone else was quicker.
+            return try await task(id: taskId)
+        }
+    }
 
     /// Creates a task in one company, as the signed-in user. The server
     /// answers with the existing task (`deduplicated`) when an open task with
@@ -341,21 +402,23 @@ struct GSAMClient: Sendable {
         try await send("POST", "/api/agents/\(id)/resume")
     }
 
-    /// Who new chats open with. Servers without the setting answer 404.
-    func defaultChatAgent(companyId: String) async throws {
-        let _: Ignored = try await send("GET", "/api/companies/\(companyId)/default-chat-agent")
-    }
-
-    /// Makes an agent the company's lead (its default chat agent).
-    func setDefaultChatAgent(companyId: String, agentId: String) async throws {
-        let _: Ignored = try await send("PATCH", "/api/companies/\(companyId)", body: ["defaultChatAgentId": agentId])
+    /// Makes an agent the company's lead (its default chat agent), on every screen from here on.
+    func makeLead(_ agentId: String, companyId: String) async throws {
+        do {
+            // Servers before the setting (PR 1524) have no such route.
+            let _: Ignored = try await send("GET", "/api/companies/\(companyId)/default-chat-agent")
+            let _: Ignored = try await send("PATCH", "/api/companies/\(companyId)", body: ["defaultChatAgentId": agentId])
+        } catch GSAMError.server(status: 404, _) {
+            throw LeadChangeError.serverTooOld
+        }
+        leads.choose(agentId, companyId: companyId)
     }
 
     // MARK: Tasks
 
     /// One page of a company's tasks, most recently updated first (the
     /// website's Tasks list, compact rows).
-    func tasks(companyId: String, statuses: [String], mine: Bool = false, limit: Int = 100) async throws -> [TaskItem] {
+    func tasks(companyId: String, statuses: [String], mine: Bool = false, due: Bool = false, limit: Int = 100) async throws -> [TaskItem] {
         var query = [
             "view": "compact",
             "status": statuses.joined(separator: ","),
@@ -364,9 +427,22 @@ struct GSAMClient: Sendable {
             "limit": String(limit),
         ]
         if mine { query["assigneeUserId"] = "me" }
-        let tasks: [TaskItem] = try await send("GET", "/api/companies/\(companyId)/issues", query: query)
+        // Any date at all: the list has no order by date, so the phone sorts them.
+        // As many as it gives: what is long late is also long untouched, and would be cut off first.
+        if due { (query["dueBefore"], query["limit"]) = ("9999-12-31", "1000") }
+        var tasks: [TaskItem] = try await send("GET", "/api/companies/\(companyId)/issues", query: query)
+        // A server that does not know the filter sends every task.
+        if due { tasks.removeAll { $0.dueDate == nil } }
         taskTitles.keep(tasks)
         return tasks
+    }
+
+    /// The reader's unread tasks. The server only says so on a list asked for as unread, so other lists are
+    /// marked from this one. A mark only decorates a row: a failure leaves it off.
+    func unreadTaskIds(companyId: String) async -> Set<String> {
+        let query = ["view": "compact", "unreadForUserId": "me", "sortField": "updated", "sortDir": "desc", "limit": "200"]
+        let unread: [TaskItem]? = try? await send("GET", "/api/companies/\(companyId)/issues", query: query)
+        return Set((unread ?? []).filter { $0.isUnreadForMe == true }.map(\.id))
     }
 
     func task(id: String) async throws -> TaskItem {
@@ -401,8 +477,10 @@ struct GSAMClient: Sendable {
 
     /// A link to open a GSAM page (an `href` from the API) in the browser.
     func webURL(for href: String?) -> URL? {
-        guard let href else { return nil }
-        return URL(string: href, relativeTo: baseURL)?.absoluteURL
+        guard let href, let url = URL(string: href, relativeTo: baseURL)?.absoluteURL,
+              // The sample company has no website, so nothing in it can be shared or opened there.
+              url.host() != SampleCompany.address.host() else { return nil }
+        return url
     }
 
     // MARK: Transport
@@ -422,18 +500,31 @@ struct GSAMClient: Sendable {
         rawBody: Data? = nil,
         contentType: String = "application/json",
         timeout: TimeInterval = 20,
+        isSaved: (@Sendable () -> Bool)? = nil,
         landed: (@Sendable (Response) -> Void)? = nil
     ) async throws -> Response {
         var request = try makeRequest(method, path, query: query, body: body, rawBody: rawBody, contentType: contentType)
         request.timeoutInterval = timeout
+        let cache = ResponseCache.caches(method: method, path: path, query: query) ? cache : nil
+        if SavedAnswers.only {
+            guard let url = request.url, let saved = cache?.answer(for: url),
+                  let value = try? Self.decode(Response.self, from: saved.data) else { throw CancellationError() }
+            return value
+        }
         // A write may change an agent (pause, rename, a new lead): ask afresh.
         if method != "GET" { agentsStore.clear() }
         defer { if method != "GET" { agentsStore.clear() } }
-        let cache = ResponseCache.caches(method: method, path: path) ? cache : nil
+        // The last good answer, if saved, for when the server gives none.
+        func lastGood(serverIsAway: Bool) async -> Response? {
+            guard let url = request.url, let saved = cache?.answer(for: url),
+                  let value = try? Self.decode(Response.self, from: saved.data) else { return nil }
+            await OfflineStatus.shared.servedSaved(from: saved.savedAt, serverIsAway: serverIsAway)
+            return value
+        }
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await inFlight.send(request, via: transport, landed: landed.map { landed in
+            (data, response) = try await inFlight.send(request, via: transport, isSaved: isSaved, landed: landed.map { landed in
                 { data, response in
                     guard let http = response as? HTTPURLResponse, (try? Self.check(http, data: data)) != nil,
                           let value = try? Self.decode(Response.self, from: data) else { return }
@@ -442,21 +533,36 @@ struct GSAMClient: Sendable {
             })
         } catch is CancellationError {
             throw CancellationError()
+        } catch let saved as InFlightGETs.AlreadySaved {
+            throw saved
         } catch {
-            // No answer at all (not a 401/403/404): show the last good one, if saved.
-            if let url = request.url, let saved = cache?.answer(for: url),
-               let value = try? Self.decode(Response.self, from: saved.data) {
-                await OfflineStatus.shared.servedSaved(from: saved.savedAt)
-                return value
-            }
+            // No answer at all (not a 401/403/404).
+            await watchForReturn()
+            if let value = await lastGood(serverIsAway: false) { return value }
             throw GSAMError.cannotReach
         }
         guard let http = response as? HTTPURLResponse else { throw GSAMError.unreadableResponse }
-        if self.cache != nil { await OfflineStatus.shared.reachedServer() }
+        if GSAMError.away.contains(http.statusCode) {
+            await watchForReturn()
+            if let value = await lastGood(serverIsAway: true) { return value }
+        } else if self.cache != nil {
+            await OfflineStatus.shared.reachedServer()
+        }
+        if [403, 404].contains(http.statusCode), let url = request.url { cache?.forget(url) }
         try Self.check(http, data: data)
         let value = try Self.decode(Response.self, from: data)
         if let url = request.url { cache?.store(data, for: url) }
         return value
+    }
+
+    /// Has `OfflineStatus` ask until GSAM answers again, without the sign-in. Only for the app itself, which has saved answers.
+    private func watchForReturn() async {
+        guard cache != nil else { return }
+        let request = URLRequest(url: baseURL.appending(path: "api/health"), timeoutInterval: 10)
+        await OfflineStatus.shared.noAnswer { [transport] in
+            guard let (_, response) = try? await transport.send(request), let http = response as? HTTPURLResponse else { return false }
+            return !GSAMError.away.contains(http.statusCode)
+        }
     }
 
     private static func decode<Response: Decodable>(_ type: Response.Type, from data: Data) throws -> Response {
@@ -485,7 +591,7 @@ struct GSAMClient: Sendable {
         case 401:
             throw GSAMError.signedOut
         case 403:
-            // A live release asks for the password in a browser: say so, not "cannot see this".
+            // A live release asks for the password in a browser: say so, not "your role".
             // The same for the money and operator rules, whose reason says what to do.
             if let body = try? JSONDecoder().decode(ErrorBody.self, from: data), let code = body.code, explainedRefusals.contains(code) {
                 throw GSAMError.server(status: 403, message: body.error)

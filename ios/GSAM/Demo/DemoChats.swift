@@ -24,7 +24,7 @@ enum DemoChats {
     private static let people = """
     {"users":[
      {"principalId":"u1","status":"active","membershipRole":"owner","user":{"id":"u1","name":"John","email":"john@example.com","image":null}},
-     {"principalId":"u2","status":"active","membershipRole":"member","user":{"id":"u2","name":"Ben Carter","email":"ben@example.com","image":null}},
+     {"principalId":"u2","status":"active","membershipRole":"member","user":{"id":"u2","name":"Ben Carter","email":"ben@example.com","image":"/api/assets/ben/content"}},
      {"principalId":"u3","status":"active","membershipRole":"member","user":{"id":"u3","name":"Ama Mensah","email":"ama@example.com","image":null}},
      {"principalId":"u4","status":"active","membershipRole":"member","user":{"id":"u4","name":null,"email":"priya@example.com","image":null}},
      {"principalId":"u5","status":"suspended","membershipRole":null,"user":{"id":"u5","name":"Old board","email":null,"image":null}}

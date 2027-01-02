@@ -36,11 +36,16 @@ struct InboxTidyPolicy: Codable, Equatable, Sendable {
 }
 
 extension GSAMClient {
-    func profile() async throws -> UserProfile { try await send("GET", "/api/auth/profile") }
+    func profile() async throws -> UserProfile { await keepFace(try await send("GET", "/api/auth/profile")) }
+
+    private func keepFace(_ profile: UserProfile) async -> UserProfile {
+        await Faces.shared.keep([(profile.id, profile.name, profile.image)])
+        return profile
+    }
 
     /// The server replaces both, so the photo goes back with the name.
     func updateProfile(name: String, image: String?) async throws -> UserProfile {
-        try await change("PATCH", "/api/auth/profile", ["name": .string(name), "image": image.map(JSONValue.string) ?? .null])
+        await keepFace(try await change("PATCH", "/api/auth/profile", ["name": .string(name), "image": image.map(JSONValue.string) ?? .null]))
     }
 
     func setProfilePhoto(_ profile: UserProfile, companyId: String, _ photo: ChatUpload) async throws {
@@ -98,6 +103,8 @@ private struct ProfileForm: View {
     let reload: () async -> Void
     @State private var name: SettingsEditor<String>
     @State private var runner = SettingsRunner()
+    /// The gem the picker opens with.
+    @State private var gem: GemLook?
 
     init(client: GSAMClient, companyId: String?, profile: UserProfile, reload: @escaping () async -> Void) {
         self.client = client
@@ -113,15 +120,16 @@ private struct ProfileForm: View {
         SettingsSection {
             HStack(spacing: GS.Space.m) {
                 Avatar(name: profile.name ?? "?", imagePath: profile.image, size: 64)
-                    .accessibilityLabel(profile.image == nil ? "No photo" : "Your photo")
+                    .accessibilityLabel(profile.image == nil ? "No picture" : "Your picture")
                 if let companyId {
                     VStack(alignment: .leading, spacing: GS.Space.s) {
                         PhotoPickButton(title: profile.image == nil ? "Add a photo" : "Change photo", runner: runner) { photo in
                             try await client.setProfilePhoto(profile, companyId: companyId, photo)
                             await reload()
                         }
+                        Button { gem = .random(newer: true, not: nil) } label: { Text("Make a gem").multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }
                         if profile.image != nil {
-                            SettingsActionButton(title: "Remove photo", runner: runner, role: .destructive, question: "Remove your photo?") {
+                            SettingsActionButton(title: "Remove picture", runner: runner, role: .destructive, question: "Remove your picture?") {
                                 _ = try await client.updateProfile(name: profile.name ?? "", image: nil)
                                 await reload()
                             }
@@ -130,6 +138,22 @@ private struct ProfileForm: View {
                     .buttonStyle(.borderless)
                 }
             }
+            if companyId != nil {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: GS.Space.s) {
+                        ForEach(GemLook.readyMade, id: \.look) { ready in
+                            Button { gem = ready.look } label: {
+                                Avatar(name: ready.title, imagePath: ready.look.path, size: 56, ground: GemArt.ground(ready.look))
+                            }
+                            .accessibilityLabel("\(ready.title) gem")
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .contentMargins(.horizontal, GS.Space.l, for: .scrollContent)
+                .padding(.horizontal, -GS.Space.l)
+                .frame(height: 60)
+            }
             SettingsField(title: "Name", text: $name.draft)
                 .textContentType(.name)
             SettingsSaveRow(editor: name, valid: !trimmed.isEmpty && trimmed.count <= 120) { draft in
@@ -137,9 +161,19 @@ private struct ProfileForm: View {
                 await reload()
             }
         } footer: {
-            Text("Your name and photo show to your team and your agents.")
+            Text("Your name and picture show to your team and your agents.")
         }
         .settingsErrors(runner)
+        .sheet(item: $gem) { start in
+            if let companyId {
+                // The phone draws it and keeps it as a photo, so it can be any gem on any server.
+                LookSheet(name: profile.name ?? "You", title: "Your gem", start: start, knowsNewer: true, isPerson: true) { look, _ in
+                    guard let gem = GemArt.portrait(look)?.jpegData(compressionQuality: 0.9) else { throw GSAMError.unreadableResponse }
+                    try await client.setProfilePhoto(profile, companyId: companyId, ChatUpload(data: gem, filename: "gem.jpg", contentType: "image/jpeg"))
+                    await reload()
+                }
+            }
+        }
 
         SettingsSection {
             LabeledContent("Email", value: profile.email ?? "—")

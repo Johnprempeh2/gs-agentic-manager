@@ -19,15 +19,29 @@ import Testing
 
     @Test func sectionsPutJohnsWorkFirst() {
         #expect(TodaySection.order == [
-            .header, .firstRun, .hero, .decideNext, .pickUp, .briefing, .team, .tasks, .meetings, .intelligence, .week, .alerts,
+            .header, .firstRun, .hero, .decideNext, .plan, .pickUp, .year, .briefing, .away, .stuck, .team, .tasks, .meetings, .deals, .goals, .intelligence, .week, .alerts,
             .unread, .workspace, .spend,
         ])
+    }
+
+    @Test func planNoticeSaysOnlyWhatTheDeskDoesNot() throws {
+        let now = Date(timeIntervalSince1970: 1_798_156_800) // 25 December 2026
+        func notice(_ json: String) throws -> PlanNotice? { PlanNotice.of(try JSONDecoder().decode(BillingView.self, from: Data(json.utf8)), now: now) }
+        #expect(try notice(#"{"account":null,"status":null,"invoices":[]}"#) == nil)
+        #expect(try notice(#"{"status":{"state":"active","renewsOn":"2027-01-01"},"invoices":[{"status":"paid"}],"usage":{"usedPercent":120}}"#) == nil)
+        #expect(try notice(#"{"status":{"state":"cancel_pending","accessEndsOn":"2027-03-31"}}"#) == nil)
+        #expect(try notice(#"{"status":{"state":"cancel_pending","accessEndsOn":"2027-01-10"}}"#)?.title == "Your plan ends on \(BillingSettingsView.day("2027-01-10"))")
+        #expect(try notice(#"{"status":{"state":"ended","accessEndsOn":"2026-12-01"},"invoices":[{"status":"overdue"}]}"#)?.title == "Your plan has ended")
+        let one = try notice(#"{"status":{"state":"active"},"invoices":[{"reference":"A-1","amountCents":120000,"currency":"GBP","status":"overdue"}]}"#)
+        #expect(one?.title == "An invoice is overdue")
+        #expect(one?.detail.hasPrefix("A-1 · ") == true)
+        #expect(try notice(#"{"invoices":[{"reference":"A-1","status":"overdue"},{"reference":"A-2","status":"overdue"}]}"#)?.detail == "A-1, A-2")
     }
 
     /// Team, tasks and meetings share one card when they sit together, in any order.
     @Test func groupedRowsShareOneCardWhenAdjacent() {
         #expect(TodaySection.blocks(TodaySection.order) == [
-            [.header], [.firstRun], [.hero], [.decideNext], [.pickUp], [.briefing], [.team, .tasks, .meetings, .intelligence],
+            [.header], [.firstRun], [.hero], [.decideNext], [.plan], [.pickUp], [.year], [.briefing], [.away, .stuck, .team, .tasks, .meetings, .deals, .goals, .intelligence],
             [.week], [.alerts], [.unread], [.workspace], [.spend],
         ])
         #expect(TodaySection.blocks([.meetings, .hero, .tasks, .team]) == [[.meetings], [.hero], [.tasks, .team]])
@@ -54,6 +68,18 @@ import Testing
         #expect(TeamToday.summary(working: 0, moved: 0, blocked: 0) == "No agents working")
         #expect(TeamToday.summary(working: 2, moved: 0, blocked: 4) == "2 agents working · 4 blocked")
         #expect(TeamToday.summary(working: 0, moved: 5, blocked: 0) == "No agents working · 5 tasks moved today")
+    }
+
+    @Test func whoNeedsHelpIsNamedAndComesFirst() {
+        #expect(TeamToday.stuckLine([]) == nil)
+        #expect(TeamToday.stuckLine(["Ridge"])?.title == "Ridge needs help")
+        #expect(TeamToday.stuckLine(["Ridge", "Mica"])?.title == "2 agents need help")
+        #expect(TeamToday.stuckLine(["Ridge", "Mica"])?.detail == "Ridge and Mica")
+        let company = Company(id: "c", name: "C", issuePrefix: "C")
+        let rows = [("Ada", "idle"), ("Mica", "running"), ("Ridge", "error")].map { name, status in
+            AgentRow(company: company, agent: Agent(id: name, name: name, title: nil, role: nil, status: status, reportsTo: nil), tasks: [], isLead: false)
+        }
+        #expect(TeamToday.ordered(rows).map(\.agent.name) == ["Ridge", "Mica", "Ada"])
     }
 
     @Test func movedTodayCountsTodaysUpdatesOnly() async {

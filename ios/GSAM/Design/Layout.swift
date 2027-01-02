@@ -43,13 +43,15 @@ struct GSSectionHeader: View {
     let title: String
     var count: Int?
     var symbol: String?
+    var onCard: Bool
     var actionTitle: String?
     var action: (() -> Void)?
 
-    init(_ title: String, count: Int? = nil, symbol: String? = nil, actionTitle: String? = nil, action: (() -> Void)? = nil) {
+    init(_ title: String, count: Int? = nil, symbol: String? = nil, onCard: Bool = false, actionTitle: String? = nil, action: (() -> Void)? = nil) {
         self.title = title
         self.count = count
         self.symbol = symbol
+        self.onCard = onCard
         self.actionTitle = actionTitle
         self.action = action
     }
@@ -70,6 +72,7 @@ struct GSSectionHeader: View {
             .textCase(nil)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
+            .gsOffLines(!onCard)
             Spacer(minLength: 0)
             if let actionTitle, let action {
                 Button(action: action) {
@@ -83,6 +86,35 @@ struct GSSectionHeader: View {
                 .buttonStyle(.plain)
             }
         }
+    }
+}
+
+// MARK: Words as a button
+
+/// A button that is only words: the finger-sized room around them answers too.
+/// A `.frame` set on the button from outside only looks that big.
+struct GSTapButtonStyle: PrimitiveButtonStyle {
+    var inset: CGFloat = 0
+    var minWidth: CGFloat?
+    var maxWidth: CGFloat?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button(role: configuration.role, action: configuration.trigger) {
+            configuration.label
+                .padding(.horizontal, inset)
+                .padding(.vertical, typeSize.isAccessibilitySize ? GS.Space.s : 0)
+                .frame(minWidth: minWidth, maxWidth: maxWidth, minHeight: GS.Size.control)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+    }
+}
+
+extension PrimitiveButtonStyle where Self == GSTapButtonStyle {
+    static var gsTap: Self { .init() }
+    static func gsTap(inset: CGFloat = 0, minWidth: CGFloat? = nil, maxWidth: CGFloat? = nil) -> Self {
+        .init(inset: inset, minWidth: minWidth, maxWidth: maxWidth)
     }
 }
 
@@ -111,6 +143,48 @@ struct GSGroupedCard<Content: View>: View {
                 .gsClearCard()
             }
         }
+    }
+}
+
+// MARK: Undo
+
+/// "Approved: Release v2 to live" with Undo, at the bottom of the screen for a few seconds.
+struct GSUndoBar: View {
+    let symbol: String
+    var tint = GS.primary
+    let text: String
+    var bottomPadding: CGFloat = 8
+    let undo: () -> Void
+
+    /// How long the way back stays: longer for somebody who has to find it by ear.
+    static var seconds: Double { UIAccessibility.isVoiceOverRunning ? 20 : 6 }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            // Hidden: a tick reads as "Selected".
+            Image(systemName: symbol).foregroundStyle(tint).accessibilityHidden(true)
+            Text(text)
+                .font(GS.font(.subheadline, .semibold))
+                .foregroundStyle(GS.foreground)
+                .lineLimit(3)
+                .padding(.vertical, 8)
+            Spacer(minLength: 4)
+            Button("Undo", action: undo)
+                .font(GS.font(.subheadline, .bold))
+                .foregroundStyle(GS.primary)
+                .buttonStyle(.gsTap(minWidth: GS.Size.control))
+                .fixedSize()
+        }
+        // Larger, and neither the words nor "Undo" fit on a phone.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .padding(.horizontal, 16)
+        .gsGlass(cornerRadius: 24)
+        .padding(.horizontal, 16)
+        .padding(.bottom, bottomPadding)
+        .gsTransition(.move(edge: .bottom).combined(with: .opacity))
+        .accessibilityElement(children: .combine)
+        .accessibilityAction(named: "Undo", undo)
+        .onChange(of: text, initial: true) { AccessibilityNotification.Announcement(text).post() }
     }
 }
 
@@ -242,6 +316,19 @@ struct GSPicker<Value: Hashable>: View {
 
 // MARK: Screen scaffold
 
+/// The icon right beside its words. In a List, iOS gives a Label a wide icon column.
+/// `iconWidth` lines up the words of labels under each other.
+struct CompactLabelStyle: LabelStyle {
+    var iconWidth: CGFloat?
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: GS.Space.xs) {
+            configuration.icon.frame(minWidth: iconWidth)
+            configuration.title
+        }
+    }
+}
+
 extension View {
     /// The header every tab root shares: the large title (and an optional
     /// subtitle), the Greatstone mark top left (Settings), at most two
@@ -272,6 +359,48 @@ extension View {
     /// inside any bottom `safeAreaInset`, so the fade sits above the bar.
     /// `page` is the colour behind the content, when it is not the usual one.
     func gsScrollEdgeFade(page: Color = GS.background) -> some View { modifier(ScrollEdgeFade(page: page)) }
+
+    /// For a page whose header already says its name: the bar repeats the name
+    /// only once that header has scrolled away.
+    func gsTitleAfterScroll(_ title: String, past: CGFloat) -> some View { modifier(TitleAfterScroll(title: title, past: past)) }
+
+    /// The page colour and background with a light at the top, from the very top of the
+    /// screen: a glow that starts under the bar shows a hard line there.
+    func gsTopGlow(height: CGFloat) -> some View {
+        background {
+            GS.background.overlay(alignment: .top) {
+                AuroraBackground()
+                    .frame(height: height)
+                    .mask(LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .center, endPoint: .bottom))
+            }
+            .overlay { Backdrop(strength: 0.45) }
+            .ignoresSafeArea()
+        }
+    }
+}
+
+private struct TitleAfterScroll: ViewModifier {
+    let title: String
+    let past: CGFloat
+    @State private var isShown = false
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > past } action: { _, isPast in
+                withAnimation(.easeInOut(duration: 0.2)) { isShown = isPast }
+            }
+            // Still the page's name for Back buttons.
+            .navigationTitle(title)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text(title)
+                        .font(GS.font(.headline, .bold))
+                        .lineLimit(1)
+                        .opacity(isShown ? 1 : 0)
+                        .accessibilityHidden(!isShown)
+                }
+            }
+    }
 }
 
 /// The scroll view's bottom safe area is exactly what sits over it (the
@@ -335,7 +464,7 @@ private struct GSScreen<Trailing: View, Controls: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         controlRow(content)
-            .background(GS.background)
+            .gsTopGlow(height: 420)
             .navigationTitle(title)
             // With a pinned row under it, the title keeps one size on the
             // bar's own row. A large title that collapses changes the row's
@@ -360,6 +489,9 @@ private struct GSScreen<Trailing: View, Controls: View>: ViewModifier {
         } else {
             let row = controls
                 .padding(.horizontal, GS.Space.margin)
+                // On iPad, line the row up with readable-width content below it.
+                .frame(maxWidth: Adaptive.readableWidth)
+                .frame(maxWidth: .infinity)
                 .padding(.top, GS.Space.xs)
                 .padding(.bottom, GS.Space.s)
             #if compiler(>=6.2)

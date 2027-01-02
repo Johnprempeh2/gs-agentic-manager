@@ -24,22 +24,39 @@ final class ClientsModel {
     private(set) var moreProblem: String?
     /// "" for all. Set before `load()`.
     var status: String
-    var search = ""
+    /// Typing looks through every status; without words it is the list as it was.
+    var search = "" {
+        didSet {
+            guard oldValue.isEmpty != search.isEmpty else { return }
+            if search.isEmpty { status = listed } else { (listed, status) = (status, "") }
+        }
+    }
 
     @ObservationIgnored let session: Session
     @ObservationIgnored let companies: [Company]
     @ObservationIgnored let pageSize: Int
     @ObservationIgnored private let onSessionEnded: @MainActor () -> Void
+    /// Whether a search also finds archived clients; the server refuses one on a deal.
+    @ObservationIgnored private let findsArchived: Bool
     /// What the rows were asked for, so a slower, older answer is dropped.
     @ObservationIgnored private var generation = 0
+    /// The search or the status leaves nothing: a row under the filters says so (`GSNoMatch`).
+    var noMatch: Bool {
+        guard case .loaded = state else { return false }
+        return !isOff && sections.isEmpty && !(search.isEmpty && status.isEmpty)
+    }
+
+    /// The status picked before a search.
+    @ObservationIgnored private var listed = ""
     /// The first load opens on Clients; with none, it shows everything instead.
     @ObservationIgnored private var opened = false
 
-    init(session: Session, companies: [Company]? = nil, status: String = "client", pageSize: Int = 50, onSessionEnded: @escaping @MainActor () -> Void = {}) {
+    init(session: Session, companies: [Company]? = nil, status: String = "client", pageSize: Int = 50, findsArchived: Bool = true, onSessionEnded: @escaping @MainActor () -> Void = {}) {
         self.session = session
         self.companies = companies ?? session.companies
         self.status = status
         self.pageSize = pageSize
+        self.findsArchived = findsArchived
         self.onSessionEnded = onSessionEnded
     }
 
@@ -53,16 +70,17 @@ final class ClientsModel {
     /// The first page for the current status and search. The old rows stay
     /// on screen until the new ones land.
     func load() async {
+        await SavedAnswers.first(if: state == .loading) { await load() }
         generation += 1
         let asked = generation
         if case .failed = state { state = .loading }
-        let (client, status, query, size) = (session.client, status, search.trimmingCharacters(in: .whitespaces), pageSize)
+        let (client, status, query, size, archived) = (session.client, status, search.trimmingCharacters(in: .whitespaces), pageSize, findsArchived)
         do {
             let results = try await withThrowingTaskGroup(of: (Int, Section?).self) { group in
                 for (index, company) in companies.enumerated() {
                     group.addTask {
                         do {
-                            let page = try await client.wsOrganisationPage(companyId: company.id, status: status, search: query, limit: size)
+                            let page = try await client.wsOrganisationPage(companyId: company.id, status: status, search: query, archived: archived, limit: size)
                             return (index, Section(company: company, items: page.items, nextCursor: page.nextCursor))
                         } catch let error as GSAMError where error.isFeatureOff {
                             return (index, nil)
@@ -103,7 +121,8 @@ final class ClientsModel {
         let (asked, section) = (generation, sections[index])
         do {
             let page = try await session.client.wsOrganisationPage(
-                companyId: section.company.id, status: status, search: search.trimmingCharacters(in: .whitespaces), limit: pageSize, cursor: section.nextCursor
+                companyId: section.company.id, status: status, search: search.trimmingCharacters(in: .whitespaces), archived: findsArchived,
+                limit: pageSize, cursor: section.nextCursor
             )
             guard asked == generation, case var .loaded(all) = state else { return }
             let known = Set(all[index].items.map(\.id))
@@ -123,7 +142,7 @@ final class ClientsModel {
     private func loadCounts(search: String, asked: Int) async {
         var total: [String: Int] = [:]
         for company in companies {
-            guard let counts = try? await session.client.wsOrganisationCounts(companyId: company.id, search: search) else {
+            guard let counts = try? await session.client.wsOrganisationCounts(companyId: company.id, search: search, archived: findsArchived) else {
                 if asked == generation { counts = nil }
                 return
             }
@@ -141,9 +160,9 @@ extension GSAMClient {
 
     /// One page by name. A server from before paging refuses `limit` (400);
     /// it is asked again without, and its whole filtered answer is the page.
-    func wsOrganisationPage(companyId: String, status: String, search: String, limit: Int, cursor: String? = nil) async throws -> OrganisationPage {
+    func wsOrganisationPage(companyId: String, status: String, search: String, archived: Bool = true, limit: Int, cursor: String? = nil) async throws -> OrganisationPage {
         let path = "/api/companies/\(companyId)/organisations"
-        let filters = ["status": status, "q": search].filter { !$0.value.isEmpty }
+        let filters = Self.finding(search, archived: archived).merging(["status": status].filter { !$0.value.isEmpty }) { $1 }
         var paged = filters
         paged["limit"] = String(limit)
         paged["cursor"] = cursor
@@ -155,8 +174,13 @@ extension GSAMClient {
         }
     }
 
-    func wsOrganisationCounts(companyId: String, search: String) async throws -> [String: Int] {
-        try await send("GET", "/api/companies/\(companyId)/organisations/counts", query: search.isEmpty ? [:] : ["q": search])
+    func wsOrganisationCounts(companyId: String, search: String, archived: Bool = true) async throws -> [String: Int] {
+        try await send("GET", "/api/companies/\(companyId)/organisations/counts", query: Self.finding(search, archived: archived))
+    }
+
+    /// A search looks through archived clients too: that is how one is found again.
+    private static func finding(_ search: String, archived: Bool) -> [String: String] {
+        search.isEmpty ? [:] : archived ? ["q": search, "includeArchived": "true"] : ["q": search]
     }
 
     /// Only the clients with a deal in this pipeline, for its cards.

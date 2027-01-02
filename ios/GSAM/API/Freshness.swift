@@ -37,11 +37,19 @@ protocol FreshLoading: AnyObject {
     var freshness: Freshness { get set }
     /// What `load()` asks for now; a different one always loads.
     var freshnessKey: String { get }
+    /// Whether the first load shows the saved answers while the server is asked.
+    /// Its `load()` must leave the screen alone on a `CancellationError`.
+    var opensFromSaved: Bool { get }
     func load() async
 }
 
 extension FreshLoading {
     var freshnessKey: String { "" }
+    var opensFromSaved: Bool { false }
+
+    /// A page was opened from this one that can change the answer: coming back asks again, however soon.
+    /// (`appLink(push: true)` clears its link as it opens, so "the link is gone" says nothing about coming back.)
+    func expire() { freshness.loadedAt = .distantPast }
 
     /// `load()`, unless the last one is still fresh or one is on its way
     /// (the Ask bar and Today both load Messages as Today opens).
@@ -49,7 +57,14 @@ extension FreshLoading {
         let key = freshnessKey
         if let pending = freshness.pending, pending.key == key { return await pending.task.value }
         guard !freshness.isFresh(for: key) else { return }
-        let task = Task { await load() }
+        let first = freshness.loadedAt == nil || freshness.key != key
+        let task = Task {
+            if first, opensFromSaved {
+                await SavedAnswers.read { await load() }
+                freshness.loadedAt = nil
+            }
+            await load()
+        }
         freshness.pending = (key, task)
         await task.value
         if freshness.pending?.task == task { freshness.pending = nil }

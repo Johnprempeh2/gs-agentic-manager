@@ -25,12 +25,18 @@ struct CompanyDetail: Decodable, Equatable, Sendable {
 
 extension GSAMClient {
     func companyDetail(id: String) async throws -> CompanyDetail {
-        try await send("GET", "/api/companies/\(id)")
+        await shown(try await send("GET", "/api/companies/\(id)"))
+    }
+
+    /// Its name and logo, as just read or saved, everywhere the app shows them.
+    private func shown(_ company: CompanyDetail) async -> CompanyDetail {
+        await Faces.shared.keep([(company.id, company.name, CompanyLogo.picture(company.logoUrl))])
+        return company
     }
 
     /// Any of the fields the website's company page saves.
     func updateCompany(id: String, _ fields: [String: JSONValue]) async throws -> CompanyDetail {
-        try await change("PATCH", "/api/companies/\(id)", fields)
+        await shown(try await change("PATCH", "/api/companies/\(id)", fields))
     }
 
     /// The company's monthly budget, through the budget endpoint so the
@@ -142,12 +148,13 @@ private struct CompanyForm: View {
 
     var body: some View {
         SettingsSection {
-            HStack(spacing: GS.Space.m) {
-                Avatar(name: company.name, imagePath: company.logoUrl, size: 56)
+            VStack(alignment: .leading, spacing: GS.Space.m) {
+                CompanyLogo(id: company.id, name: company.name, height: 56)
+                    .accessibilityElement(children: .ignore)
                     .accessibilityLabel(company.logoUrl == nil ? "No logo" : "Company logo")
                 if canManage {
-                    VStack(alignment: .leading, spacing: GS.Space.s) {
-                        PhotoPickButton(title: company.logoUrl == nil ? "Add a logo" : "Change the logo", runner: runner) { image in
+                    GSAdaptiveStack(spacing: GS.Space.l) {
+                        PhotoPickButton(title: company.logoUrl == nil ? "Add a logo" : "Change the logo", runner: runner, prepare: { .logo($0) }) { image in
                             try await client.setCompanyLogo(id: company.id, image)
                             await reload()
                         }
@@ -161,6 +168,7 @@ private struct CompanyForm: View {
                     .buttonStyle(.borderless)
                 }
             }
+            .padding(.vertical, GS.Space.xs)
             if canManage {
                 SettingsField(title: "Name", text: $details.draft.name)
                 SettingsField(title: "Description", text: $details.draft.description, prompt: "What the company does", lines: 2...6)
@@ -185,6 +193,12 @@ private struct CompanyForm: View {
         }
         .settingsErrors(runner)
 
+        // The sample company has a name and a logo, and no rules of its own.
+        if !SampleCompany.isOpen { rules }
+    }
+
+    @ViewBuilder
+    private var rules: some View {
         SettingsSection {
             SettingsSwitch(title: "Board approves new hires", isOn: company.requireBoardApprovalForNewAgents ?? false, runner: runner) { on in
                 _ = try await client.updateCompany(id: company.id, ["requireBoardApprovalForNewAgents": .bool(on)])
@@ -341,12 +355,13 @@ private struct CompanyStopSections: View {
 struct PhotoPickButton: View {
     let title: String
     let runner: SettingsRunner
+    var prepare: (Data) -> ChatUpload? = { .photo($0, name: "image") }
     let work: (ChatUpload) async throws -> Void
     @State private var picked: PhotosPickerItem?
 
     var body: some View {
         PhotosPicker(selection: $picked, matching: .images) {
-            Text(title).frame(maxWidth: .infinity, alignment: .leading)
+            Text(title).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
         }
         .disabled(runner.busy)
         .onChange(of: picked) { _, item in
@@ -354,12 +369,69 @@ struct PhotoPickButton: View {
             picked = nil
             Task {
                 await runner.run(title) {
-                    guard let data = try await item.loadTransferable(type: Data.self), let photo = ChatUpload.photo(data, name: "image") else {
+                    guard let data = try await item.loadTransferable(type: Data.self), let photo = prepare(data) else {
                         throw GSAMError.server(status: 0, message: "That photo could not be read. Choose another.")
                     }
                     try await work(photo)
                 }
             }
         }
+    }
+}
+
+/// Who leads the team: the agent that new chats, Ask, the widgets and Siri go to.
+struct LeadSettingsView: View {
+    let context: SettingsContext
+    @State private var runner = SettingsRunner()
+
+    var body: some View {
+        SettingsScroll {
+            if let client = context.client, let companyId = context.companyId {
+                SettingsLoad {
+                    async let agents = client.agents(companyId: companyId)
+                    // Read again: this page may have changed it a moment ago.
+                    async let companies = client.companies()
+                    let team = try await agents.filter { $0.status != "terminated" }
+                    return (team, team.lead(preferring: try await companies.first { $0.id == companyId }?.defaultChatAgentId)?.id)
+                } content: { loaded, reload in
+                    let (team, lead) = loaded
+                    SettingsSection {
+                        ForEach(team) { agent in row(agent, isLead: agent.id == lead, client: client, companyId: companyId, reload: reload) }
+                    } footer: {
+                        Text(context.canManage ? "New chats, Ask, the widgets and Siri go to your lead. It shares the work out to the others." : "Only an owner or admin can change the lead.")
+                    }
+                }
+            }
+        }
+        .settingsErrors(runner)
+        .settingsPage("Default lead")
+        .sensoryFeedback(.selection, trigger: runner.busy) { was, _ in was }
+    }
+
+    private func row(_ agent: Agent, isLead: Bool, client: GSAMClient, companyId: String, reload: @escaping () async -> Void) -> some View {
+        Button {
+            Task {
+                guard await runner.run("Change the lead", { try await client.makeLead(agent.id, companyId: companyId) }) else { return }
+                NotificationRouter.shared.teamChanged += 1
+                await reload()
+            }
+        } label: {
+            HStack(spacing: GS.Space.m) {
+                Avatar(name: agent.name, imagePath: agent.avatarPath, size: 40, live: agent.isWorking).settingsPicture(width: 40).accessibilityHidden(true)
+                // A paused agent, or one still to be approved, cannot answer.
+                SettingsFact(title: agent.name, detail: FirstRun.canWork(agent) ? agent.title : [agent.title, "Can't lead while it is paused or waiting for approval"].compactMap(\.self).joined(separator: " · "))
+                Spacer(minLength: 0)
+                Image(systemName: isLead ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(isLead ? GS.primary : GS.mutedForeground)
+                    .contentTransition(.symbolEffect(.replace))
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .foregroundStyle(GS.foreground)
+        .disabled(!context.canManage || runner.busy || !FirstRun.canWork(agent))
+        .allowsHitTesting(!isLead)
+        .accessibilityAddTraits(isLead ? .isSelected : [])
     }
 }

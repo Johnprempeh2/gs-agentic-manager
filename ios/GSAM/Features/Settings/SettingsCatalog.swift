@@ -2,8 +2,8 @@ import Foundation
 
 /// Where a settings row goes inside the app.
 enum SettingsRoute: Hashable {
-    case profile, personalKeys, notifications, appearance, problems, whatsNew
-    case company, stopCompany, exportCompany, importCompany, deleteCompany, members, member(String), invites, secrets, integrations
+    case profile, personalKeys, notifications, appearance, shareLook, widgets, siri, anotherDevice, problems, whatsNew
+    case company, lead, stopCompany, exportCompany, importCompany, deleteCompany, members, member(String), invites, secrets, integrations
     case skills, skill(String), skillText(String, String, editable: Bool)
     case agents, agentSetup(String), agentInstructions(String), agentFile(String, String, editable: Bool), hire
     case budgets, costs, billing
@@ -21,7 +21,7 @@ enum SettingsRoute: Hashable {
 
 /// Things a row does instead of opening a page.
 enum SettingsAction: Hashable {
-    case reportProblem, tour, defaultLead, openWebsite
+    case reportProblem, tour, openWebsite
 }
 
 /// One setting, searchable. The groups and rows of Settings come from this
@@ -89,10 +89,12 @@ struct SettingsItem: Identifiable, Hashable {
 enum SettingsCatalog {
     /// The rows this person sees in this company, in screen order.
     static func visible(
-        _ items: [SettingsItem] = all, access: SettingsAccess, companyId: String?, hidden: Set<String> = []
+        _ items: [SettingsItem] = all, access: SettingsAccess, companyId: String?, hidden: Set<String> = [],
+        sample: Bool = SampleCompany.isOpen
     ) -> [SettingsItem] {
         items.filter { item in
             if let key = item.hiddenKey, hidden.contains(key) { return false }
+            if sample, !SampleCompany.settings.contains(item.id) { return false }
             switch item.needs {
             case .anyone: return true
             case .write: return companyId.map(access.canWrite) ?? false
@@ -112,15 +114,24 @@ enum SettingsCatalog {
     static let all: [SettingsItem] = [
         // You
         SettingsItem(id: "profile", group: .you, title: "Your profile", symbol: "person.crop.circle",
-                     keywords: ["name", "email", "account", "photo", "picture", "inbox tidy"], hiddenKey: "instance.profile", destination: .page(.profile)),
+                     keywords: ["name", "email", "account", "photo", "picture", "avatar", "icon", "gem", "inbox tidy"], hiddenKey: "instance.profile", destination: .page(.profile)),
         SettingsItem(id: "personalKeys", group: .you, title: "Your keys", symbol: "person.badge.key",
                      subtitle: "Keys agents use when they work for you",
                      keywords: ["secrets", "my secrets", "tokens", "api key", "credentials", "personal", "password"], needs: .write, destination: .page(.personalKeys)),
         SettingsItem(id: "notifications", group: .you, title: "Notifications", symbol: "bell.badge",
-                     keywords: ["alerts", "push", "quiet hours", "pause", "summary", "morning", "evening", "briefing", "lock screen", "live activity", "badge", "decision alerts"],
+                     keywords: ["alerts", "push", "quiet hours", "focus", "do not disturb", "filter", "pause", "summary", "morning", "evening", "briefing", "lock screen", "live activity", "badge", "decision alerts"],
                      destination: .page(.notifications)),
-        SettingsItem(id: "appearance", group: .you, title: "Appearance", symbol: "circle.lefthalf.filled",
-                     keywords: ["theme", "dark", "light", "system", "meetings", "today", "calendar"], destination: .page(.appearance)),
+        SettingsItem(id: "appearance", group: .you, title: "Theme and background", symbol: "paintpalette",
+                     keywords: ["appearance", "colour", "color", "black", "off-white", "dark mode", "light mode", "system", "wallpaper", "waves", "tide", "motion", "app icon", "logo", "brand", "share", "team", "meetings", "today", "calendar"], destination: .page(.appearance)),
+        SettingsItem(id: "widgets", group: .you, title: "Widgets", symbol: "square.grid.2x2",
+                     subtitle: "For your Home Screen, Lock Screen and Control Centre",
+                     keywords: ["home screen", "lock screen", "control center", "control centre", "add", "customise", "customize"], destination: .page(.widgets)),
+        SettingsItem(id: "siri", group: .you, title: "Siri", symbol: "waveform.circle",
+                     subtitle: "What you can say to GSAM",
+                     keywords: ["hey siri", "shortcuts", "hands-free", "action button", "phrases", "speak", "car", "headphones"], destination: .page(.siri)),
+        SettingsItem(id: "anotherDevice", group: .you, title: "Another device", symbol: "qrcode",
+                     subtitle: "A code that fills in your GSAM address",
+                     keywords: ["qr", "scan", "new phone", "second phone", "colleague", "server address", "share", "device"], destination: .page(.anotherDevice)),
         SettingsItem(id: "report", group: .you, title: "Report a problem", symbol: "ladybug",
                      keywords: ["bug", "feedback", "screenshot", "help"], destination: .action(.reportProblem)),
         SettingsItem(id: "shake", group: .you, title: "Shake to report", symbol: "iphone.gen3.radiowaves.left.and.right",
@@ -135,7 +146,7 @@ enum SettingsCatalog {
                      subtitle: "Name, logo, working hours, hiring approval",
                      keywords: ["organisation", "organization", "rename", "approval", "hire", "logo", "working hours", "timezone", "colour"], destination: .page(.company)),
         SettingsItem(id: "lead", group: .company, title: "Default lead", symbol: "star.circle",
-                     keywords: ["lead agent", "chat", "ceo", "default chat agent"], needs: .manager, destination: .action(.defaultLead)),
+                     keywords: ["lead agent", "chat", "ceo", "default chat agent"], needs: .manager, destination: .page(.lead)),
         SettingsItem(id: "members", group: .company, title: "Members and roles", symbol: "person.2",
                      keywords: ["people", "team", "users", "permissions", "access", "owner", "admin", "viewer", "join requests"],
                      needs: .manager, hiddenKey: "company.members", destination: .page(.members)),
@@ -179,7 +190,7 @@ enum SettingsCatalog {
         // Connectors
         SettingsItem(id: "connectors", group: .connectors, title: "Connectors", symbol: "app.connected.to.app.below.fill",
                      subtitle: "Apps your agents use",
-                     keywords: ["apps", "connections", "integrations", "oauth", "api key", "gmail", "slack", "notion", "github", "microsoft", "reconnect", "tools"],
+                     keywords: ["apps", "connections", "integrations", "oauth", "api key", "gmail", "slack", "notion", "github", "microsoft", "outlook", "google", "reconnect", "tools"],
                      destination: .page(.connectors)),
         SettingsItem(id: "addConnector", group: .connectors, title: "Add a connector", symbol: "plus.app",
                      keywords: ["connect", "new app", "catalog", "install"], needs: .write, destination: .page(.connectorCatalog)),
@@ -194,7 +205,7 @@ enum SettingsCatalog {
         SettingsItem(id: "costs", group: .budgets, title: "Costs", symbol: "chart.bar.doc.horizontal",
                      keywords: ["usage", "tokens", "by agent", "by model"], destination: .page(.costs)),
         SettingsItem(id: "billing", group: .budgets, title: "Plan and billing", symbol: "creditcard",
-                     keywords: ["invoice", "plan", "subscription", "payment"], destination: .page(.billing)),
+                     keywords: ["invoice", "plan", "subscription", "payment", "upgrade", "cancel", "price", "renew"], destination: .page(.billing)),
 
         // Security
         SettingsItem(id: "security", group: .security, title: "Sign-in and devices", symbol: "lock.shield",

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -16,8 +17,14 @@ enum DeepLink: Equatable, Sendable {
     case project(String)
     /// Today, playing "Your briefing".
     case briefing
+    /// Today, with Intelligence open.
+    case intelligence
     /// Tasks, with New task open.
     case newTask
+    /// Messages, with New message open.
+    case newMessage
+    /// Search, over the page that is open.
+    case search
     /// Today, playing the "Your week" recap.
     case week
     /// Decisions, opened on one card.
@@ -41,7 +48,10 @@ enum DeepLink: Equatable, Sendable {
             let id = url.pathComponents.first { $0 != "/" }
             self = id.map { .project($0) } ?? .projects
         case "briefing": self = .briefing
+        case "intelligence": self = .intelligence
         case "new-task": self = .newTask
+        case "new-message": self = .newMessage
+        case "search": self = .search
         case "week": self = .week
         case "decision":
             let id = url.pathComponents.first { $0 != "/" }
@@ -55,8 +65,8 @@ enum DeepLink: Equatable, Sendable {
         case "chat":
             let id = url.pathComponents.first { $0 != "/" }
             self = id.map { .chat($0) } ?? .messages
-        // `gsam://settings/<section>`: AppLink opens the settings screen.
-        case "settings": self = .open(url.absoluteString)
+        // `gsam://settings/<section>` and `gsam://page/<name>`: AppLink opens the screen.
+        case "settings", "page": self = .open(url.absoluteString)
         default: self = .today
         }
     }
@@ -71,7 +81,10 @@ enum DeepLink: Equatable, Sendable {
         case .projects: URL(string: "gsam://projects")!
         case .today: URL(string: "gsam://today")!
         case .briefing: URL(string: "gsam://briefing")!
+        case .intelligence: URL(string: "gsam://intelligence")!
         case .newTask: URL(string: "gsam://new-task")!
+        case .newMessage: URL(string: "gsam://new-message")!
+        case .search: URL(string: "gsam://search")!
         case .week: URL(string: "gsam://week")!
         case let .project(id):
             URL(string: "gsam://projects/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")")!
@@ -162,6 +175,8 @@ struct WCard: Decodable, Sendable {
     let id: String
     var kind: String? = nil
     var title: String
+    /// What is asked. Widgets show this beside a button that decides in one tap.
+    var decision: String? = nil
     let severity: String
     let recommendation: Recommendation?
     let waiting: Ref?
@@ -169,6 +184,21 @@ struct WCard: Decodable, Sendable {
     let atDesk: AnyJSON?
     var items: [Item]? = nil
     var task: AnyJSON? = nil
+
+    /// The widget gallery's decision, so it shows the buttons it promises.
+    static let sample = try? JSONDecoder().decode(WCard.self, from: Data("""
+        {"id":"sample","kind":"approval","title":"Send the spring newsletter","decision":"May Mica send it to all clients today?","severity":"low",
+         "recommendation":{"text":"Copy and links are checked.","actionId":"approve"},
+         "actions":[{"id":"approve","label":"Approve","type":"request","requests":[{"method":"POST","path":"/"}]},
+                    {"id":"not_now","label":"Not now","type":"request","requests":[{"method":"POST","path":"/"}]}]}
+        """.utf8))
+
+    /// What is asked, where the card's title does not say it already (DecisionCard.ask).
+    var ask: String? {
+        guard let decision, !decision.isEmpty, decision != title else { return nil }
+        let plain = try? AttributedString(markdown: decision, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+        return LockText.oneLine(plain.map { String($0.characters) } ?? decision, limit: 200)
+    }
 
     /// A review card: Review opens the app, as DecisionCard.opensReview.
     var opensReview: Bool {
@@ -203,7 +233,8 @@ struct WCard: Decodable, Sendable {
     /// The yes a widget may send in one tap: a plain request with nothing to
     /// type that the app would not confirm first. Questions and reviews open the app.
     var widgetOneTap: Action? {
-        guard !isQuestion, !opensReview, !needsConfirmation, let pick = primary, pick.isPlainRequest else { return nil }
+        // A question too long for the widget's four lines opens the app: no yes to half a sentence.
+        guard !isQuestion, !opensReview, !needsConfirmation, (ask?.count ?? 0) <= 120, let pick = primary, pick.isPlainRequest else { return nil }
         return pick
     }
 
@@ -240,7 +271,8 @@ struct WFeed: Decodable, Sendable {
         cards = try decoder.container(keyedBy: CodingKeys.self).decode([WCard].self, forKey: .cards).map { card in
             guard case let .object(task) = card.task, case let .string(number) = task["identifier"], case let .string(name) = task["title"] else { return card }
             var card = card
-            card.title = card.title.namingTask(number: number, title: name)
+            card.title = card.title.namingTask(number: number, title: name).withoutReference(like: number)
+            card.decision = card.decision?.namingTask(number: number, title: name)
             return card
         }
     }
@@ -253,6 +285,15 @@ extension String {
     func namingTask(number: String?, title: String?) -> String {
         guard let number, let start = title?.prefix(12), !start.isEmpty else { return self }
         return replacingOccurrences(of: "\(number) \(start)", with: String(start))
+    }
+
+    /// A title in a list without the short note of other tasks' numbers agents put at its end:
+    /// "Fix the header (from GRE-9)". The task's own page shows the title as it was written.
+    func withoutReference(like number: String?) -> String {
+        guard contains("("), let number, let dash = number.lastIndex(of: "-") else { return self }
+        let task = NSRegularExpression.escapedPattern(for: String(number[...dash])) + #"\d+\b"#
+        let short = replacingOccurrences(of: #"\s*\([^()]{0,30}\b"# + task + #"[^()]{0,30}(?:\)|…)\s*$"#, with: "", options: .regularExpression)
+        return short.isEmpty ? self : short
     }
 }
 
@@ -296,6 +337,111 @@ extension WidgetActionRunner {
               let feed = try? JSONDecoder().decode(WFeed.self, from: data)
         else { return nil }
         return feed.cards.first { $0.id == cardId }
+    }
+}
+
+extension Error {
+    /// GSAM no longer knows this login: a widget then asks for a sign-in, and does not say it "can't reach" GSAM.
+    var isSignedOut: Bool { (self as? URLError)?.code == .userAuthenticationRequired }
+}
+
+/// The last answers, kept on this device so a Home Screen widget still has its numbers while
+/// GSAM cannot be reached. Gone when nobody is signed in, or when somebody else is.
+enum WidgetKept {
+    static let hours = 12.0
+    static let folder = URL.cachesDirectory.appending(path: "widget-answers")
+
+    /// What one widget's load used. Once GSAM could not be reached, the rest of it does not wait again.
+    actor Load {
+        private(set) var oldest: Date?
+        private(set) var isOffline = false
+        func use(_ date: Date) { oldest = min(oldest ?? date, date) }
+        func goOffline() { isOffline = true }
+    }
+
+    @TaskLocal static var load: Load?
+
+    /// Runs a widget's load. The date says how old its oldest kept answer is; nil when all of it is fresh.
+    static func loading<Value: Sendable>(token: String?, in folder: URL = folder, _ work: @Sendable () async -> Value) async -> (Value, Date?) {
+        let mine = token.map(name)
+        for other in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        where other.lastPathComponent != mine {
+            try? FileManager.default.removeItem(at: other)
+        }
+        let load = Load()
+        let value = await $load.withValue(load) { await work() }
+        return (value, await load.oldest)
+    }
+
+    /// The answer to a widget's request, or the kept one when GSAM does not answer.
+    static func answer(_ path: String, query: [String: String] = [:], _ credential: WidgetCredential, in folder: URL = folder,
+                       now: Date = Date(), send: WidgetActionRunner.Send = { try await URLSession.shared.data(for: $0) }) async throws -> Data {
+        var url = credential.server.appending(path: path)
+        if !query.isEmpty { url.append(queryItems: query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }) }
+        return try await answer(url, credential, in: folder, now: now, send: send)
+    }
+
+    static func answer(_ url: URL, _ credential: WidgetCredential, in folder: URL = folder,
+                       now: Date = Date(), send: WidgetActionRunner.Send = { try await URLSession.shared.data(for: $0) }) async throws -> Data {
+        let mine = folder.appending(path: name(credential.token))
+        let file = mine.appending(path: name(url.absoluteString))
+        var failure = URLError(.notConnectedToInternet)
+        if await load?.isOffline != true {
+            do {
+                var request = URLRequest(url: url, timeoutInterval: 15)
+                request.setValue("Bearer \(credential.token)", forHTTPHeaderField: "Authorization")
+                let (data, response) = try await send(request)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                // An older server, or a login that may not see it. Kept too, as nothing: without a
+                // connection the company that does not offer it is passed over just the same.
+                let refused = [403, 404].contains(status)
+                if status == 200 || refused, load != nil {
+                    try? FileManager.default.createDirectory(at: mine, withIntermediateDirectories: true)
+                    try? (refused ? Data() : data).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                }
+                if status == 200 { return data }
+                if refused { throw URLError(.resourceUnavailable) }
+                if status == 401 {
+                    try? FileManager.default.removeItem(at: mine)
+                    throw URLError(.userAuthenticationRequired)
+                }
+                failure = URLError(.badServerResponse)
+            } catch let error as URLError {
+                if [.userAuthenticationRequired, .resourceUnavailable].contains(error.code) { throw error }
+                failure = error
+                await load?.goOffline()
+            }
+        }
+        guard let load, let kept = try? Data(contentsOf: file),
+              let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+              now.timeIntervalSince(date) < hours * 3600
+        else { throw failure }
+        if kept.isEmpty { throw URLError(.resourceUnavailable) }
+        await load.use(date)
+        return kept
+    }
+
+    private static func name(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// How the last press of a widget button went, so the next timeline can say so for a moment.
+enum WidgetPress {
+    private static let key = "widgetPress"
+
+    /// A failure stays longer: there is more to read.
+    static func shows(_ worked: Bool) -> TimeInterval { worked ? 4 : 10 }
+
+    static func mark(worked: Bool, at date: Date = Date(), in store: UserDefaults = .standard) {
+        store.set(["worked": worked, "at": date], forKey: key)
+    }
+
+    /// Nil unless a button was pressed just now. Ask before loading: a slow answer must not use up the moment.
+    static func recent(now: Date = Date(), in store: UserDefaults = .standard) -> Bool? {
+        guard let press = store.dictionary(forKey: key), let at = press["at"] as? Date,
+              (0 ..< 10).contains(now.timeIntervalSince(at)) else { return nil }
+        return press["worked"] as? Bool
     }
 }
 
@@ -356,6 +502,9 @@ struct WAgent: Decodable, Sendable {
     /// The gem at widget size, as the app asks for it.
     var avatarPath: String? {
         guard let avatarUrl, var parts = URLComponents(string: avatarUrl) else { return nil }
+        // As in the app: a paused agent's gem sleeps, a stuck one looks worried, a busy one concentrates. The server draws these.
+        let poses = ["paused": "sleepy", "error": "confused", "running": "working"]
+        if let pose = poses[status ?? ""] { parts.path = parts.path.replacing(".rest.png", with: ".\(pose).png") }
         parts.queryItems = [URLQueryItem(name: "size", value: "96"), URLQueryItem(name: "scale", value: "2")]
         return parts.string
     }
@@ -411,9 +560,10 @@ struct WTask: Decodable, Sendable {
 }
 
 extension WAgent {
-    /// "Working on …", "Working", "Paused" or "Idle".
+    /// "Working on …", "Working", "Paused", "Needs help" or "Idle".
     func statusLine(task: WTask?) -> String {
         if isPaused { return "Paused" }
+        if status == "error" { return "Needs help" }
         if isWorking { return task.map { "Working on \($0.title)" } ?? "Working" }
         return "Idle"
     }
@@ -445,6 +595,18 @@ enum SharedKeychain {
         var result: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
         return result as? Data
+    }
+}
+
+/// Small pictures for the Lock Screen activity, which cannot load any: by agent
+/// id, the lead's under "lead". The app keeps them beside the sign-in and
+/// removes them on sign out.
+enum WorkerFaces {
+    static let service = "com.greatstone.gsam.faces"
+    static let lead = "lead"
+
+    static func read() -> [String: Data] {
+        SharedKeychain.read(service).flatMap { try? JSONDecoder().decode([String: Data].self, from: $0) } ?? [:]
     }
 }
 
@@ -514,5 +676,27 @@ enum ProjectsWidgetState: Equatable, Sendable {
     /// Read on the device: the timeline provider's one source.
     static func load() -> ProjectsWidgetState {
         make(signedIn: WidgetCredential.read() != nil, snapshot: ProjectsSnapshot.read())
+    }
+}
+
+/// One day's Intelligence report in the list: the app's and the News widget's.
+struct IntelReportSummary: Decodable, Equatable, Sendable {
+    let reportDate: String
+    let kind: String
+    var status: String?
+    var headline: String?
+
+    /// The newest day's headline, the pulse's first; nil when that day is before `day`.
+    static func headline(_ reports: [IntelReportSummary], since day: String = "") -> String? {
+        let live = reports.filter { $0.status != "draft" }
+        guard let latest = live.map(\.reportDate).max(), latest >= day else { return nil }
+        let today = live.filter { $0.reportDate == latest && $0.headline != nil }
+        return (today.first { $0.kind == "daily_pulse" } ?? today.first)?.headline
+    }
+
+    /// Yesterday as the reports write it (2026-12-24), by this phone's calendar.
+    static func yesterday(_ now: Date = .now) -> String {
+        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: now.addingTimeInterval(-86400))
+        return String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
     }
 }
