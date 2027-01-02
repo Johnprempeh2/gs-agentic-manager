@@ -376,6 +376,21 @@ export function classifyClaudeTerminalSessionFailure(
 const CLAUDE_TRANSIENT_COMPACTION_ABORT_RE =
   /\b(?:aborted|cancel(?:led|ed)|interrupted|connection|network|timeout|econnreset|overloaded|rate[- ]?limit|too many requests|429|502|503|504|529|service unavailable|temporarily unavailable|try again)\b/i;
 
+// Newer ACPX runtimes tag model text with a message id; status banners such as
+// "Compacting..." carry none. Returns the banner text, or null for anything
+// the agent wrote itself.
+function readClaudeCompactionStatus(
+  event: Parameters<AcpxCompactionLoopGuard["observeEvent"]>[0],
+): string | null {
+  if (event.type !== "text_delta" || event.stream === "thought") return null;
+  const messageId = (event as { messageId?: unknown }).messageId;
+  if (typeof messageId === "string" && messageId) return null;
+  const text = event.text.trim();
+  return text === "Compacting..." || text === "Compacting completed." || text.startsWith("Compacting failed")
+    ? text
+    : null;
+}
+
 // Claude Code can loop on "Compacting..." without freeing context when a
 // 200K-context session is full. Trip after two compactions with no progress
 // between them, or on a non-transient "Compacting failed", so the engine can
@@ -391,12 +406,8 @@ export function createClaudeAcpCompactionLoopGuard(): AcpxCompactionLoopGuard {
         return null;
       }
       if (event.type !== "text_delta" || event.stream === "thought") return null;
-      // Newer ACPX runtimes tag model text with a message id; status banners
-      // such as "Compacting..." carry none.
-      const rawMessageId = (event as { messageId?: unknown }).messageId;
-      const messageId = typeof rawMessageId === "string" && rawMessageId ? rawMessageId : null;
-      const trimmed = event.text.trim();
-      if (!messageId && trimmed === "Compacting...") {
+      const status = readClaudeCompactionStatus(event);
+      if (status === "Compacting...") {
         if (compactionInFlight) return null;
         compactionInFlight = true;
         compactionsWithoutProgress += 1;
@@ -410,13 +421,13 @@ export function createClaudeAcpCompactionLoopGuard(): AcpxCompactionLoopGuard {
         }
         return null;
       }
-      if (!messageId && trimmed === "Compacting completed.") {
+      if (status === "Compacting completed.") {
         compactionInFlight = false;
         return null;
       }
-      if (!messageId && trimmed.startsWith("Compacting failed")) {
+      if (status !== null) {
         compactionInFlight = false;
-        const detail = trimmed.slice("Compacting failed".length).replace(/^[:.]\s*/, "");
+        const detail = status.slice("Compacting failed".length).replace(/^[:.]\s*/, "");
         if (CLAUDE_TRANSIENT_COMPACTION_ABORT_RE.test(detail)) {
           compactionsWithoutProgress = Math.max(0, compactionsWithoutProgress - 1);
           return null;
@@ -428,13 +439,14 @@ export function createClaudeAcpCompactionLoopGuard(): AcpxCompactionLoopGuard {
             + "The session has been reset so the next run continues fresh.",
         };
       }
-      if (trimmed.length > 0) {
+      if (event.text.trim().length > 0) {
         compactionInFlight = false;
         compactionsWithoutProgress = 0;
       }
       return null;
     },
     isExhaustedFailureMessage: isClaudeContextWindowExhaustedText,
+    isCompactionStatus: (event) => readClaudeCompactionStatus(event) !== null,
   };
 }
 
