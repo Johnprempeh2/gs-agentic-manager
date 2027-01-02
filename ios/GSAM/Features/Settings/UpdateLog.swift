@@ -64,6 +64,14 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 260...260, date: "2027-01-02", headline: "Hats for the whole team",
+              changes: [
+                  "Dress the team has Hats: party hats for everybody, a different one each, or none. Before, you gave them out one agent at a time.",
+                  "Turn New gems off there to change only the hats or the faces. Everybody keeps the gem they have.",
+                  "Team view opens with everybody's name when your team is small. The names of its groups keep off the agents' heads, hats and raised hands.",
+                  "An agent's new look shows at once on the Agents page when you opened it from Search or a link. Before, that page kept the old looks until you opened it again.",
+              ],
+              tags: [.team, .fixes], tryIt: .open("gsam://page/agents")),
         Build(builds: 259...259, date: "2027-01-02", headline: "Obsidian and Opal gems, now solid",
               changes: [
                   "Obsidian is black volcanic glass now: dark and polished, with your gem's colour glowing in its edges.",

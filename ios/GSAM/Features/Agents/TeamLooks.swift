@@ -2,10 +2,15 @@ import SwiftUI
 
 /// New gems for the whole team at once.
 struct TeamLooks: Hashable {
+    /// Off keeps the gem each has, for only a new hat or face.
+    var newGems = true
     /// One for everybody; nil mixes them.
     var style: GemLook.Style?
     var allColours = false
     var newFaces = true
+    var clothes = Clothes.asNow
+
+    enum Clothes: Hashable { case asNow, mixed, all(GemLook.Wear?) }
 
     /// Who it dresses: a photo stays.
     static func team(_ rows: [AgentRow], companyId: String) -> [AgentRow] {
@@ -19,17 +24,28 @@ struct TeamLooks: Hashable {
         let shapes = (newer ? GemLook.Shape.allCases : GemLook.Shape.first).shuffled()
         let palettes = GemLook.palettes.filter { allColours || $0.isBrand }.shuffled()
         let styles = style.map { [$0] } ?? (newer ? GemLook.Style.allCases : GemLook.Style.first).shuffled()
-        let faces = GemLook.surprises.shuffled()
+        let faces = GemLook.surprises.shuffled(), wardrobe = GemLook.Wear.allCases.shuffled()
         var lap = shapes.count
         while lap % palettes.count != 0 { lap += shapes.count }
         var looks: [String: GemLook] = [:]
         for (index, row) in team.enumerated() {
             let now = GemLook(picture: row.agent.avatarUrl), old = now?.front ?? .face(.smile)
-            looks[row.id] = GemLook(palette: palettes[(index + index / lap) % palettes.count].id, style: styles[index % styles.count], shape: shapes[index % shapes.count],
-                                    front: newFaces ? GemLook.front(instead: old, newer: newer, face: faces[index % faces.count]) : old, wears: now?.wears)
+            let wears = switch clothes {
+            case .asNow: now?.wears
+            case .mixed: wardrobe[index % wardrobe.count]
+            case let .all(one): one
+            }
+            let new = GemLook(palette: palettes[(index + index / lap) % palettes.count].id, style: styles[index % styles.count], shape: shapes[index % shapes.count])
+            var look = newGems ? new : now ?? new
+            look.front = newFaces ? GemLook.front(instead: old, newer: newer, face: faces[index % faces.count]) : old
+            look.wears = newer ? wears : nil
+            looks[row.id] = look
         }
         return looks
     }
+
+    /// Whether "Surprise me" has anything to deal again.
+    var surprises: Bool { newGems || newFaces || clothes == .mixed }
 }
 
 struct TeamLooksSheet: View {
@@ -108,7 +124,17 @@ struct TeamLooksSheet: View {
         .interactiveDismissDisabled(saving)
         .sensoryFeedback(.selection, trigger: looks)
         .sensoryFeedback(.success, trigger: saved) { _, now in now }
-        .task(id: Ask(companyId: companyId, choice: choice)) { shuffle() }
+        .onChange(of: Ask(companyId: companyId, choice: choice), initial: true) { old, now in
+            let shown = looks
+            shuffle()
+            // Another hat goes on the gems shown.
+            guard old.companyId == now.companyId, old.choice.clothes != now.choice.clothes else { return }
+            looks.merge(shown) { new, kept in
+                var kept = kept
+                kept.wears = new.wears
+                return kept
+            }
+        }
     }
 
     private var grid: some View {
@@ -116,6 +142,7 @@ struct TeamLooksSheet: View {
             ForEach(team) { row in
                 Menu {
                     Button("Another look", systemImage: "shuffle") { looks.merge(choice.looks(for: [row], newer: newer)) { $1 } }
+                        .disabled(!choice.surprises)
                     Button("The look it has now", systemImage: "arrow.uturn.backward") { looks[row.id] = worn[row.id] }
                 } label: {
                     VStack(spacing: GS.Space.s) {
@@ -135,19 +162,31 @@ struct TeamLooksSheet: View {
     @ViewBuilder private var options: some View {
         Button { shuffle() } label: { Label("Surprise me", systemImage: "shuffle").frame(maxWidth: .infinity) }
             .buttonStyle(GSPrimaryButtonStyle())
+            .disabled(!choice.surprises)
         SettingsSection {
             if companies.count > 1 {
                 SettingsPicker("Company", selection: $companyId) { ForEach(companies) { Text($0.name).tag($0.id) } }
             }
-            SettingsPicker("Style", selection: $choice.style) {
-                Text("Mixed").tag(GemLook.Style?.none)
-                ForEach(newer ? GemLook.Style.allCases : GemLook.Style.first, id: \.self) { Text($0.title).tag(GemLook.Style?.some($0)) }
+            if newer { Toggle("New gems", isOn: $choice.newGems) }
+            if choice.newGems {
+                SettingsPicker("Style", selection: $choice.style) {
+                    Text("Mixed").tag(GemLook.Style?.none)
+                    ForEach(newer ? GemLook.Style.allCases : GemLook.Style.first, id: \.self) { Text($0.title).tag(GemLook.Style?.some($0)) }
+                }
+                SettingsPicker("Colours", selection: $choice.allColours) {
+                    Text("Brand").tag(false)
+                    Text("All").tag(true)
+                }
             }
-            SettingsPicker("Colours", selection: $choice.allColours) {
-                Text("Brand").tag(false)
-                Text("All").tag(true)
+            if newer {
+                Toggle("New faces", isOn: $choice.newFaces)
+                SettingsPicker("Hats", selection: $choice.clothes) {
+                    Text("As they are").tag(TeamLooks.Clothes.asNow)
+                    Text("Mixed").tag(TeamLooks.Clothes.mixed)
+                    Text("None").tag(TeamLooks.Clothes.all(nil))
+                    ForEach(GemLook.Wear.allCases, id: \.self) { Text($0.title).tag(TeamLooks.Clothes.all($0)) }
+                }
             }
-            if newer { Toggle("New faces", isOn: $choice.newFaces) }
         } footer: {
             Text("Tap an agent to change only that one. A photo stays, and so does a symbol you chose.")
         }

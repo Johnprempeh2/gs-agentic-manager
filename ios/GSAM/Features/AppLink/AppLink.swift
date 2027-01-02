@@ -213,6 +213,8 @@ struct AppLinkView: View {
         .background(GS.background)
         // Once: this runs again when a page above closes, and loading again would send the page back to its top.
         .task { if state == .loading { await load() } }
+        // This page has its own copy of the team, so Home's does not bring it a new look.
+        .onChange(of: NotificationRouter.shared.teamChanged) { Task { await agents.load() } }
         // What these pages link to: a project's tasks and map, an agent's manager and reports, a goal's sub-goals.
         .projectRoutes(session: session, tasks: tasks, onSessionEnded: onSessionEnded)
         .navigationDestination(for: AgentRow.self) { row in
