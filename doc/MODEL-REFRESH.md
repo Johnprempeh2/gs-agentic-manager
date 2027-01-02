@@ -16,7 +16,10 @@ John asked for this on 29 December 2026.
 ## Steps
 
 1. **Codex.** On the PC run `node scripts/model-list-drift.mjs`. It lists models the Codex CLI offers that
-   the dropdown lacks. If the CLI looks old, say so in the report; do not update it yourself.
+   the dropdown lacks. An old CLI hides new models, so if the script warns that the CLI is not the latest, do not
+   update it yourself: install the latest one in a scratch folder (`npm install --prefix <scratch> @openai/codex@latest`),
+   run the script again with `CODEX_BIN=<scratch>/node_modules/.bin/codex`, and say so in the report.
+   Cross-check with https://developers.openai.com/codex/models.md, which also lists retired models.
 2. **Claude.** Read the model table at https://platform.claude.com/docs/en/about-claude/models/overview and
    compare it with `models` in `packages/adapters/claude-local/src/index.ts`. For each new ID, prove the
    installed Claude Code can run it: `claude -p --model <id> "Reply with the single word ok"`. If it cannot,

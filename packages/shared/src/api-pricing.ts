@@ -77,6 +77,11 @@ export const API_PRICE_TABLE: Record<string, ProviderPriceTable> = {
       "gpt-5.1-codex": openai(1.25, 0.125, 10),
       "gpt-5-mini": openai(0.25, 0.025, 2),
       "gpt-5-nano": openai(0.05, 0.005, 0.4),
+      // Checked 2027-01-02, standard tier, short context.
+      "gpt-6.3-astra": [price(8, 0.4, 40, LEGACY_EFFECTIVE_FROM, OPENAI_DEV_SOURCE)],
+      "gpt-6.2-sol": [price(2, 0.1, 10, LEGACY_EFFECTIVE_FROM, OPENAI_DEV_SOURCE)],
+      "gpt-6.2-astra": [price(8, 0.4, 40, LEGACY_EFFECTIVE_FROM, OPENAI_DEV_SOURCE)],
+      "gpt-6.1-terra": [price(1, 0.05, 5, LEGACY_EFFECTIVE_FROM, OPENAI_DEV_SOURCE)],
       "gpt-6-astra": [price(10, 1, 50, LEGACY_EFFECTIVE_FROM, OPENAI_DEV_SOURCE)],
       // Checked 2026-12-29, standard tier, short context.
       "gpt-6.1-sol": [price(2, 0.1, 10, LEGACY_EFFECTIVE_FROM, OPENAI_DEV_SOURCE)],
