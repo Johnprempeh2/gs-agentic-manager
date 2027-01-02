@@ -44,6 +44,7 @@ project. Projects stay open to everyone by default.
   (`server/src/realtime/live-event-project-filter.ts`). Hidden projects are
   re-read at most every 10 seconds, and an event that can't be checked is not
   sent.
+  An agent's own socket gets only the projects that agent works on.
 - Decisions list (`GET /companies/:id/decisions`) drops decisions that act on a
   task in a hidden project.
 - Work folder lists (`GET /companies/:id/execution-workspaces` and
