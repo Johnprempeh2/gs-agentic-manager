@@ -34,7 +34,7 @@ import { projectSafeChatPublicationText } from "./chat-publication-projection.js
 import { PhotonAnswerValidationError, nativePhotonInteraction, publishPhotonPrompt, photonResponseCommand, parsePhotonQuestionAnswer, type PhotonPromptReceipt, type PhotonInteractionBinding, type PhotonDraft } from "./photon/interactions.js";
 import { validateNativeQuestionResponseInput } from "./native-runtime/native-question-bridge.js";
 import type { AskUserQuestionsAnswer, AskUserQuestionsInteraction, IssueThreadInteraction } from "@greatstone/shared";
-import { PhotonCloudClient, PhotonError, photonFailure, photonSharedIdentity, photonSharedScope } from "./photon/cloud.js";
+import { PhotonCloudClient, PhotonError, photonFailure, photonFailureDetail, photonSharedIdentity, photonSharedScope } from "./photon/cloud.js";
 import { PhotonChatAdapter, photonThreadId, photonReplyReference } from "./photon/adapter.js";
 import { photonChannelConfigurationSchema, type PhotonChannelConfiguration } from "@greatstone/shared";
 import type { LiveEvent as PhotonEvent } from "@photon-ai/advanced-imessage";
@@ -348,6 +348,7 @@ import {
 } from "./chat-interaction-publications.js";
 import { chatProviderConversationUrl } from "./chat-provider-links.js";
 import { classifyChatPublicationError } from "./chat-publication-errors.js";
+import { raiseChatDeliveryFailureAlert } from "./chat-delivery-failure-alert.js";
 import {
   enqueueChatRunMilestones,
   safeMilestoneText,
@@ -36307,6 +36308,28 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
       );
   }
 
+  /** The publication is already settled, so an alert that fails is only logged. */
+  async function alertRepeatedDeliveryFailure(
+    publication: typeof chatPublications.$inferSelect,
+    reason: string,
+    error: unknown,
+  ) {
+    await raiseChatDeliveryFailureAlert(
+      db,
+      { heartbeat: options.heartbeat },
+      {
+        conversationId: publication.conversationId,
+        reason,
+        providerError: photonFailureDetail(error),
+      },
+    ).catch((alertError) => {
+      logger.error(
+        { publicationId: publication.id, error: redactError(alertError) },
+        "chat delivery failure alert could not be raised",
+      );
+    });
+  }
+
   async function finalizePublicationFailure(
     publication: typeof chatPublications.$inferSelect,
     error: unknown,
@@ -36577,10 +36600,13 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
           endpointId: publication.endpointId,
           publicationId: publication.id,
           error: failure,
+          providerError: photonFailureDetail(error),
           disposition: disposition.kind,
         },
         "chat publication failed",
       );
+      if (terminalRetry || !["retry", "resource_unavailable"].includes(disposition.kind))
+        await alertRepeatedDeliveryFailure(publication, failure, error);
     }
     return finalized;
   }
@@ -37017,6 +37043,12 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
         },
         "chat publication preparation failed",
       );
+      if (terminal)
+        await alertRepeatedDeliveryFailure(
+          publication,
+          "Publication payload could not be prepared for provider delivery",
+          error,
+        );
     }
     return result;
   }

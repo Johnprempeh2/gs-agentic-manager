@@ -414,6 +414,8 @@ export const ISSUE_ORIGIN_KINDS = [
   "looks_finished_review",
   // Decisions: the lead agent's list of agent-side stalls to recover before a person sees them. originId: the company id.
   "decision_stall_recovery",
+  // Chat channels: messages to a person fail one after the other (GRE-10746). originId: the chat conversation id.
+  "chat_delivery_failure",
   // Website: a release Pending for 30 minutes (GRE-2132, copy `alert.pending_long`). originId: the release id.
   "website_pending_long",
   // Project tree: an agent's "Place … in the project tree" housekeeping task. originId: the placed task id.
@@ -494,6 +496,7 @@ export const ROUTINE_ISSUE_ORIGIN_KINDS = [
   "memory_steward_grant_renewal",
   "looks_finished_review",
   "decision_stall_recovery",
+  "chat_delivery_failure",
   // A watch an agent set fired (ideas lab, 11 Dec 2026).
   "agent_watch",
   // A meeting brief or follow-up from a linked calendar (ideas lab, 11 Dec 2026).
