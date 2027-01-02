@@ -120,7 +120,7 @@ import Testing
 
         #expect(await !model.change(.pause(until: .now), for: [row]))
         #expect(model.row(id: "1")?.task.status == "in_review")
-        #expect(model.actionError?.hasPrefix("The task was not paused.") == true)
+        #expect(model.actionError?.hasPrefix("The pause was not saved.") == true)
 
         #expect(await model.change(.pause(until: nil), for: [row]))
         #expect(model.row(id: "1") == nil)
@@ -128,6 +128,13 @@ import Testing
 
         await model.undoMove()
         #expect(model.row(id: "1")?.task.status == "in_review")
+        // Undone after a look at Mine, an agent's task stays out of it.
+        #expect(await model.change(.status("done"), for: [row]))
+        model.filter = .mine
+        await model.undoMove()
+        #expect(model.row(id: "1") == nil)
+        model.filter = .active
+        await model.load()
         // The same from the task's own page.
         var paused = row
         paused.task.status = "backlog"
@@ -142,6 +149,41 @@ import Testing
             #expect(await !model.change(.pause(until: nil), for: [other]))
         }
         #expect(transport.sent.filter { $0.url?.path().hasSuffix("/table") == true }.count == 2)
+    }
+
+    @Test func pausedTasksAreAListOfTheirOwn() async throws {
+        let at = "2026-12-15T10:00:00.000Z"
+        func paused(_ id: String, _ until: String?) -> String {
+            String(Self.task(id, status: "backlog", at: at).dropLast()) + #","tabledAt":"\#(at)","tabledUntil":\#(until.map { "\"\($0)\"" } ?? "null")}"#
+        }
+        transport.on("GET /api/companies/c1/agents", json: TasksTests.agents)
+        transport.on("GET /api/companies/c1/tabled-issues", json: "[\(paused("1", nil)),\(paused("2", "2027-03-09T09:00:00.000Z")),\(paused("3", "2027-02-09T09:00:00.000Z"))]")
+        transport.on("POST /api/issues/3/bring-back", .init(status: 500, body: "{}"), .init(status: 409, body: #"{"error":"Issue is not tabled"}"#))
+        transport.on("GET /api/issues/3", json: Self.task("3", status: "in_review", at: at))
+        transport.on("POST /api/issues/3/table", json: paused("3", "2027-02-09T09:00:00.000Z"))
+        transport.on("POST /api/issues/1/table", json: paused("1", "2027-01-09T09:00:00.000Z"))
+        let model = TasksModel(session: session, defaults: defaults)
+        model.filter = .paused
+        await model.load()
+        // The soonest back first, and last what waits for a person.
+        #expect(model.visible.map(\.id) == ["3", "2", "1"])
+        let row = try #require(model.row(id: "3"))
+
+        #expect(await !model.change(.bringBack, for: [row]))
+        #expect(model.row(id: "3")?.task.isPaused == true && model.row(id: "3")?.task.tabledUntil == row.task.tabledUntil)
+        #expect(model.actionError?.hasPrefix("The task did not come back.") == true)
+
+        // Back already counts as done, and Undo pauses it until the same day.
+        #expect(await model.change(.bringBack, for: [row]))
+        #expect(model.visible.map(\.id) == ["2", "1"])
+        await model.undoMove()
+        #expect(model.visible.map(\.id) == ["3", "2", "1"])
+        #expect(model.row(id: "3")?.task.tabledUntil == row.task.tabledUntil)
+
+        // Another day moves it, and it keeps its place by day.
+        let last = try #require(model.row(id: "1"))
+        #expect(await model.change(.pause(until: Date(timeIntervalSince1970: 1_799_485_200)), for: [last]))
+        #expect(model.visible.map(\.id) == ["1", "3", "2"])
     }
 
     @Test func aFailedMoveSnapsTheCardBack() async throws {

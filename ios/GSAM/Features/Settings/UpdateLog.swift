@@ -64,6 +64,13 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 272...272, date: "2027-01-02", headline: "See what is paused",
+              changes: [
+                  "Tasks has a Paused filter: every paused task with the day it comes back, the soonest first.",
+                  "Swipe right on a paused task to bring it back, with Undo. Press and hold it to change the day.",
+                  "In Mine, a paused task says until when, where it only said Backlog before.",
+              ],
+              tags: [.tasks], tryIt: .tasks),
         Build(builds: 271...271, date: "2027-01-02", headline: "Pause any task until a day",
               changes: [
                   "A task's page has a Pause button: until tomorrow, for a week, until another day, or until you bring it back. No agent works on it until then. Before, only a decision could be put off.",
