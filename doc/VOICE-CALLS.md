@@ -87,6 +87,7 @@ Settings > Voice calls > Words to listen for holds the custom words and the lear
 
 ## Showing things and deciding approvals during a call
 
+- `latest_news`: the newest comments and document changes on a client or subject, each with its own date. Open tasks come first, then other open tasks and chats that name the subject, then closed tasks with the date they closed. A task's `updatedAt` is never given as the date of news, because a bulk change moves it.
 - `show_in_chat`: posts a message from the agent in its chat with the caller, while the call goes on. The message has a note, links and, if needed, an approval card. A link is a GSAM path from search results or an `https` address. The tool drops any other link. An executive agent sends an agent message, with a push notification and an optional Approve or Reject card. Any other agent posts in the caller's chat, without a card.
 - `decide_approval`: approves or rejects in the caller's name, with all the usual approval checks. The agent first reads back the approval and the decision and gets a clear yes. The tool refuses unless `confirmedByPerson` is true. If the answer is unclear, the agent shows the card instead. The decision note records that the decision was made by voice.
 

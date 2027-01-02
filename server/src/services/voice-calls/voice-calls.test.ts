@@ -86,6 +86,7 @@ describe("settings and prompt", () => {
     expect(prompt).toContain("hand_to_agent");
     expect(prompt).toContain("calm, confident chief of staff");
     expect(prompt).toMatch(/what they need to decide, what is waiting on them.*call waiting_on_me/);
+    expect(prompt).toMatch(/news on a client or subject, call latest_news first\. Say the date of each fact.*Never offer a closed task/);
     expect(prompt).not.toMatch(/[–—]/);
   });
 

@@ -121,6 +121,28 @@ function requestLogUrl(req: {
     : stripSecretBearingUrlParts(typeof req.url === "string" ? req.url : "");
 }
 
+const STACK_FRAME = /^ {4}at .*(?::\d+:\d+|<anonymous>)\)?$/;
+
+/**
+ * A failed database write on a memory route: drizzle puts every bound value,
+ * so the whole text, in the error's message, stack and `params`. Returns what
+ * may be logged instead, or null when the error is not one of these (GRE-10669).
+ */
+function failedMemoryQuery(
+  req: { method?: string; originalUrl?: unknown; url?: unknown },
+  error: unknown,
+): { message: string; stack: string; code?: string } | null {
+  const { message, stack, cause } = (error ?? {}) as { message?: unknown; stack?: unknown; cause?: { code?: unknown } };
+  if (typeof message !== "string" || !message.startsWith("Failed query:")) return null;
+  if (!isMemoryContentHttpRequest(req.method, requestClassificationUrl(req))) return null;
+  const frames = typeof stack === "string" ? stack.split("\n").filter((line) => STACK_FRAME.test(line)) : [];
+  return {
+    message: "Failed query",
+    stack: frames.join("\n"),
+    ...(typeof cause?.code === "string" ? { code: cause.code } : {}),
+  };
+}
+
 export function createHttpLogger(baseLogger: Logger) {
   return pinoHttp({
     logger: baseLogger,
@@ -201,6 +223,7 @@ export function createHttpLogger(baseLogger: Logger) {
       }
       const ctx = (res as any).__errorContext;
       const errMsg =
+        failedMemoryQuery(req, ctx?.error ?? err)?.message ||
         ctx?.error?.message ||
         err?.message ||
         (res as any).err?.message ||
@@ -213,6 +236,8 @@ export function createHttpLogger(baseLogger: Logger) {
       if (isAuthenticationHttpRequest(requestClassificationUrl(req))) {
         return { ...value, err: { type: "Error", message: "Authentication request failed" } };
       }
+      const memoryQuery = failedMemoryQuery(req, value.err);
+      if (memoryQuery) return { ...value, err: { type: "Error", ...memoryQuery } };
       return isPrivateWebhook(req)
         ? {
             ...value,
@@ -248,18 +273,18 @@ export function createHttpLogger(baseLogger: Logger) {
           requestClassificationUrl(req),
         );
         const toolCall = isPrivateToolCallHttpRequest(requestClassificationUrl(req));
+        const secretSensitiveRoute = isSecretSensitiveHttpRequest(
+          req.method,
+          requestClassificationUrl(req),
+        );
         if (ctx) {
-          const secretSensitiveRoute = isSecretSensitiveHttpRequest(
-            req.method,
-            requestClassificationUrl(req),
-          );
           return {
             // Provider SDK and validation errors sometimes echo the supplied
             // credential in their prose. Keep only a non-sensitive type marker
             // for setup routes; the status, route, and redacted body remain.
             errorContext: secretSensitiveRoute
               ? { name: "Error" }
-              : redactSensitive(ctx.error),
+              : failedMemoryQuery(req, ctx.error) ?? redactSensitive(ctx.error),
             reqBody: memoryContentRoute || toolCall
               ? "[REDACTED]"
               : redactSensitive(ctx.reqBody),
@@ -285,6 +310,10 @@ export function createHttpLogger(baseLogger: Logger) {
         }
         if ((req as any).route?.path) {
           props.routePath = (req as any).route.path;
+        }
+        const validationIssues = (res as any).__validationIssues;
+        if (validationIssues && !secretSensitiveRoute) {
+          props.validationIssues = validationIssues;
         }
         return props;
       }
