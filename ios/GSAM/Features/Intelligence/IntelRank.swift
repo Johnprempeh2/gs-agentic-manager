@@ -178,7 +178,7 @@ struct IntelRankView: View {
                 }
             } else if failed {
                 Text("The earlier scores did not load.").intelBody()
-                Button("Try again") { Task { await load() } }.buttonStyle(GSPrimaryButtonStyle())
+                TryAgainButton { await load() }.buttonStyle(GSPrimaryButtonStyle())
             } else {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 200)
             }

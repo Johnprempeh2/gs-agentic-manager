@@ -162,7 +162,11 @@ import Testing
         #expect(titles("dark clients").isEmpty, "every word has to be there")
         #expect(!titles("art").contains("Quick starts"), "only from the start of a word")
         #expect(titles("c").isEmpty, "one letter is too few")
-        #expect(titles("your").count <= 4)
+        #expect(titles("yo").count <= 4 && titles("your").count <= 7)
+        #expect(titles("new") == ["New task", "New message", "New project", "New session", "New client", "New goal", "What's new"])
+        #expect(titles("intelligence").first == "Intelligence" && titles("rankings") == ["Intelligence"])
+        #expect(SearchHit.pages("new client", settings: everyone).first?.target == .create(.client))
+        #expect(titles("upgrade") == ["Plan and billing"] && titles("avatar") == ["Your profile"])
         // Rows the person may not see are never offered.
         #expect(!everyone.contains { $0.id == "secrets" } && !titles("secrets").contains { $0 == "Secrets" })
         #expect(SearchHit.pages("theme", settings: everyone).first?.target == .screen(.settings("appearance")))

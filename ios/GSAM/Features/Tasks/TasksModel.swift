@@ -298,7 +298,7 @@ final class TasksModel: FreshLoading {
                 // With no sign-in or no connection, the rest would fail as well.
                 switch error {
                 case GSAMError.signedOut: stops = true; onSessionEnded()
-                case GSAMError.cannotReach: stops = true; reason = error.localizedDescription
+                case let error as GSAMError where error.isNoAnswer: stops = true; reason = error.localizedDescription
                 case is CancellationError: break
                 default: reason = error.localizedDescription
                 }

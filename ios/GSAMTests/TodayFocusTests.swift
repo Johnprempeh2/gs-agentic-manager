@@ -19,7 +19,7 @@ import Testing
 
     @Test func sectionsPutJohnsWorkFirst() {
         #expect(TodaySection.order == [
-            .header, .firstRun, .hero, .decideNext, .plan, .pickUp, .year, .briefing, .away, .team, .tasks, .meetings, .deals, .goals, .intelligence, .week, .alerts,
+            .header, .firstRun, .hero, .decideNext, .plan, .pickUp, .year, .briefing, .away, .stuck, .team, .tasks, .meetings, .deals, .goals, .intelligence, .week, .alerts,
             .unread, .workspace, .spend,
         ])
     }
@@ -41,7 +41,7 @@ import Testing
     /// Team, tasks and meetings share one card when they sit together, in any order.
     @Test func groupedRowsShareOneCardWhenAdjacent() {
         #expect(TodaySection.blocks(TodaySection.order) == [
-            [.header], [.firstRun], [.hero], [.decideNext], [.plan], [.pickUp], [.year], [.briefing], [.away, .team, .tasks, .meetings, .deals, .goals, .intelligence],
+            [.header], [.firstRun], [.hero], [.decideNext], [.plan], [.pickUp], [.year], [.briefing], [.away, .stuck, .team, .tasks, .meetings, .deals, .goals, .intelligence],
             [.week], [.alerts], [.unread], [.workspace], [.spend],
         ])
         #expect(TodaySection.blocks([.meetings, .hero, .tasks, .team]) == [[.meetings], [.hero], [.tasks, .team]])
@@ -68,6 +68,18 @@ import Testing
         #expect(TeamToday.summary(working: 0, moved: 0, blocked: 0) == "No agents working")
         #expect(TeamToday.summary(working: 2, moved: 0, blocked: 4) == "2 agents working · 4 blocked")
         #expect(TeamToday.summary(working: 0, moved: 5, blocked: 0) == "No agents working · 5 tasks moved today")
+    }
+
+    @Test func whoNeedsHelpIsNamedAndComesFirst() {
+        #expect(TeamToday.stuckLine([]) == nil)
+        #expect(TeamToday.stuckLine(["Ridge"])?.title == "Ridge needs help")
+        #expect(TeamToday.stuckLine(["Ridge", "Mica"])?.title == "2 agents need help")
+        #expect(TeamToday.stuckLine(["Ridge", "Mica"])?.detail == "Ridge and Mica")
+        let company = Company(id: "c", name: "C", issuePrefix: "C")
+        let rows = [("Ada", "idle"), ("Mica", "running"), ("Ridge", "error")].map { name, status in
+            AgentRow(company: company, agent: Agent(id: name, name: name, title: nil, role: nil, status: status, reportsTo: nil), tasks: [], isLead: false)
+        }
+        #expect(TeamToday.ordered(rows).map(\.agent.name) == ["Ridge", "Mica", "Ada"])
     }
 
     @Test func movedTodayCountsTodaysUpdatesOnly() async {
