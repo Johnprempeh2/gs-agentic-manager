@@ -6970,6 +6970,9 @@ async function blockedInboxIssueConditions(
     visibleIssueCondition(),
     notInArray(issues.status, [...BLOCKED_INBOX_TERMINAL_STATUSES]),
   ];
+  // Restricted projects this person is not on (2 Jan 2027).
+  const projectVisible = projectVisibleTo(issues.projectId, filters?.projectViewer);
+  if (projectVisible) conditions.push(projectVisible);
   const touchedByUserId = filters?.touchedByUserId?.trim() || undefined;
   const inboxArchivedByUserId =
     filters?.inboxArchivedByUserId?.trim() || undefined;

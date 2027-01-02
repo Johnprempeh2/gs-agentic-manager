@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import express from "express";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { agents, companies, companyMemberships, createDb, goals, heartbeatRuns, issueParticipants, issues, projectGoals, projects } from "@greatstone/db";
+import { agents, companies, companyMemberships, createDb, executionWorkspaces, goals, heartbeatRuns, issueParticipants, issues, projectGoals, projects } from "@greatstone/db";
+import { executionWorkspaceService } from "../services/execution-workspaces.js";
+import { createLiveEventProjectFilter, liveEventViewer } from "../realtime/live-event-project-filter.js";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { authorizationService, type AuthorizationActor } from "../services/authorization.js";
 import { issueService } from "../services/issues.js";
@@ -287,5 +289,72 @@ describe("restricted projects", () => {
     await request(app).get(`/issues/${f.secretIssueId}`).set("x-user", f.cara).set("x-role", "operator").expect(200);
     const admin = await request(app).get(`/issues/${f.secretIssueId}`).set("x-user", f.admin).set("x-role", "admin").expect(200);
     expect(admin.body.viewer).toBeNull();
+  });
+
+  it("drops restricted tasks from the blocked task list and its count", async () => {
+    const f = await fixture();
+    await db.insert(issues).values([
+      { companyId: f.companyId, projectId: f.openProjectId, title: "Open blocked", status: "blocked" },
+      { companyId: f.companyId, projectId: f.secretProjectId, title: "Secret blocked", status: "blocked" },
+    ]);
+    const svc = issueService(db);
+    const blocked = async (viewer: string | null) =>
+      (await svc.list(f.companyId, { attention: "blocked", projectViewer: viewer })).map((issue) => issue.title);
+    const count = (viewer: string | null) => svc.count(f.companyId, { attention: "blocked", projectViewer: viewer });
+    expect(await blocked(f.ben)).toContain("Secret blocked");
+    const before = await count(f.ben);
+
+    await projectAccessService(db).set(f.companyId, f.secretProjectId, { mode: "restricted", userIds: [f.cara], teamIds: [] }, f.owner);
+    expect(await blocked(f.ben)).not.toContain("Secret blocked");
+    expect(await blocked(f.ben)).toContain("Open blocked");
+    expect(await count(f.ben)).toBe(before - 1);
+    expect(await blocked(f.cara)).toContain("Secret blocked");
+    expect(await count(null)).toBe(before);
+  });
+
+  it("drops work folders of a restricted project from workspace lists", async () => {
+    const f = await fixture();
+    await db.insert(executionWorkspaces).values([
+      { companyId: f.companyId, projectId: f.openProjectId, mode: "isolated_workspace", strategyType: "git_worktree", name: "open-folder" },
+      { companyId: f.companyId, projectId: f.secretProjectId, mode: "isolated_workspace", strategyType: "git_worktree", name: "secret-folder" },
+    ]);
+    await projectAccessService(db).set(f.companyId, f.secretProjectId, { mode: "restricted", userIds: [f.cara], teamIds: [] }, f.owner);
+    const svc = executionWorkspaceService(db);
+    const names = async (viewer: string | null) =>
+      (await svc.listSummaries(f.companyId, { projectViewer: viewer })).map((row) => row.name).sort();
+    expect(await names(f.ben)).toEqual(["open-folder"]);
+    expect(await names(f.cara)).toEqual(["open-folder", "secret-folder"]);
+    expect(await names(null)).toEqual(["open-folder", "secret-folder"]);
+    const overview = await svc.listOverview(f.companyId, { limit: 50, offset: 0 } as never, f.ben);
+    expect(overview.items).toHaveLength(1);
+    expect(JSON.stringify(overview.items)).not.toContain("secret-folder");
+    expect(overview.total).toBe(1);
+  });
+
+  it("keeps live events about a restricted project off the sockets of people not on it", async () => {
+    const f = await fixture();
+    await projectAccessService(db).set(f.companyId, f.secretProjectId, { mode: "restricted", userIds: [f.cara], teamIds: [] }, f.owner);
+    const viewer = (userId: string) => liveEventViewer(db, { companyId: f.companyId, actorType: "board", actorId: userId });
+    expect(await viewer(f.owner)).toBeNull();
+    expect(await viewer(f.admin)).toBeNull();
+    expect(await viewer("board")).toBeNull();
+    expect(await liveEventViewer(db, { companyId: f.companyId, actorType: "agent", actorId: f.agentId })).toEqual({ userIds: [], agentId: f.agentId });
+    expect(await viewer(f.ben)).toBe(f.ben);
+
+    const event = (payload: Record<string, unknown>) =>
+      ({ id: 1, companyId: f.companyId, type: "activity.logged", createdAt: new Date().toISOString(), payload }) as never;
+    const benSees = createLiveEventProjectFilter(db, f.companyId, f.ben);
+    const caraSees = createLiveEventProjectFilter(db, f.companyId, f.cara);
+    const comment = event({ entityType: "issue", entityId: f.secretIssueId, details: { issueTitle: "Secret task", bodySnippet: "price" } });
+    expect(await benSees(comment)).toBe(false);
+    expect(await caraSees(comment)).toBe(true);
+    expect(await benSees(event({ entityType: "project", entityId: f.secretProjectId }))).toBe(false);
+    expect(await benSees(event({ issueId: f.secretIssueId }))).toBe(false);
+    expect(await benSees(event({ details: { projectId: f.secretProjectId } }))).toBe(false);
+    expect(await benSees(event({ entityType: "issue", entityId: f.openIssueId }))).toBe(true);
+    expect(await benSees(event({ agentId: f.agentId }))).toBe(true);
+    const agentSees = createLiveEventProjectFilter(db, f.companyId, { userIds: [], agentId: f.agentId });
+    expect(await agentSees(comment)).toBe(false);
+    expect(await agentSees(event({ entityType: "issue", entityId: f.openIssueId }))).toBe(true);
   });
 });

@@ -9800,6 +9800,7 @@ export function issueRoutes(
 
     const blockedCountFilters = {
       attention: "blocked",
+      projectViewer: await projectViewerFor(req, companyId),
       status: statusQuery(req),
       assigneeAgentId: req.query.assigneeAgentId as string | undefined,
       participantAgentId: uuidQuery(req, "participantAgentId"),

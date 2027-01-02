@@ -11,6 +11,7 @@ import { createRequire } from "node:module";
 import type { Duplex } from "node:stream";
 import { and, eq, isNull } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
+import { createLiveEventProjectFilter, liveEventViewer } from "./live-event-project-filter.js";
 import { agentApiKeys, agents, companyMemberships, instanceUserRoles } from "@greatstone/db";
 import type { DeploymentMode } from "@greatstone/shared";
 import type { BetterAuthSessionResult } from "../auth/better-auth.js";
@@ -323,9 +324,28 @@ export function setupLiveEventsWebSocketServer(
       return;
     }
 
+    // Restricted projects (2 Jan 2027): a person not on a project gets no
+    // events about it. Sends stay in order through one promise chain.
+    const viewerReady = liveEventViewer(db, context)
+      .then((viewer) => (viewer ? createLiveEventProjectFilter(db, context.companyId, viewer) : null))
+      .catch((err: unknown) => {
+        logger.warn({ err, companyId: context.companyId }, "live websocket viewer lookup failed");
+        return "closed" as const;
+      });
+    let sendChain: Promise<void> = Promise.resolve();
     const unsubscribe = subscribeCompanyLiveEvents(context.companyId, (event) => {
-      if (socket.readyState !== WebSocket.OPEN) return;
-      socket.send(JSON.stringify(event));
+      sendChain = sendChain
+        .then(async () => {
+          const filter = await viewerReady;
+          if (filter === "closed") return;
+          if (filter && !(await filter(event))) return;
+          if (socket.readyState !== WebSocket.OPEN) return;
+          socket.send(JSON.stringify(event));
+        })
+        .catch((err: unknown) => {
+          // Fail closed: an event that can't be checked is not sent.
+          logger.warn({ err, companyId: context.companyId }, "live websocket project filter failed");
+        });
     });
 
     cleanupByClient.set(socket, unsubscribe);
