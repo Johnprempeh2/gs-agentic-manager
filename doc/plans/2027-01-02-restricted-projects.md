@@ -36,13 +36,13 @@ project. Projects stay open to everyone by default.
   drops restricted projects.
 - Task lists and task search (`GET /companies/:id/issues`) and company search
   (tasks, comments, documents on tasks, projects).
-- Company activity feed (`GET /companies/:id/activity`).
+- Company activity feed (`GET /companies/:id/activity`), work folder rows included.
 - Blocked task list and its count (`GET /companies/:id/issues?attention=blocked`,
   `GET /companies/:id/issues/count?attention=blocked`).
 - Live events: each signed-in person's socket drops events that name a hidden
-  project, a task in one, or an agent run on such a task
-  (`server/src/realtime/live-event-project-filter.ts`). Hidden projects are
-  re-read at most every 10 seconds, and an event that can't be checked is not
+  project, a task or work folder in one, or an agent run on such a task
+  (`server/src/realtime/live-event-project-filter.ts`). Hidden projects, and
+  which project each task is in, are re-read at most every 10 seconds, and an event that can't be checked is not
   sent.
   An agent's own socket gets only the projects that agent works on.
 - Decisions list (`GET /companies/:id/decisions`) drops decisions that act on a
