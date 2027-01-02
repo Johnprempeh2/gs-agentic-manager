@@ -145,6 +145,7 @@ import Testing
 @Suite(.serialized) struct BriefingPlayerTests {
     /// The server has no voice here, so the iPhone's own reads it.
     private func playing() async throws -> BriefingPlayer {
+        BriefingPlayer.voiceVolume = 0
         let player = BriefingPlayer()
         let client = GSAMClient(baseURL: Fixtures.baseURL, token: "board-token", transport: FakeTransport())
         player.read("One thing needs you. Mica is working now. That's the news.", title: "Intelligence", companyId: "c1", client: client)

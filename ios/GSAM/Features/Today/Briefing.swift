@@ -268,6 +268,9 @@ final class BriefingPlayer: NSObject {
     @ObservationIgnored private var artwork: UIImage?
     @ObservationIgnored private var job: Task<Void, Never>?
 
+    /// The iPhone voice's loudness. The tests turn it down: they came out of the Mac's speakers.
+    static var voiceVolume: Float = 1
+
     /// The iPhone voice's pace, for its clock (it has no duration).
     static let charactersPerSecond = 14.0
 
@@ -492,6 +495,7 @@ final class BriefingPlayer: NSObject {
         deviceOffset = offset
         let next = AVSpeechUtterance(string: text)
         next.voice = Self.bestVoice
+        next.volume = Self.voiceVolume
         next.rate = Self.speeds.first { $0.speed == speed }?.rate ?? AVSpeechUtteranceDefaultSpeechRate
         utterance = next
         synthesizer.stopSpeaking(at: .immediate)
