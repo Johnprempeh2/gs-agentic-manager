@@ -51,6 +51,8 @@ struct CalendarTab: View {
                     if typeSize.isAccessibilitySize { ScrollView { permissionCard } } else { permissionCard }
                 }
                 content
+                    // Off the paper's top edge.
+                    .padding(.top, model.mode == .list ? 0 : GS.Space.s)
                     .id(pageKey)
                     .gsTransition(.asymmetric(
                         insertion: .move(edge: direction > 0 ? .trailing : .leading).combined(with: .opacity),
@@ -58,6 +60,13 @@ struct CalendarTab: View {
                     ))
                     .frame(maxHeight: .infinity, alignment: .top)
                     .clipped()
+                    .background {
+                        // Paper under the hours and the days: their own lines are enough. The list has cards.
+                        if model.mode != .list {
+                            CardGround(shape: UnevenRoundedRectangle(topLeadingRadius: GS.Radius.card, topTrailingRadius: GS.Radius.card, style: .continuous))
+                                .ignoresSafeArea(edges: .bottom)
+                        }
+                    }
                     .simultaneousGesture(swipe)
                     // The swipe, for VoiceOver and Voice Control.
                     .accessibilityAction(named: Text(pageName(1))) { page(1) }

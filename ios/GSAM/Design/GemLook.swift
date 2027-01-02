@@ -141,6 +141,32 @@ struct GemLook: Hashable, Sendable {
     ]
 }
 
+extension GemLook: Identifiable {
+    var id: Self { self }
+
+    /// Whole looks, for somebody who would rather pick one than build it. One of every shape.
+    static let readyMade: [(title: String, look: GemLook)] = [
+        ("Molten", GemLook(palette: "solar-flare", style: .lava, shape: .crystal, front: .face(.focused))),
+        ("Night sky", GemLook(palette: "ultraviolet-tide", style: .galaxy, shape: .round, front: .face(.wow))),
+        ("Black cat", GemLook(palette: "gs-void", style: .obsidian, shape: .cat, front: .face(.cat))),
+        ("DJ", GemLook(palette: "violet-ember", style: .opal, shape: .oval, front: .face(.shades), wears: .headphones)),
+        ("Royal", GemLook(palette: "cherry-pop", shape: .cushion, front: .face(.wink), wears: .crown)),
+        ("Banker", GemLook(palette: "golden-hour", style: .metal, front: .face(.monocle), wears: .tophat)),
+        ("Ice cube", GemLook(palette: "arctic-blue", style: .glass, shape: .emerald, front: .face(.cheeky))),
+        ("Sweetheart", GemLook(palette: "pink-lemonade", style: .candy, shape: .heart, front: .face(.love))),
+        ("Builder", GemLook(palette: "tangerine-cobalt", style: .agate, shape: .hexagon, front: .face(.grin), wears: .hardhat)),
+        ("Scholar", GemLook(palette: "gs-tide", style: .marble, shape: .shield, front: .face(.glasses), wears: .graduation)),
+        ("Cloud nine", GemLook(palette: "bubblegum-sky", style: .opal, shape: .cloud, front: .face(.laughing))),
+        ("In bloom", GemLook(palette: "gs-sunrise", style: .candy, shape: .flower, front: .face(.smile))),
+        ("Summit", GemLook(palette: "gs-emerald", shape: .mountain, front: .face(.calm), wears: .beanie)),
+        ("Party star", GemLook(palette: "orchid-peach", style: .playful, shape: .star, front: .face(.starry), wears: .party)),
+        ("Raindrop", GemLook(palette: "deep-tide", style: .glass, shape: .pear, front: .face(.curious))),
+        ("Smooth", GemLook(palette: "gs-paper", style: .marble, shape: .pebble, front: .face(.shy))),
+        ("Cairn", GemLook(palette: "gs-lime", shape: .stack, front: .face(.smile))),
+        ("Pilot", GemLook(palette: "electric-grove", style: .metal, shape: .trillion, front: .face(.visor))),
+    ]
+}
+
 extension GemLook {
     /// `/api/agent-avatars/gem-v1/<palette>/<style>.<shape>.<pose>.png`; gem-v2 has the front before the pose, and what it wears after the front.
     init?(path: String) {

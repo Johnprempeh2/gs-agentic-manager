@@ -350,10 +350,11 @@ extension View {
     }
 
     /// A row on a card of its own, so the background's lines do not run through its words.
-    func wsCardRow() -> some View { wsCard().wsCardPlace() }
+    /// `selected` marks the one that is open beside the list.
+    func wsCardRow(selected: Bool = false) -> some View { wsCard(selected: selected).wsCardPlace() }
 
     /// The card alone: inside a button's label, so that its edges answer to a tap too.
-    func wsCard() -> some View { modifier(CardRow()) }
+    func wsCard(selected: Bool = false) -> some View { modifier(CardRow(selected: selected)) }
 
     func wsCardPlace() -> some View {
         listRowBackground(Color.clear)
@@ -370,17 +371,28 @@ extension View {
 
 /// The card's colour, thin enough for the background to show through. Not glass: a list can have hundreds.
 /// Solid under Reduce Transparency or Increase Contrast.
-private struct CardRow: ViewModifier {
+struct CardGround<S: InsettableShape>: View {
+    let shape: S
+    var selected = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        shape.fill(GS.card.opacity(reduceTransparency || contrast == .increased ? 1 : 0.75))
+            .overlay(shape.strokeBorder(selected ? GS.primary : GS.border, lineWidth: selected ? 2 : 1))
+    }
+}
+
+private struct CardRow: ViewModifier {
+    let selected: Bool
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous)
         content
             .padding(GS.Space.m)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(shape.fill(GS.card.opacity(reduceTransparency || contrast == .increased ? 1 : 0.75)))
-            .overlay(shape.strokeBorder(GS.border))
+            .background(CardGround(shape: shape, selected: selected))
+            .accessibilityAddTraits(selected ? .isSelected : [])
             .contentShape([.interaction, .contextMenuPreview], shape)
     }
 }

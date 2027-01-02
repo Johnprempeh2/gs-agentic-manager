@@ -71,6 +71,16 @@ struct GemLookTests {
         }
     }
 
+    @Test func everyReadyMadeGemCanBeKept() {
+        let ready = GemLook.readyMade
+        #expect(Set(ready.map(\.look.shape)) == Set(GemLook.Shape.allCases) && Set(ready.map(\.title)).count == ready.count)
+        for (title, look) in ready {
+            #expect(GemLook(path: look.path) == look && GemLook.colours(look.palette) != nil, "\(title)")
+            // Asleep is how a paused agent looks.
+            #expect(look.front != .face(.sleepy), "\(title)")
+        }
+    }
+
     @Test func aSurpriseIsSomethingTheServerKnows() {
         let old = GemLook(palette: "gs-lime")
         for _ in 0..<60 {
