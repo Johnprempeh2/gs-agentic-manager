@@ -248,7 +248,7 @@ private struct JoinRequestsSection: View {
         SettingsSection {
             if let failure {
                 Text(failure).foregroundStyle(GS.mutedForeground)
-                Button("Try again") { Task { await load() } }
+                TryAgainButton { await load() }
             }
             ForEach(requests) { request in
                 VStack(alignment: .leading, spacing: GS.Space.xs) {

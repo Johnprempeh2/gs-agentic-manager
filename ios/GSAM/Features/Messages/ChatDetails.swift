@@ -141,7 +141,7 @@ struct ChatDetailsView: View {
                 if let error = model.error {
                     SettingsSection {
                         Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(GS.destructive)
-                        if model.chat == nil { Button("Try again") { Task { await model.load() } } }
+                        if model.chat == nil { TryAgainButton { await model.load() } }
                     }
                 }
             }
