@@ -126,7 +126,7 @@ struct PutOffRow: View {
         GSAdaptiveStack(spacing: GS.Space.m) {
             Button(action: onOpen) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(row.task.title)
+                    Text(row.task.listTitle)
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.foreground)
                         .gsLineLimit(2)

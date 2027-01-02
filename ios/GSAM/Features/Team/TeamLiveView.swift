@@ -514,7 +514,7 @@ private struct TeamLiveStar: View {
                     .lineLimit(1)
                     .opacity(showsName ? 1 : 0)
                 if let task = node.task {
-                    Text(task.task.title)
+                    Text(task.task.listTitle)
                         .font(GS.font(size: TeamLive.taskSize, .medium, relativeTo: .caption2))
                         .foregroundStyle(GS.foreground.opacity(0.85))
                         .lineLimit(1)
@@ -665,7 +665,7 @@ private struct TeamLiveCard: View {
 
     private var nowLine: String {
         if let task = node.task {
-            return "Working on \(task.task.identifier.map { "\($0) " } ?? "")\(task.task.title)"
+            return "Working on \(task.task.listTitle)"
         }
         if let standstill = node.row.standstill { return standstill }
         let open = node.row.tasks.count

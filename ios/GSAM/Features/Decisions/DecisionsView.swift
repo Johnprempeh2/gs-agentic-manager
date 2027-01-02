@@ -318,7 +318,7 @@ struct DecisionsView: View {
                     PutOffRow(row: row, company: session.companies.count > 1 ? row.company.name : nil,
                               isWorking: model.working.contains(row.id),
                               onOpen: { open("/\(row.company.issuePrefix ?? row.company.id)/issues/\(row.task.identifier ?? row.id)") }) {
-                        Task { if await model.bringBack(row) { toast = "\(row.task.title) is back" } }
+                        Task { if await model.bringBack(row) { toast = "\(row.task.listTitle) is back" } }
                     }
                 }
             }
@@ -592,12 +592,18 @@ struct DecisionCardView: View {
                     .foregroundStyle(GS.foreground)
                     .multilineTextAlignment(.leading)
                     .lineLimit(isExpanded || isLarge ? nil : 2)
-                Text(card.decision)
-                    .font(GS.font(size: 14, isExpanded ? .medium : .regular, relativeTo: .subheadline))
-                    .foregroundStyle(isExpanded ? GS.foreground : GS.mutedForeground)
-                    .multilineTextAlignment(.leading)
+                if isExpanded {
+                    LongAskText(text: card.decision) { GS.font(size: 14, $0 ? .semibold : .regular, relativeTo: .subheadline) }
+                        .foregroundStyle(GS.foreground)
+                } else {
                     // The buttons below decide in one tap: show what is asked, not its first words.
-                    .lineLimit(isExpanded || isLarge ? nil : 3)
+                    Text(LongAsk.short(card.decision))
+                        .font(GS.font(size: 14, relativeTo: .subheadline))
+                        .foregroundStyle(GS.mutedForeground)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(isLarge ? nil : 3)
+                    LongAskHint(text: card.decision)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())

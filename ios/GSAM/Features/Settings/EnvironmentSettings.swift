@@ -221,7 +221,7 @@ struct EnvironmentsView: View {
             }
             SettingsLink(value: .environment(nil)) { SettingsLabel(title: "Add an environment", symbol: "plus") }
         } footer: {
-            Text("The default for agents that have no environment of their own.")
+            Text("An environment is a computer your agents work on. This one is for every agent without its own.")
         }
         ForEach(loaded.all) { environment in
             SettingsSection {

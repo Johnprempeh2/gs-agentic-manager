@@ -255,7 +255,7 @@ struct InboxCatchUp: View {
                 ForEach(CatchUp.topItems(summary?.top ?? [], from: summarised)) { stack in
                     Button { open(stack) } label: {
                         HStack(spacing: GS.Space.s) {
-                            Text(stack.subject.task.title)
+                            Text(stack.subject.task.listTitle)
                                 .font(GS.font(.subheadline, .semibold))
                                 .foregroundStyle(GS.foreground)
                                 .multilineTextAlignment(.leading)

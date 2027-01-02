@@ -105,7 +105,7 @@ final class DecisionsModel: FreshLoading {
             onSessionEnded()
             return false
         } catch {
-            actionError = "\(row.task.title) did not come back. \(error.localizedDescription)"
+            actionError = "\(row.task.listTitle) did not come back. \(error.localizedDescription)"
             return false
         }
         putOff.removeAll { $0.id == row.id }

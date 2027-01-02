@@ -131,17 +131,16 @@ enum ExplainDecision {
 
     /// What a message asks, in its own words: the last question or request among its last sentences.
     /// A very short one ("Which one?") brings the sentence before it. A heading is no question.
-    static func question(in message: String) -> String? {
+    static func question(in message: String, last count: Int = 4) -> String? {
         var sentences: [String] = []
         for line in withoutCode(message).split(separator: "\n") where !line.hasPrefix("#") && !line.hasPrefix("|") {
-            let text = CatchUp.plainText(String(line))
-            text.enumerateSubstrings(in: text.startIndex..., options: .bySentences) { sentence, _, _, _ in
-                if let sentence = sentence?.trimmingCharacters(in: .whitespaces), !sentence.isEmpty { sentences.append(sentence) }
-            }
+            sentences += CatchUp.plainText(String(line)).sentences
         }
-        let asks = #"\?$|^please\b|\blet me know\b|\bi need (you|your)\b"#
-        guard let index = sentences.indices.suffix(4).last(where: {
-            sentences[$0].range(of: asks, options: [.regularExpression, .caseInsensitive]) != nil
+        // A real question first, then a request.
+        let tail = sentences.indices.suffix(count)
+        let request = #"^please\b|\blet me know\b|\bi need (you|your)\b"#
+        guard let index = tail.last(where: { sentences[$0].hasSuffix("?") }) ?? tail.last(where: {
+            sentences[$0].range(of: request, options: [.regularExpression, .caseInsensitive]) != nil
         }) else { return nil }
         let short = CatchUp.wordCount(sentences[index]) < 8 && index > 0
         return CatchUp.truncate((short ? sentences[index - 1] + " " : "") + sentences[index], words: 60)

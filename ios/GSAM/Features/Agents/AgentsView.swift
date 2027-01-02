@@ -206,7 +206,7 @@ struct AgentRowView: View {
 
     private var nowLine: String {
         if let current = row.current {
-            return "\(current.task.identifier.map { "\($0) " } ?? "")\(current.task.title)"
+            return current.task.listTitle
         }
         if let standstill = row.standstill { return standstill }
         let open = row.tasks.count

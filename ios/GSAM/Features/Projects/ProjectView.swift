@@ -197,7 +197,7 @@ final class ProjectModel {
             onSessionEnded()
         } catch {
             update(row.id, before)
-            actionError = "Could not move “\(row.task.title)”. \(error.localizedDescription)"
+            actionError = "Could not move “\(row.task.listTitle)”. \(error.localizedDescription)"
         }
     }
 
@@ -764,7 +764,7 @@ struct FocusSessionRow: View {
             VStack(alignment: .leading, spacing: 6) {
                 // The time goes under the title at the largest sizes, so a word never breaks.
                 GSAdaptiveStack(horizontal: .firstTextBaseline, spacing: 6) {
-                    Text(session.task.title)
+                    Text(session.task.listTitle)
                         .font(GS.font(.subheadline, session.isUnread ? .bold : .semibold))
                         .foregroundStyle(session.isDone ? GS.mutedForeground : GS.foreground)
                         .gsLineLimit(2)

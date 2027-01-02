@@ -246,7 +246,7 @@ private struct RunWatchHeader: View {
                                     .font(GS.font(.caption, .bold))
                                     .foregroundStyle(GS.mutedForeground)
                             }
-                            Text(task.task.title)
+                            Text(task.task.listTitle)
                                 .font(GS.font(.subheadline, .semibold))
                                 .foregroundStyle(GS.foreground)
                                 .gsLineLimit(2)

@@ -81,6 +81,7 @@ struct IssueRef: Decodable, Equatable, Sendable {
     let identifier: String?
     let title: String
     let status: String
+    var listTitle: String { title.withoutReference(like: identifier) }
 }
 
 struct BlockedWorkOwner: Decodable, Equatable, Sendable {
