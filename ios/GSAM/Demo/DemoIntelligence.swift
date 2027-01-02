@@ -69,7 +69,7 @@ enum DemoIntelligence {
     private static let boards = """
     {"boards":[{"board":"assistants","label":"AI assistants","scoreLabel":"Score","comparedTo":"COMPARED","entries":[
       {"name":"Northstar","rank":1,"score":94,"maker":"Example Labs","url":"https://example.com/1","verdict":"The best all-round choice for a small team. It reads long files well, and its new team plan costs less per person.","movement":{"rankDelta":1}},
-      {"name":"Harbour","rank":2,"score":92.5,"maker":"Harbour AI","url":"https://example.com/2","movement":{"rankDelta":-1}},
+      {"name":"Harbour","rank":2,"score":92.5,"maker":"Harbour AI","url":"https://example.com/2","verdict":"Stronger with numbers and spreadsheets. It costs more for each person, and a small team may not use all of it.","movement":{"rankDelta":-1}},
       {"name":"Lantern","rank":3,"score":88,"maker":"Lantern","movement":{"rankDelta":0}},
       {"name":"Fernwood","rank":4,"score":85,"maker":"Fernwood","movement":{"isNew":true}},
       {"name":"Quarry","rank":5,"score":81,"maker":"Quarry","movement":{"rankDelta":2}},

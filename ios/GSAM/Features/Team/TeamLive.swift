@@ -94,7 +94,7 @@ enum TeamLive {
         return links
     }
 
-    /// "4 working · 2 need you · 1 paused", leaving out what is zero.
+    /// "4 working · 2 need you · 1 stuck · 1 paused", leaving out what is zero.
     static func summary(_ nodes: [TeamLiveNode]) -> String {
         let working = nodes.filter { $0.activity == .working }.count
         let needsYou = nodes.filter(\.needsYou).count
@@ -102,6 +102,8 @@ enum TeamLive {
         var parts: [String] = []
         if working > 0 { parts.append("\(working) working") }
         if needsYou > 0 { parts.append("\(needsYou) \(needsYou == 1 ? "needs" : "need") you") }
+        let stuck = nodes.filter { $0.row.agent.status == "error" }.count
+        if stuck > 0 { parts.append("\(stuck) stuck") }
         if paused > 0 { parts.append("\(paused) paused") }
         return parts.isEmpty ? "All quiet" : parts.joined(separator: " · ")
     }
@@ -373,6 +375,23 @@ enum TeamLive {
         )
     }
 
+    /// How big a map shows when it is fitted to the screen: never above full size.
+    static func fit(_ layout: Layout, in bounds: CGSize) -> CGFloat {
+        min(1, bounds.width / max(layout.size.width, 1), bounds.height / max(layout.size.height, 1))
+    }
+
+    /// The layout for a screen. A small team gets the arrangement that shows
+    /// it biggest, so that its names can be read without zooming in.
+    static func layout(_ members: [Agent], leadId: String?, links: [Link], fitting bounds: CGSize, spacing: CGFloat) -> Layout {
+        var best = Layout(), biggest: CGFloat = 0
+        for seed in 0 ..< UInt64(members.count > 12 ? 1 : 24) where biggest < 1 {
+            let map = layout(members, leadId: leadId, links: links, in: bounds, spacing: spacing, margin: 76, seed: seed)
+            let size = fit(map, in: bounds)
+            if size > biggest { (biggest, best) = (size, map) }
+        }
+        return best
+    }
+
     /// The lines worth drawing: each manager's line to a report, and "works
     /// together" lines inside a crew. Lines between crews run long and
     /// tangle the middle, so they show only while one of the two is selected.
@@ -421,38 +440,55 @@ enum TeamLive {
     /// A crew's badge in the overview, on screen: its name and counts.
     static func badgeSize(_ crew: Crew) -> CGSize { CGSize(width: max(CGFloat(crew.title.count) * 8, 104) + 28, height: 46) }
 
-    /// Where each crew's badge sits when the map shows at `scale`: the free
-    /// spot nearest its name's place, on a spiral out from it, inside the
-    /// map and clear of every badge placed before it, and of every agent's
-    /// gem when there is room nearby. Same map, same places.
-    static func badges(_ layout: Layout, scale: CGFloat) -> [Crew: CGPoint] {
-        let scale = max(scale, 0.01)
+    /// Where an agent's gem can be, with its ring and its raised hand. The name and the
+    /// task hang below it, so it is drawn above its point, higher with a task than without.
+    static func gem(at point: CGPoint, spacing: CGFloat) -> CGRect {
+        let text = spacing / 104, reach: CGFloat = 32
+        let high = 6 + 18.5 * text, low = 3 + 7.5 * text
+        return CGRect(x: point.x - reach, y: point.y - high - reach, width: reach * 2, height: high - low + reach * 2)
+    }
+
+    /// Where each crew's badge sits when the whole map is on `screen`: clear of
+    /// the badges placed before it and above all of every agent's gem, then
+    /// near its own agents, then near its name's place. Same map, same places.
+    static func badges(_ layout: Layout, on screen: CGSize, spacing: CGFloat) -> [Crew: CGPoint] {
+        let scale = max(fit(layout, in: screen), 0.01)
         // Work in screen points.
-        let gem = max(56 * scale, 20)
-        let gems = layout.points.values.map { CGRect(x: $0.x * scale - gem / 2, y: $0.y * scale - gem / 2, width: gem, height: gem) }
-        let limit = CGRect(x: 0, y: 0, width: layout.size.width * scale, height: layout.size.height * scale)
+        func drawn(_ point: CGPoint) -> CGRect { gem(at: point, spacing: spacing).applying(CGAffineTransform(scaleX: scale, y: scale)) }
+        let gems = layout.points.values.map(drawn)
+        // The map sits in the middle of the screen; the room round it is free.
+        let map = CGSize(width: layout.size.width * scale, height: layout.size.height * scale)
+        let limit = CGRect(origin: .zero, size: map).insetBy(dx: min(0, (map.width - screen.width) / 2), dy: min(0, (map.height - screen.height) / 2))
         let golden = CGFloat.pi * (3 - sqrt(CGFloat(5)))
         var placed: [CGRect] = []
         var spots: [Crew: CGPoint] = [:]
         for cluster in layout.clusters {
             let size = badgeSize(cluster.crew)
+            let own = cluster.members.compactMap { layout.points[$0] }.map(drawn)
             let start = CGPoint(x: cluster.label.x * scale, y: cluster.label.y * scale)
             func rect(_ p: CGPoint) -> CGRect { CGRect(x: p.x - size.width / 2, y: p.y - size.height / 2, width: size.width, height: size.height) }
-            var fallback: CGPoint?
-            var chosen: CGPoint?
+            var best = start
+            var least = CGFloat.infinity
+            // A spiral out from its name's place.
             for t in 0..<20_000 {
                 let r = 3 * sqrt(CGFloat(t)), angle = CGFloat(t) * golden
+                // No spot further out can do better.
+                if r / 4 >= least { break }
                 let point = CGPoint(x: start.x + r * cos(angle), y: start.y + r * sin(angle))
                 let box = rect(point)
                 guard limit.contains(box), !placed.contains(where: { $0.insetBy(dx: -6, dy: -6).intersects(box) }) else { continue }
-                if fallback == nil { fallback = point }
-                if !gems.contains(where: { $0.intersects(box) }) { chosen = point; break }
-                // Past this, sitting over a gem near its crew beats wandering off.
-                if r > 120 { break }
+                let near: CGFloat = own.map { hypot($0.midX - point.x, $0.midY - point.y) }.min() ?? 0
+                var cost = near + r / 4
+                guard cost < least else { continue }
+                // Hiding one agent is as bad as being 300 points away.
+                for gem in gems {
+                    let under = gem.intersection(box)
+                    if !under.isNull { cost += 300 * (under.width * under.height) / (gem.width * gem.height) }
+                }
+                if cost < least { (least, best) = (cost, point) }
             }
-            let point = chosen ?? fallback ?? start
-            placed.append(rect(point))
-            spots[cluster.crew] = CGPoint(x: point.x / scale, y: point.y / scale)
+            placed.append(rect(best))
+            spots[cluster.crew] = CGPoint(x: best.x / scale, y: best.y / scale)
         }
         return spots
     }

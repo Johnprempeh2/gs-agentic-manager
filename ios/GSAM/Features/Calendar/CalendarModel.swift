@@ -52,8 +52,18 @@ struct GSAMCalendarItem: Decodable, Equatable, Sendable {
 
     /// An agent's task, goal or routine rather than the person's own. Routines
     /// are always agent work; an older server sends no owner ids, so a task
-    /// with an agent's name and no person is an agent's.
-    var isAgentWork: Bool { kind == "routine" || assigneeAgentId != nil || (assigneeUserId == nil && agentName != nil) }
+    /// with an agent's name and no person is an agent's. A return from a pause is
+    /// neither: whoever paused the task wants to see it back.
+    var isAgentWork: Bool { kind != "paused" && (kind == "routine" || assigneeAgentId != nil || (assigneeUserId == nil && agentName != nil)) }
+}
+
+extension GSAMCalendarItem {
+    /// A paused task on the day it comes back; nil without a day.
+    init?(back task: TaskItem, calendar: Calendar) {
+        guard task.isPaused, let day = task.tabledUntil else { return nil }
+        self.init(kind: "paused", id: task.id, date: CalendarMath.iso(day, calendar: calendar), title: task.title,
+                  identifier: task.identifier, status: task.status)
+    }
 }
 
 /// `scope` for the company calendar: the person's own work, or everyone's.
@@ -74,7 +84,7 @@ extension GSAMClient {
 
 /// Anything the Calendar tab draws: a phone event, or a GSAM item.
 struct CalendarEntry: Identifiable, Equatable, Sendable {
-    enum Kind: Equatable, Sendable { case event, task, routine, goal }
+    enum Kind: Equatable, Sendable { case event, task, paused, routine, goal }
 
     let id: String
     var title: String
@@ -99,24 +109,35 @@ struct CalendarEntry: Identifiable, Equatable, Sendable {
         switch kind {
         case .event: "calendar"
         case .task: "checkmark.circle"
+        case .paused: "pause.circle"
         case .routine: "arrow.triangle.2.circlepath"
         case .goal: "flag"
         }
     }
 
-    /// "Task due", "Routine", "Goal", "Event".
+    /// "Task due", "Paused", "Routine", "Goal", "Event".
     var kindLabel: String {
         switch kind {
         case .event: "Event"
         case .task: "Task due"
+        case .paused: "Paused"
         case .routine: "Routine"
         case .goal: "Goal"
         }
     }
 
+    /// What its day means: a task is due, a paused one is back.
+    var dayWord: String {
+        switch kind {
+        case .task: "Due"
+        case .paused: "Back"
+        default: "All day"
+        }
+    }
+
     /// The web path that opens it in GSAM, for tasks with a key.
     var href: String? {
-        guard kind == .task, let prefix = company?.issuePrefix, let key = item?.identifier else { return nil }
+        guard kind == .task || kind == .paused, let prefix = company?.issuePrefix, let key = item?.identifier else { return nil }
         return "/\(prefix)/issues/\(key)"
     }
 }
@@ -135,6 +156,7 @@ enum CalendarLayers {
             let kind: CalendarEntry.Kind = switch item.kind {
             case "routine": .routine
             case "goal": .goal
+            case "paused": .paused
             default: .task
             }
             func allDay(_ title: String) -> [CalendarEntry] {
@@ -364,7 +386,7 @@ final class CalendarModel {
     /// Tasks are missing, so an empty day may not be empty.
     var missesGSAM: Bool { gsamFailed && showsGSAM }
     private(set) var window: DateInterval?
-    private var loaded: GSAMRequest?
+    private var hasLoaded = false
 
     /// What `loadGSAM` reads; a change reloads.
     struct GSAMRequest: Hashable { let window: DateInterval; let scope: CalendarScope }
@@ -448,24 +470,32 @@ final class CalendarModel {
     /// GSAM's tasks, routines and goals for the window, from every company:
     /// John's own, or everyone's when he shows his agents' work.
     func loadGSAM() async {
-        guard let session, let request = gsamRequest, loaded != request else { return }
-        await SavedAnswers.first(if: loaded == nil) { await loadGSAM() }
+        guard let session, let request = gsamRequest else { return }
+        await SavedAnswers.first(if: !hasLoaded) { await loadGSAM() }
         let window = request.window, scope = request.scope
         let from = CalendarMath.iso(window.start, calendar: calendar)
         let to = CalendarMath.iso(window.end.addingTimeInterval(-1), calendar: calendar)
-        let client = session.client
+        let client = session.client, calendar = calendar, me = session.account.userId
         do {
             let pairs = try await withThrowingTaskGroup(of: [(Company, GSAMCalendarItem)].self) { group in
                 for company in session.companies {
-                    group.addTask { try await client.companyCalendar(companyId: company.id, from: from, to: to, scope: scope).items.map { (company, $0) } }
+                    group.addTask {
+                        // A bonus: without it, the calendar is as it was.
+                        async let paused = (try? await client.putOffTasks(companyId: company.id)) ?? []
+                        let items = try await client.companyCalendar(companyId: company.id, from: from, to: to, scope: scope).items
+                        let back = await paused.filter { scope == .all || [$0.tabledByUserId, $0.assigneeUserId].contains(me) }
+                        return (items + back.compactMap { GSAMCalendarItem(back: $0, calendar: calendar) }).map { (company, $0) }
+                    }
                 }
                 var all: [(Company, GSAMCalendarItem)] = []
                 for try await items in group { all += items }
                 return all
             }
+            // The days or the switch moved on meanwhile: that load has the say.
+            guard request == gsamRequest else { return }
             gsam = CalendarLayers.entries(pairs, calendar: calendar)
             // From the saved copies, the server is still to be asked.
-            if !SavedAnswers.only { loaded = request }
+            if !SavedAnswers.only { hasLoaded = true }
             gsamFailed = false
         } catch is CancellationError {
         } catch {

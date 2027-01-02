@@ -149,10 +149,17 @@ struct Agent: Decodable, Equatable, Identifiable, Sendable, OrgMember {
     var pauseReason: String? = nil
     var lastHeartbeatAt: Date? = nil
 
-    /// The agent as it is now: a paused one's gem sleeps.
-    var avatarPath: String? {
-        guard status == "paused", var look = avatarUrl.flatMap(GemLook.init(path:)), case .face = look.front else { return awakePath }
-        look.front = .face(.sleepy)
+    /// The agent as it is now: a paused one's gem sleeps, and one that hit a problem looks worried.
+    /// The plain smile concentrates while it works; a face someone chose stays, as on the website.
+    var avatarPath: String? { picture(status) }
+
+    /// Its picture in any state, its own or a run's: done is a grin, failed a worry.
+    func picture(_ state: String?) -> String? {
+        let moods: [String: GemLook.Face] = ["paused": .sleepy, "error": .worried, "failed": .worried, "timed_out": .worried,
+                                             "running": .focused, "succeeded": .grin]
+        guard let mood = moods[state ?? ""], var look = avatarUrl.flatMap(GemLook.init(path:)), case let .face(face) = look.front,
+              face == .smile || mood != .focused && mood != .grin else { return awakePath }
+        look.front = .face(mood)
         return look.path
     }
 
@@ -422,7 +429,7 @@ struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
     var assigneeAgentId: String?
     var assigneeUserId: String?
     /// Set while an agent is working on it right now.
-    let executionRunId: String?
+    var executionRunId: String?
     let updatedAt: Date
     var lastActivityAt: Date?
     var isUnreadForMe: Bool?
@@ -440,6 +447,8 @@ struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
     /// brings it back). The compact list leaves both out; the task itself has them.
     var tabledAt: Date? = nil
     var tabledUntil: Date? = nil
+    var tabledByUserId: String? = nil
+    var isPaused: Bool { status == "backlog" && tabledAt != nil }
 
     var activityAt: Date { lastActivityAt ?? updatedAt }
     var finishedAt: Date { completedAt ?? updatedAt }

@@ -20,13 +20,26 @@ enum PutOff: CaseIterable, Identifiable {
     func day(from now: Date = .now, calendar: Calendar = .current) -> Date? {
         let days = self == .tomorrow ? 1 : 7
         guard self != .untilBack, let day = calendar.date(byAdding: .day, value: days, to: now) else { return nil }
-        return calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day)
+        return Self.nine(on: day, calendar: calendar)
     }
+
+    static func nine(on day: Date, calendar: Calendar = .current) -> Date? { calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day) }
+
+    /// From tomorrow; the server takes up to five years.
+    static func days(from now: Date = .now, calendar: Calendar = .current) -> ClosedRange<Date> {
+        let first = calendar.date(byAdding: .day, value: 1, to: now) ?? now
+        return first ... (calendar.date(byAdding: .year, value: 4, to: first) ?? first)
+    }
+
+    private static func short(_ day: Date) -> String { day.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)) }
+
+    /// "Paused until Thu 31 Dec", for the Undo bar.
+    static func done(until day: Date?) -> String { day.map { "Paused until \(short($0))" } ?? "Paused" }
 
     /// "Until you bring it back", "Comes back Thu 31 Dec".
     static func label(until day: Date?) -> String {
         guard let day else { return "Until you bring it back" }
-        return "Comes back \(day.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)))"
+        return "Comes back \(short(day))"
     }
 }
 
@@ -46,6 +59,44 @@ extension DecisionCardAction {
     }
 }
 
+/// A menu that asks until when: three choices, or any day from tomorrow.
+struct PutOffMenu<Face: View>: View {
+    /// Moves on without sending anything, where there is a next card.
+    var skip: (() -> Void)?
+    let choose: (Date?) -> Void
+    @ViewBuilder let face: Face
+    @State private var picking = false
+    @State private var day = Date.now
+    @State private var picked: Date?
+
+    var body: some View {
+        Menu {
+            if let skip { Button("Skip, decide later", action: skip) }
+            Section("Pauses the task. No agent works on it.") {
+                ForEach(PutOff.allCases) { choice in
+                    Button(choice.title) { choose(choice.day()) }
+                }
+                Button("Until another day") { (day, picking) = (PutOff.inAWeek.day() ?? .now, true) }
+            }
+        } label: {
+            face
+        }
+        // Sent once it has closed: a refusal could not show over it.
+        .sheet(isPresented: $picking, onDismiss: {
+            if let picked { choose(picked) }
+            picked = nil
+        }) {
+            CreateSheet(title: "Pause until", problem: nil, failure: nil, saving: false, unsaved: false, action: "Pause") {
+                (picked, picking) = (PutOff.nine(on: day), false)
+            } fields: {
+                SettingsSection {
+                    DatePicker("Comes back on", selection: $day, in: PutOff.days(), displayedComponents: .date).datePickerStyle(.graphical)
+                } footer: { Text("It comes back at 9 in the morning, and its agent carries on.") }
+            }
+        }
+    }
+}
+
 /// Not now: a menu that asks until when, or one tap on a server that cannot.
 struct NotNowButton<Face: View>: View {
     let action: DecisionCardAction
@@ -56,17 +107,7 @@ struct NotNowButton<Face: View>: View {
 
     var body: some View {
         if action.asksUntilWhen {
-            Menu {
-                if let skip { Button("Skip, decide later", action: skip) }
-                Section("Pauses the task. No agent works on it.") {
-                    ForEach(PutOff.allCases) { choice in
-                        Button(choice.title) { run(action.until(choice.day())) }
-                    }
-                }
-            } label: {
-                face
-            }
-            .buttonStyle(.plain)
+            PutOffMenu(skip: skip) { run(action.until($0)) } face: { face }.buttonStyle(.plain)
         } else {
             Button { run(action) } label: { face }.buttonStyle(.plain)
         }
@@ -129,12 +170,14 @@ struct BringBackButton: View {
 
 /// On the page of a task that was put off.
 struct PausedTaskCard: View {
+    static let anchor = "paused"
     let task: TaskItem
     let isWorking: Bool
+    let onDay: (Date?) -> Void
     let onBringBack: () -> Void
 
     var body: some View {
-        GSAdaptiveStack(spacing: GS.Space.m) {
+        VStack(alignment: .leading, spacing: GS.Space.s) {
             VStack(alignment: .leading, spacing: 2) {
                 Label("Paused", systemImage: "pause.circle.fill")
                     .labelStyle(CompactLabelStyle())
@@ -148,7 +191,18 @@ struct PausedTaskCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
-            BringBackButton(title: task.title, isWorking: isWorking, action: onBringBack)
+            GSAdaptiveStack(spacing: GS.Space.l) {
+                BringBackButton(title: task.title, isWorking: isWorking, action: onBringBack)
+                PutOffMenu(choose: onDay) {
+                    Text("Change the day")
+                        .font(GS.font(.subheadline, .semibold))
+                        .foregroundStyle(GS.primary)
+                        .fixedSize()
+                        .frame(minHeight: GS.Size.control)
+                        .contentShape(Rectangle())
+                }
+                .disabled(isWorking)
+            }
         }
         .padding(GS.Space.l)
         .gsClearCard()
