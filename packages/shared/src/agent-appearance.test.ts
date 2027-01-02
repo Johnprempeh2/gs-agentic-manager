@@ -228,6 +228,15 @@ describe("gem avatars", () => {
     const [candy, dark, bright] = [skin, shade, lamp].map(one => [...colourGem(one, gemAppearance("gs-lime", "candy")).slice(at, at + 4)]);
     expect([metal!, marble!, lime].map(stone => stone.slice(at, at + 4).join())).not.toContain(candy!.join());
     expect([candy![1]! > candy![2]! + 60, dark![1]! < candy![1]!, dark![1]! > 60, bright![2]! > candy![2]! + 60, candy![3]]).toEqual([true, true, true, true, 255]);
+    // Lava is black rock with the gem's colour glowing in its cracks, more of it low down, and least where the face is.
+    const whole = new Uint8Array(skin); whole.fill(255, plane * 3);
+    const rock = colourGem(whole, gemAppearance("gs-lime", "lava")), green = (from: number, to: number) => {
+      let hot = 0, all = 0;
+      for (let y = from; y < to; y++) for (let x = 40; x < GEM_MAP_SIDE - 40; x++) { const i = (y * GEM_MAP_SIDE + x) * 4; all++; if (rock[i + 1]! > 150 && rock[i + 1]! > rock[i + 2]! + 60) hot++; }
+      return hot / all;
+    };
+    expect(Math.max(...rock.slice(face, face + 3))).toBeLessThan(110);
+    expect([green(20, 140) > 0.02, green(390, 510) > green(20, 140) * 1.2, green(390, 510) < 0.5]).toEqual([true, true, true]);
     // A cut stone is lit by its outside too: darker where it turns away, white where an edge mirrors a lamp.
     const [facing, away, caught] = [skin, shade, lamp].map(one => [...colourGem(map, gemAppearance("gs-lime"), false, one).slice(at, at + 4)]);
     expect([away![1]! < facing![1]! - 30, away![1]! > 40, caught![2]! > facing![2]! + 40, facing![3]]).toEqual([true, true, true, 255]);

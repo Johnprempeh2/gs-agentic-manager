@@ -75,6 +75,39 @@ function obsidian(tint: { deep: Colour; lit: Colour; glow: Colour }, mirror: num
   return mix(mix(stone, tint.lit, 0.9 * ease(0.52, 0.95, mirror)), tint.glow, 0.4 * ease(0.86, 1, mirror));
 }
 
+/**
+ * Black rock, cracked, with the gem's brighter colour glowing in the cracks and the other one on the rock beside them:
+ * hottest low down, and quiet behind the face.
+ * The pieces are the cells round points scattered over a grid; a crack is where two cells are as near.
+ */
+function lava(bright: Colour, ember: Colour, mirror: number, face: number, across: number, u: number, v: number): Colour {
+  const x = u + 0.018 * Math.sin(v * 23 + 2 * Math.sin(u * 17)), y = v + 0.018 * Math.sin(u * 19 + 2 * Math.sin(v * 21));
+  const piece = cellAt(x * 5, y * 5, 4), fine = cellAt(x * 11.5, y * 11.5, 7), wide = 0.085 * (0.6 + 0.7 * piece.own), middle = middleOf(u, v);
+  const rough = Math.sin(u * 61 + 3 * Math.sin(v * 47)) * Math.sin(v * 53 + 3 * Math.sin(u * 39));
+  const heat = (0.45 + 0.55 * ease(0.15, 0.85, v)) * (1 - 0.9 * ease(0.1, 0.6, middle)), hot = saturate(bright, 1.35);
+  const rock: Colour = [0.125, 0.115, 0.12], light = 0.35 + 2.2 * ease(0.05, 0.9, face) + 0.3 * piece.own + 0.12 * rough;
+  let stone = mix(each(k => rock[k] * light), ember, (1 - ease(0, wide * 4, piece.edge)) * 0.5 * heat);
+  stone = mix(stone, hot, (1 - ease(wide * 0.5, wide, piece.edge)) * (0.18 + 0.82 * heat) * (1 - 0.55 * middle));
+  stone = mix(stone, each(k => Math.min(1, bright[k] * 0.4 + 0.66)), (1 - ease(0, wide * 0.6, piece.edge)) * heat);
+  stone = mix(stone, ember, (1 - ease(0, 0.1, fine.edge)) * 0.25 * heat);
+  stone = mix(stone, ember, 0.5 * ease(0.55, 1, across) * (1 - ease(0.1, 0.75, face)));
+  return mix(stone, [0.82, 0.82, 0.82], 0.45 * ease(0.6, 1, mirror));
+}
+
+/** How much nearer the nearest scattered point is than the next one, and a number between 0 and 1 of its own. */
+function cellAt(across: number, down: number, start: number): { edge: number; own: number } {
+  const column = Math.floor(across), row = Math.floor(down);
+  let first = 9, second = 9, own = 0;
+  for (let c = column - 1; c <= column + 1; c++) for (let r = row - 1; r <= row + 1; r++) {
+    const n = scatter(c + start, r), away = Math.hypot(across - c - 0.15 - 0.7 * (n / 1009), down - r - 0.15 - 0.7 * (((n * 37) % 1009) / 1009));
+    if (away < first) { second = first; first = away; own = n / 1009; } else if (away < second) second = away;
+  }
+  return { edge: second - first, own };
+}
+
+/** A number under 1009 for each square of a grid, the same on every phone and server. */
+const scatter = (c: number, r: number) => Math.abs(c * c * 131 + c * 977 + r * r * 211 + r * 523 + c * r * 67) % 1009;
+
 /** Cut through a geode: rings in light and dark of the gem's colours, pale in the middle, where the face is. */
 function agate(own: Colour, face: number, u: number, v: number): Colour {
   const x = u - 0.5, y = (v - 0.56) * 1.12, turn = Math.atan2(y, x);
@@ -106,8 +139,7 @@ function galaxy(tint: { own: Colour; bright: Colour }, mirror: number, face: num
 
 /** One star at most in each square of a grid: 1 in its middle, 0 outside it. */
 function starAt(across: number, down: number, start: number): number {
-  const column = Math.floor(across), row = Math.floor(down), c = column + start;
-  const n = (c * c * 131 + c * 977 + row * row * 211 + row * 523 + c * row * 67) % 1009;
+  const column = Math.floor(across), row = Math.floor(down), n = scatter(column + start, row);
   if (n % 7 >= 4) return 0;
   const size = 0.07 + 0.2 * ((((n * 71) % 1009) / 1009) ** 3);
   return 1 - ease(size * 0.4, size, Math.hypot(across - column - 0.12 - 0.76 * (n / 1009), down - row - 0.12 - 0.76 * (((n * 37) % 1009) / 1009)));
@@ -142,7 +174,7 @@ function glass(tint: { deep: Colour; lit: Colour; glow: Colour }, mirror: number
  * Seen by the light on their surface, not by light broken up inside: they have a map of their own, `<shape>-solid.gem`.
  * Glass too: it shows what is behind it.
  */
-export const isSolidStone = (appearance: GemAgentAppearance) => ["metal", "marble", "opal", "agate", "obsidian", "glass", "candy", "galaxy"].includes(appearance.gemStyle);
+export const isSolidStone = (appearance: GemAgentAppearance) => ["metal", "marble", "opal", "agate", "obsidian", "glass", "candy", "galaxy", "lava"].includes(appearance.gemStyle);
 /**
  * The stone alone, as 512 x 512 RGBA. `map` has four planes: light through the stone, which way it leans, shine, and shape.
  * For a solid stone they are what metal and glass mirror, the light on its surface, gloss, and shape. A cut stone is lit by
@@ -153,6 +185,8 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
   if (map.length !== plane * 4 || (outside && outside.length !== plane * 4)) throw new Error("Unexpected gem map size");
   const named = colours(appearance, muted), a = parse(named.a), b = parse(named.b), bright = parse(named.bright), black = appearance.gemStyle === "obsidian";
   const shine: Colour = black ? each(k => Math.min(1, bright[k] * 0.3 + 0.7)) : [1, 1, 1];
+  // The other colour, as bright as it gets: most of them are dark.
+  const second = named.bright === named.a ? b : a, ember = saturate(mix(bright, each(k => second[k] / Math.max(...second, 0.01)), 0.6), 1.35);
   const metal = appearance.gemStyle === "metal", clear = appearance.gemStyle === "glass", solid = isSolidStone(appearance);
   const blend = Array.from({ length: 256 }, (_, step) => {
     const c = each(k => a[k] + (b[k] - a[k]) * (step / 255));
@@ -176,7 +210,7 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
   for (let i = 0; i < plane; i++) {
     const alpha = map[3 * plane + i]!;
     if (!alpha) continue;
-    const x = (i % GEM_MAP_SIDE) / GEM_MAP_SIDE, y = Math.floor(i / GEM_MAP_SIDE) / GEM_MAP_SIDE, top = metal ? 0 : (map[2 * plane + i]! / 255) * 0.85;
+    const x = (i % GEM_MAP_SIDE) / GEM_MAP_SIDE, y = Math.floor(i / GEM_MAP_SIDE) / GEM_MAP_SIDE, top = metal ? 0 : (map[2 * plane + i]! / 255) * (appearance.gemStyle === "lava" ? 0.4 : 0.85);
     const across = ((x - 0.27) * 0.6 + y - 0.17) / 0.976, lean = map[plane + i]! / 255, lit = map[i]! / 255, tint = blend[Math.floor(clamp(across * 0.92 + (solid ? 0 : lean - middle) * 0.7 + 0.04) * 255)]!;
     if (clear) {
       const seen = glass(tint, lit, lean, map[2 * plane + i]! / 255, across, middleOf(x, y));
@@ -188,6 +222,7 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
       : appearance.gemStyle === "candy" ? candy(tint, lit, lean, across)
       : appearance.gemStyle === "opal" ? opal(tint.own, lit, lean, across, x, y)
       : appearance.gemStyle === "obsidian" ? obsidian(tint, lit, lean, across)
+      : appearance.gemStyle === "lava" ? lava(bright, ember, lit, lean, across, x, y)
       : appearance.gemStyle === "agate" ? agate(tint.own, lean, x, y)
       : appearance.gemStyle === "galaxy" ? galaxy({ own: tint.own, bright }, lit, lean, across, x, y) : null;
     let stone = other ?? mix(mix(tint.deep, tint.lit, low[map[i]!]!), tint.glow, high[map[i]!]!);
