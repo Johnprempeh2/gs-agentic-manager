@@ -23,7 +23,12 @@
 #   - commits `git cherry` finds as identical patches on <main>.
 # Security-looking commits are listed first. A `partial` commit leaves the
 # list, but is shown under "Partial" until a `taken` line or a skip line
-# closes it.
+# closes it. "Partial undecided: N, oldest X days." counts those with no line in
+# doc/upstream-adapt.txt. Each one shows "partial since <date>", the day our port
+# landed on <main> (the newest port counts), and "[security]" when it is
+# security-looking. One that missed 2 Monday syncs (the landing day and --today
+# do not count) gets "[due for a decision]": send it to Beacon once for take or
+# skip (GRE-10621).
 #
 # Read-only. It runs only `git log`, `git rev-parse`, `git cherry` and (with
 # --clash) `git merge-tree`. It never fetches: refresh the upstream ref first with
@@ -181,7 +186,7 @@ while [ "$#" -gt 0 ]; do
     --sort-issue) SORT_ISSUE="$2"; shift 2 ;;
     --sort-key) SORT_KEY="$2"; shift 2 ;;
     --check-range) CHECK_RANGE="$2"; shift 2 ;;
-    -h|--help) sed -n '2,139p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,144p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -677,6 +682,35 @@ carried_line() {
   echo "Carried adapt: $CARRIED, oldest $((TODAY_N - $(day_number "$OLDEST"))) days."
 }
 
+# Sets MARK to "  partial since <date>" for the partial commit $1 (full sha),
+# plus "  [due for a decision]" when 2 Mondays lie between that date and --today.
+# An adapt line ($2, the adapt mark) is a decision: not counted, never due.
+# Counts the rest in UNDECIDED, the oldest date in OLDEST_PARTIAL. Call it
+# outside $(...) so the count stays.
+UNDECIDED=0 OLDEST_PARTIAL=""
+partial_mark() {
+  local since
+  [ -n "$2" ] || UNDECIDED=$((UNDECIDED + 1))
+  case "$NL$PARTIAL_SINCE$NL" in
+    *"$NL$1 "*) ;;
+    *)
+      MARK="  partial since ?"
+      echo "warning: no date for our partial port of $1 (its commit is not here)" >&2
+      return 0 ;;
+  esac
+  since="$NL$PARTIAL_SINCE"; since="${since#*"$NL$1 "}"; since="${since%%"$NL"*}"
+  MARK="  partial since $since"
+  [ -z "$2" ] || return 0
+  if [ -z "$OLDEST_PARTIAL" ] || [[ "$since" < "$OLDEST_PARTIAL" ]]; then OLDEST_PARTIAL="$since"; fi
+  # day_number % 7 is 5 on a Monday, so (n + 2) / 7 counts the Mondays up to n.
+  if [ $(((TODAY_N + 1) / 7 - ($(day_number "$since") + 2) / 7)) -ge 2 ]; then MARK="$MARK  [due for a decision]"; fi
+}
+partial_line() {
+  if [ "$UNDECIDED" -eq 0 ]; then echo "Partial undecided: 0."; return 0; fi
+  if [ -z "$OLDEST_PARTIAL" ]; then echo "Partial undecided: $UNDECIDED, oldest ? days."; return 0; fi
+  echo "Partial undecided: $UNDECIDED, oldest $((TODAY_N - $(day_number "$OLDEST_PARTIAL"))) days."
+}
+
 # The status of task $1 (an identifier like GRE-5527) from the GSAM API
 # (read-only GET), or nothing when there is no API or the lookup fails.
 task_status() {
@@ -762,23 +796,31 @@ has() { case "$1" in *"$NL$2$NL"*) return 0 ;; esac; return 1; }
 # "taken <PR>" and "partial <PR>" lines for ports from an open upstream PR,
 # matched later against upstream subjects ending in "(#<PR>)".
 PR_KINDS=""
+# "<upstream full sha | #PR> <our commit>" for each partial port, for its date.
+PARTIAL_PORTS=""
 
 # "Upstream-Commit: <sha> taken|partial" and "Upstream-PR: #<PR> taken|partial"
 # anywhere in a message, so the line still counts after a squash merge folds
-# it into the body.
-TRAILER_LINES="$(git log --format=%B "$BASE..$MAIN" \
-  | sed -nE 's/^[[:space:]]*Upstream-Commit:[[:space:]]+([0-9a-fA-F]{7,40})[[:space:]]+(taken|partial)[[:space:]]*$/SHA \1 \2/p
-      s/^[[:space:]]*Upstream-PR:[[:space:]]+#?([0-9]+)[[:space:]]+(taken|partial)[[:space:]]*$/PR \1 \2/p')"
-while read -r what id kind; do
+# it into the body. Each output line ends in the full sha of our commit.
+TRAILER_LINES="$(git log --format='%x1e%H%n%B' "$BASE..$MAIN" \
+  | sed -nE 's/^'$'\x1e''([0-9a-f]+)$/OURS \1/p
+      s/^[[:space:]]*Upstream-Commit:[[:space:]]+([0-9a-fA-F]{7,40})[[:space:]]+(taken|partial)[[:space:]]*$/SHA \1 \2/p
+      s/^[[:space:]]*Upstream-PR:[[:space:]]+#?([0-9]+)[[:space:]]+(taken|partial)[[:space:]]*$/PR \1 \2/p' \
+  | awk '$1 == "OURS" { ours = $2; next } { print $0, ours }')"
+while read -r what id kind ours; do
   read -r full <&3 || full="-"
   [ -n "$what" ] || continue
-  if [ "$what" = "PR" ]; then PR_KINDS="$PR_KINDS$kind $id$NL"; continue; fi
+  if [ "$what" = "PR" ]; then
+    PR_KINDS="$PR_KINDS$kind $id$NL"
+    [ "$kind" != "partial" ] || PARTIAL_PORTS="$PARTIAL_PORTS#$id $ours$NL"
+    continue
+  fi
   sha="$id"
   [ "$kind" != "taken" ] || DECIDED="$DECIDED$sha$NL"
   [ "$CHECK" -eq 0 ] || continue
   [ "$full" != "-" ] || full="$(resolve "$sha" "an Upstream-Commit line on $MAIN")"
   [ -n "$full" ] || continue
-  if [ "$kind" = "taken" ]; then add TAKEN "$full"; else add PARTIAL "$full"; fi
+  if [ "$kind" = "taken" ]; then add TAKEN "$full"; else add PARTIAL "$full"; PARTIAL_PORTS="$PARTIAL_PORTS$full $ours$NL"; fi
 done <<< "$TRAILER_LINES" 3< <([ "$CHECK" -eq 1 ] || printf '%s\n' "$TRAILER_LINES" | full_column 2)
 
 # doc/upstream-taken.txt: "<sha> taken|partial <our commit> <note>", or
@@ -794,6 +836,7 @@ if [ -f "$TAKEN_FILE" ]; then
         taken|partial) PR_KINDS="$PR_KINDS$kind ${sha#\#}$NL" ;;
         *) echo "warning: doc/upstream-taken.txt: $sha has kind '$kind', not taken|partial" >&2 ;;
       esac
+      [ "$kind" != "partial" ] || PARTIAL_PORTS="$PARTIAL_PORTS$sha $ours$NL"
       continue
     fi
     case "$sha" in ''|'#'*) continue ;; esac
@@ -804,7 +847,7 @@ if [ -f "$TAKEN_FILE" ]; then
     [ -n "$full" ] || continue
     case "$kind" in
       taken) add TAKEN "$full" ;;
-      partial) add PARTIAL "$full" ;;
+      partial) add PARTIAL "$full"; PARTIAL_PORTS="$PARTIAL_PORTS$full $ours$NL" ;;
       *) echo "warning: doc/upstream-taken.txt: $sha has kind '$kind', not taken|partial" >&2 ;;
     esac
   done < "$TAKEN_FILE" 3< <([ "$CHECK" -eq 1 ] || full_column 1 < "$TAKEN_FILE")
@@ -1161,15 +1204,57 @@ PENDING="$(git log --reverse --no-merges --no-renames --name-status \
       printf "%s\037%s\037%s%s\037%s\037%s\037%s\n", $1, (($1 in part) ? "P" : "-"), $2, tag, pr, sec, (($1 in sorted) ? sorted[$1] : (($1 in through) ? "T" : ""))
     }')"
 
+# "<upstream full sha | #PR> <date>" for each partial port: the day our commit
+# landed on $MAIN, which is the date of the first-parent commit that brought it
+# in (a branch commit can be days older than its merge). The walk goes from the
+# oldest first-parent commit to the newest and gives each commit not yet reached
+# that date. A commit outside $BASE..$MAIN keeps its own date.
+LANDED="$(while read -r id ours; do
+    [ -n "$id" ] || continue
+    if own="$(git log -1 --format='%H %cs' "$ours^{commit}" -- 2>/dev/null)"; then echo "$id $own"; fi
+  done <<< "$PARTIAL_PORTS" | awk '
+    NR == FNR { if (NF >= 2) { if (!tip) tip = $1; day[$1] = $2; $2 = ""; parents[$1] = $0 } next }
+    FNR == 1 {
+      for (c = tip; c in day; c = (split(parents[c], w, " ") > 1) ? w[2] : "") chain[++n] = c
+      for (i = n; i >= 1; i--) {
+        top = 1; stack[1] = chain[i]
+        while (top > 0) {
+          c = stack[top--]
+          if (!(c in day) || (c in landed)) continue
+          landed[c] = day[chain[i]]
+          k = split(parents[c], w, " ")
+          for (j = 2; j <= k; j++) stack[++top] = w[j]
+        }
+      }
+    }
+    { print $1, (($2 in landed) ? landed[$2] : $3) }' <(git log --format='%H %cs %P' "$BASE..$MAIN"; echo) -)"
+# "<upstream full sha> <newest date>"; a "#<PR>" port counts for each upstream
+# commit whose subject ends in "(#<PR>)".
+PARTIAL_SINCE="$(while IFS="$FS1" read -r sha part _ pr _; do
+    [ "$part" != "P" ] || echo "$sha #$pr"
+  done <<< "$PENDING" | awk '
+    NR == FNR { if (NF == 2 && $2 > since[$1]) since[$1] = $2; next }
+    {
+      d = since[$1]; if (since[$2] > d) d = since[$2]
+      if (d != "") print $1, d
+    }' <(printf '%s\n' "$LANDED") -)"
+
 security=() other=() partial=()
 while IFS="$FS1" read -r sha part line pr sec verdict; do
   [ -n "$sha" ] || continue
   adapt_mark "$sha"
-  line="$line$MARK"
+  adapt="$MARK"
+  line="$line$adapt"
+  if [ "$part" = "P" ]; then partial_mark "$sha" "$adapt"; line="$line$MARK"; fi
   if [ "$CLASH" -eq 1 ]; then
     line="$line  [$(clash "$sha")]"
   fi
-  if [ "$part" = "P" ]; then partial+=("$line"); continue; fi
+  ghsa="$(advisory_for "$sha" "$pr")$(watch_for "$pr")"
+  if [ "$part" = "P" ]; then
+    if [ -n "$ghsa" ] || [ "$sec" = "1" ]; then line="$line  [security]$ghsa"; fi
+    partial+=("$line")
+    continue
+  fi
   if [ -n "$SORTED_FILE" ]; then
     case "$verdict" in
       '') UNSORTED=$((UNSORTED + 1)) ;;
@@ -1177,7 +1262,6 @@ while IFS="$FS1" read -r sha part line pr sec verdict; do
       *) line="$line  [sorted: $verdict]" ;;
     esac
   fi
-  ghsa="$(advisory_for "$sha" "$pr")$(watch_for "$pr")"
   if [ -n "$ghsa" ]; then
     security+=("$line$ghsa")
   elif [ "$sec" = "1" ]; then
@@ -1205,6 +1289,11 @@ echo "Upstream commits: $total. Pending: $pending. Partial: ${#partial[@]}."
 [ -z "$SORTED_FILE" ] || echo "Unsorted: $UNSORTED."
 [ -z "$THROUGH" ] || echo "Sorted through: $(git rev-parse --short "$through_sha") ($through_date, $through_task)."
 carried_line
+partial_line
+# The cut history hides older ports: 35 partials showed where 57 were open
+# (GRE-10621).
+[ "$(git rev-parse --is-shallow-repository)" != "true" ] \
+  || echo "Not complete: this shallow clone hides older ports, so partial entries are missing and pending is too high. Run git fetch --unshallow."
 section() {
   local title="$1"; shift
   echo
