@@ -9,7 +9,7 @@ struct TeamLooksTests {
                  agent: Agent(id: "a\(id)", name: "Agent \(id)", title: nil, role: nil, status: "idle", reportsTo: nil, avatarUrl: picture), tasks: [], isLead: false)
     }
 
-    @Test(arguments: [(true, true, 104), (true, false, 104), (false, false, 56), (false, true, 175)]) func nobodyLooksLikeAnother(newer: Bool, allColours: Bool, count: Int) {
+    @Test(arguments: [(true, true, 104), (true, false, 144), (false, false, 56), (false, true, 175)]) func nobodyLooksLikeAnother(newer: Bool, allColours: Bool, count: Int) {
         let team = (0 ..< count).map { row($0) }
         let looks = TeamLooks(style: nil, allColours: allColours).looks(for: team, newer: newer)
         #expect(looks.count == count)
