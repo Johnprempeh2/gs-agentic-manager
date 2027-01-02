@@ -35,7 +35,7 @@ struct TaskEditSheet: View {
                     form
                 } else if let loadError {
                     GSEmptyState(title: "Could not load the task", symbol: "wifi.exclamationmark", message: loadError) {
-                        Button("Try again") { Task { await load() } }
+                        TryAgainButton { await load() }
                             .buttonStyle(GSPrimaryButtonStyle())
                     }
                 } else {

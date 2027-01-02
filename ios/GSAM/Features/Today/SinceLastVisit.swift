@@ -214,7 +214,7 @@ struct SinceLastVisitView: View {
             if shown == nil {
                 if case let .failed(message) = model.state {
                     GSEmptyState(title: "Could not load your agents\u{2019} work", symbol: "exclamationmark.triangle", message: message) {
-                        Button("Try again") { Task { await look() } }.buttonStyle(GSPrimaryButtonStyle())
+                        TryAgainButton { await look() }.buttonStyle(GSPrimaryButtonStyle())
                     }
                 } else {
                     ProgressView()
