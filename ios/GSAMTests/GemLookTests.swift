@@ -100,6 +100,8 @@ struct GemLookTests {
         let smiling = GemLook(palette: "gs-lime", shape: .heart), mail = GemLook(palette: "gs-lime", shape: .heart, front: .symbol("mail"))
         #expect(shown(agent("idle", smiling.path)) == smiling)
         #expect(shown(agent("paused", smiling.path)) == GemLook(palette: "gs-lime", shape: .heart, front: .face(.sleepy)))
+        #expect(shown(agent("error", smiling.path)) == GemLook(palette: "gs-lime", shape: .heart, front: .face(.worried)))
+        #expect(!GemLook.Face.picks.contains(.worried) && !GemLook.surprises.contains(.worried))
         #expect(agent("paused", smiling.path).awakePath.flatMap(GemLook.init(path:)) == smiling)
         #expect(shown(agent("paused", mail.path)) == mail)
         #expect(agent("paused", "/api/assets/1/content").avatarPath?.hasPrefix("/api/assets/1/content") == true)

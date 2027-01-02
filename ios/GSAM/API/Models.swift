@@ -149,10 +149,11 @@ struct Agent: Decodable, Equatable, Identifiable, Sendable, OrgMember {
     var pauseReason: String? = nil
     var lastHeartbeatAt: Date? = nil
 
-    /// The agent as it is now: a paused one's gem sleeps.
+    /// The agent as it is now: a paused one's gem sleeps, and one that hit a problem looks worried.
     var avatarPath: String? {
-        guard status == "paused", var look = avatarUrl.flatMap(GemLook.init(path:)), case .face = look.front else { return awakePath }
-        look.front = .face(.sleepy)
+        let moods: [String: GemLook.Face] = ["paused": .sleepy, "error": .worried]
+        guard let mood = moods[status ?? ""], var look = avatarUrl.flatMap(GemLook.init(path:)), case .face = look.front else { return awakePath }
+        look.front = .face(mood)
         return look.path
     }
 

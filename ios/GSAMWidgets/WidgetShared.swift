@@ -537,9 +537,10 @@ struct WTask: Decodable, Sendable {
 }
 
 extension WAgent {
-    /// "Working on …", "Working", "Paused" or "Idle".
+    /// "Working on …", "Working", "Paused", "Needs help" or "Idle".
     func statusLine(task: WTask?) -> String {
         if isPaused { return "Paused" }
+        if status == "error" { return "Needs help" }
         if isWorking { return task.map { "Working on \($0.title)" } ?? "Working" }
         return "Idle"
     }
