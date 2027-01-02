@@ -4,6 +4,7 @@ import { forbidden, HttpError, unauthorized } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import { responsibleUserAuthzShadowMode } from "../services/authorization.js";
 import { isCompanyOwnerOrAdminRole } from "../services/company-member-roles.js";
+import { bypassesProjectRestrictions } from "../services/project-access.js";
 import { getHiddenSettings } from "../services/settings-visibility.js";
 
 export const OWNER_OR_ADMIN_REQUIRED_MESSAGE = "Owner or admin role required";
@@ -329,6 +330,31 @@ export function privateChatViewerUserId(req: Request, companyId: string): string
   return isCompanyOwnerOrAdminRole(person.role) ? null : person.userId;
 }
 
+/**
+ * Restricted projects (John, 2 Jan 2027): the person whose project access
+ * this request is limited to, or null when it sees every project (the local
+ * board, instance admins, company owners and admins, agents acting for
+ * nobody). An agent run acting for a person sees what that person sees.
+ */
+export function projectViewerUserId(req: Request, companyId: string): string | null {
+  if (req.actor.type === "board") {
+    if (req.actor.source === "local_implicit" || !req.actor.userId || req.actor.isInstanceAdmin) return null;
+    const membership = req.actor.memberships?.find((item) => item.companyId === companyId && item.status === "active");
+    return bypassesProjectRestrictions(membership?.membershipRole) ? null : req.actor.userId;
+  }
+  const person = personForRequest(req, companyId);
+  if (!person) return null;
+  return bypassesProjectRestrictions(person.role) ? null : person.userId;
+}
+
+/** Whether this request may see a project (null or no project is always visible). */
+export async function requestCanSeeProject(req: Request, companyId: string, projectId: string | null | undefined) {
+  if (!projectId || !req.canSeeProject) return true;
+  const viewer = projectViewerUserId(req, companyId);
+  if (viewer === null) return true;
+  return req.canSeeProject(companyId, projectId, viewer);
+}
+
 /** The part of a chat its access rules read: the chat record, or a chat issue mapped onto it. */
 export type ChatAccessSubject = { companyId: string; ownerUserId: string | null; agentId: string | null };
 
@@ -490,6 +516,12 @@ export async function getAccessibleResource<T extends { companyId: string }>(
   assertCompanyAccess(req, resolved.companyId, opts);
   // Someone else's agent chat answers like a missing one (read and write).
   if (!canSeeAgentChat(req, resolved as { companyId: string; conversationAgentId?: string | null; conversationUserId?: string | null })) {
+    res.status(404).json({ error: notFoundMessage });
+    return null;
+  }
+  // Anything in a restricted project this person is not on answers like a missing one.
+  const projectId = (resolved as { projectId?: unknown }).projectId;
+  if (typeof projectId === "string" && !(await requestCanSeeProject(req, resolved.companyId, projectId))) {
     res.status(404).json({ error: notFoundMessage });
     return null;
   }

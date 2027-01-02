@@ -33,6 +33,7 @@ import type { StorageService } from "./storage/types.js";
 import { httpLogger, errorHandler } from "./middleware/index.js";
 import { qaLoginGuard } from "./middleware/qa-login-guard.js";
 import { actorMiddleware } from "./middleware/auth.js";
+import { projectAccessRequestHelper } from "./middleware/project-access.js";
 import { localOperatorCredential } from "./middleware/local-operator-credential.js";
 import { twoStepRequiredGuard } from "./auth/two-step-requirement.js";
 import { boardMutationGuard } from "./middleware/board-mutation-guard.js";
@@ -722,6 +723,9 @@ export async function createApp(
   // While an admin requires two-step sign-in, a password-only session reaches
   // sign-in and two-step setup only (see two-step-requirement.ts).
   app.use(twoStepRequiredGuard(db));
+  // Restricted projects (John, 2 Jan 2027): lets shared route helpers check
+  // a project's access list; memoized per request.
+  app.use(projectAccessRequestHelper(db));
   app.use("/api/auth", authRoutes(db));
   if (opts.betterAuthHandler) {
     app.all("/api/auth/{*authPath}", opts.betterAuthHandler);

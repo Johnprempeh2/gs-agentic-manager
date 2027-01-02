@@ -138,6 +138,7 @@ describe.sequential("execution workspace routes", () => {
       issueId: undefined,
       status: undefined,
       reuseEligible: true,
+      projectViewerUserId: "local-board",
     });
     expect(mockExecutionWorkspaceService.list).not.toHaveBeenCalled();
   });
@@ -159,7 +160,7 @@ describe.sequential("execution workspace routes", () => {
       status: ["active", "idle"],
       limit: 25,
       offset: 10,
-    });
+    }, "local-board");
   });
 
   it("rejects invalid workspace overview pagination", async () => {

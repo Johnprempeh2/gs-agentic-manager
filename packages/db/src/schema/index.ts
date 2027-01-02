@@ -33,6 +33,7 @@ export { agentWakeupRequests } from "./agent_wakeup_requests.js";
 export { agentScheduledMessages } from "./agent_scheduled_messages.js";
 export { projects } from "./projects.js";
 export { projectMemberships } from "./project_memberships.js";
+export { projectAccessGrants } from "./project_access_grants.js";
 export { documentMemberships } from "./document_memberships.js";
 export { issueParticipants } from "./issue_participants.js";
 export { teamChatPollVotes } from "./team_chat_poll_votes.js";

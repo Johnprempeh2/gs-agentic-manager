@@ -105,6 +105,7 @@ import {
   runnerGoalActionRequestSchema,
   // Project
   createProjectSchema,
+  updateProjectAccessSchema,
   updateProjectSchema,
   createProjectWorkspaceSchema,
   setProjectWorkspacePreviewAutoUpdateSchema,
@@ -1792,6 +1793,8 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "GET /api/companies/{companyId}/project-repositories",
   "GET /api/projects/{id}/git-authorization",
   "PUT /api/projects/{id}/git-authorization",
+  "GET /api/projects/{id}/access",
+  "PUT /api/projects/{id}/access",
   "PUT /api/projects/{id}/repositories",
   "DELETE /api/issues/{id}/documents/{key}",
   "GET /api/companies/{companyId}/decisions",
@@ -6524,6 +6527,36 @@ registry.registerPath({
   summary: "Select or revoke the signed-in project writer's personal GitHub grant",
   request: { params: z.object({ id: z.string() }), body: jsonBody(z.object({ grantId: z.string().uuid().nullable() }).strict()) },
   responses: { 200: r.ok(projectGitAuthorizationResponse), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+const projectAccessResponse = z.object({
+  projectId: z.string().uuid(),
+  mode: z.enum(["everyone", "restricted"]),
+  entries: z.array(z.object({
+    principalType: z.enum(["user", "team"]),
+    principalId: z.string(),
+    name: z.string().nullable(),
+    memberCount: z.number().int().nullable(),
+  })),
+  canManage: z.boolean(),
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/projects/{id}/access",
+  tags: ["projects"],
+  summary: "Read who can see a project: everyone, or only its access list plus owners and admins",
+  request: { params: z.object({ id: z.string() }) },
+  responses: { 200: r.ok(projectAccessResponse), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "put",
+  path: "/api/projects/{id}/access",
+  tags: ["projects"],
+  summary: "Restrict a project to chosen people and member teams, or open it to everyone; owner or admin only",
+  request: { params: z.object({ id: z.string() }), body: jsonBody(updateProjectAccessSchema) },
+  responses: { 200: r.ok(projectAccessResponse), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
 });
 
 registry.registerPath({

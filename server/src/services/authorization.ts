@@ -31,6 +31,7 @@ import {
 import { logger } from "../middleware/logger.js";
 import { hasExplicitTaskAssignDenial, normalizeAgentPermissions } from "./agent-permissions.js";
 import { grantsForHumanRole, normalizeHumanRole } from "./company-member-roles.js";
+import { bypassesProjectRestrictions, userCanSeeProject } from "./project-access.js";
 
 export type AuthorizationActor =
   {
@@ -131,6 +132,7 @@ export type AuthorizationDecision = {
     | "deny_missing_consent"
     | "deny_no_grant"
     | "deny_policy_restricted"
+    | "deny_project_restricted"
     | "deny_low_trust_boundary"
     | "deny_scope"
     | "deny_unsupported_action";
@@ -1570,7 +1572,44 @@ export function authorizationService(db: Db | DbTransaction) {
     });
   }
 
+  /**
+   * Restricted projects (John, 2 Jan 2027). After every other rule allows a
+   * project or task action, a signed-in person who is not leadership must be
+   * on the project's access list. The responsible-user intersection in
+   * decide() calls this with the person an agent acts for, so the wall holds
+   * for their agent runs too.
+   */
   async function decideBase(input: {
+    actor: AuthorizationActor;
+    action: AuthorizationAction;
+    resource: AuthorizationResource;
+    scope?: Record<string, unknown> | null;
+  }): Promise<AuthorizationDecision> {
+    const decision = await decideBaseCore(input);
+    if (!decision.allowed) return decision;
+    const actor = input.actor;
+    if (actor.type !== "board" || !actor.userId || actor.source === "local_implicit") return decision;
+    if (actor.isInstanceAdmin && !actor.ignoreInstanceAdmin) return decision;
+    const resource = input.resource;
+    if (resource.type !== "project" && resource.type !== "issue") return decision;
+    let projectId = resource.projectId ?? null;
+    if (resource.type === "issue" && resource.projectId === undefined && resource.issueId) {
+      const issue = await loadIssue(resource.issueId);
+      projectId = issue && issue.companyId === resource.companyId ? issue.projectId : null;
+    }
+    if (!projectId) return decision;
+    const membership = activeActorMembership(actor.memberships, resource.companyId)
+      ?? await getActiveMembership(resource.companyId, "user", actor.userId);
+    if (bypassesProjectRestrictions(membership?.membershipRole)) return decision;
+    if (await userCanSeeProject(db, resource.companyId, projectId, actor.userId)) return decision;
+    return deny({
+      action: input.action,
+      reason: "deny_project_restricted",
+      explanation: "This project is restricted to the people leadership chose.",
+    });
+  }
+
+  async function decideBaseCore(input: {
     actor: AuthorizationActor;
     action: AuthorizationAction;
     resource: AuthorizationResource;

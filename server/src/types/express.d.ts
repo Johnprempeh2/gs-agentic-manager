@@ -39,6 +39,12 @@ declare global {
         identityContextId?: string | null;
         source?: "local_implicit" | "session" | "board_key" | "agent_key" | "agent_jwt" | "cloud_tenant" | "cloud_control" | "none";
       };
+      /**
+       * Whether a person may see a restricted project (set by the
+       * project-access middleware). Absent in unit tests that build a bare
+       * request, where no project wall applies.
+       */
+      canSeeProject?: (companyId: string, projectId: string, userId: string) => Promise<boolean>;
     }
   }
 }

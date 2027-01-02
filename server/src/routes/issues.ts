@@ -333,6 +333,7 @@ import {
   hasCompanyAccess,
   hasCompanyBoardRole,
   privateChatViewerUserId,
+  projectViewerUserId,
   resolveBoardFormalApprovalAuthority,
 } from "./authz.js";
 import {
@@ -681,7 +682,7 @@ type CompanySearchService = {
   search(
     companyId: string,
     query: CompanySearchQuery,
-    opts?: { chatViewerUserId?: string | null },
+    opts?: { chatViewerUserId?: string | null; projectViewerUserId?: string | null },
   ): Promise<CompanySearchResponse>;
 };
 type ActivityIssueRelationSummary = {
@@ -9289,6 +9290,7 @@ export function issueRoutes(
     }
     const result = await getSearchService().search(companyId, query, {
       chatViewerUserId: privateChatViewerUserId(req, companyId),
+      projectViewerUserId: projectViewerUserId(req, companyId),
     });
     res.json(result);
   });
@@ -9586,6 +9588,7 @@ export function issueRoutes(
       work,
       q: req.query.q as string | undefined,
       chatViewerUserId: privateChatViewerUserId(req, companyId),
+      projectViewerUserId: projectViewerUserId(req, companyId),
       limit,
       offset,
       sortField: sortField === "updated" || sortField === "id" ? sortField : undefined,
@@ -9796,6 +9799,7 @@ export function issueRoutes(
 
     const blockedCountFilters = {
       attention: "blocked",
+      projectViewerUserId: projectViewerUserId(req, companyId),
       status: statusQuery(req),
       assigneeAgentId: req.query.assigneeAgentId as string | undefined,
       participantAgentId: uuidQuery(req, "participantAgentId"),

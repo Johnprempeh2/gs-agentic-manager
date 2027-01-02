@@ -30,7 +30,7 @@ import {
 } from "../hooks/useResourceMemberships";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { AlertTriangle, ArrowUpDown, Check, ClipboardList, Clock, Download, Hexagon, LayoutGrid, List, Plus } from "lucide-react";
+import { AlertTriangle, ArrowUpDown, Check, ClipboardList, Clock, Download, Hexagon, LayoutGrid, List, Lock, Plus } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { ErrorState } from "../components/ErrorState";
 import { HelpTerm } from "../components/HelpTerm";
@@ -446,6 +446,12 @@ function ProjectCard({ project, membership }: { project: Project; membership: Pr
             {progress.percent !== null ? <ProgressBar percent={progress.percent} /> : null}
             {projectOpenTasksLabel(project)}
           </span>
+          {project.accessMode === "restricted" ? (
+            <span className="inline-flex items-center gap-1 whitespace-nowrap" title="Only chosen people and teams, plus owners and admins, can see this project">
+              <Lock className="h-3 w-3" aria-hidden />
+              Restricted
+            </span>
+          ) : null}
           <span className="inline-flex items-center gap-1 whitespace-nowrap" title={`Last activity ${formatDate(project.updatedAt)}`}>
             <Clock className="h-3 w-3" aria-hidden />
             {relativeTime(project.updatedAt)}

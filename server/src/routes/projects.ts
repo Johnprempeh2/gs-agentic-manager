@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { and, eq, sql } from "drizzle-orm";
-import { activityLog } from "@greatstone/db";
+import { activityLog, projects } from "@greatstone/db";
 import { projectToolContext } from "../services/project-tool-context.js";
 import { persistActivity, publishActivity } from "../services/activity-log.js";
 import { z } from "zod";
@@ -15,6 +15,7 @@ import {
   findWorkspaceCommandDefinition,
   isUuidLike,
   matchWorkspaceRuntimeServiceToCommand,
+  updateProjectAccessSchema,
   updateProjectSchema,
   updateProjectWorkspaceSchema,
   workspaceRuntimeControlTargetSchema,
@@ -28,11 +29,21 @@ import type {
 import { trackProjectCreated } from "@greatstone/shared/telemetry";
 import { validate } from "../middleware/validate.js";
 import { accessService, projectService, logActivity, workspaceOperationService } from "../services/index.js";
-import { conflict, forbidden, HttpError, unprocessable } from "../errors.js";
+import { conflict, forbidden, HttpError, notFound, unprocessable } from "../errors.js";
 import { requireEntitlement } from "../services/entitlements.js";
 import { externalObjectService } from "../services/external-objects.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
-import { assertBoard, assertCompanyAccess, assertOwnerOrAdminForPerson, getAccessibleResource, getActorInfo } from "./authz.js";
+import {
+  assertBoard,
+  assertCompanyAccess,
+  assertCompanyOwnerOrAdmin,
+  assertOwnerOrAdminForPerson,
+  getAccessibleResource,
+  getActorInfo,
+  hasCompanyOwnerOrAdminRole,
+  requestCanSeeProject,
+} from "./authz.js";
+import { projectAccessService } from "../services/project-access.js";
 import {
   buildWorkspaceRuntimeDesiredStatePatch,
   listConfiguredRuntimeServiceEntries,
@@ -199,6 +210,14 @@ export function projectRoutes(db: Db) {
   router.param("id", async (req, _res, next, rawId) => {
     try {
       req.params.id = await normalizeProjectReference(req, rawId);
+      // A restricted project this person is not on answers like a missing one.
+      if (req.canSeeProject && isUuidLike(req.params.id as string)) {
+        const [row] = await db.select({ companyId: projects.companyId }).from(projects)
+          .where(eq(projects.id, req.params.id as string)).limit(1);
+        if (row && !(await requestCanSeeProject(req, row.companyId, req.params.id as string))) {
+          throw notFound("Project not found");
+        }
+      }
       next();
     } catch (err) {
       next(err);
@@ -249,6 +268,32 @@ export function projectRoutes(db: Db) {
     const includeArchived = req.query.includeArchived === "true";
     const result = await svc.list(companyId, { includeArchived });
     res.json(await filterProjectsForActor(req, result));
+  });
+
+  router.get("/projects/:id/access", async (req, res) => {
+    const project = await getAccessibleResource(req, res, svc.getById(req.params.id as string), "Project not found");
+    if (!project || !(await assertProjectReadAllowed(req, res, project))) return;
+    res.json(await projectAccessService(db).get(project.companyId, project.id, hasCompanyOwnerOrAdminRole(req, project.companyId)));
+  });
+
+  router.put("/projects/:id/access", validate(updateProjectAccessSchema), async (req, res) => {
+    const project = await getAccessibleResource(req, res, svc.getById(req.params.id as string), "Project not found");
+    if (!project) return;
+    // Only leadership (company owners and admins) decides who sees a project.
+    assertCompanyOwnerOrAdmin(req, project.companyId);
+    const result = await projectAccessService(db).set(
+      project.companyId,
+      project.id,
+      req.body,
+      req.actor.type === "board" ? req.actor.userId ?? null : null,
+    );
+    const actor = getActorInfo(req);
+    await logActivity(db, {
+      companyId: project.companyId, actorType: actor.actorType, actorId: actor.actorId,
+      action: "project.access_updated", entityType: "project", entityId: project.id,
+      details: { previousMode: result.previousMode, mode: result.mode, userIds: result.userIds, teamIds: result.teamIds },
+    });
+    res.json(await projectAccessService(db).get(project.companyId, project.id, true));
   });
 
   router.get("/projects/:id", async (req, res) => {

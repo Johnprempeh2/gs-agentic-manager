@@ -117,6 +117,8 @@ export interface Project {
   name: string;
   description: string | null;
   status: ProjectStatus;
+  /** "restricted" projects are seen only by their access list plus owners and admins. */
+  accessMode?: import("../project-access.js").ProjectAccessMode;
   leadAgentId: string | null;
   targetDate: string | null;
   color: string | null;
