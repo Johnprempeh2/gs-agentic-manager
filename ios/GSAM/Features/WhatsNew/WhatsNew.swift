@@ -58,6 +58,8 @@ enum WhatsNew {
     /// The best of each build, in a line; the update log has everything. A test
     /// fails once this falls ten builds behind.
     static let all: [Entry] = [
+        Entry(build: 254, symbol: "circle.dotted.circle", title: "Glass gems you can see through",
+              detail: "Clear glass, with bright edges and the room mirrored in it. Turn one and see.", link: .link(.open("gsam://settings/profile"))),
         Entry(build: 253, symbol: "arrow.clockwise.icloud", title: "Pages come back by themselves",
               detail: "When GSAM has been away, the page you have open loads again. No need to press Try again.", link: nil),
         Entry(build: 252, symbol: "circle.hexagongrid", title: "Metal, marble and agate look real",
