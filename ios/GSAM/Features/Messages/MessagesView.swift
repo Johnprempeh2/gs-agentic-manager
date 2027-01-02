@@ -113,7 +113,7 @@ struct MessagesView: View {
         .scrollContentBackground(.hidden)
         .gsScrollEdgeFade()
         .animation(reduceMotion ? nil : .snappy, value: model.visible.map(\.id))
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .overlay { stateOverlay }
     }
 
@@ -434,6 +434,7 @@ struct SearchField: View {
             if !text.isEmpty {
                 Button {
                     text = ""
+                    focused.wrappedValue = true
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(GS.mutedForeground)

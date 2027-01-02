@@ -94,7 +94,7 @@ struct QuickStartsView: View {
                 }
             } else if case let .failed(message) = presenter?.messages.state {
                 GSEmptyState(title: "Could not load your agents", symbol: "wifi.exclamationmark", message: message) {
-                    Button("Try again") { Task { await presenter?.messages.load() } }.buttonStyle(GSPrimaryButtonStyle())
+                    TryAgainButton { await presenter?.messages.load() }.buttonStyle(GSPrimaryButtonStyle())
                 }
             } else if case .loaded = presenter?.messages.state {
                 GSEmptyState(title: "Choose your lead agent first", symbol: "star.circle", message: "Your lead takes the work and shares it out.") {
