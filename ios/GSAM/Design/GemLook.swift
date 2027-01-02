@@ -11,12 +11,12 @@ struct GemLook: Hashable, Sendable {
 
     /// "Flat" stays the server's drawing: it is meant to be flat.
     enum Style: String, CaseIterable, Sendable {
-        case refined, playful, candy, glass, metal, marble, opal, agate, galaxy, obsidian, lava, fizz, badge
-        var title: String { self == .refined ? "Classic" : rawValue.capitalized }
+        case refined, playful, candy, glass, metal, marble, opal, agate, galaxy, obsidian, lava, tiger, fizz, badge
+        var title: String { self == .refined ? "Classic" : self == .tiger ? "Tiger's eye" : rawValue.capitalized }
         /// The ones every GSAM server knows.
         static let first: [Style] = [.refined, .playful, .glass, .obsidian, .badge]
         /// Seen by the light on their surface, not by light broken up inside. Glass too: it shows what is behind it.
-        var isSolid: Bool { [.metal, .marble, .opal, .agate, .obsidian, .glass, .candy, .galaxy, .lava, .fizz].contains(self) }
+        var isSolid: Bool { [.metal, .marble, .opal, .agate, .obsidian, .glass, .candy, .galaxy, .lava, .tiger, .fizz].contains(self) }
         /// Dark stones: the face is light.
         var glows: Bool { [.obsidian, .galaxy, .lava].contains(self) }
     }
@@ -151,6 +151,7 @@ extension GemLook: Identifiable {
         ("Night sky", GemLook(palette: "ultraviolet-tide", style: .galaxy, shape: .round, front: .face(.wow))),
         ("Captain", GemLook(palette: "deep-tide", shape: .round, front: .face(.pirate), wears: .tophat)),
         ("Black cat", GemLook(palette: "gs-void", style: .obsidian, shape: .cat, front: .face(.cat))),
+        ("Tiger", GemLook(palette: "solar-flare", style: .tiger, shape: .cat, front: .face(.fangs))),
         ("DJ", GemLook(palette: "violet-ember", style: .opal, shape: .oval, front: .face(.shades), wears: .headphones)),
         ("Royal", GemLook(palette: "cherry-pop", shape: .cushion, front: .face(.wink), wears: .crown)),
         ("Hero", GemLook(palette: "cherry-pop", style: .candy, shape: .shield, front: .face(.hero))),

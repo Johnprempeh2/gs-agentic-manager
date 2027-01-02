@@ -64,6 +64,12 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 274...274, date: "2027-01-02", headline: "Tiger's eye, a new stone for gems",
+              changes: [
+                  "Tiger's eye is dark and silky, with stripes of fine threads. A band of light lies across them, and slides over the stone as you turn it.",
+                  "It comes in every shape and colour, for you and for your agents. Dress the team has it too, and there is a ready-made Tiger.",
+              ],
+              tags: [.team, .settings], tryIt: .open("gsam://settings/profile")),
         Build(builds: 273...273, date: "2027-01-02", headline: "Paused tasks on your calendar",
               changes: [
                   "A task you paused until a day shows on your calendar on that day.",
