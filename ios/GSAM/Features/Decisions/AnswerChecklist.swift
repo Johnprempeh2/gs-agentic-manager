@@ -457,8 +457,9 @@ struct AnswerPageContext {
 
     var payload: AgentQuestionSet.Payload { item.payload ?? AgentQuestionSet.Payload() }
     var sending: Bool { model.sending == item.id }
-    var document: AnswerDocument? {
-        AnswerDocument(item, issueId: decision.card.answerRefs.first { $0.interactionId == item.id }?.issueId)
+    var documents: [AnswerDocument] {
+        let issueId = decision.card.answerRefs.first { $0.interactionId == item.id }?.issueId
+        return [AnswerDocument(item, issueId: issueId), AnswerDocument(exactChangeIn: item, issueId: issueId)].compactMap { $0 }
     }
     func send(_ answer: InteractionAnswer, label: String) { model.send(answer, for: item, label: label) }
 }
@@ -481,10 +482,10 @@ struct AnswerPage<Content: View, Footer: View>: View {
                         .foregroundStyle(GS.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
-                    if context.document == nil { howTo }
+                    if context.documents.isEmpty { howTo }
                 }
-                if let document = context.document {
-                    AnswerDocumentRow(document: document, client: context.model.client)
+                if !context.documents.isEmpty {
+                    ForEach(context.documents, id: \.title) { AnswerDocumentRow(document: $0, client: context.model.client) }
                     howTo
                 }
                 content
@@ -513,6 +514,19 @@ struct AnswerDocument: Equatable {
     let issueId: String
     let key: String
     let title: String
+    /// The version the ask names; the newest when nil.
+    var revisionId: String? = nil
+
+    var symbol: String { revisionId != nil ? "plus.forwardslash.minus" : key == "plan" ? "list.bullet.clipboard" : "doc.text" }
+
+    /// The exact change an approval is for, kept off the card so that reads plainly.
+    init?(exactChangeIn item: AgentQuestionSet, issueId: String?) {
+        guard let proof = item.payload?.proofDocument, let issueId else { return nil }
+        self.issueId = issueId
+        key = proof.key
+        revisionId = proof.revisionId
+        title = "Open the exact change"
+    }
 
     init?(_ item: AgentQuestionSet, issueId: String?) {
         guard let target = item.payload?.target, target.type == "issue_document", let key = target.key,
@@ -529,22 +543,28 @@ private struct AnswerDocumentRow: View {
     let document: AnswerDocument
     let client: GSAMClient
     @State private var reading = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         Button { reading = true } label: {
             HStack(spacing: 12) {
-                Image(systemName: document.key == "plan" ? "list.bullet.clipboard" : "doc.text")
-                    .font(.title3)
-                    .foregroundStyle(GS.primary)
-                    .accessibilityHidden(true)
+                // At the largest text sizes the words need the room.
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: document.symbol)
+                        .font(.title3)
+                        .foregroundStyle(GS.primary)
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(document.title).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
                     Text("What you are agreeing to").font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(GS.mutedForeground)
-                    .accessibilityHidden(true)
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(GS.mutedForeground)
+                        .accessibilityHidden(true)
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
@@ -556,8 +576,9 @@ private struct AnswerDocumentRow: View {
         .buttonStyle(.plain)
         .accessibilityHint("Opens it")
         .sheet(isPresented: $reading) {
-            // The body comes when it opens, so it is always the newest one.
-            TaskDocumentSheet(document: TaskDocument(key: document.key), issueId: document.issueId, client: client)
+            // The body comes when it opens: the version the ask names, else the newest one.
+            TaskDocumentSheet(document: TaskDocument(key: document.key, title: document.revisionId == nil ? nil : "The exact change"),
+                              issueId: document.issueId, client: client, revisionId: document.revisionId)
         }
     }
 }

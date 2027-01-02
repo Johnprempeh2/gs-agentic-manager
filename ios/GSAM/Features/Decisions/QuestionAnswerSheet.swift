@@ -86,6 +86,11 @@ struct AgentQuestionSet: Decodable, Equatable, Sendable, Identifiable {
             var key: String? = nil
             var label: String? = nil
         }
+        /// The saved version of a document that holds the exact change being approved.
+        struct Proof: Decodable, Equatable, Sendable {
+            let key: String
+            let revisionId: String
+        }
 
         var questions: [Question]? = nil
         // request_confirmation, request_checkbox_confirmation, request_item_verdicts
@@ -99,6 +104,7 @@ struct AgentQuestionSet: Decodable, Equatable, Sendable, Identifiable {
         var declineReasonPlaceholder: String? = nil
         var toolAction: ToolAction? = nil
         var target: Target? = nil
+        var proofDocument: Proof? = nil
         var secretProposal: SecretProposal? = nil
         /// Set when it needs John at the computer (a command): never answered here.
         var atDesk: JSONValue? = nil
