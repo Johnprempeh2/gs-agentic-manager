@@ -709,6 +709,13 @@ struct TodayView: View {
                     Text(next.card.title)
                         .font(GS.font(.title3, .bold))
                         .foregroundStyle(GS.foreground)
+                    // The button below decides in one tap: say what it decides.
+                    if let ask = next.card.ask {
+                        Text(ask)
+                            .font(GS.font(.subheadline))
+                            .foregroundStyle(GS.foreground)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+                    }
                     if let text = next.card.recommendation?.text, !text.isEmpty {
                         Label {
                             Text(text)
@@ -722,7 +729,7 @@ struct TodayView: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(next.card.spokenSummary(company: session.companies.count > 1 ? next.company.name : nil))
-                .accessibilityValue(next.card.recommendation?.text ?? "")
+                .accessibilityValue([next.card.ask, next.card.recommendation?.text].compactMap { $0 }.joined(separator: " "))
                 .accessibilityInputLabels([next.card.title])
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint("Opens the decision")
@@ -831,10 +838,11 @@ struct TodayView: View {
                                     .font(GS.font(.subheadline, .semibold))
                                     .foregroundStyle(GS.foreground)
                                     .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                                Text(decision.card.primaryAction?.label ?? decision.card.kindLabel)
+                                Text(decision.card.ask ?? decision.card.primaryAction?.label ?? decision.card.kindLabel)
                                     .font(GS.font(.footnote))
                                     .foregroundStyle(GS.mutedForeground)
-                                    .lineLimit(1)
+                                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                                    .multilineTextAlignment(.leading)
                             }
                             Spacer(minLength: 0)
                             Image(systemName: "chevron.right")
@@ -849,6 +857,7 @@ struct TodayView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(decision.card.spokenSummary(company: session.companies.count > 1 ? decision.company.name : nil))
+                    .accessibilityValue(decision.card.ask ?? "")
                     .accessibilityInputLabels([decision.card.title])
                     .accessibilityHint("Opens the decision")
                     if decision.id != rest.last?.id { Divider().overlay(GS.border).padding(.leading, GS.Space.l + 28 + 10) }

@@ -152,6 +152,7 @@ struct SiriCommands: Sendable {
         var answer = TodayBrief.sentence(decisions: cards.count, working: working, blocked: blocked, unread: 0) + Self.stuck(agents)
         if let top = DecisionsModel.ordered(perCompany.flatMap { entry in entry.result.0.map { CompanyDecision(company: entry.company, card: $0, agents: []) } }).first {
             answer += " First up: \(Self.sentence(top.card.title))"
+            if let ask = top.card.ask { answer += " \(Self.sentence(ask))" }
             if let recommendation = top.card.recommendation?.text, !recommendation.isEmpty {
                 answer += " \(top.card.recommendation?.by?.name ?? "The agent") says: \(Self.sentence(recommendation))"
             }
@@ -363,6 +364,12 @@ struct SiriCommands: Sendable {
         case .medium: 2
         case .low: 3
         }
+    }
+
+    /// "Send the newsletter. May Mica send it to all clients? Approve?": what is asked, before the yes.
+    static func confirmation(_ label: String, _ card: DecisionCard) -> String {
+        guard let ask = card.ask else { return "\(label) \(card.title)?" }
+        return "\(sentence(card.title)) \(sentence(ask)) \(label)?"
     }
 
     /// Ends the text with a full stop so Siri pauses before the next item.

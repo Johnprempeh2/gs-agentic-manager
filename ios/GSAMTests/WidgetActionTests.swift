@@ -81,6 +81,38 @@ import Testing
         #expect("Pay the invoice".namingTask(number: nil, title: nil) == "Pay the invoice")
     }
 
+    /// Beside a button that decides in one tap, the widget says what is asked, as plain words.
+    @Test func theWidgetAndSiriSayWhatIsAsked() throws {
+        func cards(_ decision: String) -> String {
+            """
+            {"count":1,"assignableAgents":[],"cards":[{"id":"task:1","kind":"approval",
+             "task":{"kind":"issue","id":"i1","title":"Sort the post","identifier":"GRE-12","status":"todo","href":"/GRE/issues/GRE-12"},
+             "title":"GRE-12 Sort the post","decision":"\(decision)","why":{"text":"","waitingSince":null,"holdsUp":[]},
+             "recommendation":null,"questions":[],"reason":"","waiting":null,"nextStep":"","severity":"low",
+             "activityAt":"2026-12-24T01:00:00.000Z","actions":[],"atDesk":null}]}
+            """
+        }
+        func widget(_ decision: String) throws -> String? {
+            try #require(try JSONDecoder().decode(WFeed.self, from: Data(cards(decision).utf8)).cards.first).ask
+        }
+        func app(_ decision: String) throws -> DecisionCard {
+            try #require(try GSAMClient.decoder.decode(DecisionsFeed.self, from: Data(cards(decision).utf8)).cards.first)
+        }
+        #expect(try widget("May Cairn **manage** the inbox?") == "May Cairn manage the inbox?")
+        #expect(try app("May Cairn **manage** the inbox?").ask == "May Cairn manage the inbox?")
+        #expect(try SiriCommands.confirmation("Approve", app("May Cairn manage the inbox?")) == "Sort the post. May Cairn manage the inbox? Approve?")
+        // The widget approves in one tap only what it can show in full.
+        for (words, oneTap) in [(20, true), (40, false)] {
+            let long = Self.card("p", actions: [DecisionsTests.approve]).replacingOccurrences(of: #""title":"#, with: #""decision":"\#(String(repeating: "word ", count: words))","title":"#)
+            #expect(try (JSONDecoder().decode(WCard.self, from: Data(long.utf8)).widgetOneTap != nil) == oneTap)
+        }
+        // A card that asks no more than its title says it once.
+        for same in ["GRE-12 Sort the post", ""] {
+            #expect(try widget(same) == nil)
+            #expect(try SiriCommands.confirmation("Approve", app(same)) == "Approve Sort the post?")
+        }
+    }
+
     /// A list leaves out the note of other tasks' numbers at a title's end, and nothing else.
     @Test func aTitleInAListLeavesOutANoteOfTaskNumbers() {
         func list(_ title: String, _ number: String? = "GRE-12") -> String { title.withoutReference(like: number) }

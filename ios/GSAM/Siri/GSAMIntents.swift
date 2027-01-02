@@ -134,7 +134,7 @@ struct ApproveTopIntent: AppIntent {
             return .result(dialog: "\(try await commands.approve(top))")
         }
         let label = top.card.primaryAction?.label ?? "Approve"
-        try await requestConfirmation(dialog: "\(label) \(top.card.title)?")
+        try await requestConfirmation(dialog: "\(SiriCommands.confirmation(label, top.card))")
         let reply = try await SiriCommands.spoken { try await commands.approve(top) }
         return .result(dialog: "\(reply)")
     }

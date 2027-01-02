@@ -64,6 +64,14 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 283...283, date: "2027-01-02", headline: "The question, wherever you decide",
+              changes: [
+                  "Today's top card shows what you are asked, above its buttons. Before, it could show only the task's name.",
+                  "The decisions waiting below it show their question too.",
+                  "The medium Needs you and Approvals widgets show the question beside the button. A long question opens the app instead.",
+                  "Siri reads the question out before it asks for your yes.",
+              ],
+              tags: [.today, .decisions, .widgets, .siri], tryIt: .today),
         Build(builds: 282...282, date: "2027-01-02", headline: "See what you are asked",
               changes: [
                   "A card on your Desk shows up to three lines of the question before you open it, so you can read it before you tap a button.",
