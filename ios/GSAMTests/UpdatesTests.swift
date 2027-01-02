@@ -84,6 +84,20 @@ import Testing
         #expect(TaskUpdate.merged([other, done]).map(\.id) == ["done", "other"])
     }
 
+    @Test func theSameNewsAgainIsOneLine() throws {
+        func make(_ id: String, _ action: String, at hour: Int, by: String = "ag1", _ name: String) throws -> TaskUpdate {
+            try GSAMClient.decoder.decode(TaskUpdate.self, from: Data(Self.update(id, "1", action, at: hour, by: by, #","name":"\#(name)""#).utf8))
+        }
+        let saves = try [make("a", "document_updated", at: 9, "Plan"), make("b", "document_updated", at: 10, "Plan"), make("c", "document_updated", at: 11, "Plan")]
+        let once = TaskUpdate.merged(saves)
+        #expect(once.map(\.id) == ["c"])
+        #expect(once.first?.did == "changed Plan 3 times")
+        // Written first and then changed, another document, or someone else: lines of their own.
+        #expect(try TaskUpdate.merged([make("a", "document_created", at: 9, "Plan"), saves[1]]).map(\.did) == ["changed Plan", "wrote Plan"])
+        #expect(try TaskUpdate.merged([make("a", "document_updated", at: 9, "Notes"), saves[1]]).count == 2)
+        #expect(try TaskUpdate.merged([make("a", "document_updated", at: 9, by: "ag2", "Plan"), saves[1]]).count == 2)
+    }
+
     @Test func wordsReadPlainlyAlsoWhenCutInsideALink() throws {
         let base = try GSAMClient.decoder.decode(TaskUpdate.self, from: Data(Self.update("a", "1", "comment_added", at: 1).utf8))
         func plain(_ words: String) -> String? { var copy = base; copy.words = words; return copy.readable.said }

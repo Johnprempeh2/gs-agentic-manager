@@ -64,6 +64,13 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 281...281, date: "2027-01-02", headline: "Updates without the machine talk",
+              changes: [
+                  "Updates, the chat list and focus sessions leave out code, long ids and folder names, so a line reads as a sentence. Open the message to see everything.",
+                  "Times written for machines now read as a normal day and time, in full messages too.",
+                  "The same news several times in a row is one line, such as \u{201C}changed Plan 3 times\u{201D}.",
+              ],
+              tags: [.tasks, .chat], tryIt: .inbox),
         Build(builds: 280...280, date: "2027-01-02", headline: "Better with very large text",
               changes: [
                   "Long words no longer break in the middle on project pages, in Search, Settings and Review.",

@@ -152,7 +152,7 @@ enum RichText {
     /// Inline Markdown (bold, italic, `code`, links), with task ids and bare
     /// web addresses made tappable.
     static func inline(_ text: String, issuePrefixes: Set<String> = []) -> AttributedString {
-        let linked = autolink(AppLink.linkifyTaskIds(text, prefixes: issuePrefixes))
+        let linked = autolink(AppLink.linkifyTaskIds(readableTimes(text), prefixes: issuePrefixes))
         return (try? AttributedString(
             markdown: linked,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
@@ -164,6 +164,19 @@ enum RichText {
         var words = inline(text)
         words.link = nil
         return words
+    }
+
+    /// "2027-01-02T12:42:06Z" as "2 Jan at 12:42", in the reader's own time. Code and links stay as they are.
+    static func readableTimes(_ text: String) -> String {
+        guard text.range(of: #"\dT\d\d:"#, options: .regularExpression) != nil else { return text }
+        let pattern = /(`[^`\n]*`|\]\([^)]*\)|<[^>\s]+>|https?:\/\/\S+)|\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(:\d{2})?(?:\.\d+)?(Z|[+-]\d{2}:\d{2})(?!\w)/
+        return text.replacing(pattern) { match in
+            guard let start = match.2, let zone = match.4,
+                  let date = try? Date("\(start)\(match.3 ?? ":00")\(zone)", strategy: .iso8601) else { return String(match.0) }
+            let thisYear = Calendar.current.isDate(date, equalTo: .now, toGranularity: .year)
+            let day = Date.FormatStyle.dateTime.day().month(.abbreviated).hour().minute()
+            return date.formatted(thisYear ? day : day.year())
+        }
     }
 
     /// Bare "https://…" (or "gsam://…") becomes a Markdown autolink; links already written

@@ -354,7 +354,7 @@ final class ConversationsModel: FreshLoading {
                 return Conversation(
                     id: "agent:\(agent.id)", kind: .agent, company: company, name: agent.name, agentId: agent.id,
                     issueId: chat?.issueId, lastMessageAt: chat?.lastMessageAt,
-                    lastMessagePreview: chat?.lastMessagePreview, lastMessageFromMe: chat?.lastMessageFromMe ?? false,
+                    lastMessagePreview: chat?.lastMessagePreview.map(CatchUp.gist), lastMessageFromMe: chat?.lastMessageFromMe ?? false,
                     unreadCount: chat?.unreadCount ?? 0, muted: false, names: [agent.id: agent.name],
                     avatarPath: agent.avatarPath, isWorking: agent.isWorking, status: agent.statusLabel, isLead: agent.id == leadId
                 )
@@ -369,7 +369,7 @@ final class ConversationsModel: FreshLoading {
         Conversation(
             id: "chat:\(chat.id)", kind: chat.kind == "direct" ? .direct : .group, company: company,
             name: ChatName.team(chat, prefix: company.issuePrefix, me: me, titles: titles), agentId: nil, issueId: chat.id, lastMessageAt: chat.lastMessageAt,
-            lastMessagePreview: chat.lastMessagePreview, lastMessageFromMe: chat.lastMessageFromMe ?? false,
+            lastMessagePreview: chat.lastMessagePreview.map(CatchUp.gist), lastMessageFromMe: chat.lastMessageFromMe ?? false,
             unreadCount: chat.unreadCount, muted: chat.muted,
             names: Dictionary(chat.members.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }),
             personId: chat.kind == "direct" ? chat.members.first { $0.id != me }?.id : nil,
