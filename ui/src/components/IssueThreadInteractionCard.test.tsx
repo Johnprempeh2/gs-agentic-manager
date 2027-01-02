@@ -866,16 +866,15 @@ describe("IssueThreadInteractionCard", () => {
       },
     });
 
-    async function openProof(host: HTMLElement) {
+    async function openProof(host: HTMLElement, expectedText: string) {
       const open = host.querySelector<HTMLButtonElement>("[data-testid='proof-document-open']");
       expect(open?.textContent).toBe("Open the exact change");
       await act(async () => {
         open!.click();
       });
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-      return document.querySelector("[data-testid='issue-document-sheet']");
+      const sheet = () => document.querySelector("[data-testid='issue-document-sheet']");
+      await vi.waitFor(() => expect(sheet()?.textContent).toContain(expectedText));
+      return sheet();
     }
 
     it("opens the exact revision with one tap while the card waits for an answer", async () => {
@@ -884,10 +883,12 @@ describe("IssueThreadInteractionCard", () => {
         { id: proofRevisionId, body: "The approved change." },
       ]);
       const interaction = withProof(genericPendingRequestConfirmationInteraction);
-      const sheet = await openProof(renderCard({ interaction, onAcceptInteraction: vi.fn() }));
+      const sheet = await openProof(
+        renderCard({ interaction, onAcceptInteraction: vi.fn() }),
+        "The approved change.",
+      );
 
       expect(issuesApiMocks.listDocumentRevisions).toHaveBeenCalledWith(interaction.issueId, "exact-change");
-      expect(sheet?.textContent).toContain("The approved change.");
       expect(sheet?.textContent).not.toContain("Later edit.");
     });
 
@@ -896,9 +897,8 @@ describe("IssueThreadInteractionCard", () => {
       issuesApiMocks.getDocument.mockResolvedValue({ body: "Later edit." });
       const sheet = await openProof(renderCard({
         interaction: withProof(genericPendingRequestConfirmationInteraction),
-      }));
+      }), "Could not load the document");
 
-      expect(sheet?.textContent).toContain("Could not load the document");
       expect(sheet?.textContent).not.toContain("Later edit.");
     });
 
