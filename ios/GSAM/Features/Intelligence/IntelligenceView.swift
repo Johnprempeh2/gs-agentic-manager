@@ -126,7 +126,13 @@ struct IntelligenceView: View {
         case .rankings: ForEach(model.boards) { IntelBoardCard(board: $0) }
         case .tools: tools
         case .ideas: ideas
-        case .saved: ForEach(saved, id: \.self) { storyLink($0) }
+        case .saved:
+            if saved.count > 1, let companyId = model.company?.id {
+                IntelListenBar(title: "\(BriefingPlayer.newsTitle), saved stories", script: IntelligenceModel.script(saved: saved)) {
+                    BriefingPlayer.shared.read(IntelligenceModel.script(saved: saved), title: $0, companyId: companyId, client: model.session.client)
+                }
+            }
+            ForEach(saved, id: \.self) { storyLink($0) }
         }
     }
 
@@ -530,7 +536,7 @@ struct IntelStoryCard: View {
     }
 }
 
-/// "Listen": the day read aloud, with the sentence being read. The same
+/// "Listen": the day or a story read aloud, with the sentence being read. The same
 /// player as the briefing, so it carries on with the phone locked.
 private struct IntelListenBar: View {
     let title: String
@@ -558,9 +564,9 @@ private struct IntelListenBar: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(preparing)
-                    .accessibilityLabel(mine && player.phase == .playing ? "Pause" : active ? "Carry on" : "Listen, about \(minutes)")
+                    .accessibilityLabel(mine && player.phase == .playing ? "Pause" : active ? "Carry on" : "Listen, \(length)")
                     VStack(alignment: .leading, spacing: GS.Space.xs) {
-                        Text(active ? player.caption ?? title : preparing ? "Getting it ready…" : "Listen · about \(minutes)")
+                        Text(active ? player.caption ?? title : preparing ? "Getting it ready…" : "Listen · \(length)")
                             .font(GS.font(.subheadline, .semibold))
                             .foregroundStyle(GS.foreground)
                             .fixedSize(horizontal: false, vertical: true)
@@ -586,9 +592,9 @@ private struct IntelListenBar: View {
         #endif
     }
 
-    private var minutes: String {
-        let minutes = max(1, Int((Double(script.count) / BriefingPlayer.charactersPerSecond / 60).rounded()))
-        return minutes == 1 ? "a minute" : "\(minutes) minutes"
+    private var length: String {
+        let minutes = Int((Double(script.count) / BriefingPlayer.charactersPerSecond / 60).rounded())
+        return minutes == 0 ? "under a minute" : minutes == 1 ? "about a minute" : "about \(minutes) minutes"
     }
 
     private func tap() {
@@ -664,6 +670,7 @@ struct IntelStoryView: View {
                 }
                 if let summary = story.summary { Text(summary).font(GS.font(.body)).foregroundStyle(GS.foreground) }
             }
+            IntelListenBar(title: Self.playing(story), script: IntelligenceModel.script(story)) { _ in listen() }
             if !story.points.isEmpty {
                 part("What happened") {
                     ForEach(story.points, id: \.self) { point in
@@ -699,11 +706,21 @@ struct IntelStoryView: View {
         .appLink($link, session: model.session, onSessionEnded: model.onSessionEnded, push: true)
     }
 
+    /// What the player calls it: Intelligence first, so the strip above the tabs leads back here.
+    private static func playing(_ story: IntelStory) -> String { "\(BriefingPlayer.newsTitle), \(story.title)" }
+
+    private func listen() {
+        BriefingPlayer.shared.read(IntelligenceModel.script(story), title: Self.playing(story), companyId: companyId, client: model.session.client)
+    }
+
     @ViewBuilder
     private var onward: some View {
         if let next = IntelStory.next(after: story, in: list) {
             Button {
+                // Listening goes on with the story you go to.
+                let listening = BriefingPlayer.shared.phase == .playing && BriefingPlayer.shared.title == Self.playing(story)
                 withAnimation { story = next.story }
+                if listening { listen() }
                 AccessibilityNotification.ScreenChanged().post()
             } label: {
                 HStack(spacing: GS.Space.m) {
