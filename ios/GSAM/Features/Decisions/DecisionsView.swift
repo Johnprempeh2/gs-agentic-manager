@@ -689,7 +689,7 @@ struct DecisionCardView: View {
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(GS.muted))
             }
 
-            DecisionExplainBox(card: card)
+            DecisionExplainBox { ExplainDecision.input(card, wordCap: $0) }
 
             DecisionChoices(card: card)
 
@@ -906,7 +906,7 @@ struct DecisionChoices: View {
         ForEach(Array(card.questions.enumerated()), id: \.offset) { _, question in
             VStack(alignment: .leading, spacing: 6) {
                 // One question is what the card asks already.
-                if question.prompt != card.decision { Text(question.prompt).font(GS.font(.subheadline, .semibold)) }
+                if CatchUp.plainText(question.prompt) != card.decision { Text(RichText.words(question.prompt)).font(GS.font(.subheadline, .semibold)) }
                 ForEach(question.options, id: \.id) { option in
                     Label(option.label, systemImage: option.recommended ? "star.circle.fill" : "circle")
                         .font(GS.font(.subheadline))

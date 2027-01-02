@@ -19,25 +19,63 @@ enum DemoAnswerList {
 
     private static var feed: String {
         let at = DemoExtra.ago(1_800)
-        let items = [("int-confirm", "request_confirmation"), ("int-tasks", "suggest_tasks"), ("int-verdicts", "request_item_verdicts"), ("int-draft", "request_draft_review"), ("int-steps", "request_steps")]
+        let items = [("int-page", "request_confirmation"), ("int-confirm", "request_confirmation"), ("int-tasks", "suggest_tasks"), ("int-verdicts", "request_item_verdicts"), ("int-draft", "request_draft_review"), ("int-steps", "request_steps")]
             .map { String(format: item, $0.0, $0.0, $0.1, at) }.joined(separator: ",")
         return """
         {"count":1,"assignableAgents":[{"id":"ag1","name":"Everest"}],"cards":[
           {"id":"task:i520","kind":"question","task":{"kind":"issue","id":"i520","title":"Launch the client portal","identifier":"GRE-520","status":"in_progress","href":"/GRE/issues/GRE-520"},
-           "title":"Launch the client portal","decision":"Everest needs five answers before the portal goes live.",
+           "title":"Launch the client portal","decision":"Everest needs **six** answers before the portal goes live.",
            "why":{"text":"The launch waits on it.","waitingSince":"\(at)"},"recommendation":null,"questions":[],
            "reason":"Everest asked you.","waiting":{"id":"ag1","name":"Everest"},"nextStep":"Everest launches the portal.","severity":"medium","activityAt":"\(at)",
            "actions":[
-             {"id":"open","label":"Answer","description":"Open the question on the task and answer it there.","recommended":false,"disabledReason":null,"type":"link","requests":[],"href":"/GRE/issues/GRE-520#interaction-int-confirm","input":null},
+             {"id":"open","label":"Answer","description":"Open the question on the task and answer it there.","recommended":false,"disabledReason":null,"type":"link","requests":[],"href":"/GRE/issues/GRE-520#interaction-int-page","input":null},
              {"id":"not_now","label":"Not now","description":"d","recommended":false,"disabledReason":null,"type":"request","requests":[],"href":null,"input":null}],
            "atDesk":null,"items":[\(items)]}
         ]}
         """
     }
 
+    /// An explanation as an agent writes one in Markdown, or the file named by `-GSAMWhyText`.
+    private static var page: String {
+        let own = UserDefaults.standard.string(forKey: "GSAMWhyText").flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }
+        let text = own ?? """
+        ## Proposed change
+
+        **Target:** `agent:00000000-1111-2222-3333-444444444444:instructions` (Meter's instructions), the "How you read the data" part.
+
+        ```diff
+        --- a/AGENTS.md
+        +++ b/AGENTS.md
+        @@ How you read the data
+         - State how many sites are in the sample.
+        +- Before adding up the month, compare the sample with the live site list.
+        ```
+
+        One line added.
+
+        ## Evidence
+
+        - **28 December:** two sites were found 6 and 13 days after they went live.
+        - **31 December:** five small sites were noted, but not added to `sample.json`.
+
+        ## Why this, not a bigger change
+
+        The present rule only asks Meter to name a new site once it is known. Nothing makes Meter look for one.
+
+        ## If you accept
+
+        1. Meter's instructions change in a follow-up task.
+        2. Another agent reviews the change before it goes live.
+        """
+        return String(decoding: (try? JSONEncoder().encode(text)) ?? Data("null".utf8), as: UTF8.self)
+    }
+
     private static var interactions: String {
         """
-        [{"id":"int-confirm","kind":"request_confirmation","status":"pending","payload":{"version":1,
+        [{"id":"int-page","kind":"request_confirmation","status":"pending","summary":"Check the list of client sites every morning, before the costs are added up.","payload":{"version":1,
+          "prompt":"Add one rule to Meter's instructions? Meter would check the **live** site list before it works out the cost so far this month.","acceptLabel":"Add the rule","rejectLabel":"Leave it",
+          "allowDeclineReason":true,"detailsMarkdown":\(page)}},
+         {"id":"int-confirm","kind":"request_confirmation","status":"pending","payload":{"version":1,
           "prompt":"Send the launch email to all 42 clients on Monday at 9:00?","acceptLabel":"Yes, send Monday","rejectLabel":"Not yet",
           "allowDeclineReason":true,"toolAction":{"rememberActionScope":"This agent may use this action with different arguments on this connection within this project."},"detailsMarkdown":"1. Problem now: clients hear about the portal from their account manager, one by one. 2. Change: one email to every client, with their sign-in link. 3. My recommendation: send Monday, when most clients read email."}},
          {"id":"int-tasks","kind":"suggest_tasks","status":"pending","summary":"These would finish the launch. Untick any you want to leave out.","payload":{"version":1,"tasks":[
