@@ -46,15 +46,15 @@ would hide the runtime that executed the task.
 
 ## Remote Codex version window
 
-Remote native Codex runs accept stable CLI versions **`>=0.149.0 <0.157.0`**.
-The install pin remains `0.156.0`. A sandbox image can therefore use an older
+Remote native Codex runs accept stable CLI versions **`>=0.149.0 <0.178.0`**.
+The install pin is `0.177.4`. A sandbox image can therefore use an older
 compatible Codex without failing startup or installing another copy.
 
 The minimum is fixed at **`0.149.0`** until maintainers deliberately change it.
 It is not a rolling one-month support window. The official
 [`@openai/codex` publication history](https://registry.npmjs.org/@openai/codex)
-records `0.149.0` on 2026-08-20, `0.153.4` on 2026-09-04, and `0.156.0` on
-2026-09-22. See also the [Codex changelog](https://learn.chatgpt.com/docs/changelog).
+records `0.149.0` on 2026-08-20, `0.153.4` on 2026-09-04, `0.156.0` on
+2026-09-22, and `0.177.4` on 2026-12-12. See also the [Codex changelog](https://learn.chatgpt.com/docs/changelog).
 This is an explicit compatibility window, not a claim that every Codex minor
 release follows a backward-compatible protocol.
 
@@ -65,7 +65,7 @@ release follows a backward-compatible protocol.
 - The same check applies to discovered, explicitly staged, and npm-installed
   remote Codex executables, including the final executable after linking.
 - For an incompatible image, the existing
-  `GSAM_RUNNER_REMOTE_CODEX_NPM_SPEC=@openai/codex@0.156.0` configuration
+  `GSAM_RUNNER_REMOTE_CODEX_NPM_SPEC=@openai/codex@0.177.4` configuration
   allows installation of the pinned runtime. Without that configuration,
   startup reports the supported range and the remediation.
 - Runner binary contracts, required runner capabilities, artifact digests,
@@ -85,6 +85,10 @@ app-server binaries with a local deterministic Responses API fixture. Both
 passed initialization, thread creation with a dynamic tool, a tool-call/result
 round trip, turn completion, and thread resume. This verifies the tested
 protocol path; it is not a live model, Linux sandbox, or exhaustive feature test.
+The 2027-01-02 refresh moved the install pin to `0.177.4` and the upper bound to
+`<0.178.0` (upstream #22278 and #25024). GPT-6.2 needs Codex `0.169.1` or newer and
+GPT-6.3 Astra needs `0.177.3`. Codex `0.175.0` limits `-c` and `--config` on the CLI to
+a fixed list of keys; the `app-server` subcommand skips that check.
 Version-boundary and remote artifact-preparation regressions are covered by
 `codex-runtime-compatibility.test.ts` and `native-session-executor.test.ts`.
 

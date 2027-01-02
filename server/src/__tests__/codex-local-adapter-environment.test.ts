@@ -7,12 +7,13 @@ import { testEnvironment } from "@greatstone/adapter-codex-local/server";
 const itWindows = process.platform === "win32" ? it : it.skip;
 const itPosix = process.platform === "win32" ? it.skip : it;
 
-async function runProbeFixture(options: { failCleanup?: boolean; error?: string } = {}) {
+async function runProbeFixture(options: { failCleanup?: boolean; error?: string; model?: string; version?: string } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-probe-result-"));
   const capture = path.join(root, "capture.json");
   const command = path.join(root, "codex");
   await fs.writeFile(command, `#!${process.execPath}
 const fs = require('node:fs');
+if (process.argv[2] === '--version') { console.log(process.env.PROBE_VERSION); process.exit(0); }
 fs.writeFileSync(process.env.PROBE_CAPTURE, JSON.stringify({ args: process.argv.slice(2), home: process.env.CODEX_HOME }));
 console.error('WARN codex_core_plugins::manager: remote installed plugin bundle sync failed error=chatgpt authentication required for remote plugin catalog');
 const error = process.env.PROBE_ERROR;
@@ -27,12 +28,12 @@ console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:1,output_t
   try {
     const result = await testEnvironment({
       companyId: "company-1", adapterType: "codex_local",
-      config: { engine: "cli", command, cwd: root, env: {
+      config: { engine: "cli", command, cwd: root, ...(options.model ? { model: options.model } : {}), env: {
         OPENAI_API_KEY: "fixture-key", PROBE_CAPTURE: capture,
-        PROBE_ERROR: options.error ?? "", PATH: `${root}${path.delimiter}${process.env.PATH ?? ""}`,
+        PROBE_ERROR: options.error ?? "", PROBE_VERSION: options.version ?? "", PATH: `${root}${path.delimiter}${process.env.PATH ?? ""}`,
       } },
     });
-    return { result, capture: JSON.parse(await fs.readFile(capture, "utf8")) as { args: string[]; home: string } };
+    return { result, capture: await fs.readFile(capture, "utf8").then(JSON.parse).catch(() => null) as { args: string[]; home: string } };
   } finally {
     const recorded = await fs.readFile(capture, "utf8").then(JSON.parse).catch(() => null);
     if (recorded?.home) await fs.rm(recorded.home, { recursive: true, force: true });
@@ -129,6 +130,25 @@ describe("codex_local environment diagnostics", () => {
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
+  });
+
+  itPosix.each([
+    ["codex-cli 0.160.0", "Detected Codex CLI 0.160.0."],
+    ["not a version", "Could not determine the installed Codex CLI version from `codex --version`."],
+  ])("stops before the hello probe when the CLI is too old for the model (%s)", async (version, detail) => {
+    const { result, capture } = await runProbeFixture({ model: "gpt-6.2-sol", version });
+    expect(result.status).toBe("fail");
+    expect(result.checks).toContainEqual(expect.objectContaining({
+      code: "codex_cli_version_incompatible", level: "error", detail,
+      message: "gpt-6.2-sol requires Codex CLI 0.169.1 or newer on the CLI engine.",
+    }));
+    expect(capture).toBeNull();
+  });
+
+  itPosix("runs the hello probe when the CLI meets the model minimum", async () => {
+    const { result } = await runProbeFixture({ model: "gpt-6.2-sol", version: "codex-cli 0.177.4" });
+    expect(result.checks.some((check) => check.code === "codex_cli_version_incompatible")).toBe(false);
+    expect(result.checks.some((check) => check.code === "codex_hello_probe_passed")).toBe(true);
   });
 
   it("emits codex_openai_api_key_missing when neither env var nor native auth exists", async () => {

@@ -23,7 +23,12 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { parseCodexJsonl } from "./parse.js";
-import { SANDBOX_INSTALL_COMMAND } from "../index.js";
+import {
+  SANDBOX_INSTALL_COMMAND,
+  codexCliVersionAtLeast,
+  minimumCodexCliVersionForModel,
+  parseCodexCliVersionOutput,
+} from "../index.js";
 import { codexHomeDir, readCodexAuthInfo } from "./quota.js";
 import { buildCodexExecArgs } from "./codex-args.js";
 import {
@@ -389,6 +394,37 @@ export async function testEnvironment(
         hint: "Use the `codex` CLI command to run the automatic login and installation probe.",
       });
     } else {
+      const configuredModel = asString(config.model, "").trim();
+      const minimumCliVersion = minimumCodexCliVersionForModel(configuredModel);
+      if (minimumCliVersion) {
+        const versionProbe = await runAdapterExecutionTargetProcess(
+          `${runId}-version`,
+          target,
+          command,
+          ["--version"],
+          { cwd, env, timeoutSec: 20, graceSec: 5, onLog: async () => {} },
+        ).catch(() => null);
+        const detectedCliVersion = versionProbe && !versionProbe.timedOut && versionProbe.exitCode === 0
+          ? parseCodexCliVersionOutput(`${versionProbe.stdout}\n${versionProbe.stderr}`)
+          : null;
+        if (!detectedCliVersion || !codexCliVersionAtLeast(detectedCliVersion, minimumCliVersion)) {
+          checks.push({
+            code: "codex_cli_version_incompatible",
+            level: "error",
+            message: `${configuredModel} requires Codex CLI ${minimumCliVersion} or newer on the CLI engine.`,
+            detail: detectedCliVersion
+              ? `Detected Codex CLI ${detectedCliVersion}.`
+              : "Could not determine the installed Codex CLI version from `codex --version`.",
+            hint: "Upgrade Codex where this agent runs or restore the default ACP engine, then retry the Test.",
+          });
+          return {
+            adapterType: ctx.adapterType,
+            status: summarizeStatus(checks),
+            checks,
+            testedAt: new Date().toISOString(),
+          };
+        }
+      }
       const execArgs = buildCodexExecArgs(
         { ...config, fastMode: false },
         { skipGitRepoCheck: targetIsSandbox },

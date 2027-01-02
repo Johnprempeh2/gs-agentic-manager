@@ -15,13 +15,13 @@ describe("remote Codex compatibility window", () => {
       vi.useRealTimers();
     }
   });
-  it.each(["0.149.0", "0.149.1", "0.150.0", "0.150.1", "0.151.0", "0.152.1", "0.153.4", "0.154.0", "0.155.1", "0.156.0", "0.156.99"])(
+  it.each(["0.149.0", "0.149.1", "0.150.0", "0.150.1", "0.151.0", "0.152.1", "0.153.4", "0.154.0", "0.155.1", "0.156.0", "0.170.0", "0.177.4", "0.177.99"])(
     "accepts stable supported version %s", (version) => {
       expect(isSupportedRemoteCodexVersion(version)).toBe(true);
       expect(parseCodexCliVersion(`codex-cli ${version}\n`)).toBe(version);
     },
   );
-  it.each(["0.148.99", "0.100.0", "0.157.0", "0.999.0", "1.0.0", "0.156.0-alpha.1", "0.149.0-dev", "0.156.0+custom", "00.149.0", "0.149", "0.149.9007199254740992", ""])(
+  it.each(["0.148.99", "0.100.0", "0.178.0", "0.999.0", "1.0.0", "0.156.0-alpha.1", "0.149.0-dev", "0.156.0+custom", "00.149.0", "0.149", "0.149.9007199254740992", ""])(
     "rejects unsupported or ambiguous version %s", (version) => {
       expect(isSupportedRemoteCodexVersion(version)).toBe(false);
     },

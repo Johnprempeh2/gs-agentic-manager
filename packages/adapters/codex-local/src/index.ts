@@ -93,6 +93,48 @@ export function codexLocalReasoningEffortsForModel(
   }
 }
 
+// The Codex backend rejects a model that the installed CLI predates with a message that reads like
+// an account problem. Record the first stable release known to run each model so the environment
+// Test can name the real gap. Omit models with no verified floor. The pinned runtime must meet
+// every floor listed here (checked in index.test.ts).
+const CODEX_LOCAL_MODEL_MINIMUM_CLI_VERSIONS: Readonly<Record<string, string>> = {
+  "gpt-6.3-astra": "0.177.3",
+  "gpt-6.2-sol": "0.169.1",
+  "gpt-6.2-astra": "0.169.1",
+  "gpt-6.1-sol": "0.159.0",
+  // First release whose bundled catalogue lists it (0.164.0 does not).
+  "gpt-6.1-terra": "0.165.0",
+  "gpt-6-sol": "0.157.0",
+  "gpt-6-luna": "0.157.0",
+};
+
+export function minimumCodexCliVersionForModel(model: string | null | undefined): string | null {
+  return CODEX_LOCAL_MODEL_MINIMUM_CLI_VERSIONS[normalizeCodexModel(model)] ?? null;
+}
+
+const CODEX_CLI_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$/;
+
+/** Reads the one `codex-cli <version>` line; wrapper noise or a malformed version gives null. */
+export function parseCodexCliVersionOutput(output: string): string | null {
+  const versions = output
+    .split(/\r?\n/)
+    .map((line) => /^codex-cli (\S+)$/.exec(line.trim())?.[1])
+    .filter((version): version is string => version !== undefined);
+  return versions.length === 1 && CODEX_CLI_VERSION.test(versions[0]!) ? versions[0]! : null;
+}
+
+export function codexCliVersionAtLeast(version: string, minimum: string): boolean {
+  const parsedVersion = CODEX_CLI_VERSION.exec(version.trim());
+  const parsedMinimum = CODEX_CLI_VERSION.exec(minimum.trim());
+  if (!parsedVersion || !parsedMinimum) return false;
+  for (let index = 1; index <= 3; index += 1) {
+    const difference = Number(parsedVersion[index]) - Number(parsedMinimum[index]);
+    if (difference !== 0) return difference > 0;
+  }
+  // A prerelease of the minimum itself is older than the minimum.
+  return parsedVersion[4] === undefined;
+}
+
 export function isCodexLocalKnownModel(model: string | null | undefined): boolean {
   const normalizedModel = normalizeModelId(model);
   if (!normalizedModel) return false;
@@ -119,7 +161,7 @@ export function isCodexLocalFastModeSupported(model: string | null | undefined):
 export const models = [
   // DEFAULT_CODEX_LOCAL_MODEL is gpt-5.6-sol, so it doubles as the first (default) 5.6 entry.
   { id: DEFAULT_CODEX_LOCAL_MODEL, label: DEFAULT_CODEX_LOCAL_MODEL },
-  // Checked 2027-01-02 against the Codex CLI 0.180.0 catalogue. gpt-6.1-terra needs Codex CLI 0.159.0 or later.
+  // Checked 2027-01-02 against the Codex CLI 0.180.0 catalogue.
   { id: "gpt-6.3-astra", label: "gpt-6.3-astra" },
   { id: "gpt-6.2-sol", label: "gpt-6.2-sol" },
   { id: "gpt-6.2-astra", label: "gpt-6.2-astra" },
