@@ -31,6 +31,36 @@ import Testing
         await #expect(throws: expected) { try await client.attention(companyId: "c1") }
     }
 
+    /// While GSAM starts again after an update the pages stay, and the banner says why.
+    @Test(arguments: [502, 503, 504]) func aServerThatIsAwayIsLikeNoSignal(status: Int) async throws {
+        transport.on("GET /api/companies/c1/attention", .init(body: Fixtures.attention), .init(status: status, body: "<html>"))
+        transport.on("GET /api/companies/c1/agents", .init(status: status, body: "<html>"))
+
+        let before = try await client.attention(companyId: "c1")
+        #expect(try await client.attention(companyId: "c1") == before)
+
+        let error = await #expect(throws: GSAMError.self) { try await client.agents(companyId: "c1") }
+        #expect(error?.localizedDescription.hasPrefix("GSAM is not answering.") == true)
+    }
+
+    @Test func anErrorInsideTheServerIsShown() async throws {
+        transport.on("GET /api/companies/c1/attention", .init(body: Fixtures.attention), .init(status: 500, body: "{}"))
+        _ = try await client.attention(companyId: "c1")
+        await #expect(throws: GSAMError.server(status: 500, message: nil)) { try await client.attention(companyId: "c1") }
+    }
+
+    @Test(arguments: ["/api/cases/d1", "/api/cases/d1/events", "/api/goals/g1", "/api/projects/pr1/tree", "/api/companies/c1/email/tasks/t1", "/api/issues/t1", "/api/issues/t1/documents", "/api/companies/c1/organisations/o1/history",
+                      "/api/companies/c1/search/recent-client-activity", "/api/companies/c1/weekly-report"])
+    func aPageOpenedFromAListIsKeptToo(path: String) {
+        #expect(ResponseCache.caches(method: "GET", path: path))
+        #expect(!ResponseCache.caches(method: "GET", path: path, query: ["q": "fern"]))
+    }
+
+    @Test(arguments: ["/api/issues/t1/live-runs", "/api/issues/t1/queued-comments", "/api/companies/c1/heartbeat-runs", "/api/companies/c1/secrets", "/api/agents/a1/instructions-bundle"])
+    func whatIsAskedEveryFewSecondsOrPrivateIsNot(path: String) {
+        #expect(!ResponseCache.caches(method: "GET", path: path))
+    }
+
     @Test func nothingSavedStillSaysCannotReach() async {
         transport.on("GET /api/companies/c1/attention", Self.offline)
         await #expect(throws: GSAMError.cannotReach) { try await client.attention(companyId: "c1") }

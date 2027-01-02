@@ -13,17 +13,19 @@ struct TeamLooks: Hashable {
     }
 
     /// One each, dealt like cards: a shape, a colour or a face comes back only
-    /// after all the others. The numbers of shapes and colours share no divisor,
-    /// so nobody has another's shape in the same colour before every pair is used.
+    /// after all the others. Once the same pairs of shape and colour would come
+    /// round again the colours move on by one, so every pair is used first.
     func looks(for team: [AgentRow], newer: Bool) -> [String: GemLook] {
         let shapes = (newer ? GemLook.Shape.allCases : GemLook.Shape.first).shuffled()
         let palettes = GemLook.palettes.filter { allColours || $0.isBrand }.shuffled()
         let styles = style.map { [$0] } ?? (newer ? GemLook.Style.allCases : GemLook.Style.first).shuffled()
         let faces = GemLook.surprises.shuffled()
+        var lap = shapes.count
+        while lap % palettes.count != 0 { lap += shapes.count }
         var looks: [String: GemLook] = [:]
         for (index, row) in team.enumerated() {
             let old = GemLook(picture: row.agent.avatarUrl)?.front ?? .face(.smile)
-            looks[row.id] = GemLook(palette: palettes[index % palettes.count].id, style: styles[index % styles.count], shape: shapes[index % shapes.count],
+            looks[row.id] = GemLook(palette: palettes[(index + index / lap) % palettes.count].id, style: styles[index % styles.count], shape: shapes[index % shapes.count],
                                     front: newFaces ? GemLook.front(instead: old, newer: newer, face: faces[index % faces.count]) : old)
         }
         return looks

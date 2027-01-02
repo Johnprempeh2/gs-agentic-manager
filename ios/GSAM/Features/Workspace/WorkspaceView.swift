@@ -1317,6 +1317,7 @@ struct WSGoalDetailView: View {
     @State private var checkIns: [WSCheckIn]?
     @State private var showsEveryCheckIn = false
     @State private var checkingIn = false
+    @State private var goodMoment: GoodMoment?
     /// Who wrote each check-in, by agent or person id.
     @State private var names: [String: String] = [:]
     @State private var opened: AppLink?
@@ -1414,7 +1415,12 @@ struct WSGoalDetailView: View {
         .sheet(item: $editing) { goal in
             EditGoalSheet(goal: goal, session: session) {
                 editing = nil
-                Task { await load() }
+                Task {
+                    await load()
+                    if goal.status != "achieved", self.goal.status == "achieved" {
+                        goodMoment = GoodMoment(title: "Goal reached", detail: goal.title, companyId: link.company.id)
+                    }
+                }
             }
         }
         // However it closes: the number may be in even when the note was not sent.
@@ -1422,6 +1428,7 @@ struct WSGoalDetailView: View {
             CheckInSheet(goal: goal, session: session) { checkingIn = false }
         }
         .appLink($opened, session: session, onSessionEnded: onSessionEnded)
+        .goodMoment($goodMoment)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }

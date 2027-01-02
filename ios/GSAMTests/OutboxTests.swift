@@ -41,6 +41,16 @@ import Testing
         }
     }
 
+    /// GSAM starting again: the message waits, and goes once it answers.
+    @Test func queuesWhileTheServerIsAway() async {
+        transport.on("POST /api/issues/away/comments", .init(status: 502, body: "<html>"))
+        let model = ChatModel(conversation: chat("away"), session: session, outbox: outbox)
+        model.draft = "Hi"
+        await model.send()
+        #expect(model.messages.map(\.status) == [.queued])
+        #expect(outbox.items.map(\.id) == postedIds("away"))
+    }
+
     @Test func queuesOnNoConnectionButNotOnARefusal() async {
         transport.on("POST /api/issues/off/comments", .init(error: URLError(.notConnectedToInternet)))
         transport.on("POST /api/issues/gone/comments", .init(status: 404, body: #"{"error":"Issue not found"}"#))

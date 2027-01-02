@@ -27,6 +27,7 @@ struct LookSheet: View {
     @State private var failure: String?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var tall
 
     /// `start` is a look to begin with that nobody has yet, so it can be kept as it is.
     init(name: String, title: String, picture: String? = nil, start: GemLook? = nil, knowsNewer: Bool, takesPhotos: Bool = false, isPerson: Bool = false,
@@ -54,7 +55,7 @@ struct LookSheet: View {
     private var shapes: [GemLook.Shape] { knowsNewer ? GemLook.Shape.allCases : GemLook.Shape.first }
 
     var body: some View {
-        CreateSheet(title: title, problem: changed ? nil : "Choose another look first.", failure: failure, saving: saving, unsaved: false, action: "Save") {
+        CreateSheet(title: title, problem: changed ? nil : "Choose another look first.", failure: failure, saving: saving, unsaved: false, action: "Save", scrolls: !hasRoom) {
             await save()
         } fields: {
             VStack(spacing: GS.Space.m) {
@@ -81,7 +82,21 @@ struct LookSheet: View {
                 ForEach(knowsNewer ? Part.allCases : Part.first, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
-            SettingsSection { choices } header: { EmptyView() } footer: { EmptyView() }
+            if hasRoom {
+                ViewThatFits(in: .vertical) {
+                    choices.padding(GS.Space.l)
+                    ScrollViewReader { page in
+                        ScrollView { choices.padding(GS.Space.l) }
+                            .onAppear { show(page) }
+                    }
+                    .id(part)
+                }
+                // No label here: on a scrolling card it hides every choice from VoiceOver.
+                .gsGlass(cornerRadius: GS.Radius.card)
+                .clipShape(.rect(cornerRadius: GS.Radius.card))
+            } else {
+                SettingsSection { choices } header: { EmptyView() } footer: { EmptyView() }
+            }
         }
         .sensoryFeedback(.selection, trigger: look)
         .onChange(of: picked) { _, item in
@@ -98,6 +113,20 @@ struct LookSheet: View {
         }
         .task {
             if photo != nil, !wantsGem, let under = await gem(), !wantsGem { look = under }
+        }
+    }
+
+    /// The gem stays in view while the choices scroll under it. Very large text needs the whole page for that.
+    private var hasRoom: Bool { !textSize.isAccessibilitySize && tall != .compact }
+
+    /// A long list opens at the choice that is on.
+    private func show(_ page: ScrollViewProxy) {
+        switch part {
+        case .shape: page.scrollTo(look.shape, anchor: .center)
+        case .style: page.scrollTo(look.style, anchor: .center)
+        case .colour: page.scrollTo(look.palette, anchor: .center)
+        case .face: if case .face(let face) = look.front { page.scrollTo(face, anchor: .center) } else { page.scrollTo(look.front, anchor: .center) }
+        case .symbol: if case .symbol(let symbol) = look.front { page.scrollTo(symbol, anchor: .center) }
         }
     }
 
@@ -163,8 +192,8 @@ struct LookSheet: View {
             grid { ForEach(knowsNewer ? GemLook.Style.allCases : GemLook.Style.first, id: \.self) { style in tile(style.title, \.style, style) } }
         case .face:
             grid {
-                ForEach(GemLook.Face.allCases, id: \.self) { face in front(.face(face)) }
-                front(.plain)
+                ForEach(GemLook.Face.picks, id: \.self) { face in front(.face(face)) }
+                front(.plain).id(GemLook.Front.plain)
             }
         case .symbol:
             grid {
