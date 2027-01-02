@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "packageName": "@greatstone/skills-catalog",
   "packageVersion": "0.3.1",
-  "generatedAt": "2026-09-26T21:30:10.391Z",
+  "generatedAt": "2027-01-02T10:23:11.145Z",
   "skills": [
     {
       "id": "paperclipai:bundled:docs:doc-maintenance",
@@ -102,11 +102,11 @@
         {
           "path": "SKILL.md",
           "kind": "skill",
-          "sizeBytes": 11977,
-          "sha256": "128381dd38e31a838ee2e64a4c0701f799924b472791bf3ab4ba5b463f9a8e23"
+          "sizeBytes": 13338,
+          "sha256": "2f0d3d1af7092eb80b333c00ce6ef0a5eec4d38a2a149a41d961cef466570747"
         }
       ],
-      "contentHash": "sha256:ff782d5cdb4753aeab7ba1b3e4aa02a5f5f75b4963ff89e3b9591a7b4096f319"
+      "contentHash": "sha256:94c61dd4e49baac12d7e95e4e1e27626d47e74d2f0bc1a39055cd2e5a538454e"
     },
     {
       "id": "paperclipai:bundled:paperclip-operations:status-card-query",
@@ -137,11 +137,11 @@
         {
           "path": "SKILL.md",
           "kind": "skill",
-          "sizeBytes": 6331,
-          "sha256": "0a439e973dfbb9d2d2d2602b71eb4fd4312f1adbd43ca4973d423f610006c253"
+          "sizeBytes": 6275,
+          "sha256": "af20af3b65551617b8fad65a22c1cc2f8933a3be875f15cd327eadfeb69a6ca4"
         }
       ],
-      "contentHash": "sha256:b7257e7f0a0eb38fda6414a1f08e070397e6cb77f5ae16dabca0ef841f21dd8b"
+      "contentHash": "sha256:d2ba3a1142f41156d30072a2a6048e30ab4d2cd3a74a89f1aef8b5e9d30ed767"
     },
     {
       "id": "paperclipai:bundled:paperclip-operations:summarize-status",
@@ -479,11 +479,11 @@
         {
           "path": "SKILL.md",
           "kind": "skill",
-          "sizeBytes": 6985,
-          "sha256": "4a65c167a4c33866d645a226da9481f7230f7c97e419203d5503494096d26f48"
+          "sizeBytes": 6943,
+          "sha256": "510cfaf6dbc50319dbfab58948b2cb2684f04a3c69a9357c449a3708bfa794f6"
         }
       ],
-      "contentHash": "sha256:6c0e334fb49ba77c60ced0c207455e2b33d2b30b622523b1f1c5238789db99b8"
+      "contentHash": "sha256:77a9b5a074b83d15dece8b34535f29aca0b63433b0a072010ca19a183cd15f34"
     },
     {
       "id": "paperclipai:optional:content:simplified-english",
