@@ -41,17 +41,37 @@ export function claudeModelUsageTotals(modelUsage: unknown): UsageSummary | null
   let inputTokens = 0;
   let outputTokens = 0;
   let cachedInputTokens = 0;
+  let cacheWriteInputTokens = 0;
   let sawEntry = false;
   for (const value of Object.values(byModel)) {
     const entry = parseObject(value);
     if (Object.keys(entry).length === 0) continue;
     sawEntry = true;
-    inputTokens += asNumber(entry.inputTokens, 0) + asNumber(entry.cacheCreationInputTokens, 0);
+    const cacheWrite = asNumber(entry.cacheCreationInputTokens, 0);
+    inputTokens += asNumber(entry.inputTokens, 0) + cacheWrite;
+    cacheWriteInputTokens += cacheWrite;
     outputTokens += asNumber(entry.outputTokens, 0);
     cachedInputTokens += asNumber(entry.cacheReadInputTokens, 0);
   }
   if (!sawEntry) return null;
-  return { inputTokens, outputTokens, cachedInputTokens };
+  return {
+    inputTokens,
+    outputTokens,
+    cachedInputTokens,
+    ...(cacheWriteInputTokens > 0 ? { cacheWriteInputTokens } : {}),
+  };
+}
+
+/** Main-loop usage from a result event, for CLI output that carries no `modelUsage`. */
+export function claudeMainLoopUsage(usage: unknown): UsageSummary {
+  const usageObj = parseObject(usage);
+  const cacheWriteInputTokens = asNumber(usageObj.cache_creation_input_tokens, 0);
+  return {
+    inputTokens: asNumber(usageObj.input_tokens, 0) + cacheWriteInputTokens,
+    cachedInputTokens: asNumber(usageObj.cache_read_input_tokens, 0),
+    outputTokens: asNumber(usageObj.output_tokens, 0),
+    ...(cacheWriteInputTokens > 0 ? { cacheWriteInputTokens } : {}),
+  };
 }
 
 export function parseClaudeStreamJson(stdout: string) {
@@ -107,12 +127,7 @@ export function parseClaudeStreamJson(stdout: string) {
   }
 
   const modelUsageTotals = claudeModelUsageTotals(finalResult.modelUsage);
-  const usageObj = parseObject(finalResult.usage);
-  const usage: UsageSummary = modelUsageTotals ?? {
-    inputTokens: asNumber(usageObj.input_tokens, 0),
-    cachedInputTokens: asNumber(usageObj.cache_read_input_tokens, 0),
-    outputTokens: asNumber(usageObj.output_tokens, 0),
-  };
+  const usage: UsageSummary = modelUsageTotals ?? claudeMainLoopUsage(finalResult.usage);
   const costRaw = finalResult.total_cost_usd;
   const costUsd = typeof costRaw === "number" && Number.isFinite(costRaw) ? costRaw : null;
   const summary = asString(finalResult.result, assistantTexts.join("\n\n")).trim();

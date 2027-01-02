@@ -3,6 +3,7 @@ import {
   estimateRunCostUsd,
   resolveCacheAdjustedCostUsd,
   resolveLedgerCostStatus,
+  resolveRunCost,
 } from "../services/heartbeat.js";
 
 describe("heartbeat cost accounting", () => {
@@ -78,5 +79,51 @@ describe("heartbeat cost accounting", () => {
       costUsd: 3.1,
       cacheAdjustedCostUsd: 1.5,
     })).toBe(1.5);
+  });
+
+  const claudeUsage = {
+    inputTokens: 200_000,
+    cacheWriteInputTokens: 100_000,
+    cachedInputTokens: 1_000_000,
+    outputTokens: 50_000,
+  };
+
+  it("records half of what Claude Code reports for Sonnet 5.6", () => {
+    // 100k input at $2, 100k cache write at $2.50, 1M cache read at $0.10, 50k output at $10
+    const expected = 0.2 + 0.25 + 0.1 + 0.5;
+    const cost = resolveRunCost(
+      { provider: "anthropic", model: "claude-sonnet-5-6", costUsd: expected * 2 },
+      claudeUsage,
+    );
+    expect(cost.billedCostUsd).toBeCloseTo(expected, 10);
+    expect(cost.costUsd).toBe(cost.billedCostUsd);
+    expect(cost.reportedCostUsd).toBeCloseTo(expected * 2, 10);
+    expect(cost.costStatus).toBe("estimated");
+  });
+
+  it("uses the table figure for Opus 5.6", () => {
+    const cost = resolveRunCost(
+      { provider: "anthropic", model: "claude-opus-5-6", costUsd: 1.9 },
+      claudeUsage,
+    );
+    // 100k at $4, 100k at $5, 1M at $0.20, 50k at $20
+    expect(cost.billedCostUsd).toBeCloseTo(0.4 + 0.5 + 0.2 + 1, 10);
+    expect(cost).toMatchObject({ reportedCostUsd: 1.9, costStatus: "estimated" });
+  });
+
+  it("keeps Claude Code's figure for a model with no table row, or a run with no tokens", () => {
+    const reported = { costUsd: 1.9, billedCostUsd: 1.9, reportedCostUsd: null, costStatus: "reported" };
+    expect(resolveRunCost({ provider: "anthropic", model: "claude-mystery-9", costUsd: 1.9 }, claudeUsage))
+      .toMatchObject(reported);
+    expect(resolveRunCost({ provider: "anthropic", model: "claude-opus-5-6", costUsd: 1.9 }, null))
+      .toMatchObject(reported);
+  });
+
+  it("does not turn a Codex estimate into a billed cost", () => {
+    const cost = resolveRunCost(
+      { provider: "openai", model: "gpt-6-sol", costUsd: null },
+      { inputTokens: 1_000_000, cachedInputTokens: 0, outputTokens: 0 },
+    );
+    expect(cost).toMatchObject({ costUsd: 2, billedCostUsd: null, costStatus: "estimated" });
   });
 });

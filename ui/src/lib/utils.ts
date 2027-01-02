@@ -228,13 +228,17 @@ function readRunCostUsd(payload: Record<string, unknown> | null): number {
   return 0;
 }
 
-/** What a run was billed per token. Subscription runs and our estimates are not billed. */
+/**
+ * What a run was billed per token. Subscription runs are not billed. An estimate is
+ * billed only when the run stored it as its cost (Claude), not when it is for show (Codex).
+ */
 export function visibleRunCostUsd(
   usage: Record<string, unknown> | null,
   result: Record<string, unknown> | null = null,
 ): number {
   const billingType = coerceBillingType(usage?.billingType) ?? coerceBillingType(result?.billingType);
-  if (billingType === "subscription_included" || usage?.costStatus === "estimated") return 0;
+  if (billingType === "subscription_included") return 0;
+  if (usage?.costStatus === "estimated") return readTokens(usage, "cacheAdjustedCostUsd");
   return readRunCostUsd(usage) || readRunCostUsd(result);
 }
 
@@ -248,7 +252,7 @@ function readTokens(usage: Record<string, unknown>, ...keys: string[]): number {
 
 /**
  * What a run that was not billed per token would have cost under API billing:
- * the provider's own figure (Claude), the estimate stored at run end (Codex), or,
+ * the figure stored at run end (the provider's own or our price-table estimate), or,
  * for runs recorded before their model was priced, an estimate made now.
  * `lowerBound` marks runs whose token count missed some model requests.
  */

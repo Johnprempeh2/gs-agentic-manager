@@ -33,6 +33,8 @@ export interface UsageSummary {
   inputTokens: number;
   outputTokens: number;
   cachedInputTokens?: number;
+  /** Cache-write tokens, already counted inside `inputTokens`. Set when the provider reports them. */
+  cacheWriteInputTokens?: number;
 }
 
 export type AdapterBillingType =

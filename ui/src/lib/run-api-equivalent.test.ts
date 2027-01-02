@@ -30,6 +30,18 @@ describe("run API-equivalent cost", () => {
     expect(runApiEquivalent(usage)).toEqual({ usd: 0.51, estimated: false });
   });
 
+  it("shows a Claude subscription run's table figure as an estimate", () => {
+    const usage = { provider: "anthropic", model: "claude-haiku-5-5", billingType: "subscription_included", costStatus: "estimated", costUsd: 0.0078, cacheAdjustedCostUsd: 0.0078, reportedCostUsd: 0.24 };
+    expect(visibleRunCostUsd(usage)).toBe(0);
+    expect(runApiEquivalent(usage)).toEqual({ usd: 0.0078, estimated: true });
+  });
+
+  it("counts a metered Claude run's table figure as billed", () => {
+    const usage = { provider: "anthropic", model: "claude-sonnet-5-6", billingType: "metered_api", costStatus: "estimated", costUsd: 1.5, cacheAdjustedCostUsd: 1.5, reportedCostUsd: 3 };
+    expect(visibleRunCostUsd(usage)).toBe(1.5);
+    expect(runApiEquivalent(usage)).toBeNull();
+  });
+
   it("leaves an unpublished model unpriced and a billed run to its billed cost", () => {
     expect(runApiEquivalent({ ...codexTokens, model: "gpt-9-mystery", billingType: "subscription_included" })).toBeNull();
     expect(runApiEquivalent({ ...codexTokens, billingType: "metered_api", costStatus: "reported", costUsd: 1 })).toBeNull();
