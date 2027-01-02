@@ -52,7 +52,9 @@ export function nativePhotonInteraction(
     interaction.kind === "request_confirmation" &&
     !interaction.payload.toolAction &&
     !interaction.payload.secretProposal &&
-    !interaction.payload.connectionAuthorization
+    !interaction.payload.connectionAuthorization &&
+    // The exact change is a document the person opens in GSAM.
+    !interaction.payload.proofDocument
   );
 }
 export function photonResponseCommand(text: string): {

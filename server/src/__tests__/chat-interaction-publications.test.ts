@@ -19,8 +19,12 @@ import {
   toolApplications,
   toolConnections,
 } from "@greatstone/db";
-import type { ChatProvider } from "@greatstone/shared";
-import { enqueueTerminalIssueInteractionChatPublications } from "../services/chat-interaction-publications.js";
+import type { ChatProvider, IssueThreadInteraction } from "@greatstone/shared";
+import {
+  enqueueTerminalIssueInteractionChatPublications,
+  nativeTelegramConfirmation,
+} from "../services/chat-interaction-publications.js";
+import { nativePhotonInteraction } from "../services/photon/interactions.js";
 import { issueThreadInteractionService } from "../services/issue-thread-interactions.js";
 import {
   getEmbeddedPostgresTestSupport,
@@ -31,6 +35,22 @@ const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported
   ? describe
   : describe.skip;
+
+describe("confirmations with a proof document", () => {
+  const confirmation = (proofDocument?: { key: string; revisionId: string }) =>
+    ({
+      kind: "request_confirmation",
+      payload: { version: 1, prompt: "Apply this change?", proofDocument },
+    }) as IssueThreadInteraction;
+
+  it("are answered in GS Agentic Manager, where the exact change can be opened", () => {
+    const proof = confirmation({ key: "exact-change", revisionId: randomUUID() });
+    expect(nativeTelegramConfirmation(proof)).toBeNull();
+    expect(nativePhotonInteraction(proof)).toBe(false);
+    expect(nativeTelegramConfirmation(confirmation())).not.toBeNull();
+    expect(nativePhotonInteraction(confirmation())).toBe(true);
+  });
+});
 
 describeEmbeddedPostgres(
   "terminal native chat interaction publications",

@@ -188,6 +188,23 @@ describe("issue thread interaction schemas", () => {
     });
   });
 
+  it("keeps a proof document on a request_confirmation and requires its exact revision", () => {
+    const withProof = (proofDocument: unknown) => createIssueThreadInteractionSchema.safeParse({
+      kind: "request_confirmation",
+      payload: {
+        version: 1,
+        prompt: "Should Mason check pages on a phone first?",
+        target: { type: "custom", key: "agent:mason:instructions" },
+        proofDocument,
+      },
+    });
+    const proof = { key: "exact-change", revisionId: "33333333-3333-4333-8333-333333333333" };
+
+    expect(withProof(proof).data?.payload).toMatchObject({ proofDocument: proof });
+    expect(withProof({ key: "exact-change" }).success).toBe(false);
+    expect(withProof({ key: "exact-change", revisionId: "latest" }).success).toBe(false);
+  });
+
   it("accepts custom targets for request_confirmation interactions", () => {
     for (const href of [
       "https://example.com/checklist",

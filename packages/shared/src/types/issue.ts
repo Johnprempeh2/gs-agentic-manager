@@ -1568,6 +1568,12 @@ export interface ConnectionIntentResult {
   supersededByInteractionId?: string | null;
 }
 
+/** The saved document revision, on the card's own issue, that holds the exact diff being approved. */
+export interface RequestConfirmationProofDocument {
+  key: string;
+  revisionId: string;
+}
+
 export interface RequestConfirmationPayload {
   version: 1;
   prompt: string;
@@ -1580,6 +1586,7 @@ export interface RequestConfirmationPayload {
   detailsMarkdown?: string | null;
   supersedeOnUserComment?: boolean;
   target?: RequestConfirmationTarget | null;
+  proofDocument?: RequestConfirmationProofDocument | null;
   toolAction?: RequestConfirmationToolActionPayload;
   secretProposal?: RequestConfirmationSecretProposalPayload;
   connectionAuthorization?: RequestConfirmationConnectionAuthorizationPayload;

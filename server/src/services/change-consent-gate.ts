@@ -1,7 +1,11 @@
 import type { Db } from "@greatstone/db";
-import { issueThreadInteractions } from "@greatstone/db";
+import { documentRevisions, issueDocuments, issueThreadInteractions } from "@greatstone/db";
 import { and, desc, eq, or, sql } from "drizzle-orm";
-import type { RequestConfirmationPayload, RequestConfirmationResult } from "@greatstone/shared";
+import {
+  requestConfirmationProofDocumentSchema,
+  type RequestConfirmationPayload,
+  type RequestConfirmationResult,
+} from "@greatstone/shared";
 import { forbidden } from "../errors.js";
 
 export const AGENT_PROFILE_CHANGE_CONSENT_FIELDS = ["name", "role", "title", "capabilities"] as const;
@@ -49,7 +53,67 @@ function payloadHasDisplayedDiff(payload: RequestConfirmationPayload) {
   const details = readNonEmptyString(payload.detailsMarkdown);
   if (!details) return false;
   if (/```diff\b/i.test(details)) return true;
-  return /(^|\n)[+-][^\n]+/.test(details);
+  // Without a hunk header, "- text" is a plain bullet, not a removed line.
+  if (/(^|\n)@@ [^\n]*@@/.test(details)) return /(^|\n)[+-][^\n]+/.test(details);
+  return /(^|\n)[+-][^\s+-][^\n]*/.test(details);
+}
+
+/** True when the text has a ```diff block with at least one added or removed line. */
+export function markdownHasDiffBlock(markdown: string) {
+  let fence: { indent: string; marker: string } | null = null;
+  for (const line of markdown.split(/\r?\n/)) {
+    if (!fence) {
+      const open = /^(\s*)(`{3,}|~{3,})diff\b/i.exec(line);
+      if (open) fence = { indent: open[1]!, marker: open[2]! };
+      continue;
+    }
+    const text = line.startsWith(fence.indent) ? line.slice(fence.indent.length) : line;
+    if (text.startsWith(fence.marker) && /^(`+|~+)\s*$/.test(text)) {
+      fence = null;
+      continue;
+    }
+    if (/^[+-]\s*\S/.test(text) && !/^(\+\+\+|---)(\s|$)/.test(text)) return true;
+  }
+  return false;
+}
+
+/**
+ * The exact saved revision of a document on this issue, or null. Revisions are
+ * never rewritten, so a later edit cannot change what the card points at.
+ */
+export async function getProofDocumentRevision(
+  db: Db,
+  input: { companyId: string; issueId: string; key: string; revisionId: string },
+) {
+  const [revision] = await db
+    .select({ id: documentRevisions.id, body: documentRevisions.body })
+    .from(documentRevisions)
+    .innerJoin(issueDocuments, eq(issueDocuments.documentId, documentRevisions.documentId))
+    .where(and(
+      eq(documentRevisions.id, input.revisionId),
+      eq(documentRevisions.companyId, input.companyId),
+      eq(issueDocuments.companyId, input.companyId),
+      eq(issueDocuments.issueId, input.issueId),
+      eq(issueDocuments.key, input.key),
+    ))
+    .limit(1);
+  return revision ?? null;
+}
+
+async function cardShowsDiff(
+  db: Db,
+  input: { companyId: string; issueId: string; payload: RequestConfirmationPayload },
+) {
+  // A card that names a proof document stands or falls on that document.
+  if (input.payload.proofDocument == null) return payloadHasDisplayedDiff(input.payload);
+  const proof = requestConfirmationProofDocumentSchema.safeParse(input.payload.proofDocument);
+  if (!proof.success) return false;
+  const revision = await getProofDocumentRevision(db, {
+    companyId: input.companyId,
+    issueId: input.issueId,
+    ...proof.data,
+  });
+  return revision !== null && markdownHasDiffBlock(revision.body);
 }
 
 function requestConfirmationResultConsumed(result: RequestConfirmationResult | null) {
@@ -147,7 +211,10 @@ export function changeConsentGateService(db: Db) {
       const rows = await db
         .select({
           id: issueThreadInteractions.id,
+          issueId: issueThreadInteractions.issueId,
           sourceRunId: issueThreadInteractions.sourceRunId,
+          resolvedByUserId: issueThreadInteractions.resolvedByUserId,
+          resolvedByAgentId: issueThreadInteractions.resolvedByAgentId,
           payload: issueThreadInteractions.payload,
           result: issueThreadInteractions.result,
         })
@@ -162,22 +229,31 @@ export function changeConsentGateService(db: Db) {
         .orderBy(desc(issueThreadInteractions.resolvedAt), desc(issueThreadInteractions.createdAt))
         .limit(10);
 
-      const accepted = rows.find((row) => {
+      const candidates = rows.filter((row) => {
         const payload = row.payload as RequestConfirmationPayload;
         const result = row.result as RequestConfirmationResult | null;
         return payload.target?.type === "custom"
           && queryTargetKeys.includes(payload.target.key)
           && result?.outcome === "accepted"
           && !requestConfirmationResultConsumed(result)
-          && payloadHasDisplayedDiff(payload)
+          && Boolean(row.resolvedByUserId)
+          && !row.resolvedByAgentId
           && Boolean(row.sourceRunId)
           && row.sourceRunId !== actorRunId;
       });
+      let accepted: (typeof candidates)[number] | undefined;
+      for (const row of candidates) {
+        const payload = row.payload as RequestConfirmationPayload;
+        if (await cardShowsDiff(db, { companyId: input.companyId, issueId: row.issueId, payload })) {
+          accepted = row;
+          break;
+        }
+      }
 
       if (!accepted) {
         throw forbidden(
           "Reflection Coach mutations require an accepted request_confirmation with a displayed diff for this target, "
-            + "created in a previous run and not already consumed.",
+            + "on the card or in the exact document revision it names, accepted by a person, created in a previous run and not already consumed.",
           {
             code: "reflection_coach_mutation_gate_required",
             targetKeys,
@@ -189,7 +265,7 @@ export function changeConsentGateService(db: Db) {
       if (!acceptedResult) {
         throw forbidden(
           "Reflection Coach mutations require an accepted request_confirmation with a displayed diff for this target, "
-            + "created in a previous run and not already consumed.",
+            + "on the card or in the exact document revision it names, accepted by a person, created in a previous run and not already consumed.",
           {
             code: "reflection_coach_mutation_gate_required",
             targetKeys,
@@ -218,7 +294,7 @@ export function changeConsentGateService(db: Db) {
       if (!consumed) {
         throw forbidden(
           "Reflection Coach mutations require an accepted request_confirmation with a displayed diff for this target, "
-            + "created in a previous run and not already consumed.",
+            + "on the card or in the exact document revision it names, accepted by a person, created in a previous run and not already consumed.",
           {
             code: "reflection_coach_mutation_gate_required",
             targetKeys,
