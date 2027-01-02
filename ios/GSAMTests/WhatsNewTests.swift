@@ -74,11 +74,15 @@ import Testing
         for entry in WhatsNew.all {
             #expect(entry.title.count <= 40, "\(entry.title)")
             #expect(entry.detail.count <= 100, "\(entry.detail)")
-            if case let .link(.open(href)) = entry.link {
-                let pages = SettingsCatalog.all.map { "gsam://settings/\($0.id)" } + AppPage.allCases.map { "gsam://page/\($0.rawValue)" }
-                #expect(pages.contains(href), "\(entry.title) opens no page: \(href)")
-            }
         }
+        // Every link in this list and in the update log opens a page.
+        let news = WhatsNew.all.map { entry -> (String, DeepLink?) in
+            guard case let .link(link) = entry.link else { return (entry.title, nil) }
+            return (entry.title, link)
+        }
+        let log = UpdateLog.all.map { ($0.headline, $0.tryIt) }
+        let pages = SettingsCatalog.all.map { "gsam://settings/\($0.id)" } + AppPage.allCases.map { "gsam://page/\($0.rawValue)" }
+        for case let (title, .open(href)?) in news + log { #expect(pages.contains(href), "\(title) opens no page: \(href)") }
         let groups = WhatsNew.byBuild(upTo: UpdateLog.all[0].id)
         #expect(groups.map(\.build) == groups.map(\.build).sorted(by: >))
         #expect(groups.flatMap(\.entries).count == WhatsNew.all.count)

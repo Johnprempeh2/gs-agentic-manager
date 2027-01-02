@@ -22,7 +22,7 @@ struct SiriSettingsView: View {
             Phrase("What's happening in GSAM", "sun.horizon", "Today in one or two sentences"),
             Phrase("Look up a client in GSAM", "building.2", "Before a meeting: open deals, your last contact and who to ask for"),
             Phrase("What's the news in GSAM", "newspaper", "The day's headline from Intelligence"),
-            Phrase("GSAM status", "gauge.with.needle", "How much needs you, what is blocked and the longest wait"),
+            Phrase("GSAM status", "gauge.with.needle", "How much needs you, what is blocked, who is stuck and the longest wait"),
         ]),
         ("Get things done", [
             Phrase("What needs my approval in GSAM", "checkmark.seal", "Reads the first three items"),

@@ -403,6 +403,8 @@ struct TriageView: View {
                 .accessibilityHint(primary.description)
             }
         }
+        // The same two buttons answer the next card: a double tap must not.
+        .settles(on: current?.id)
         .padding(12)
         .gsGlass(cornerRadius: 28)
         .padding(.horizontal, 16)
