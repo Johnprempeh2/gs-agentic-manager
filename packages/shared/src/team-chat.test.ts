@@ -111,6 +111,32 @@ describe("team chat replies", () => {
   });
 });
 
+describe("teamChatSnippet leaves out what only a machine needs", () => {
+  const id = "8f14e45f-ceea-467f-a1d6-0b9f3c2e7d15";
+  it.each([
+    [`Sam said yes (card ${id}, 2026-12-30T21:14:06Z). The rule:\n\n\`\`\`diff\n+ Be kind.\n\`\`\`\n\nIt starts today.`, "Sam said yes. The rule. It starts today."],
+    ["Sam said yes.\n\n```diff\n+ Be kind to ev", "Sam said yes."],
+    [`Updated the notes (\`agent:${id}:instructions\`), as agreed.`, "Updated the notes, as agreed."],
+    [`Sam still has to answer [the card](/GRE/issues/GRE-1#interaction-${id}).`, "Sam still has to answer the card."],
+    ["Done (interaction 3b19adf5). Next: the deck.", "Done. Next: the deck."],
+    ["Merged the change as `7adde894d7`. Nothing else to do.", "Merged the change. Nothing else to do."],
+    ["The file is /Users/sam/work/notes/PLAN.md now.", "The file is PLAN.md now."],
+    ["See `app/features/desk/DeskView.swift` first.", "See DeskView.swift first."],
+    ["Read https://www.example.com/a/b?c=1 first.", "Read example.com first."],
+    // What a person wrote stays.
+    ["Ship and/or hold by 01/02/2027, 24/7. Call 0201234567 (Ada).", "Ship and/or hold by 01/02/2027, 24/7. Call 0201234567 (Ada)."],
+    ["The façade added 1234567 views (up 12%).", "The façade added 1234567 views (up 12%)."],
+    // Nothing but code: better the code than an empty line.
+    ["```\nmake build\n```", "make build"],
+  ])("%s", (text, line) => expect(teamChatSnippet(text)).toBe(line));
+
+  it("stays fast on a huge message", () => {
+    const start = performance.now();
+    for (const piece of ["-", "a", "a/", "[", "(", "```", " ", "0a"]) teamChatSnippet(piece.repeat(200_000));
+    expect(performance.now() - start).toBeLessThan(2_000);
+  });
+});
+
 describe("teamChatSnippet with a reply", () => {
   it("previews the reply, not the quote", () => {
     const id = "0b371154-1111-4222-8333-444455556666";

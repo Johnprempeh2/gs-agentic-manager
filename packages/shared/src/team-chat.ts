@@ -128,7 +128,6 @@ export function findNamedAgents(markdown: string, members: ReadonlyArray<{ id: s
   return found;
 }
 
-/** One line of a message for an alert: mention links read as their label; markdown punctuation is dropped. */
 const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " " };
 
 /** The editor saves some characters as HTML entities (a trailing space is "&#x20;"); a preview shows the character. */
@@ -140,13 +139,46 @@ function decodeEntities(text: string): string {
   });
 }
 
-export function teamChatSnippet(markdown: string, limit = 140): string {
-  // A reply previews as the reply, not the quote it starts with.
-  const text = decodeEntities(parseTeamChatReply(markdown)?.text || markdown)
+const UUID = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
+/** A commit number or a short id: letters and digits both, so a phone number or a word never matches. */
+const SHORT_ID = "(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\\b";
+
+/** What only a machine needs, in the order it goes. The iPhone app's `CatchUp.gist` follows the same rules. */
+const MACHINE_TEXT: readonly (readonly [RegExp, string])[] = [
+  [/:\s*```[\s\S]*?(?:```|$)/g, ". "], // code, also when the text was cut inside it
+  [/```[\s\S]*?(?:```|$)/g, " "],
+  [/\[([^\]\n]*)]\([^)\n]*\)/g, "$1"],
+  [/https?:\/\/(?:www\.)?([^/\s)>\]]+)[^\s)>\]]*/g, "$1"], // an address: its site
+  [/(^|[^\w/.:\\])(?:~|[A-Za-z]:)?(?:[/\\][\w.@%+-]+){2,}[/\\]([\w.@%+-]*\w)/g, "$1$2"], // a path: its last part
+  [/(^|[^\w/.])(?:[\w.@-]+\/){2,}([\w.@+-]+\.\w{1,8})\b/g, "$1$2"],
+  [new RegExp(`\\s*\\([^()\\n]*${UUID}[^()\\n]*\\)`, "g"), ""], // "(interaction 0366…, accepted …)"
+  [new RegExp(`\`?[\\w:./#-]*${UUID}[\\w:/#-]*\`?`, "g"), ""],
+  [new RegExp(`\\s*\\((?:[\\w -]{0,24} )?\`?\\b${SHORT_ID}\`?\\)`, "g"), ""],
+  [new RegExp(`\\s+(?:(?:as|at|in|on|from|commit)\\s+){0,2}\`?\\b${SHORT_ID}\`?`, "g"), ""],
+];
+
+function withoutMachineText(text: string): string {
+  return MACHINE_TEXT.reduce((line, [pattern, to]) => line.replace(pattern, to), text).replace(/\s+([,.;:!?])(?=\s|$)/g, "$1");
+}
+
+function plainLine(text: string): string {
+  return text
     .replace(/\[([^\]]*)]\([^)]*\)/g, "$1")
     .replace(/[*_`>#~]/g, "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/**
+ * One line of a message, for an alert or a chat list: mention links read as their label, and
+ * markdown punctuation and what only a machine needs (code, long ids, folder names) are dropped.
+ */
+export function teamChatSnippet(markdown: string, limit = 140): string {
+  // A reply previews as the reply, not the quote it starts with.
+  // The start is plenty for one line, and keeps the patterns fast on a huge message.
+  const body = decodeEntities((parseTeamChatReply(markdown)?.text || markdown).slice(0, 4_000));
+  // Nothing but code: better the code than an empty line.
+  const text = plainLine(withoutMachineText(body)) || plainLine(body);
   return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
 }
 
