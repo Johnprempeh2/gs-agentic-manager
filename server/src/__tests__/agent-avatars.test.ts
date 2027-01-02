@@ -151,8 +151,8 @@ describe("on-demand agent avatars", () => {
   }, 20_000);
   it("renders every shape in 3D and serves it by style, shape and front", async () => {
     const pool = createAgentAvatarPool(2); cleanups.push(() => pool.close());
-    // Metal has a map of its own for each shape.
-    const looks = (["refined", "metal"] as const).flatMap(gemStyle => AGENT_GEM_SHAPES.map(shape => ({ gemStyle, shape })));
+    // Solid stones have a map of their own for each shape.
+    const looks = (["refined", "metal", "marble", "agate"] as const).flatMap(gemStyle => AGENT_GEM_SHAPES.map(shape => ({ gemStyle, shape })));
     const centres = await Promise.all(looks.map(async ({ gemStyle, shape }) => {
       const png = await pool.render({ ...request, appearance: { schemaVersion: 1, characterVersion: "gem-v2", paletteId: "gs-lime", gemStyle, gemCut: shape, mark: "none" }, size: 48 });
       const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });

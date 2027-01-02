@@ -34,17 +34,22 @@ const VEINS = [
   [0.86, -0.5, 0.33, 0.05, 0.02, 4.1, 0.7], [0.3, 0.95, 0.86, 0.05, 0.011, 5.2, 0.4],
 ] as const;
 
+/** A solid stone in the light: its shadows are a little cool. */
+function shaded(stone: Colour, face: number): Colour {
+  const light = Math.min(0.94, 0.47 + 0.64 * face), dark = 1 - ease(0.35, 0.85, face);
+  return each(k => Math.min(1, stone[k] * (light + dark * [0, 0.012, 0.035][k])));
+}
+
 /** White stone with veins in the gem's colours. They run over its edges, for they go right through it. */
-function marble(own: Colour, lit: number, lean: number, u: number, v: number): Colour {
+function marble(own: Colour, face: number, u: number, v: number): Colour {
   let line = 0;
   for (const [x, y, at, wander, width, start, strength] of VEINS) {
     const wave = Math.sin(u * 5.3 + v * 2.1 + start) + 0.55 * Math.sin(u * 3.1 - v * 12.7 + start * 2.1) + 0.3 * Math.sin(u * 23 + v * 19 + start * 3.3);
     const away = Math.abs(x * u + y * v - at + wander * wave);
     line = Math.max(line, Math.max(1 - ease(0, width, away), (1 - ease(0, width * 6, away)) * 0.38) * strength);
   }
-  const shade = Math.min(1, Math.max(0.7, 0.9 + lean * 0.55 + (ease(0, 0.7, lit) - 0.6) * 0.14));
   const stone = mix([0.985, 0.978, 0.965], saturate(each(k => own[k] * 0.85), 1.25), line * (1 - 0.5 * middleOf(u, v)));
-  return each(k => stone[k] * shade);
+  return shaded(stone, face);
 }
 
 /** Milky, with every colour in it: which one depends on how each face leans. */
@@ -57,7 +62,7 @@ function opal(own: Colour, lit: number, lean: number, across: number): Colour {
 }
 
 /** Cut through a geode: rings in light and dark of the gem's colours, pale in the middle, where the face is. */
-function agate(own: Colour, lit: number, lean: number, u: number, v: number): Colour {
+function agate(own: Colour, face: number, u: number, v: number): Colour {
   const x = u - 0.5, y = (v - 0.56) * 1.12, turn = Math.atan2(y, x);
   const out = Math.hypot(x, y) + 0.016 * Math.sin(3 * turn + 1) + 0.007 * Math.sin(5 * turn + 2);
   const ring = out * 104 + 1.3 * Math.sin(out * 21), strong = saturate(own, 1.35);
@@ -66,8 +71,7 @@ function agate(own: Colour, lit: number, lean: number, u: number, v: number): Co
   colour = mix(colour, deep, ease(0.1, 0.8, Math.sin(ring * 0.29 + 4.4)) * 0.85);
   colour = mix(colour, [1, 1, 1], ease(0.75, 1, Math.sin(ring * 0.43 + 5.2)) * 0.9);
   colour = mix(colour, pale, 1 - ease(0.185, 0.2, out));
-  const shade = Math.min(1.06, Math.max(0.8, 0.97 + lean * 0.36 + (ease(0, 0.7, lit) - 0.6) * 0.16));
-  return each(k => Math.min(1, colour[k] * shade));
+  return shaded(colour, face);
 }
 
 /** A night sky inside the stone: a bright band of the gem's colours across it, and stars. */
@@ -89,7 +93,12 @@ function galaxy(own: Colour, lit: number, lean: number, u: number, v: number): C
   return mix(sky, mix(colour, [1, 1, 1], 0.5), ease(0.6, 1, lit) * 0.35);
 }
 
-/** The stone alone, as 512 x 512 RGBA. `map` has four planes: light through the stone (for metal: what it mirrors), which way it leans, shine, and shape. */
+/** No light goes through these: they have a map of their own, `<shape>-solid.gem`. */
+export const isSolidStone = (appearance: GemAgentAppearance) => ["metal", "marble", "agate"].includes(appearance.gemStyle);
+/**
+ * The stone alone, as 512 x 512 RGBA. `map` has four planes: light through the stone, which way it leans, shine, and shape.
+ * For a solid stone they are what metal mirrors, the light on its surface, gloss, and shape.
+ */
 export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted = false): Uint8Array {
   const plane = GEM_MAP_SIDE * GEM_MAP_SIDE;
   if (map.length !== plane * 4) throw new Error("Unexpected gem map size");
@@ -98,7 +107,7 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
   if (appearance.gemStyle === "glass") { a = each(k => a[k] + (1 - a[k]) * 0.35); b = each(k => b[k] + (1 - b[k]) * 0.2); }
   if (obsidian) { a = [0.27, 0.27, 0.27]; b = [0.11, 0.11, 0.11]; }
   const shine: Colour = obsidian ? bright : [1, 1, 1];
-  const metal = appearance.gemStyle === "metal";
+  const metal = appearance.gemStyle === "metal", solid = isSolidStone(appearance);
   const blend = Array.from({ length: 256 }, (_, step) => {
     const c = each(k => a[k] + (b[k] - a[k]) * (step / 255));
     if (metal) return { own: c, deep: saturate(each(k => c[k] * 0.16), 1.2), lit: saturate(each(k => c[k] * 0.86), 1.08), glow: each(k => Math.min(1, c[k] * 0.34 + 0.68)) };
@@ -113,11 +122,11 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
   for (let i = 0; i < plane; i++) {
     const alpha = map[3 * plane + i]!;
     if (!alpha) continue;
-    const x = (i % GEM_MAP_SIDE) / GEM_MAP_SIDE, y = Math.floor(i / GEM_MAP_SIDE) / GEM_MAP_SIDE, top = (map[2 * plane + i]! / 255) * 0.85;
-    const across = ((x - 0.27) * 0.6 + y - 0.17) / 0.976, lean = map[plane + i]! / 255, lit = map[i]! / 255, tint = blend[Math.floor(clamp(across * 0.92 + (lean - middle) * 0.7 + 0.04) * 255)]!;
-    const other = appearance.gemStyle === "marble" ? marble(tint.own, lit, lean - middle, x, y)
+    const x = (i % GEM_MAP_SIDE) / GEM_MAP_SIDE, y = Math.floor(i / GEM_MAP_SIDE) / GEM_MAP_SIDE, top = metal ? 0 : (map[2 * plane + i]! / 255) * 0.85;
+    const across = ((x - 0.27) * 0.6 + y - 0.17) / 0.976, lean = map[plane + i]! / 255, lit = map[i]! / 255, tint = blend[Math.floor(clamp(across * 0.92 + (solid ? 0 : lean - middle) * 0.7 + 0.04) * 255)]!;
+    const other = appearance.gemStyle === "marble" ? marble(tint.own, lean, x, y)
       : appearance.gemStyle === "opal" ? opal(tint.own, lit, lean, across)
-      : appearance.gemStyle === "agate" ? agate(tint.own, lit, lean - middle, x, y)
+      : appearance.gemStyle === "agate" ? agate(tint.own, lean, x, y)
       : appearance.gemStyle === "galaxy" ? galaxy(tint.own, lit, lean - middle, x, y) : null;
     for (const k of [0, 1, 2] as const) {
       let v = tint.deep[k] + (tint.lit[k] - tint.deep[k]) * low[map[i]!]!;

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { parentPort } from "node:worker_threads";
 import sharp from "sharp";
 import { renderAgentSvg } from "@greatstone/shared/cliplab/static";
-import { GEM_MAP_SIDE, WEARING_STONE, colourGem, colourWear, renderGem3dSvg, wearBox } from "@greatstone/shared/gem-art";
+import { GEM_MAP_SIDE, WEARING_STONE, colourGem, colourWear, isSolidStone, renderGem3dSvg, wearBox } from "@greatstone/shared/gem-art";
 import { renderGemSvg } from "@greatstone/shared/gem-avatar";
 import { agentGemWear, type GemAgentAppearance } from "@greatstone/shared";
 import { inflateRawSync } from "node:zlib";
@@ -13,7 +13,7 @@ const map = async (file: string) => inflateRawSync(await readFile(new URL(`../ge
 
 /** The stone in its colours with what it wears, made the picture's own size before the SVG places it: librsvg shrinks less smoothly. */
 async function stone({ appearance, size, scale, muted }: AgentAvatarRequest & { appearance: GemAgentAppearance }) {
-  let picture = sharp(colourGem(await map(`${appearance.gemCut}${appearance.gemStyle === "metal" ? "-metal" : ""}.gem`), appearance, muted), { raw: SIDE });
+  let picture = sharp(colourGem(await map(`${appearance.gemCut}${isSolidStone(appearance) ? "-solid" : ""}.gem`), appearance, muted), { raw: SIDE });
   const box = wearBox(appearance);
   if (box) {
     const { wear, shadow } = colourWear(await map(`wear-${agentGemWear(appearance)}.hat`), appearance, muted), px = (part: number) => Math.round((part / 100) * GEM_MAP_SIDE);
