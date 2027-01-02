@@ -247,7 +247,7 @@ struct UpdateCard: View {
             Avatar(name: update.who, who: update.actorId, imagePath: agents[update.actorId]?.avatarPath, size: small ? 28 : 40)
                 .overlay(alignment: .bottomTrailing) { if !small { badge(update.kind.symbol, update.kind.colour) } }
                 .frame(width: 40)
-            VStack(alignment: .leading, spacing: GS.Space.xs) {
+            VStack(alignment: .leading, spacing: 6) {
                 headline(Text(update.who).font(GS.font(.subheadline, .bold)) + Text(" \(update.did)").font(GS.font(.subheadline)),
                          date: update.createdAt, dot: stack.isUnread && !small)
                 if let said = update.said {
@@ -257,7 +257,7 @@ struct UpdateCard: View {
                         .lineLimit(typeSize.isAccessibilitySize ? 6 : small ? 2 : 3)
                 }
                 // An earlier line names its task only when it is another one.
-                if !small || event.row.id != stack.events.first?.row.id { about(event.row) }
+                if !small || event.row.id != stack.events.first?.row.id { about(event.row).padding(.top, GS.Space.xs) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -279,7 +279,7 @@ struct UpdateCard: View {
                 .overlay(alignment: .bottomTrailing) {
                     if !stack.row.isWorking { badge(TaskItem.statusSymbol(task.status), GS.status(task.status)) }
                 }
-            VStack(alignment: .leading, spacing: GS.Space.xs) {
+            VStack(alignment: .leading, spacing: 6) {
                 headline(Text(label).font(GS.font(.subheadline, .bold)) + Text(stack.row.assigneeName.map { " with \($0)" } ?? "").font(GS.font(.subheadline)),
                          date: task.activityAt, dot: stack.isUnread)
                 about(stack.row)

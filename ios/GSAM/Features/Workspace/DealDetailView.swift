@@ -152,7 +152,7 @@ struct WSDealDetailView: View {
         let stageIndex = model.stages.firstIndex { $0.id == deal.case.stageId } ?? 0
         return SettingsScroll {
             SettingsSection {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 14) {
                     Text(deal.case.title)
                         .font(GS.font(.title3, .bold))
                         .foregroundStyle(GS.foreground)

@@ -374,7 +374,7 @@ struct TaskRowView: View {
             }
             .frame(width: glyph + 4)
             .padding(.top, 1)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 // The time sits beside the title only: the lines below keep the full width.
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text(row.task.listTitle)

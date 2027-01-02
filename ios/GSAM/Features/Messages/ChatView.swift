@@ -263,6 +263,9 @@ struct ChatView: View {
             // server's keeps the count, so it does not animate twice.
             .animation(reduceMotion || !animatesArrivals ? nil : .spring(duration: 0.35, bounce: 0.2), value: model.messages.count)
         }
+        // A new list when none of the last visit's messages are left: the old one could keep its
+        // rows' old places and draw nothing. Not under a header, which would lose what is open in it.
+        .id(header == nil ? model.replacements : 0)
         .defaultScrollAnchor(header == nil ? .bottom : .top)
         // The newest message stays in view as the keyboard rises or the composer grows.
         .defaultScrollAnchor(header == nil ? .bottom : nil, for: .sizeChanges)

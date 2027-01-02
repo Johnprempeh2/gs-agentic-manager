@@ -64,6 +64,14 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 285...285, date: "2027-01-02", headline: "More room on cards and lists",
+              changes: [
+                  "An open decision on your Desk has clear space between why, who waits and what happens next.",
+                  "Updates, tasks, emails, deals and a project's sessions have more space between their lines.",
+                  "Calendar's list no longer starts right under the week.",
+                  "A chat could open empty when none of the messages from your last visit were on the page any more. It now always opens on the newest message.",
+              ],
+              tags: [.decisions, .tasks, .chat, .fixes], tryIt: .decisions),
         Build(builds: 284...284, date: "2027-01-02", headline: "More room in chats, and errors you can understand",
               changes: [
                   "Messages in a chat have clear space between them, also when one person sends several in a row. So do cards, and the paragraphs and lists inside a long message.",

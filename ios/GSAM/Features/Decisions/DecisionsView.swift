@@ -586,7 +586,7 @@ struct DecisionCardView: View {
     /// The tile: one meta line, the title, what is asked; one tap to open.
     private var tile: some View {
         Button(action: onToggle) {
-            VStack(alignment: .leading, spacing: GS.Space.xs) {
+            VStack(alignment: .leading, spacing: GS.Space.s) {
                 header
                 Text(card.title)
                     .font(GS.font(size: 16, .semibold, relativeTo: .headline))
@@ -672,8 +672,8 @@ struct DecisionCardView: View {
 
     @ViewBuilder
     private var details: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: GS.Space.l) {
+            VStack(alignment: .leading, spacing: 14) {
                 fact("Why", card.why.text)
                 if let waiting = card.waiting { fact("Waiting", waiting.name) }
                 fact("Next", card.nextStep)

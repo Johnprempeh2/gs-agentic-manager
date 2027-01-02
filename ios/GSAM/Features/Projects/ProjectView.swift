@@ -761,7 +761,7 @@ struct FocusSessionRow: View {
                 }
             }
             .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 // The time goes under the title at the largest sizes, so a word never breaks.
                 GSAdaptiveStack(horizontal: .firstTextBaseline, spacing: 6) {
                     Text(session.task.title)
