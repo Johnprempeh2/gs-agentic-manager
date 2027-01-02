@@ -165,18 +165,23 @@ export const AGENTS_NEED_PROJECT_ACCESS = true;
  * - anywhere else (routines, task work, the night shift): only projects the
  *   agent works on.
  * Null means no wall from the run itself (the responsible-person rule still
- * applies). A request with no run (an app acting for a person) gets null.
+ * applies). An agent key used with no run, or naming a run that is not this
+ * agent's, gets the agent rule too, so leaving the run out opens nothing.
  */
 export async function agentRunProjectViewer(
   db: Pick<Db, "select">,
   input: { companyId: string; agentId: string; runId?: string | null },
 ): Promise<ProjectViewer | null> {
   const agentOnly: ProjectViewer | null = AGENTS_NEED_PROJECT_ACCESS ? { userIds: [], agentId: input.agentId } : null;
-  if (!input.runId) return null;
+  if (!input.runId) return agentOnly;
   const [run] = await db
     .select({ issueId: sql<string | null>`${heartbeatRuns.contextSnapshot} ->> 'issueId'` })
     .from(heartbeatRuns)
-    .where(and(eq(heartbeatRuns.companyId, input.companyId), eq(heartbeatRuns.id, input.runId)));
+    .where(and(
+      eq(heartbeatRuns.companyId, input.companyId),
+      eq(heartbeatRuns.id, input.runId),
+      eq(heartbeatRuns.agentId, input.agentId),
+    ));
   const issueId = run?.issueId && /^[0-9a-f-]{36}$/i.test(run.issueId) ? run.issueId : null;
   if (!issueId) return agentOnly;
   const [issue] = await db

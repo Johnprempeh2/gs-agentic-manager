@@ -67,7 +67,13 @@ therefore also follows where it runs (`agentRunProjectViewer`):
 - Anywhere else (routines, task work, the night shift): only projects the
   agent works on. That is the project's lead agent, agents with a task in it,
   and agents leadership adds on the project's access list.
-- A request with no run (an app acting for one person) follows that person.
+- An agent key used with no run, or naming a run that is not its own, gets the
+  agent rule as well as the person's, so leaving the run out opens nothing.
+- Nobody can place work where they cannot see: creating or moving a task into
+  a restricted project (or under a task in one), and creating or moving a
+  routine there, answer like a missing project. Without this an agent could
+  move its own task into the project and then qualify as working on it.
+- The routines list leaves out routines in projects the requester cannot see.
 
 `AGENTS_NEED_PROJECT_ACCESS` in `server/src/services/project-access.ts`
 switches the third rule off if leadership prefers routines to keep

@@ -118,7 +118,8 @@ describe("restricted projects", () => {
 
   it("limits an agent acting for a person to what that person sees", async () => {
     const f = await fixture();
-    await projectAccessService(db).set(f.companyId, f.secretProjectId, { mode: "restricted", userIds: [f.cara], teamIds: [] }, f.owner);
+    // The agent is listed, so only the person it acts for decides (no run means the agent rule applies too).
+    await projectAccessService(db).set(f.companyId, f.secretProjectId, { mode: "restricted", userIds: [f.cara], teamIds: [], agentIds: [f.agentId] }, f.owner);
     const forBen: AuthorizationActor = {
       type: "agent", agentId: f.agentId, companyId: f.companyId, source: "agent_jwt",
       onBehalfOfUserId: f.ben, onBehalfOfMemberships: [{ companyId: f.companyId, membershipRole: "operator", status: "active" }],

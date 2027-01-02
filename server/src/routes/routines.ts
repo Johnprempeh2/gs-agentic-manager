@@ -14,8 +14,8 @@ import {
 import { trackRoutineCreated } from "@greatstone/shared/telemetry";
 import { validate, validateIssueMutationBody } from "../middleware/validate.js";
 import { accessService, documentAnnotationService, logActivity, routineService } from "../services/index.js";
-import { assertCompanyAccess, getAccessibleResource, getActorInfo, hasCompanyAccess } from "./authz.js";
-import { badRequest, forbidden, unauthorized, unsupportedMediaType } from "../errors.js";
+import { assertCompanyAccess, getAccessibleResource, getActorInfo, hasCompanyAccess, requestCanSeeProject } from "./authz.js";
+import { badRequest, forbidden, notFound, unauthorized, unsupportedMediaType } from "../errors.js";
 import { getTelemetryClient } from "../telemetry.js";
 import type { PluginWorkerManager } from "../services/plugin-worker-manager.js";
 
@@ -178,7 +178,9 @@ export function routineRoutes(
       return;
     }
     const result = await svc.list(companyId, { projectId, assigneeAgentId });
-    res.json(result);
+    // Restricted projects (2 Jan 2027): leave out routines in a project this requester cannot see.
+    const keep = await Promise.all(result.map((routine) => requestCanSeeProject(req, companyId, routine.projectId)));
+    res.json(result.filter((_routine, index) => keep[index]));
   });
 
   router.post("/companies/:companyId/routines", validate(createRoutineSchema), async (req, res) => {
@@ -188,6 +190,8 @@ export function routineRoutes(
     if (req.actor.type === "agent" && req.body.env !== undefined) {
       throw forbidden("Agents cannot configure routine environment variables");
     }
+    // A routine creates tasks in its project, so only a project the requester can see.
+    if (!(await requestCanSeeProject(req, companyId, req.body.projectId))) throw notFound("Project not found");
     const created = await svc.create(companyId, req.body, {
       agentId: req.actor.type === "agent" ? req.actor.agentId : null,
       userId: req.actor.type === "board" ? req.actor.userId ?? "board" : null,
@@ -396,6 +400,13 @@ export function routineRoutes(
     if (!routine) {
       res.status(404).json({ error: "Routine not found" });
       return;
+    }
+    if (
+      req.body.projectId !== undefined &&
+      req.body.projectId !== routine.projectId &&
+      !(await requestCanSeeProject(req, routine.companyId, req.body.projectId))
+    ) {
+      throw notFound("Project not found");
     }
     const assigneeWillChange =
       req.body.assigneeAgentId !== undefined &&

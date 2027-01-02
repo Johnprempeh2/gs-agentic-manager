@@ -335,6 +335,7 @@ import {
   hasCompanyBoardRole,
   privateChatViewerUserId,
   projectViewerFor,
+  requestCanSeeProject,
   resolveBoardFormalApprovalAuthority,
 } from "./authz.js";
 import {
@@ -5769,6 +5770,25 @@ export function issueRoutes(
     const parent = await svc.getById(input.parentIssueId);
     if (!parent || parent.companyId !== input.companyId) return null;
     return parent.projectId ?? null;
+  }
+
+  /**
+   * Restricted projects (2 Jan 2027): work may only go into a project, or
+   * under a parent task, that the requester can see. Answered like a missing
+   * project, so it tells nothing about what is hidden.
+   */
+  async function assertCanPlaceWork(
+    req: Request,
+    companyId: string,
+    input: { projectId: string | null | undefined; parentIssueId?: string | null },
+  ) {
+    if (!(await requestCanSeeProject(req, companyId, input.projectId))) throw notFound("Project not found");
+    if (input.parentIssueId) {
+      const parent = await svc.getById(input.parentIssueId);
+      if (parent && parent.companyId === companyId && !(await requestCanSeeProject(req, companyId, parent.projectId))) {
+        throw notFound("Parent task not found");
+      }
+    }
   }
 
   async function assertCanAssignTasks(
@@ -14043,6 +14063,12 @@ export function issueRoutes(
         assigneeAgentId: createBody.assigneeAgentId ?? null,
         assigneeUserId: rawCreateBody.assigneeUserId ?? null,
       };
+      // Restricted projects (2 Jan 2027): only create tasks in a project the
+      // requester can see, whoever the assignee is.
+      await assertCanPlaceWork(req, companyId, {
+        projectId: createAssignmentScope.projectId,
+        parentIssueId: createBody.parentId ?? null,
+      });
       await assertTaskBridgeCreateAllowed(
         req,
         companyId,
@@ -15870,6 +15896,26 @@ export function issueRoutes(
         !!existing.createdByUserId &&
         nextAssigneeUserId === existing.createdByUserId;
 
+      // Restricted projects (2 Jan 2027): a task may only move into a project,
+      // or under a parent, that the requester can see, or an agent could let
+      // itself in by moving its own task there.
+      if (updateFields.projectId !== undefined || updateFields.parentId !== undefined) {
+        const targetProjectId = await resolveAssignmentProjectId({
+          companyId: existing.companyId,
+          projectId: updateFields.projectId === undefined
+            ? existing.projectId
+            : (updateFields.projectId as string | null | undefined),
+          parentIssueId: (updateFields.parentId === undefined
+            ? existing.parentId
+            : updateFields.parentId) as string | null | undefined,
+        });
+        await assertCanPlaceWork(req, existing.companyId, {
+          projectId: targetProjectId === existing.projectId ? null : targetProjectId,
+          parentIssueId: updateFields.parentId !== undefined && updateFields.parentId !== existing.parentId
+            ? (updateFields.parentId as string | null)
+            : null,
+        });
+      }
       if (assigneeWillChange && actor.actorType === "agent" &&
           existing.assigneeAgentId === actor.agentId && updateFields.status === "in_review" &&
           await hasQueuedInteractionResponse(db, existing.companyId, existing.id, existing.assigneeAgentId)) {
