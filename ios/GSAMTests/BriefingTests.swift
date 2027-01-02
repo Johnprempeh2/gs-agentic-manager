@@ -44,6 +44,16 @@ import Testing
         #expect(BriefingScript.build(BriefingFacts(), hour: 20).hasPrefix("Good evening. Nothing needs you"))
     }
 
+    @Test func saysWhoStoppedOnAProblem() {
+        // With someone stuck, "Nothing needs you" would be untrue.
+        let script = BriefingScript.build(BriefingFacts(name: "John", lead: "Everest", stuck: ["Ridge"]), hour: 8)
+        #expect(script.contains("Nothing is waiting for a decision. Ridge stopped on a problem and needs your help."))
+        #expect(!script.contains("Nothing needs you"))
+        #expect(BriefingScript.stuck(["Ridge", "Mica"]) == "Ridge and Mica stopped on a problem and need your help.")
+        #expect(BriefingScript.stuck(["A", "B", "C", "D"]) == "Four agents stopped on a problem and need your help.")
+        #expect(BriefingScript.stuck([]) == nil)
+    }
+
     @Test func busyDayNamesTheTopThreeAndWhoIsWaiting() {
         let script = BriefingScript.build(Self.busy, hour: 9)
         #expect(script.hasPrefix("Good morning John. It's Everest with your briefing. Four things need you."))
@@ -115,7 +125,7 @@ import Testing
     @Test func gathersTheDayFromTheApi() async throws {
         transport.on("GET /api/cli-auth/me", json: Fixtures.account)
         transport.on("GET /api/companies/c1/decisions-feed", json: SiriBriefTests.feed)
-        transport.on("GET /api/companies/c1/agents", json: #"[{"id":"ag1","name":"Everest","title":null,"role":"ceo","status":"idle","reportsTo":null},{"id":"ag2","name":"Mica","title":null,"role":null,"status":"running","reportsTo":"ag1"}]"#)
+        transport.on("GET /api/companies/c1/agents", json: #"[{"id":"ag1","name":"Everest","title":null,"role":"ceo","status":"idle","reportsTo":null},{"id":"ag2","name":"Mica","title":null,"role":null,"status":"running","reportsTo":"ag1"},{"id":"ag3","name":"Ridge","title":null,"role":null,"status":"error","reportsTo":"ag1"}]"#)
         transport.on("GET /api/companies/c1/morning-summary", json: #"{"dueToday":{"count":1,"items":[{"id":"i1","identifier":"GRE-1","title":"Book the venue","dueDate":"2026-12-01"}]},"finished":{"count":3,"items":[{"id":"i2","identifier":"GRE-2","title":"Draft the deck","dueDate":null}]},"stuck":{"count":0,"items":[]}}"#)
         // Last: it matches every company path.
         transport.on("GET /api/companies", json: #"[{"id":"c1","name":"Greatstone International","issuePrefix":"GRE"}]"#)
@@ -126,7 +136,7 @@ import Testing
         #expect(source.facts == BriefingFacts(
             name: "John", lead: "Everest", decisionCount: 1,
             decisions: [.init(title: "Release v2 to live", waiting: nil, kind: "approval")],
-            late: ["Book the venue"], due: [], finishedCount: 3, finished: ["Draft the deck"], working: ["Mica"], focus: nil
+            late: ["Book the venue"], due: [], finishedCount: 3, finished: ["Draft the deck"], working: ["Mica"], stuck: ["Ridge"], focus: nil
         ))
     }
 }

@@ -8,6 +8,8 @@ struct NotificationPrefs: Codable, Equatable {
     var teamChat: Bool?
     var finishedWork: Bool?
     var dealsClosed: Bool?
+    /// Left out by a server from before this alert, which refuses it too.
+    var agentStuck: Bool?
     var morningSummary: Bool?
     var morningSummaryHour: Int?
     var eveningSummary: Bool?
@@ -142,6 +144,9 @@ struct NotificationSettingsView: View {
             toggle("A task is given to me", "tray.and.arrow.down", p.assignedTasks, key: "assignedTasks")
             toggle("Work I asked for is done", "checkmark.seal", p.finishedWork, key: "finishedWork")
             toggle("A deal is won or lost", "briefcase", p.dealsClosed, key: "dealsClosed")
+            if p.agentStuck != nil {
+                toggle("An agent is stuck", "exclamationmark.triangle", p.agentStuck, key: "agentStuck")
+            }
             toggle("Someone writes in a team chat", "bubble.left.and.bubble.right", p.teamChat, key: "teamChat")
         }
 
