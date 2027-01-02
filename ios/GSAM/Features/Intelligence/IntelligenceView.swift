@@ -55,7 +55,7 @@ struct IntelligenceView: View {
             }
         }
         .environment(\.intelCompany, model.company?.id)
-        .refreshable { await model.open(day: model.day) }
+        .gsRefreshable { await model.open(day: model.day) }
         .task {
             // Back from a story, the day on screen stays.
             let first = since == nil

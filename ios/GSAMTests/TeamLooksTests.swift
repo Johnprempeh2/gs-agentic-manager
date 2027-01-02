@@ -9,7 +9,7 @@ struct TeamLooksTests {
                  agent: Agent(id: "a\(id)", name: "Agent \(id)", title: nil, role: nil, status: "idle", reportsTo: nil, avatarUrl: picture), tasks: [], isLead: false)
     }
 
-    @Test(arguments: [(true, true, 104), (true, false, 104), (false, false, 56), (false, true, 175)]) func nobodyLooksLikeAnother(newer: Bool, allColours: Bool, count: Int) {
+    @Test(arguments: [(true, true, 104), (true, false, 144), (false, false, 56), (false, true, 175)]) func nobodyLooksLikeAnother(newer: Bool, allColours: Bool, count: Int) {
         let team = (0 ..< count).map { row($0) }
         let looks = TeamLooks(style: nil, allColours: allColours).looks(for: team, newer: newer)
         #expect(looks.count == count)
@@ -24,11 +24,12 @@ struct TeamLooksTests {
         #expect((0 ..< 200).allSatisfy { _ in GemLook.random(newer: true, not: GemLook(palette: "gs-lime")).front != .face(.sleepy) })
     }
 
-    @Test func oneStyleIsForEverybodyAndASymbolStays() {
-        let team = [row(1), row(2, picture: "/api/agent-avatars/gem-v2/gs-tide/refined.oval.star.rest.png"), row(3)]
+    @Test func oneStyleIsForEverybodyAndASymbolAndAHatStay() {
+        let team = [row(1), row(2, picture: "/api/agent-avatars/gem-v2/gs-tide/refined.oval.star.rest.png"), row(3, picture: "/api/agent-avatars/gem-v2/gs-tide/refined.oval.face.hardhat.rest.png")]
         let looks = TeamLooks(style: .marble).looks(for: team, newer: true)
         #expect(looks.values.allSatisfy { $0.style == .marble })
         #expect(looks["a2"]?.front == .symbol("star"))
+        #expect(looks["a3"]?.wears == .hardhat && looks["a1"]?.wears == nil)
         let same = TeamLooks(style: .opal, newFaces: false).looks(for: team, newer: true)
         #expect(same["a1"]?.front == .face(.smile))
     }

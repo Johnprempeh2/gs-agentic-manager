@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import GSAM
 
 @MainActor
@@ -28,6 +29,19 @@ import Testing
         #expect(state.lead == "B")
         #expect(state.workers[0].since == now.addingTimeInterval(-600))
         #expect(!state.isDone)
+    }
+
+    @Test func bringsSmallPicturesForThoseItShowsAndTheLead() async throws {
+        let gem = "/api/agent-avatars/gem-v1/deep-tide/refined.brilliant.rest.png"
+        var rows = [row("a", "Ada"), row("b", "Bo"), row("c", "Cy"), row("d", "Di", startedAgo: 5), row("e", "Ed", working: false, lead: true)]
+        for index in rows.indices where rows[index].id != "b" { rows[index].agent.avatarUrl = gem }
+        let state = LiveActivityController.state(rows: rows, decisions: 0, now: now)
+        let faces = await LiveActivityController.faces(state, rows: rows)
+        // Bo has no picture and keeps the initial; Di is not shown; Ed leads without working.
+        #expect(Set(faces.keys) == ["a", "c", "lead"])
+        let image = try #require(faces["a"].flatMap(UIImage.init))
+        #expect(image.size == CGSize(width: 80, height: 80))
+        #expect(faces.values.allSatisfy { $0.count < 20_000 })
     }
 
     @Test func keepsWhenAnAgentStartedAcrossUpdates() {
