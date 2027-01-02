@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PatchInstanceGeneralSettings, BackupRetentionPolicy, StrategyBoardEmailSettings } from "@greatstone/shared";
 import {
+  HOURLY_RETENTION_PRESETS,
   DAILY_RETENTION_PRESETS,
   WEEKLY_RETENTION_PRESETS,
   MONTHLY_RETENTION_PRESETS,
@@ -119,6 +120,7 @@ export function InstanceGeneralSettings({
   const askGreatstoneToAdd = generalQuery.data?.teamCatalogAddMode === "request";
   const feedbackDataSharingPreference = generalQuery.data?.feedbackDataSharingPreference ?? "prompt";
   const backupRetention: BackupRetentionPolicy = generalQuery.data?.backupRetention ?? DEFAULT_BACKUP_RETENTION;
+  const hourlyDays = backupRetention.hourlyDays ?? backupRetention.dailyDays;
   const hiddenSettings = new Set(healthQuery.data?.hiddenSettings ?? []);
   const shows = (section: InstanceGeneralSection) =>
     !hiddenSettings.has(`instance.general.${section}`) && (!sections || sections.includes(section));
@@ -334,9 +336,38 @@ export function InstanceGeneralSettings({
           <div className="space-y-1.5">
             <h2 className="text-sm font-semibold">How long backups are kept</h2>
             <p className="max-w-2xl text-sm text-muted-foreground">
-              GSAM backs up your data about once an hour. Every backup is kept for the daily window
-              below. After that, one backup a week and then one a month are kept.
+              GSAM backs up your data about once an hour. Every backup is kept for the first
+              window below. After that, one backup a day, then one a week and then one a month are kept.
             </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <h3 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Every backup</h3>
+            <div className="flex flex-wrap gap-2">
+              {HOURLY_RETENTION_PRESETS.map((days) => {
+                const active = hourlyDays === days;
+                return (
+                  <button
+                    key={days}
+                    type="button"
+                    disabled={updateGeneralMutation.isPending || signOutMutation.isPending}
+                    className={cn(
+                      "rounded-lg border px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+                      active
+                        ? "border-foreground bg-accent text-foreground"
+                        : "border-border bg-background hover:bg-accent/50",
+                    )}
+                    onClick={() =>
+                      updateGeneralMutation.mutate({
+                        backupRetention: { ...backupRetention, hourlyDays: days },
+                      })
+                    }
+                  >
+                    <div className="text-sm font-medium">{days} days</div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="space-y-1.5">
