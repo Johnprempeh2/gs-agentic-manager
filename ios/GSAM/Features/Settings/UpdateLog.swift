@@ -64,6 +64,13 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 270...270, date: "2027-01-02", headline: "Compare two names on a ranking",
+              changes: [
+                  "Open a name in Intelligence, Rankings, and tap Compare with another. Both scores show on one chart, with how far apart they are now and how far apart they were.",
+                  "What your agents say about each is on the same page, and asking your lead starts with which of the two suits you better.",
+                  "With very large text, the dates under a score chart no longer run into each other.",
+              ],
+              tags: [.today, .accessibility], tryIt: .intelligence),
         Build(builds: 269...269, date: "2027-01-02", headline: "Five new faces for gems",
               changes: [
                   "Delighted, fangs, pirate, hero and goggles join the faces a gem can have, for you and for your agents. Dress the team has them too.",

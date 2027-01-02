@@ -107,6 +107,18 @@ import WidgetKit
         #expect(model.scores(of: ranks[1]) == [])
     }
 
+    @Test func twoNamesAreComparedOnTheDaysTheyShare() throws {
+        func scores(_ days: [(String, Double)]) throws -> [IntelScore] { try days.map { IntelScore(day: try #require(WSDay.date($0.0)), score: $0.1) } }
+        let star = try scores([("2026-12-20", 80), ("2026-12-22", 90), ("2026-12-24", 94.5)])
+        let rising = try scores([("2026-12-22", 91), ("2026-12-24", 93)])
+        #expect(IntelScore.gap("Star", star, and: "Rising", rising)?.hasPrefix("Star is 1.5 above Rising. On ") == true)
+        #expect(IntelScore.gap("Star", star, and: "Rising", rising)?.hasSuffix(" it was 1 below.") == true)
+        #expect(IntelScore.gap("Star", star, and: "New", try scores([("2026-12-24", 94.5)])) == "Star is level with New.")
+        // One has no score for the newest day: nothing to say about today.
+        #expect(IntelScore.gap("Star", star, and: "Gone", try scores([("2026-12-22", 91)])) == nil)
+        #expect(IntelScore.gap("Star", star, and: "Nobody", []) == nil)
+    }
+
     @Test func searchFindsNamesStoriesAndPastHeadlines() async throws {
         transport.on("/intelligence/boards", json: #"{"boards":[{"board":"b","label":"Assistants","entries":[{"name":"North Star","rank":1},{"name":"Other","rank":2}]}]}"#)
         transport.on("/intelligence/reports/", json: #"{"reportDate":"2026-12-24","sections":{"news":[{"headline":"A star is born","sourceName":"Example"}]}}"#)

@@ -32,6 +32,17 @@ struct IntelScore: Equatable, Identifiable, Sendable {
     var id: Date { day }
     var text: String { Self.text(score) }
     static func text(_ score: Double) -> String { score.formatted(.number.precision(.fractionLength(0 ... 1))) }
+
+    /// "North is 1.5 above Harbour. On 4 Dec it was 9.9 below.", or nil when they have no score for the newest day.
+    static func gap(_ name: String, _ scores: [IntelScore], and other: String, _ others: [IntelScore]) -> String? {
+        let theirs = Dictionary(others.map { ($0.day, $0.score) }) { $1 }
+        let gaps = scores.compactMap { one in theirs[one.day].map { (day: one.day, by: ((one.score - $0) * 10).rounded() / 10) } }
+        guard let first = gaps.first, let last = gaps.last, last.day == max(scores.last?.day ?? last.day, others.last?.day ?? last.day) else { return nil }
+        func words(_ by: Double) -> String { by == 0 ? "level" : "\(text(abs(by))) \(by > 0 ? "above" : "below")" }
+        let now = "\(name) is \(words(last.by))\(last.by == 0 ? " with" : "") \(other)."
+        guard first.day != last.day else { return now }
+        return "\(now) On \(first.day.formatted(.dateTime.day().month(.abbreviated))) it was \(first.by == last.by ? "the same" : words(first.by))."
+    }
 }
 
 /// One ranking's scores by day, as the server keeps them.
@@ -117,6 +128,8 @@ struct IntelRankView: View {
     let model: IntelligenceModel
     @State private var page: WebPage?
     @State private var failed = false
+    /// The name it is compared with.
+    @State private var other: IntelRank?
     @AppStorage(FollowedRank.key) private var followed = Data()
 
     var body: some View {
@@ -133,10 +146,15 @@ struct IntelRankView: View {
                 }
             }
             if entry.score != nil { history }
-            if let verdict = entry.verdict {
+            if let other { GSGroupedCard { IntelRankRow(rank: other, detail: other.entry.maker) } }
+            let verdicts = [entry, other?.entry].compactMap(\.self).filter { $0.verdict != nil }
+            if !verdicts.isEmpty {
                 VStack(alignment: .leading, spacing: GS.Space.s) {
                     Text("What your agents say").font(GS.font(.subheadline, .bold)).foregroundStyle(GS.mutedForeground).accessibilityAddTraits(.isHeader)
-                    Text(verdict).intelBody()
+                    ForEach(verdicts) { one in
+                        if other != nil { Text(one.name).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground) }
+                        Text(one.verdict ?? "").intelBody()
+                    }
                 }
                 .intelCard()
             }
@@ -150,7 +168,8 @@ struct IntelRankView: View {
                         .buttonStyle(GSPrimaryButtonStyle())
                         .accessibilityAddTraits(on ? .isSelected : [])
                         .sensoryFeedback(.selection, trigger: on)
-                        IntelAskButton(item: .init(companyId: companyId, draft: "About \(entry.name), number \(entry.rank) in our \(rank.label) ranking: "))
+                        IntelAskButton(item: .init(companyId: companyId, draft: other.map { "Which suits us better, \(entry.name) or \($0.entry.name)? " }
+                            ?? "About \(entry.name), number \(entry.rank) in our \(rank.label) ranking: "))
                     }
                     Text(on ? "It shows on For you, on this device." : "Follow it to see it on For you.")
                         .font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
@@ -172,7 +191,12 @@ struct IntelRankView: View {
         VStack(alignment: .leading, spacing: GS.Space.m) {
             if let scores = model.scores(of: rank) {
                 if scores.count > 1 {
-                    IntelScoreChart(scores: scores, label: rank.scoreLabel ?? "Score")
+                    let others = other.flatMap { model.scores(of: $0) } ?? []
+                    IntelScoreChart(name: rank.entry.name, scores: scores, label: rank.scoreLabel ?? "Score", other: other?.entry.name, others: others)
+                    if let other {
+                        if let gap = IntelScore.gap(rank.entry.name, scores, and: other.entry.name, others) { Text(gap).intelBody() }
+                    }
+                    compare
                 } else {
                     Text("The line starts once there are scores for two days.").intelBody()
                 }
@@ -186,17 +210,45 @@ struct IntelRankView: View {
         .intelCard()
     }
 
+    /// The others on the same ranking.
+    @ViewBuilder
+    private var compare: some View {
+        let names = model.boards.first { $0.board == rank.board }?.ranks.filter { $0.id != rank.id } ?? []
+        if !names.isEmpty {
+            Menu {
+                Picker("Compare with", selection: $other.animation(.smooth)) {
+                    Text("None").tag(IntelRank?.none)
+                    ForEach(names) { Text($0.entry.name).tag(Optional($0)) }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Label(other == nil ? "Compare with another" : "Change or stop comparing", systemImage: "arrow.left.arrow.right")
+                    .frame(minHeight: GS.Size.control)
+                    .contentShape(Rectangle())
+            }
+            .font(GS.font(.subheadline, .semibold))
+            .foregroundStyle(GS.primary)
+            .sensoryFeedback(.selection, trigger: other)
+        }
+    }
+
     private func load() async {
         failed = false
         failed = await !model.loadHistory()
     }
 }
 
-/// One score over time. Touch the line to read a day; the number above follows.
+/// One score over time, and another's next to it when they are compared. Touch the line to read a day; the numbers above follow.
 struct IntelScoreChart: View {
+    let name: String
     let scores: [IntelScore]
     let label: String
+    /// Grey and dashed: it stands apart whatever the theme's colour.
+    var other: String?
+    var others: [IntelScore] = []
     @State private var picked: Date?
+
+    private static let dashes = StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: [3, 5])
 
     private var shown: IntelScore? {
         guard let picked else { return scores.last }
@@ -204,7 +256,7 @@ struct IntelScoreChart: View {
     }
 
     private var range: ClosedRange<Double> {
-        let all = scores.map(\.score)
+        let all = (scores + others).map(\.score)
         let low = all.min() ?? 0, high = all.max() ?? 0
         let room = max((high - low) * 0.15, 0.5)
         return low - room ... high + room
@@ -212,19 +264,32 @@ struct IntelScoreChart: View {
 
     var body: some View {
         if let shown, let first = scores.first, let last = scores.last {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(label).font(GS.font(.subheadline, .bold)).foregroundStyle(GS.mutedForeground)
-                HStack(alignment: .firstTextBaseline, spacing: GS.Space.s) {
-                    Text(shown.text).font(GS.font(.title2, .bold)).monospacedDigit().foregroundStyle(GS.foreground)
-                    Text(day(shown.day)).font(GS.font(.footnote, .semibold)).foregroundStyle(GS.mutedForeground)
+            let match = others.first { $0.day == shown.day }
+            if let other {
+                VStack(alignment: .leading, spacing: GS.Space.xs) {
+                    Text("\(label) · \(day(shown.day))").font(GS.font(.subheadline, .bold)).foregroundStyle(GS.mutedForeground)
+                    key(name, shown.text, GS.primary, StrokeStyle(lineWidth: 2, lineCap: .round))
+                    key(other, match?.text ?? "No score", GS.mutedForeground, Self.dashes)
                 }
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label).font(GS.font(.subheadline, .bold)).foregroundStyle(GS.mutedForeground)
+                    HStack(alignment: .firstTextBaseline, spacing: GS.Space.s) {
+                        Text(shown.text).font(GS.font(.title2, .bold)).monospacedDigit().foregroundStyle(GS.foreground)
+                        Text(day(shown.day)).font(GS.font(.footnote, .semibold)).foregroundStyle(GS.mutedForeground)
+                    }
+                }
+                .accessibilityElement(children: .combine)
             }
-            .accessibilityElement(children: .combine)
             Chart {
-                ForEach(scores) { LineMark(x: .value("Day", $0.day), y: .value(label, $0.score)) }
+                ForEach(others) { LineMark(x: .value("Day", $0.day), y: .value(label, $0.score), series: .value("Name", other ?? "")) }
+                    .foregroundStyle(GS.mutedForeground)
+                    .lineStyle(Self.dashes)
+                ForEach(scores) { LineMark(x: .value("Day", $0.day), y: .value(label, $0.score), series: .value("Name", name)) }
                     .foregroundStyle(GS.primary)
                     .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                 if picked != nil { RuleMark(x: .value("Day", shown.day)).foregroundStyle(GS.mutedForeground).lineStyle(StrokeStyle(lineWidth: 1)) }
+                if let match { PointMark(x: .value("Day", match.day), y: .value(label, match.score)).symbolSize(60).foregroundStyle(GS.mutedForeground).accessibilityHidden(true) }
                 PointMark(x: .value("Day", shown.day), y: .value(label, shown.score)).symbolSize(80).foregroundStyle(GS.primary)
                     // The line already says this day.
                     .accessibilityHidden(true)
@@ -233,7 +298,7 @@ struct IntelScoreChart: View {
             .chartXSelection(value: $picked)
             .chartXAxis {
                 AxisMarks(values: .automatic(desiredCount: 3)) {
-                    AxisValueLabel(format: .dateTime.day().month(.abbreviated)).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground)
+                    AxisValueLabel(format: .dateTime.day().month(.abbreviated), collisionResolution: .greedy(minimumSpacing: 8)).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground)
                 }
             }
             .chartYAxis {
@@ -243,9 +308,25 @@ struct IntelScoreChart: View {
                 }
             }
             .frame(height: 180)
-            .accessibilityLabel("\(label) from \(first.text) on \(day(first.day)) to \(last.text) on \(day(last.day))")
+            .accessibilityLabel(other.map { "\(label) of \(name) and \($0), \(day(first.day)) to \(day(last.day))" } ?? "\(label) from \(first.text) on \(day(first.day)) to \(last.text) on \(day(last.day))")
             .sensoryFeedback(.selection, trigger: shown.day) { _, _ in picked != nil }
         }
+    }
+
+    /// Whose line is whose, with the score of the day shown.
+    private func key(_ name: String, _ score: String, _ colour: Color, _ stroke: StrokeStyle) -> some View {
+        HStack(spacing: GS.Space.s) {
+            Line().stroke(colour, style: stroke).frame(width: 22, height: 2)
+            Text(name).font(GS.font(.subheadline, .semibold))
+            Spacer(minLength: GS.Space.s)
+            Text(score).font(GS.font(.headline, .bold)).monospacedDigit()
+        }
+        .foregroundStyle(GS.foreground)
+        .accessibilityElement(children: .combine)
+    }
+
+    private struct Line: Shape {
+        func path(in rect: CGRect) -> Path { Path { $0.move(to: CGPoint(x: rect.minX, y: rect.midY)); $0.addLine(to: CGPoint(x: rect.maxX, y: rect.midY)) } }
     }
 
     private func day(_ date: Date) -> String { date.formatted(.dateTime.day().month(.abbreviated)) }
