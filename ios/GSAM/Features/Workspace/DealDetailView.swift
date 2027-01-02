@@ -145,6 +145,7 @@ struct WSDealDetailView: View {
         .logsContact($log, place: place, people: atClient, taskFrom: $taskFrom)
         .task(id: client?.item.id) { await loadClientPeople() }
         .refreshable { await model.load(); await loadEvents(); await loadPeople(); await loadClientPeople(); await loadStory() }
+        .goodMoment(Binding(get: { model.goodMoment }, set: { model.goodMoment = $0 }))
     }
 
     private func content(_ deal: WSCaseRow) -> some View {
