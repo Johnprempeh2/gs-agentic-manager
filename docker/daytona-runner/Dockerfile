@@ -134,7 +134,7 @@ RUN /bin/sh -lc 'set -eu; \
     for command_name in acpx claude-agent-acp codex-acp; do \
       command -v "$command_name" >/dev/null || { echo "FATAL: $command_name not on PATH for daytona user" >&2; exit 1; }; \
     done; \
-    test "$(codex --version)" = "codex-cli 0.156.0"; \
+    test "$(codex --version)" = "codex-cli 0.177.4"; \
     test "$(claude --version)" = "2.1.280 (Claude Code)"; \
     test "$(opencode --version)" = "1.18.32"; \
     test "$(acpx --version)" = "0.13.1"; \

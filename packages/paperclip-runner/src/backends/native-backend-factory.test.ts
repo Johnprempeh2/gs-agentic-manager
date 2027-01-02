@@ -101,7 +101,7 @@ function acpxExecution(
               ? "@openai/codex"
               : "@anthropic-ai/claude-agent-sdk",
         agentRuntimeVersion:
-          agent === "pi" ? "0.84.2" : agent === "codex" ? "0.156.0" : "0.3.280",
+          agent === "pi" ? "0.84.2" : agent === "codex" ? "0.177.4" : "0.3.280",
         commandDigest:
           agent === "codex"
             ? "sha256:a349aca5c2cb2b3d8fcb798dab13f21e44033aa2ef5a7e2f759766de829e3fe3"

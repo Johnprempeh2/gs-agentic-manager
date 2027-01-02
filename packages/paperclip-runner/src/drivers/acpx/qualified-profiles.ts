@@ -72,7 +72,7 @@ export const QUALIFIED_ACPX_PROFILES: Readonly<
     agentServerPackage: "@agentclientprotocol/codex-acp",
     agentServerVersion: "1.6.2",
     agentRuntimePackage: "@openai/codex",
-    agentRuntimeVersion: "0.156.0",
+    agentRuntimeVersion: "0.177.4",
     commandDigest:
       "sha256:a349aca5c2cb2b3d8fcb798dab13f21e44033aa2ef5a7e2f759766de829e3fe3",
     qualificationModel: "gpt-5.6-sol",
