@@ -65,6 +65,7 @@ import Testing
         transport.on("GET /api/companies/c1/tabled-issues",
                      .init(body: "[\(Self.paused(until: #""2027-01-06T09:00:00.000Z""#))]"), .init(error: URLError(.notConnectedToInternet)))
         transport.on("POST /api/issues/i1/bring-back", .init(status: 500, body: "{}"), .init(status: 409, body: #"{"error":"Issue is not tabled"}"#))
+        transport.on("GET /api/issues/i1", json: TaskBoardTests.task("i1", status: "todo", at: "2026-12-15T10:00:00.000Z"))
         let model = DecisionsModel(session: session)
         await model.loadPutOff()
         // One failed read keeps what is there.

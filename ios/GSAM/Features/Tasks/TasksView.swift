@@ -195,20 +195,10 @@ struct TasksView: View {
                         .gsHidesDisclosure()
                         .contextMenu {
                             AskAboutButton(AskAbout.task(row))
-                            if TaskChange.canPause(row) {
-                                Menu("Pause", systemImage: "pause.circle") {
-                                    ForEach(PutOff.allCases) { choice in Button(choice.title) { change(row, .pause(until: choice.day())) } }
-                                }
-                            }
+                            pauseItems(row)
                             Button("Select", systemImage: "checkmark.circle") { picked = [row.id] }
                         }
-                        // The other way: not today. It comes back in the morning.
-                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                            if TaskChange.canPause(row) {
-                                Button("Tomorrow", systemImage: "pause.fill") { change(row, .pause(until: PutOff.tomorrow.day())) }
-                                    .tint(SwipeContainer.slate)
-                            }
-                        }
+                        .swipeActions(edge: .leading, allowsFullSwipe: true) { pauseSwipe(row) }
                         // One thumb: swipe left to finish a task without opening it.
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                             if row.task.status != "done" {
@@ -236,6 +226,26 @@ struct TasksView: View {
             .overlay { stateOverlay }
     }
 
+    @ViewBuilder
+    private func pauseItems(_ row: TaskRow) -> some View {
+        if row.task.isPaused { Button("Bring back", systemImage: "play.circle") { change(row, .bringBack) } }
+        if row.task.isPaused || TaskChange.canPause(row) {
+            Menu(row.task.isPaused ? "Change the day" : "Pause", systemImage: row.task.isPaused ? "calendar" : "pause.circle") {
+                ForEach(PutOff.allCases) { choice in Button(choice.title) { change(row, .pause(until: choice.day())) } }
+            }
+        }
+    }
+
+    /// The other way: not today, and it comes back in the morning. Paused, it comes back now.
+    @ViewBuilder
+    private func pauseSwipe(_ row: TaskRow) -> some View {
+        if row.task.isPaused {
+            Button("Bring back", systemImage: "play.fill") { change(row, .bringBack) }.tint(GS.primary)
+        } else if TaskChange.canPause(row) {
+            Button("Tomorrow", systemImage: "pause.fill") { change(row, .pause(until: PutOff.tomorrow.day())) }.tint(SwipeContainer.slate)
+        }
+    }
+
     /// Changes a task from a swipe, its menu or the board, with Undo.
     private func change(_ row: TaskRow, _ change: TaskChange) {
         statusChanges += 1
@@ -247,8 +257,12 @@ struct TasksView: View {
     private var undoBar: some View {
         if let move = model.lastMove {
             let status: String? = if case let .status(status) = move.change, status != "done" { status } else { nil }
-            let paused = if case .pause = move.change { true } else { false }
-            GSUndoBar(symbol: paused ? "pause.circle.fill" : status.map(TaskItem.statusSymbol) ?? "checkmark.circle.fill", tint: status.map(GS.status) ?? GS.primary,
+            let symbol = switch move.change {
+            case .pause: "pause.circle.fill"
+            case .bringBack: "play.circle.fill"
+            default: status.map(TaskItem.statusSymbol) ?? "checkmark.circle.fill"
+            }
+            GSUndoBar(symbol: symbol, tint: status.map(GS.status) ?? GS.primary,
                       text: "\(move.change.label): \(move.rows.count == 1 ? move.rows[0].task.title : "\(move.rows.count) tasks")") { Task { await model.undoMove() } }
         }
     }
@@ -284,7 +298,7 @@ struct TasksView: View {
             }
         case .loaded:
             if model.visible.isEmpty, model.search.isEmpty {
-                GSEmptyState(title: emptyTitle, symbol: "checklist", message: emptyMessage)
+                GSEmptyState(title: emptyTitle, symbol: model.filter == .paused ? "pause.circle" : "checklist", message: emptyMessage)
             }
         }
     }
@@ -294,6 +308,7 @@ struct TasksView: View {
         case .active: "Nothing in progress"
         case .mine: "Nothing on your plate"
         case .blocked: "Nothing is blocked"
+        case .paused: "Nothing is paused"
         case .done: "Nothing done yet"
         }
     }
@@ -303,6 +318,7 @@ struct TasksView: View {
         case .active: "Tap New task to give an agent something to do."
         case .mine: "Tasks assigned to you show here."
         case .blocked: "Tasks waiting on someone show here."
+        case .paused: "Swipe right on a task to put it off until tomorrow. It waits here until it comes back."
         case .done: "Finished tasks show here."
         }
     }
@@ -325,7 +341,7 @@ struct TaskRowView: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(spacing: 6) {
-                Image(systemName: TaskItem.statusSymbol(row.task.status))
+                Image(systemName: row.task.isPaused ? "pause.circle" : TaskItem.statusSymbol(row.task.status))
                     .font(.system(size: glyph, weight: .semibold))
                     .foregroundStyle(GS.status(row.task.status))
                     .accessibilityHidden(true)
@@ -384,7 +400,7 @@ struct TaskRowView: View {
         let rest = parts.isEmpty ? "" : " · " + parts.joined(separator: " · ")
         return (
             Text(row.task.identifier.map { "\($0) · " } ?? "").font(GS.font(size: 12, relativeTo: .caption).monospacedDigit())
-                + Text(TaskItem.statusLabel(row.task.status)).font(GS.font(size: 12, .medium, relativeTo: .caption))
+                + Text(row.task.isPaused ? PutOff.done(until: row.task.tabledUntil) : TaskItem.statusLabel(row.task.status)).font(GS.font(size: 12, .medium, relativeTo: .caption))
                     .foregroundColor(GS.status(row.task.status))
                 + Text(rest).font(GS.font(size: 12, relativeTo: .caption))
         )
@@ -587,6 +603,7 @@ struct TaskDetailView: View {
             let task = try await session.client.putOff(taskId: row.id, until: day)
             var edited = row
             (edited.task.status, edited.task.executionRunId) = (task.status, nil)
+            (edited.task.tabledAt, edited.task.tabledUntil) = (task.tabledAt, task.tabledUntil)
             local = edited
             model.replace(edited)
             paused = task
@@ -604,12 +621,8 @@ struct TaskDetailView: View {
         defer { bringingBack = false }
         do {
             var edited = row
-            do {
-                edited.task.status = try await session.client.bringBack(taskId: row.id).status
-            } catch GSAMError.server(status: 409, _) {
-                // It is back already.
-                edited.task.status = try await session.client.task(id: row.id).status
-            }
+            edited.task.status = try await session.client.bringBack(taskId: row.id).status
+            (edited.task.tabledAt, edited.task.tabledUntil) = (nil, nil)
             local = edited
             model.replace(edited)
             paused = nil

@@ -378,7 +378,12 @@ struct GSAMClient: Sendable {
 
     /// Puts a paused task back where it was, and wakes its agent.
     func bringBack(taskId: String) async throws -> TaskItem {
-        try await send("POST", "/api/issues/\(taskId)/bring-back")
+        do {
+            return try await send("POST", "/api/issues/\(taskId)/bring-back")
+        } catch GSAMError.server(status: 409, _) {
+            // Back already: its day came, or someone else was quicker.
+            return try await task(id: taskId)
+        }
     }
 
     /// Creates a task in one company, as the signed-in user. The server
