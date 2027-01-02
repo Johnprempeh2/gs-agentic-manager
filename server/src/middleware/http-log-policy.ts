@@ -134,6 +134,8 @@ export function isSecretSensitiveHttpRequest(
 
 const MEMORY_CONTENT_HTTP_PATHS = [
   /^\/api\/companies\/[^/]+\/memory\/(?:records|recall)\/?$/i,
+  // The live handoff and NOW.md sent back by the sync: a person's own notes (GRE-10669).
+  /^\/api\/companies\/[^/]+\/memory\/handoff(?:\/file)?\/?$/i,
   /^\/api\/mcp\/memory-tools\/?$/i,
   // Licence activation steps (GRE-3982) are free text the site refuses when it holds a licence key: the refused
   // body is the key. Both ways to write them (the PUT and a vendor PATCH) are left out.
