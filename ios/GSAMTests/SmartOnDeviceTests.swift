@@ -12,7 +12,7 @@ private final class CountingReplier: CatchUpSummarising, @unchecked Sendable {
     let wordCap = CatchUp.maxWords
     func chat(_ input: String) -> AsyncThrowingStream<ChatSummary, any Error> { FakeCatchUpSummariser().chat(input) }
     func inbox(_ input: String) -> AsyncThrowingStream<InboxSummary, any Error> { FakeCatchUpSummariser().inbox(input) }
-    func explain(_ input: String) -> AsyncThrowingStream<DecisionExplanation, any Error> { FakeCatchUpSummariser().explain(input) }
+    func explain(_ input: String, of subject: ExplainDecision.Subject) -> AsyncThrowingStream<DecisionExplanation, any Error> { FakeCatchUpSummariser().explain(input) }
     func replies(_ input: String) async throws -> [String] {
         calls += 1
         return answer
@@ -176,7 +176,7 @@ private final class CountingReplier: CatchUpSummarising, @unchecked Sendable {
         print("REAL smart replies: \(replies)")
         #expect(!replies.isEmpty)
         var last: DecisionExplanation?
-        for try await value in model.explain(ExplainDecision.input(try decisionCard(), wordCap: model.wordCap)) { last = value }
+        for try await value in model.explain(ExplainDecision.input(try decisionCard(), wordCap: model.wordCap), of: .decision) { last = value }
         print("REAL explanation: \(String(describing: last))")
         #expect(!ExplainDecision.lines(last).isEmpty)
     }

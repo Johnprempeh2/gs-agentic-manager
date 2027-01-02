@@ -163,7 +163,7 @@ struct WSPipelineCard: View {
                     .accessibilityHidden(true)
             }
             if let description = pipeline.description, !description.isEmpty {
-                Text(description)
+                Text(CatchUp.plainText(description))
                     .font(GS.font(.subheadline))
                     .foregroundStyle(GS.mutedForeground)
                     .multilineTextAlignment(.leading)
@@ -537,7 +537,7 @@ struct WSDealCard: View {
                 .accessibilityLabel("Client \(client.name)")
             }
             if let summary = deal.case.summary, !summary.isEmpty {
-                Text(summary)
+                Text(CatchUp.plainText(summary))
                     .font(GS.font(.subheadline))
                     .foregroundStyle(GS.mutedForeground)
                     .multilineTextAlignment(.leading)

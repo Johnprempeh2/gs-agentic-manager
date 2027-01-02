@@ -160,7 +160,7 @@ extension PerfHarnessTests {
     /// fails; the time limit names it. The waits below have no deadline of
     /// their own: a CI simulator stalled every test for about 35 s (run
     /// 50648299387), longer than the old 15 s wait for sign-in.
-    @Test(.timeLimit(.minutes(2))) func launchSettles() async throws {
+    @Test(.timeLimit(.minutes(5))) func launchSettles() async throws {
         let defaults = UserDefaults.fresh
         defaults.set(Fixtures.baseURL.absoluteString, forKey: SessionStore.serverAddressKey)
         let store = SessionStore(tokenStore: InMemoryTokenStore(token: "demo"), transport: DemoTransport(screen: .today), defaults: defaults)

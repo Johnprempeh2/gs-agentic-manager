@@ -43,6 +43,20 @@ import Testing
     }
 
     /// Markdown is laid out, not printed (APP-76): code and long ids wait under Technical details.
+    /// What a task's own page explains and lays out.
+    @Test func aTaskIsExplainedFromItsOwnWords() {
+        let table = "## Photos\n\n| Folder | Size |\n|---|---|\n| Events | **40 GB** |\n\n```\nmake tidy\n```\n\nDone when:\n- It is under 10 GB."
+        #expect(ExplainDecision.input(task: "Keep **fewer** photos", text: table) == "Task: Keep fewer photos\nDetails: Photos Folder | Size Events | 40 GB Done when: It is under 10 GB.")
+        #expect(ExplainDecision.Subject.task(table).labels.last == "Done when:")
+        #expect(ExplainDecision.Subject.task("This task closes by itself when the number is back.").labels.count == 3)
+        // The model makes up an end, so a task that names none shows none.
+        let made = DecisionExplanation(asked: "This task is about old photos.", ifYes: "It matters because the folder is slow.", watchOut: "Someone notices.")
+        let lines = ExplainDecision.lines(made, of: .task("The folder is full of photos. Please sort them."))
+        #expect(lines.map(\.label) == ["What it is about:", "Why it matters:"])
+        #expect(lines.map(\.text) == ["Old photos.", "The folder is slow."])
+        #expect(ExplainDecision.lines(DecisionExplanation(asked: "Old photos.", ifYes: "Not said."), of: .task("x")).count == 1)
+    }
+
     @Test func aPageOfMarkdownKeepsItsCodeApart() throws {
         let id = "agent:00000000-1111-2222-3333-444444444444:instructions"
         let page = try #require(QuestionExplanation.page("## Change\n\n**Target:** `\(id)` (the rules), part 2.\n\n```diff\n--- a\n+++ b\n```\n\n- One line\n- No cost"))

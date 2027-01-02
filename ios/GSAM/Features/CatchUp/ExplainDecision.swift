@@ -3,17 +3,48 @@ import SwiftUI
 import FoundationModels
 #endif
 
-/// "Explain this" on a decision card: three short lines, written on the iPhone.
+/// "Explain this" on a decision card or a task: three short lines, written on the iPhone.
 /// The model only explains; it has no tools and cannot act on the card.
 struct DecisionExplanation: Equatable, Sendable {
+    /// For a task: what it is about.
     var asked = ""
+    /// For a task: why it matters.
     var ifYes = ""
+    /// For a task: what is there when it is done.
     var watchOut = ""
 }
 
 enum ExplainDecision {
     static let wordsPerField = 80
     static let wordsPerLine = 30
+
+    enum Subject: Equatable, Sendable {
+        case decision
+        /// The small model makes up an end when the task names none, so then it is left out.
+        case task(saysWhenDone: Bool)
+
+        static func task(_ text: String) -> Subject {
+            .task(saysWhenDone: text.range(of: #"\b(done|finished|complete|closes?|closed)\b[^.\n]{0,20}\b(when|once|if)\b|acceptance|definition of done"#, options: [.regularExpression, .caseInsensitive]) != nil)
+        }
+
+        var isTask: Bool { self != .decision }
+
+        var labels: [String] {
+            switch self {
+            case .decision: ["What you're asked:", "If you say yes:", "Watch out for:"]
+            case let .task(saysWhenDone): ["What it is about:", "Why it matters:"] + (saysWhenDone ? ["Done when:"] : [])
+            }
+        }
+    }
+
+    static let taskInstructions = """
+    You explain a task an AI agent is working on to its manager. You only explain: \
+    never recommend an action of your own, or say anything was done that the text does not say. \
+    The manager is not technical and is in a hurry: write as you would say it aloud to them. \
+    Write each answer as one short sentence in everyday words, using only what the task says. \
+    Leave out task numbers, file names, code, status names and abbreviations, and say what they mean instead. \
+    If the task does not say why it matters, answer "Not said."
+    """
 
     static let instructions = """
     You explain a decision an AI agent is asking its manager to make. You only explain: \
@@ -60,10 +91,22 @@ enum ExplainDecision {
         return asked + "\nWhy: " + CatchUp.truncate(CatchUp.plainText(prose), words: wordCap - CatchUp.wordCount(asked) - 1)
     }
 
+    /// A task's title and its text, without the code.
+    static func input(task: String, text: String, wordCap: Int = CatchUp.maxWords) -> String {
+        input(ask: task, why: text, wordCap: wordCap)
+            .replacing("Asked: ", with: "Task: ", maxReplacements: 1).replacing("\nWhy: ", with: "\nDetails: ", maxReplacements: 1)
+    }
+
     /// Trimmed and kept short; nil when there is nothing to show.
     static func clean(_ explanation: DecisionExplanation) -> DecisionExplanation? {
         func tidy(_ text: String) -> String {
-            CatchUp.truncate(text.trimmingCharacters(in: .whitespacesAndNewlines), words: wordsPerLine)
+            var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            // The label already says it.
+            if let start = text.range(of: #"^(this|the|it) ?(task)? (is about|matters because|is done when) "#, options: [.regularExpression, .caseInsensitive]) {
+                text.removeSubrange(start)
+                text = text.prefix(1).uppercased() + text.dropFirst()
+            }
+            return text.lowercased().hasPrefix("not said") ? "" : CatchUp.truncate(text, words: wordsPerLine)
         }
         var clean = DecisionExplanation(asked: tidy(explanation.asked), ifYes: tidy(explanation.ifYes), watchOut: tidy(explanation.watchOut))
         // The small on-device model sometimes restates "if you say yes" as the risk:
@@ -83,15 +126,16 @@ enum ExplainDecision {
     }
 
     /// The box's labelled lines, empty ones dropped.
-    static func lines(_ explanation: DecisionExplanation?) -> [(label: String, text: String)] {
+    static func lines(_ explanation: DecisionExplanation?, of subject: Subject = .decision) -> [(label: String, text: String)] {
         guard let explanation = explanation.flatMap(clean) else { return [] }
-        return [("What you're asked:", explanation.asked), ("If you say yes:", explanation.ifYes), ("Watch out for:", explanation.watchOut)]
-            .filter { !$0.1.isEmpty }
+        return zip(subject.labels, [explanation.asked, explanation.ifYes, explanation.watchOut])
+            .map { (label: $0, text: $1) }.filter { !$0.text.isEmpty }
     }
 }
 
 /// The Explain button, then the glass box filling in, inside an open card.
 struct DecisionExplainBox: View {
+    var subject = ExplainDecision.Subject.decision
     /// What the model reads, for the words it has room for.
     let input: (_ wordCap: Int) -> String
     @State private var explain = CatchUpModel<DecisionExplanation>()
@@ -108,7 +152,7 @@ struct DecisionExplainBox: View {
                     if runs == 0, DemoMode.explainDemo { runs = 1; return }
                     #endif
                     guard runs > 0, let summariser else { return }
-                    await explain.run(summariser.explain(input(summariser.wordCap)))
+                    await explain.run(summariser.explain(input(summariser.wordCap), of: subject))
                 }
         }
     }
@@ -125,7 +169,7 @@ struct DecisionExplainBox: View {
                     .frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Explains this decision on your \(UIDevice.current.model)")
+            .accessibilityHint("Explains this \(subject.isTask ? "task" : "decision") on your \(UIDevice.current.model)")
             if case .failed = explain.phase {
                 CatchUpQuietFailure(message: "Couldn't explain this one", onDone: explain.dismiss)
             }
@@ -134,7 +178,7 @@ struct DecisionExplainBox: View {
 
     private func box(_ value: DecisionExplanation?, done: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            let lines = ExplainDecision.lines(value)
+            let lines = ExplainDecision.lines(value, of: subject)
             if lines.isEmpty {
                 HStack(spacing: 8) {
                     ProgressView()
@@ -187,10 +231,28 @@ struct GeneratedExplanation {
 }
 
 @available(iOS 26, *)
+@Generable
+struct GeneratedTaskExplanation {
+    @Guide(description: "What the task is about. One short sentence in everyday words.")
+    var about: String
+    @Guide(description: "Why it matters: the problem it solves or what happens without it. One short sentence in everyday words.")
+    var matters: String
+    @Guide(description: "What someone would notice when it is done. One short sentence in everyday words.")
+    var done: String
+}
+
+@available(iOS 26, *)
 extension OnDeviceSummariser {
-    func explain(_ input: String) -> AsyncThrowingStream<DecisionExplanation, any Error> {
-        stream(instructions: ExplainDecision.instructions, input: input, generating: GeneratedExplanation.self) {
-            DecisionExplanation(asked: $0.asked ?? "", ifYes: $0.ifYes ?? "", watchOut: $0.watchOut ?? "")
+    func explain(_ input: String, of subject: ExplainDecision.Subject) -> AsyncThrowingStream<DecisionExplanation, any Error> {
+        switch subject {
+        case .decision:
+            stream(instructions: ExplainDecision.instructions, input: input, generating: GeneratedExplanation.self) {
+                DecisionExplanation(asked: $0.asked ?? "", ifYes: $0.ifYes ?? "", watchOut: $0.watchOut ?? "")
+            }
+        case .task:
+            stream(instructions: ExplainDecision.taskInstructions, input: input, generating: GeneratedTaskExplanation.self) {
+                DecisionExplanation(asked: $0.about ?? "", ifYes: $0.matters ?? "", watchOut: $0.done ?? "")
+            }
         }
     }
 }
@@ -198,7 +260,7 @@ extension OnDeviceSummariser {
 
 #if DEBUG
 extension FakeCatchUpSummariser {
-    func explain(_ input: String) -> AsyncThrowingStream<DecisionExplanation, any Error> {
+    func explain(_ input: String, of subject: ExplainDecision.Subject = .decision) -> AsyncThrowingStream<DecisionExplanation, any Error> {
         let answer = explainAnswer
         return stream([
             DecisionExplanation(asked: answer.asked),

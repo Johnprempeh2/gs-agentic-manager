@@ -171,9 +171,7 @@ struct WSDealDetailView: View {
                         .foregroundStyle(deal.isStale() ? GS.status("todo") : GS.mutedForeground)
                     }
                     if let summary = deal.case.summary, !summary.isEmpty {
-                        Text(summary)
-                            .font(GS.font(.body))
-                            .foregroundStyle(GS.foreground)
+                        FoldingText(text: summary)
                     }
                     if deal.case.pendingSuggestion != nil {
                         Label("An agent suggested a change that waits on you", systemImage: "sparkles")

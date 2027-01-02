@@ -276,7 +276,7 @@ struct DecisionCard: Decodable, Equatable, Identifiable, Sendable {
 
     struct Recommendation: Decodable, Equatable, Sendable {
         let by: DecisionAgentRef?
-        let text: String
+        var text: String
         let actionId: String?
     }
 
@@ -302,7 +302,7 @@ struct DecisionCard: Decodable, Equatable, Identifiable, Sendable {
     var title: String
     var decision: String
     var why: Why
-    let recommendation: Recommendation?
+    var recommendation: Recommendation?
     let questions: [Question]
     let reason: String
     let waiting: DecisionAgentRef?
@@ -412,6 +412,7 @@ extension DecisionCard {
         card.why.text = CatchUp.plainText((why.holdsUp ?? []).reduce(why.text.namingTask(number: task?.identifier, title: task?.title)) {
             $0.namingTask(number: $1.identifier, title: $1.title)
         })
+        card.recommendation?.text = CatchUp.plainText(recommendation?.text ?? "")
         return card
     }
 }
@@ -450,6 +451,9 @@ struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
     var tabledUntil: Date? = nil
     var tabledByUserId: String? = nil
     var isPaused: Bool { status == "backlog" && tabledAt != nil }
+    /// A list cuts a description at 1,200 characters without saying so
+    /// (ISSUE_LIST_DESCRIPTION_MAX_CHARS); the task itself has all of it.
+    var mayBeCut: Bool { (description?.utf16.count ?? 0) >= 1_200 }
 
     var activityAt: Date { lastActivityAt ?? updatedAt }
     var finishedAt: Date { completedAt ?? updatedAt }

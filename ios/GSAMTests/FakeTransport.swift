@@ -106,10 +106,10 @@ extension Outbox {
 }
 
 /// Waits until `condition` holds, checking every 10 ms, for at most `timeout`;
-/// returns as soon as it holds. CI runners are slow, and a loaded local run
-/// stalled every test for about 12 s, so tests wait for what they expect
+/// returns as soon as it holds. CI runners are slow (GitHub's drew no window for
+/// over two minutes while the other tests ran), so tests wait for what they expect
 /// rather than a fixed pause. Assert afterwards: this never fails.
-func eventually(_ timeout: Duration = .seconds(60), isolation: isolated (any Actor)? = #isolation, _ condition: () -> Bool) async {
+func eventually(_ timeout: Duration = .seconds(240), isolation: isolated (any Actor)? = #isolation, _ condition: () -> Bool) async {
     let deadline = ContinuousClock.now + timeout
     while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
 }

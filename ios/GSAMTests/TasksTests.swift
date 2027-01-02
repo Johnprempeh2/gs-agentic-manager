@@ -117,6 +117,15 @@ import Testing
         #expect(task.dueWords(now: now) == nil)
     }
 
+    /// The lists send the first 1,200 characters and do not say so; the page then asks for the rest.
+    @Test func aLongDescriptionMayBeCut() throws {
+        func task(_ text: String) throws -> TaskItem {
+            try GSAMClient.decoder.decode(TaskItem.self, from: Data(#"{"id":"t1","companyId":"c1","title":"Plan","status":"todo","updatedAt":"2026-12-19T09:00:00.000Z","description":"\#(text)"}"#.utf8))
+        }
+        #expect(try task(String(repeating: "a", count: 1_200)).mayBeCut)
+        #expect(try !task(String(repeating: "a", count: 1_199)).mayBeCut)
+    }
+
     @Test func chipsThatDoNotFitGoOnToTheNextLine() {
         let chip = CGSize(width: 100, height: 44)
         let two = GSWrap.frames([chip, chip, chip], width: 250)

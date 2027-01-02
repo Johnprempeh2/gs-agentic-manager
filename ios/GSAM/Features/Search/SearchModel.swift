@@ -178,7 +178,7 @@ extension SearchHit {
         default: kind = .other; key = "\(result.type):\(result.id)"
         }
         let subtitle = [result.snippet, result.record?.subtitle, result.sourceLabel]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .compactMap { $0.map(CatchUp.plainText) }
             .first { !$0.isEmpty }
         self.init(
             id: key, kind: kind, title: result.title, subtitle: subtitle, company: company,

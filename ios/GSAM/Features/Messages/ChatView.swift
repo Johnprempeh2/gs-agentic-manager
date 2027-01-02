@@ -984,16 +984,10 @@ struct MessageBubble: View {
                 // Find scrolls to the words of the current match.
                 .id(highlight?.anchor ?? "\(message.id)#text")
         } else {
-            let folded = folds && !expanded
             RichTextView(blocks: blocks, issuePrefixes: issuePrefixes, trailer: trailer, highlight: highlight)
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
-                .frame(height: folded ? ChatLayout.foldedHeight(lineHeight: lineHeight) : nil, alignment: .top)
-                .clipped()
-                .mask {
-                    LinearGradient(stops: folded ? [.init(color: .black, location: 0.7), .init(color: .clear, location: 1)] : [.init(color: .black, location: 0), .init(color: .black, location: 1)],
-                                   startPoint: .top, endPoint: .bottom)
-                }
+                .folded(folds && !expanded, height: ChatLayout.foldedHeight(lineHeight: lineHeight))
         }
     }
 

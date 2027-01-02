@@ -421,6 +421,8 @@ struct TaskDetailView: View {
     @State private var pauses = 0
     /// Why a change did not go through. Shown here: the page opens from many places.
     @State private var failure: String?
+    /// All of a long description; the lists send only its start.
+    @State private var wholeText: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum NudgeState { case ready, sending, sent }
@@ -449,6 +451,7 @@ struct TaskDetailView: View {
                     }
                     TaskCard(
                         row: current,
+                        text: current.task.mayBeCut ? wholeText ?? current.task.description.map { $0 + "…" } : current.task.description,
                         agents: agents,
                         me: (session.account.userId, session.account.user?.name ?? "Me"),
                         nudge: current.canNudge && paused == nil ? nudge : nil,
@@ -503,6 +506,7 @@ struct TaskDetailView: View {
                 edited.task = task
                 edited.agent = agents.first { $0.id == task.assigneeAgentId }
                 local = edited
+                wholeText = task.description
                 model.replace(edited)
                 changes += 1
             }
@@ -518,6 +522,10 @@ struct TaskDetailView: View {
         .onChange(of: current.isWorking) { chat.conversation.isWorking = current.isWorking }
         .task { await model.loadAgents(for: row.company) }
         .task(id: current.task.status) { await loadPause(current) }
+        .task(id: current.task.description) {
+            guard current.task.mayBeCut, let whole = try? await session.client.task(id: row.id), !Task.isCancelled else { return }
+            wholeText = whole.description
+        }
         // A new email or answer arrives as a comment too.
         .task(id: chat.messages.last?.id) { await email.load() }
         .task {
@@ -637,6 +645,8 @@ struct TaskDetailView: View {
 
 struct TaskCard: View {
     let row: TaskRow
+    /// Its description, whole.
+    let text: String?
     var agents: [Agent] = []
     /// The signed-in user's id and name, for "Me".
     var me: (id: String, name: String)? = nil
@@ -652,7 +662,6 @@ struct TaskCard: View {
     /// Nil where there is nothing to pause.
     var onPause: ((Date?) -> Void)?
     var onDeliverables: () -> Void = {}
-    @State private var expanded = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -767,20 +776,12 @@ struct TaskCard: View {
                 }
             }
 
-            if let description = row.task.description?.trimmingCharacters(in: .whitespacesAndNewlines), !description.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(markdown(description))
-                        .font(GS.font(.subheadline))
-                        .foregroundStyle(GS.foreground)
-                        .lineLimit(expanded ? nil : 6)
-                        .textSelection(.enabled)
-                    if description.count > 280 {
-                        Button(expanded ? "Show less" : "Show more") { expanded.toggle() }
-                            .font(GS.font(.subheadline, .semibold))
-                            .foregroundStyle(GS.primary)
-                            .buttonStyle(.gsTap)
-                    }
+            if let text = text?.trimmed, !text.isEmpty {
+                // Agents write for agents: three plain sentences, written on the phone.
+                if text.count > 600 {
+                    DecisionExplainBox(subject: .task(text)) { ExplainDecision.input(task: row.task.title, text: text, wordCap: $0) }
                 }
+                FoldingText(text: text, issuePrefixes: Set([row.company.issuePrefix].compactMap { $0 }))
             }
         }
         .padding(GS.Space.l)
@@ -823,12 +824,6 @@ struct TaskCard: View {
         } else {
             onAssign(nil, nil)
         }
-    }
-
-    private func markdown(_ text: String) -> AttributedString {
-        let text = AppLink.linkifyTaskIds(text, prefixes: Set([row.company.issuePrefix].compactMap { $0 }))
-        return (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
     }
 }
 
