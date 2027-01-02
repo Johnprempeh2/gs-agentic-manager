@@ -15,12 +15,17 @@ struct ChatCatchUp: ViewModifier {
     @State private var summariser = CatchUp.summariser
     /// Bumped to (re)start a summary; the task stops when the chat closes.
     @State private var runs = 0
+    @State private var height: CGFloat = 0
 
     func body(content: Content) -> some View {
         content
             .safeAreaInset(edge: .top, spacing: 0) {
-                ChatCatchUpCard(phase: catchUp.phase, onDismiss: catchUp.dismiss)
+                // At most part of the chat: at the largest text sizes it covered all of it, and its close button.
+                GSMaxHeight(limit: max(height * 0.6, 240)) {
+                    ChatCatchUpCard(phase: catchUp.phase, onDismiss: catchUp.dismiss)
+                }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             .toolbar {
                 if CatchUp.offers(available: summariser != nil, count: chat.messages.count) {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -52,6 +57,7 @@ struct ChatCatchUpCard: View {
     let phase: CatchUpModel<ChatSummary>.Phase
     let onDismiss: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .footnote) private var icon: CGFloat = 18
 
     var body: some View {
         ZStack {
@@ -78,12 +84,29 @@ struct ChatCatchUpCard: View {
                 }
                 .transition(.identity)
             }
+            // Too long for its share of the page, it scrolls.
+            ViewThatFits(in: .vertical) {
+                list(bullets, done: done)
+                ScrollView { list(bullets, done: done) }
+            }
+        }
+        .padding(14)
+        .gsGlass(cornerRadius: 20)
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Catch me up")
+    }
+
+    private func list(_ bullets: [(kind: CatchUp.BulletKind, text: String)], done: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(bullets.enumerated()), id: \.offset) { _, bullet in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: bullet.kind.symbol)
                         .font(GS.font(.footnote, .semibold))
                         .foregroundStyle(bullet.kind == .waitingOnYou ? GS.primary : GS.live)
-                        .frame(width: 18)
+                        .frame(width: icon)
                         .accessibilityLabel(bullet.kind.rawValue)
                     Text(bullet.text)
                         .font(GS.font(.subheadline, bullet.kind == .waitingOnYou ? .semibold : .regular))
@@ -96,13 +119,7 @@ struct ChatCatchUpCard: View {
             }
             CatchUpFootnote(done: done)
         }
-        .padding(14)
-        .gsGlass(cornerRadius: 20)
-        .padding(.horizontal, 12)
-        .padding(.top, 6)
-        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Catch me up")
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

@@ -170,7 +170,7 @@ actor SampleServer: HTTPTransport {
             if let look = call.body["appearance"] as? Row {
                 let part = { (key: String) in look[key] as? String ?? "face" }
                 let photo = (look["photo"] as? String).map { "/api/assets/\($0)/content" }
-                set("agents", call.id(1), ["appearance": look, "avatarUrl": photo ?? "/api/agent-avatars/gem-v2/\(part("paletteId"))/\(part("gemStyle")).\(part("gemCut")).\(part("mark")).rest.png"])
+                set("agents", call.id(1), ["appearance": look, "avatarUrl": photo ?? "/api/agent-avatars/gem-v2/\(part("paletteId"))/\(part("gemStyle")).\(part("gemCut")).\(part("mark"))\((look["wears"] as? String).map { ".\($0)" } ?? "").rest.png"])
             }
             return row("agents", call.id(1))
         case "POST agents/*/pause", "POST agents/*/resume":
@@ -336,7 +336,7 @@ actor SampleServer: HTTPTransport {
             return ["deleted": true]
         case "GET cases/*/events": return ["items": events(call.id(1)), "pagination": ["nextOffset": NSNull()] as Row] as Row
         case "POST cases/*/transition":
-            set("deals", call.id(1), ["stage": call.body["toStageKey"] ?? "lead", "terminal": NSNull(), "days": 0, "version": (row("deals", call.id(1))?["version"] as? Int ?? 1) + 1,
+            set("deals", call.id(1), ["stage": call.body["toStageKey"] ?? "lead", "terminal": call.body["toStageKey"] as? String == "agreed" ? "done" : NSNull() as Any, "days": 0, "version": (row("deals", call.id(1))?["version"] as? Int ?? 1) + 1,
                                          "events": events(call.id(1), adding: "transitioned", to: call.body["toStageKey"] as? String)])
             return ["case": row("deals", call.id(1)).map { deal($0)["case"] ?? [:] } ?? [:]]
 
@@ -399,7 +399,7 @@ actor SampleServer: HTTPTransport {
     private func change(_ id: String, _ sent: Row) {
         var fields = sent
         if let status = sent["status"] as? String {
-            if status == "backlog" { pause(id) } else { fields["tabledAt"] = NSNull(); fields["tabledUntil"] = NSNull() }
+            if status == "backlog" { pause(id) } else { fields["tabledAt"] = NSNull(); fields["tabledUntil"] = NSNull(); fields["tabledByUserId"] = NSNull() }
         }
         if let ids = fields.removeValue(forKey: "blockedByIssueIds") { fields["blockedByIds"] = ids }
         fields["updatedAt"] = Self.stamp(now())
@@ -464,7 +464,7 @@ actor SampleServer: HTTPTransport {
     /// Not now, or a move to Backlog: nobody works on it until it comes back.
     private func pause(_ id: String, until day: String? = nil) {
         guard let task = tasks.first(where: { $0["id"] as? String == id }) else { return }
-        touch(id, ["tabledAt": Self.stamp(now()), "tabledUntil": day ?? NSNull(), "executionRunId": NSNull(),
+        touch(id, ["tabledAt": Self.stamp(now()), "tabledUntil": day ?? NSNull(), "tabledByUserId": Self.me, "executionRunId": NSNull(),
                    "tabledFromStatus": isPaused(task) ? task["tabledFromStatus"] ?? "todo" : task["status"] ?? "todo", "status": "backlog"])
     }
 
@@ -759,7 +759,7 @@ actor SampleServer: HTTPTransport {
         let deals = openDeals
         return ["id": "work", "key": "new-work", "name": "New work", "description": "From the first call to signed work.", "stageCount": stages.count, "openCaseCount": deals.count, "attentionCount": 0,
                 "lastActivityAt": Self.stamp(now().addingTimeInterval(-2_520)), "fieldDefinitions": rows("dealFields"),
-                "stages": stages.enumerated().map { index, stage in ["id": stage[0], "key": stage[0], "name": stage[1], "position": index, "openCaseCount": deals.filter { $0["stage"] as? String == stage[0] }.count] as Row }]
+                "stages": stages.enumerated().map { index, stage in ["id": stage[0], "key": stage[0], "name": stage[1], "kind": stage[0] == "agreed" ? "done" : "open", "position": index, "openCaseCount": deals.filter { $0["stage"] as? String == stage[0] }.count] as Row }]
     }
 
     /// What happened to a deal, oldest first as on the server. The ones it starts with were made by Noah.
@@ -796,7 +796,7 @@ actor SampleServer: HTTPTransport {
         let today = Self.day(now()), start = Self.stamp(Calendar.current.startOfDay(for: now()).addingTimeInterval(-43_200))
         func part(_ rows: [Row]) -> Row { ["count": rows.count, "items": rows.prefix(3).map { ["id": $0["id"] ?? "", "identifier": $0["identifier"] ?? "", "title": $0["title"] ?? "", "dueDate": $0["dueDate"] ?? NSNull()] }] }
         return ["companyId": "harbour", "generatedAt": Self.stamp(now()), "since": start, "needsYou": ["count": waiting.count, "items": []] as Row,
-                "dueToday": part(open.filter { $0["dueDate"] as? String == today }), "finished": part(tasks.filter { ($0["completedAt"] as? String ?? "") >= start }),
+                "dueToday": part(open.filter { ($0["dueDate"] as? String).map { $0 <= today } == true }), "finished": part(tasks.filter { ($0["completedAt"] as? String ?? "") >= start }),
                 "stuck": part(open.filter { $0["status"] as? String == "blocked" }), "deals": ["won": 0, "lost": 0, "items": []] as Row, "dealNextSteps": ["count": 0, "items": []] as Row]
     }
 

@@ -217,7 +217,8 @@ struct ChatFindBar: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            HStack(spacing: 4) {
+            // Two rows at the largest text sizes: one was wider than the screen and pushed the chat off it.
+            GSAdaptiveStack(spacing: 4) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(GS.mutedForeground)
@@ -246,14 +247,16 @@ struct ChatFindBar: View {
                 .padding(.horizontal, 12)
                 .frame(minHeight: 44)
                 .background(Capsule().fill(GS.muted))
-                arrow("chevron.up", label: "Older match", action: find.next)
-                arrow("chevron.down", label: "Newer match", action: find.previous)
-                Button("Done", action: onDone)
-                    .font(GS.font(.body, .semibold))
-                    .foregroundStyle(GS.primary)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-                    .buttonStyle(.plain)
+                HStack(spacing: 4) {
+                    arrow("chevron.up", label: "Older match", action: find.next)
+                    arrow("chevron.down", label: "Newer match", action: find.previous)
+                    Button("Done", action: onDone)
+                        .font(GS.font(.body, .semibold))
+                        .foregroundStyle(GS.primary)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                }
             }
             olderRow
         }

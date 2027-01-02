@@ -132,7 +132,7 @@ struct SettingsLoad<Value, Content: View>: View {
             } else if let failure {
                 SettingsSection {
                     Text(failure).foregroundStyle(GS.mutedForeground)
-                    Button("Try again") { Task { await read() } }
+                    TryAgainButton { await read() }
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity)
@@ -175,7 +175,7 @@ struct ChoicesMissing: View {
     var body: some View {
         SettingsSection {
             Text("Some choices could not load. What you typed is kept.").font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
-            Button("Try again") { Task { await retry() } }
+            TryAgainButton { await retry() }
         }
     }
 }

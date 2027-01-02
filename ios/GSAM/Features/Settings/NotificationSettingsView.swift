@@ -8,6 +8,8 @@ struct NotificationPrefs: Codable, Equatable {
     var teamChat: Bool?
     var finishedWork: Bool?
     var dealsClosed: Bool?
+    /// Left out by a server from before this alert, which refuses it too.
+    var agentStuck: Bool?
     var morningSummary: Bool?
     var morningSummaryHour: Int?
     var eveningSummary: Bool?
@@ -70,7 +72,7 @@ struct NotificationSettingsView: View {
             case let .failed(message):
                 SettingsSection {
                     Text(message).foregroundStyle(GS.mutedForeground)
-                    Button("Try again") { Task { await load() } }
+                    TryAgainButton { await load() }
                 }
             case let .loaded(p):
                 form(p)
@@ -85,7 +87,7 @@ struct NotificationSettingsView: View {
             } header: {
                 Text("Daily rhythm")
             } footer: {
-                Text(rhythmNote ?? "On weekdays. The morning one plays your briefing; the evening one opens Today. On this device only. The server's morning summary and evening wrap-up above are separate: turn one off if you get both.")
+                Text(rhythmNote ?? "These come on weekdays, on this device only. The morning one plays your briefing. The evening one opens Today. If you also get the server's summaries above, turn one of them off.")
             }
             // Each change (and a time picked) rebuilds the alerts; same identifiers, so never twice.
             .task(id: "\(morningOn) \(morningMinutes) \(eveningOn) \(eveningMinutes)") { await updateRhythm() }
@@ -142,6 +144,9 @@ struct NotificationSettingsView: View {
             toggle("A task is given to me", "tray.and.arrow.down", p.assignedTasks, key: "assignedTasks")
             toggle("Work I asked for is done", "checkmark.seal", p.finishedWork, key: "finishedWork")
             toggle("A deal is won or lost", "briefcase", p.dealsClosed, key: "dealsClosed")
+            if p.agentStuck != nil {
+                toggle("An agent is stuck", "exclamationmark.triangle", p.agentStuck, key: "agentStuck")
+            }
             toggle("Someone writes in a team chat", "bubble.left.and.bubble.right", p.teamChat, key: "teamChat")
         }
 

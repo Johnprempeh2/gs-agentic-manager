@@ -180,7 +180,7 @@ struct FilePreviewCard: View {
     }
 
     private func row(title: String) -> some View {
-        HStack(spacing: 10) {
+        GSAdaptiveStack(spacing: 10) {
             Group {
                 if opening != nil {
                     ProgressView().controlSize(.small)
@@ -192,8 +192,8 @@ struct FilePreviewCard: View {
             .frame(width: 34, height: 34)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(fromMe ? ink.opacity(0.12) : GS.limeWash))
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(GS.font(.subheadline, .semibold)).lineLimit(2)
-                Text(file.fileSummary).font(GS.font(.caption2)).opacity(0.75).lineLimit(1)
+                Text(title).font(GS.font(.subheadline, .semibold)).gsLineLimit(2)
+                Text(file.fileSummary).font(GS.font(.caption2)).opacity(0.75).gsLineLimit(1)
             }
             .foregroundStyle(ink)
             Spacer(minLength: 0)
