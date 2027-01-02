@@ -142,6 +142,11 @@ struct CalendarEntry: Identifiable, Equatable, Sendable {
     }
 }
 
+extension CalendarEntry {
+    /// What its card can change on the server.
+    enum Change: Equatable, Sendable { case due(String), status(String), pause(until: Date?), bringBack }
+}
+
 enum CalendarLayers {
     /// Routines that run more often than this in a day show as one all-day
     /// line ("Runs 24 times"), not 24 blocks.
@@ -383,6 +388,10 @@ final class CalendarModel {
     private(set) var events: [Meeting] = []
     private(set) var gsam: [CalendarEntry] = []
     private(set) var gsamFailed = false
+    /// What was just changed from a card, for the Undo bar, and why an Undo did not work.
+    var lastChange: WatchChange?
+    var undoFailure: String?
+    @ObservationIgnored private var wayBack: (item: GSAMCalendarItem, change: CalendarEntry.Change)?
     /// Tasks are missing, so an empty day may not be empty.
     var missesGSAM: Bool { gsamFailed && showsGSAM }
     private(set) var window: DateInterval?
@@ -465,6 +474,41 @@ final class CalendarModel {
         let needed = CalendarMath.window(for: selected, calendar: calendar)
         if let window, window.start <= needed.start, window.end >= needed.end { return }
         refresh()
+    }
+
+    /// A new date, done, another day or back now, from an entry's card.
+    func change(_ entry: CalendarEntry, to change: CalendarEntry.Change) async throws {
+        guard let item = entry.item else { return }
+        // A pause ends at nine in the morning, here and on the website.
+        let paused = CalendarEntry.Change.pause(until: PutOff.nine(on: entry.start, calendar: calendar))
+        let (said, before): (String, CalendarEntry.Change) = switch change {
+        case let .due(day): ("Now due \(WSDay.label(day) ?? day)", .due(item.date))
+        case .status: ("Done", .status(item.status))
+        case let .pause(day): (PutOff.done(until: day), paused)
+        case .bringBack: ("Brought back", paused)
+        }
+        try await send(item, change)
+        wayBack = (item, before)
+        lastChange = WatchChange(id: item.id, said: "\(said): \(entry.title)", undo: [:])
+    }
+
+    func undoChange() async {
+        guard let wayBack, lastChange != nil else { return }
+        lastChange = nil
+        do { try await send(wayBack.item, wayBack.change) } catch { undoFailure = error.localizedDescription }
+    }
+
+    /// Saves, then reads the days again: it may belong on another one now.
+    private func send(_ item: GSAMCalendarItem, _ change: CalendarEntry.Change) async throws {
+        guard let client = session?.client else { return }
+        switch change {
+        case let .due(day) where item.kind == "goal": _ = try await client.updateGoal(item.id, ["targetDate": .string(day)])
+        case let .due(day): try await client.updateTask(id: item.id, fields: ["dueDate": .string(day)])
+        case let .status(status): try await client.updateTask(id: item.id, fields: ["status": .string(status)])
+        case let .pause(day): _ = try await client.putOff(taskId: item.id, until: day)
+        case .bringBack: _ = try await client.bringBack(taskId: item.id)
+        }
+        await loadGSAM()
     }
 
     /// GSAM's tasks, routines and goals for the window, from every company:

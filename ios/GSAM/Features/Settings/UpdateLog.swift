@@ -64,6 +64,13 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 275...275, date: "2027-01-02", headline: "Move tasks from your calendar",
+              changes: [
+                  "Tap a task on the calendar to give it a new date or mark it as done. A goal can get a new date there too.",
+                  "A paused task can come back now, or on another day, without leaving the calendar.",
+                  "The calendar says what changed, and Undo puts it back.",
+              ],
+              tags: [.workspace, .tasks], tryIt: .calendar),
         Build(builds: 274...274, date: "2027-01-02", headline: "Tiger's eye, a new stone for gems",
               changes: [
                   "Tiger's eye is dark and silky, with stripes of fine threads. A band of light lies across them, and slides over the stone as you turn it.",

@@ -78,6 +78,7 @@ struct CalendarEntrySheet: View {
     @State private var client: WSOrganisation?
     @State private var note: String?
     @State private var failure: String?
+    @State private var changing = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
@@ -219,6 +220,17 @@ struct CalendarEntrySheet: View {
                 }
                 .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
             }
+            if entry.kind == .paused {
+                PausedTaskActions(title: entry.title, isWorking: changing, onDay: { change(.pause(until: $0)) }) { change(.bringBack) }
+            } else if !item.closed, [.task, .goal].contains(entry.kind) {
+                GSAdaptiveStack(spacing: GS.Space.l) {
+                    NewDateMenu(about: entry.title, now: session.client.now(), due: item.date) { change(.due($0)) }
+                    if entry.kind == .task {
+                        WatchAction(label: "Mark as done", symbol: "checkmark.circle", spoken: "Mark \(entry.title) as done") { change(.status("done")) }
+                    }
+                }
+                .disabled(changing)
+            }
             if let href = entry.href {
                 Button {
                     dismiss()
@@ -247,6 +259,20 @@ struct CalendarEntrySheet: View {
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(GS.card))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(GS.border))
         .accessibilityElement(children: .combine)
+    }
+
+    /// The calendar says what changed, and offers Undo.
+    private func change(_ change: CalendarEntry.Change) {
+        Task {
+            changing = true
+            defer { changing = false }
+            do {
+                try await model.change(entry, to: change)
+                dismiss()
+            } catch {
+                failure = error.localizedDescription
+            }
+        }
     }
 
     private func send(_ text: String) async -> Bool {

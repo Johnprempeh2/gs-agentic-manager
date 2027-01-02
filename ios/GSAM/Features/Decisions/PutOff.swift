@@ -191,20 +191,32 @@ struct PausedTaskCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
-            GSAdaptiveStack(spacing: GS.Space.l) {
-                BringBackButton(title: task.title, isWorking: isWorking, action: onBringBack)
-                PutOffMenu(choose: onDay) {
-                    Text("Change the day")
-                        .font(GS.font(.subheadline, .semibold))
-                        .foregroundStyle(GS.primary)
-                        .fixedSize()
-                        .frame(minHeight: GS.Size.control)
-                        .contentShape(Rectangle())
-                }
-                .disabled(isWorking)
-            }
+            PausedTaskActions(title: task.title, isWorking: isWorking, onDay: onDay, onBringBack: onBringBack)
         }
         .padding(GS.Space.l)
         .gsClearCard()
+    }
+}
+
+/// What a person can do with a paused task: on its page, and on its card in Calendar.
+struct PausedTaskActions: View {
+    let title: String
+    let isWorking: Bool
+    let onDay: (Date?) -> Void
+    let onBringBack: () -> Void
+
+    var body: some View {
+        GSAdaptiveStack(spacing: GS.Space.l) {
+            BringBackButton(title: title, isWorking: isWorking, action: onBringBack)
+            PutOffMenu(choose: onDay) {
+                Text("Change the day")
+                    .font(GS.font(.subheadline, .semibold))
+                    .foregroundStyle(GS.primary)
+                    .fixedSize()
+                    .frame(minHeight: GS.Size.control)
+                    .contentShape(Rectangle())
+            }
+            .disabled(isWorking)
+        }
     }
 }
