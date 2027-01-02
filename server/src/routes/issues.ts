@@ -8621,8 +8621,7 @@ export function issueRoutes(
       });
     } else {
       res.status(503).json({
-        error:
-          "Could not reopen the workspace for this issue. Please try again.",
+        error: `Could not reopen the workspace for this issue. ${result.message}`,
       });
     }
     return null;
@@ -16140,9 +16139,23 @@ export function issueRoutes(
       // and policy gate passes, and just before the update persists. A rejected
       // update must not rebuild and republish the workspace as active, because the
       // issue stays terminal and the reaper then skips the leaked workspace.
+      // A comment that leaves the task closed needs no workspace, so a workspace
+      // that cannot be rebuilt must not refuse it.
       let reopenedWorkspace: Pick<ExecutionWorkspace, "id"> | null = null;
       let reopenedGeneration: number | null = null;
-      if (closedExecutionWorkspace && (commentBody || isAgentWorkUpdate)) {
+      const commentLeavesIssueClosed =
+        !!commentBody &&
+        isClosed &&
+        isClosedIssueStatus(
+          typeof updateFields.status === "string"
+            ? updateFields.status
+            : existing.status,
+        );
+      if (
+        closedExecutionWorkspace &&
+        (commentBody || isAgentWorkUpdate) &&
+        !commentLeavesIssueClosed
+      ) {
         const reopenOutcome =
           await reopenClosedIssueExecutionWorkspaceOrRespond(
             req,
@@ -20857,10 +20870,14 @@ export function issueRoutes(
       // Reopen the closed isolated workspace only after every access, resume-intent,
       // blocker, and run-cap gate passes. A rejected comment must not rebuild and
       // republish the workspace as active, because the issue stays terminal and the
-      // reaper then skips the leaked workspace.
+      // reaper then skips the leaked workspace. A comment that leaves the task closed
+      // needs no workspace, so a workspace that cannot be rebuilt must not refuse it.
       let reopenedWorkspace: Pick<ExecutionWorkspace, "id"> | null = null;
       let reopenedGeneration: number | null = null;
-      if (closedExecutionWorkspace) {
+      if (
+        closedExecutionWorkspace &&
+        (!isClosed || effectiveMoveToTodoRequested)
+      ) {
         const reopenOutcome =
           await reopenClosedIssueExecutionWorkspaceOrRespond(
             req,
@@ -20884,10 +20901,8 @@ export function issueRoutes(
       let interruptedRunId: string | null = null;
       let currentIssue = issue;
       // Clear the reopen-pending flag if this comment leaves the issue terminal, so
-      // the rebuilt worktree does not leak. A comment reopens the workspace but only
-      // moves the issue out of the terminal state when it resumes the work. The
-      // guard reads `currentIssue` when the response ends, so it covers a rejected
-      // move, a thrown error, and a comment that keeps the issue terminal. It clears
+      // the rebuilt worktree does not leak. The guard reads `currentIssue` when the
+      // response ends, so it covers a rejected move and a thrown error. It clears
       // only the fence this request installed, keyed by its generation.
       guardReopenedWorkspaceConsumption({
         req,

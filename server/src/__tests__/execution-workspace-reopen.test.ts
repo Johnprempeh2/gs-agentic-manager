@@ -29,6 +29,10 @@ import {
   readExecutionWorkspaceLifecycleGeneration,
   readMetadataReopenPendingConsumptionSince,
 } from "../services/execution-workspaces.js";
+import {
+  GIT_BRANCH_OWNERSHIP_METADATA_KEY,
+  GIT_BRANCH_OWNERSHIP_METADATA_VERSION,
+} from "../services/execution-workspace-branch-ownership.js";
 import { resolveManagedProjectWorkspaceDir } from "../home-paths.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
@@ -171,6 +175,7 @@ describeEmbeddedPostgres("reopen archived isolated execution workspace", () => {
     cwd: string;
     repoUrl: string;
     branchName: string;
+    runtimeOwnedBranch?: boolean;
   }) {
     const workspaceId = randomUUID();
     await db.insert(executionWorkspaces).values({
@@ -192,6 +197,12 @@ describeEmbeddedPostgres("reopen archived isolated execution workspace", () => {
       cleanupEligibleAt: new Date(),
       metadata: {
         [EXECUTION_WORKSPACE_LIFECYCLE_GENERATION_METADATA_KEY]: 1,
+        ...(input.runtimeOwnedBranch
+          ? {
+              createdByRuntime: true,
+              [GIT_BRANCH_OWNERSHIP_METADATA_KEY]: GIT_BRANCH_OWNERSHIP_METADATA_VERSION,
+            }
+          : {}),
       },
     });
     return workspaceId;
@@ -329,6 +340,7 @@ describeEmbeddedPostgres("reopen archived isolated execution workspace", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.code).toBe("rebuild_failed");
+    expect(result.message).toBe("The workspace folder no longer exists.");
 
     const row = await readWorkspace(workspaceId);
     // The row stays closed and retryable. The generation still rises so a queued
@@ -388,6 +400,53 @@ describeEmbeddedPostgres("reopen archived isolated execution workspace", () => {
       else process.env.GSAM_HOME = previousHome;
     }
   });
+
+  // GRE-10683: the worktree folder is still on disk inside the base checkout, but
+  // its .git file is gone and git no longer lists it.
+  it.each([true, false])(
+    "gives a path-free cause when the worktree folder is not registered (runtime-owned branch: %s)",
+    async (runtimeOwnedBranch) => {
+      const previousHome = process.env.GSAM_HOME;
+      const tempHome = await mkdtemp(join(tmpdir(), "paperclip-reopen-home-"));
+      tempDirs.push(tempHome);
+      process.env.GSAM_HOME = tempHome;
+      try {
+        const { companyId, projectId, projectWorkspaceId } = await seedManagedCheckoutProject();
+        const branchName = "reopen-feature";
+        const managedDir = resolveManagedProjectWorkspaceDir({ companyId, projectId, repoName: "widget" });
+        initManagedGitRepo(managedDir, branchName);
+        const unregisteredWorktree = join(managedDir, ".worktrees", "reopen-worktree");
+        mkdirSync(unregisteredWorktree, { recursive: true });
+        const workspaceId = await seedClosedGitWorktreeWorkspace({
+          companyId,
+          projectId,
+          projectWorkspaceId,
+          cwd: unregisteredWorktree,
+          repoUrl: "https://example.test/acme/widget.git",
+          branchName,
+          runtimeOwnedBranch,
+        });
+        const issueId = await seedIssue({ companyId, projectId, workspaceId, issueNumber: 4306 });
+
+        const result = await executionWorkspaceService(db).reopenClosedIsolatedExecutionWorkspaceForIssue({
+          workspaceId,
+          issue: { id: issueId, companyId, projectId },
+          actor: { agentId: null, actorType: "user" },
+        });
+
+        expect(result).toEqual({
+          ok: false,
+          code: "rebuild_failed",
+          message: "The workspace folder is not a registered git worktree.",
+        });
+        const row = await readWorkspace(workspaceId);
+        expect(row?.status).toBe("archived");
+      } finally {
+        if (previousHome === undefined) delete process.env.GSAM_HOME;
+        else process.env.GSAM_HOME = previousHome;
+      }
+    },
+  );
 
   it("refuses to reopen a workspace in another company", async () => {
     const first = await seedCompanyProject();

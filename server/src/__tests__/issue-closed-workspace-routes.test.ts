@@ -311,6 +311,76 @@ describe.sequential("closed isolated workspace issue routes", () => {
     expect(mockIssueService.addComment).not.toHaveBeenCalled();
   });
 
+  describe("comments on a closed task whose workspace cannot be rebuilt", () => {
+    const rebuildCause = "The workspace folder is not a registered git worktree.";
+
+    beforeEach(() => {
+      mockExecutionWorkspaceService.reopenClosedIsolatedExecutionWorkspaceForIssue.mockResolvedValue({
+        ok: false,
+        code: "rebuild_failed",
+        message: rebuildCause,
+      });
+      mockIssueService.addComment.mockResolvedValue({ id: "comment-1", body: "hello" });
+    });
+
+    it.each(["done", "cancelled"])("saves a plain comment on a %s task without a rebuild", async (status) => {
+      // No agent is assigned, so the comment does not put the task back to work.
+      mockIssueService.getById.mockResolvedValue({ ...makeIssue(), status, assigneeAgentId: null });
+
+      const res = await request(createApp())
+        .post(`/api/issues/${issueId}/comments`)
+        .send({ body: "hello" });
+
+      expect(res.status).toBe(201);
+      expect(mockIssueService.addComment).toHaveBeenCalledTimes(1);
+      expect(mockIssueService.update).not.toHaveBeenCalled();
+      expect(mockExecutionWorkspaceService.reopenClosedIsolatedExecutionWorkspaceForIssue).not.toHaveBeenCalled();
+    });
+
+    it("saves a plain comment sent with a task update without a rebuild", async () => {
+      const closedIssue = { ...makeIssue(), status: "done", assigneeAgentId: null };
+      mockIssueService.getById.mockResolvedValue(closedIssue);
+      mockIssueService.update.mockResolvedValue(closedIssue);
+
+      const res = await request(createApp())
+        .patch(`/api/issues/${issueId}`)
+        .send({ comment: "hello" });
+
+      expect(res.status).toBe(200);
+      expect(mockIssueService.addComment).toHaveBeenCalledTimes(1);
+      expect(mockExecutionWorkspaceService.reopenClosedIsolatedExecutionWorkspaceForIssue).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["post", `/api/issues/${issueId}/comments`, { body: "hello", resume: true }],
+      ["patch", `/api/issues/${issueId}`, { comment: "hello", resume: true }],
+    ] as const)("gives the real cause when a resuming comment (%s) cannot rebuild", async (method, url, body) => {
+      mockIssueService.getById.mockResolvedValue({ ...makeIssue(), status: "done" });
+
+      const res = await request(createApp())[method](url).send(body);
+
+      expect(mockExecutionWorkspaceService.reopenClosedIsolatedExecutionWorkspaceForIssue).toHaveBeenCalledTimes(1);
+      expect(res.status).toBe(503);
+      expect(res.body.error).toBe(`Could not reopen the workspace for this issue. ${rebuildCause}`);
+      expect(mockIssueService.addComment).not.toHaveBeenCalled();
+      expect(mockIssueService.update).not.toHaveBeenCalled();
+    });
+  });
+
+  it("reopens the workspace when a comment resumes a closed task", async () => {
+    mockIssueService.getById.mockResolvedValue({ ...makeIssue(), status: "done" });
+    mockIssueService.update.mockResolvedValue({ ...makeIssue(), status: "todo" });
+    mockIssueService.addComment.mockResolvedValue({ id: "comment-1", body: "hello" });
+
+    const res = await request(createApp())
+      .post(`/api/issues/${issueId}/comments`)
+      .send({ body: "hello", resume: true });
+
+    expect(res.status).toBe(201);
+    expect(mockExecutionWorkspaceService.reopenClosedIsolatedExecutionWorkspaceForIssue).toHaveBeenCalledTimes(1);
+    expect(mockIssueService.update).toHaveBeenCalledWith(issueId, { status: "todo" });
+  });
+
   it("returns 503 and blocks the checkout when the rebuild fails", async () => {
     mockExecutionWorkspaceService.reopenClosedIsolatedExecutionWorkspaceForIssue.mockResolvedValue({
       ok: false,

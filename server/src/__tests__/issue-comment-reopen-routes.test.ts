@@ -73,6 +73,11 @@ const mockDbSelectFrom = vi.hoisted(() =>
 const mockDbSelect = vi.hoisted(() =>
   vi.fn(() => ({ from: mockDbSelectFrom })),
 );
+const mockExecutionWorkspaceService = vi.hoisted(() => ({
+  getById: vi.fn(),
+  reopenClosedIsolatedExecutionWorkspaceForIssue: vi.fn(),
+}));
+
 const mockDb = vi.hoisted(() => ({
   select: mockDbSelect,
   update: vi.fn(() => ({ set: vi.fn(() => ({ where: vi.fn(async () => []) })) })),
@@ -237,6 +242,11 @@ vi.mock("../services/index.js", () => ({
   projectService: () => ({}),
   routineService: () => mockRoutineService,
   workProductService: () => ({}),
+}));
+
+vi.mock("../services/execution-workspaces.js", () => ({
+  executionWorkspaceService: () => mockExecutionWorkspaceService,
+  STALE_REOPEN_PENDING_CONSUMPTION_GRACE_MS: 5 * 60 * 1000,
 }));
 
 vi.mock("../services/external-objects.js", () => ({
@@ -846,6 +856,66 @@ describe.sequential("issue comment reopen routes", () => {
     expect(res.status).toBe(201);
     expect(mockIssueService.update).not.toHaveBeenCalled();
     expect(mockIssueService.addComment).toHaveBeenCalled();
+    expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
+  });
+
+  it("saves an agent's plain comment on another agent's closed task without rebuilding its closed workspace", async () => {
+    mockIssueService.getById.mockResolvedValue({
+      ...makeIssue("done"),
+      executionWorkspaceId: "44444444-4444-4444-8444-444444444444",
+    });
+    mockExecutionWorkspaceService.getById.mockResolvedValue({
+      id: "44444444-4444-4444-8444-444444444444",
+      name: "closed-workspace",
+      mode: "isolated_workspace",
+      status: "archived",
+      closedAt: new Date(),
+    });
+    mockExecutionWorkspaceService.reopenClosedIsolatedExecutionWorkspaceForIssue.mockResolvedValue({
+      ok: false,
+      code: "rebuild_failed",
+      message: "The workspace folder is not a registered git worktree.",
+    });
+    mockIssueService.addComment.mockResolvedValue({
+      id: "comment-1",
+      issueId: "11111111-1111-4111-8111-111111111111",
+      companyId: "company-1",
+      body: "hello",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      authorAgentId: "33333333-3333-4333-8333-333333333333",
+      authorUserId: null,
+    });
+    mockAccessService.decide.mockImplementation(
+      async (input: { action?: string }) => ({
+        allowed: input.action !== "tasks:manage_active_checkouts",
+        action: input.action,
+        reason:
+          input.action === "issue:comment"
+            ? "allow_visible_issue_write"
+            : "allow_explicit_grant",
+        explanation: "Allowed by the shared visible-issue write rule.",
+      }),
+    );
+
+    const res = await request(
+      await installActor(createApp(), {
+        type: "agent",
+        agentId: "33333333-3333-4333-8333-333333333333",
+        companyId: "company-1",
+        source: "agent_key",
+        runId: "77777777-7777-4777-8777-777777777777",
+      }),
+    )
+      .post("/api/issues/11111111-1111-4111-8111-111111111111/comments")
+      .send({ body: "hello" });
+
+    expect(res.status).toBe(201);
+    expect(mockIssueService.addComment).toHaveBeenCalled();
+    expect(mockIssueService.update).not.toHaveBeenCalled();
+    expect(
+      mockExecutionWorkspaceService.reopenClosedIsolatedExecutionWorkspaceForIssue,
+    ).not.toHaveBeenCalled();
     expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
   });
 
