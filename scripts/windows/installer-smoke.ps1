@@ -36,25 +36,13 @@ function WaitFor([scriptblock]$Test, [int]$Seconds, [scriptblock]$GiveUp = { $fa
   return $false
 }
 function Health([int]$Port) { Invoke-RestMethod -TimeoutSec 5 "http://127.0.0.1:$Port/api/health" }
-# Ends a process and everything it started. Not taskkill /T alone: it refuses
-# a postgres child that is already exiting, and postgres can fork a child while
-# the tree dies, so kill what is left until none of the tree remains. PIDs seen
-# once stay in the tree, so an orphan whose parent is gone is still found.
-function Stop-Tree([int]$RootId) {
-  $tree = @{ $RootId = $true }
-  for ($i = 0; $i -lt 10; $i++) {
-    $all = @(Get-CimInstance Win32_Process)
-    do {
-      $grew = $false
-      foreach ($p in $all) {
-        if (-not $tree.ContainsKey([int]$p.ProcessId) -and $tree.ContainsKey([int]$p.ParentProcessId)) { $tree[[int]$p.ProcessId] = $true; $grew = $true }
-      }
-    } while ($grew)
-    $alive = @($all | Where-Object { $tree.ContainsKey([int]$_.ProcessId) })
-    if ($alive.Count -eq 0) { return }
-    $alive | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-    Start-Sleep -Seconds 1
-  }
+. (Join-Path $PSScriptRoot "stop-tree.ps1")
+# A line before and after, so that a log which stops here shows where (GRE-10693).
+function StopHub([int]$RootId) {
+  Write-Output "[installer-smoke] stopping the sandbox hub (process $RootId; this test is process $PID)"
+  $left = @(Stop-TreeNotSelf $RootId)
+  if ($left.Count -gt 0) { Write-Output "[installer-smoke] the sandbox hub still has running processes: $(($left | ForEach-Object { $_.ProcessId }) -join ', ')" }
+  else { Write-Output "[installer-smoke] the sandbox hub stopped" }
 }
 
 # 1. The sandbox hub, with a throwaway signing key made here. It is only the
@@ -70,7 +58,7 @@ $hubProc = $null
 $hubUp = $false
 for ($try = 1; $try -le 2 -and -not $hubUp; $try++) {
   if ($hubProc) {
-    Stop-Tree $hubProc.Id
+    StopHub $hubProc.Id
     Write-Output "[installer-smoke] the sandbox hub did not start (try $($try - 1)), last 60 lines of its log:"
     Get-Content "$work\hub-$($try - 1).log" -Tail 60 -ErrorAction SilentlyContinue
   }
@@ -126,7 +114,7 @@ try {
   Check $seen "the install checked in with the hub as a Windows install (check-in v4)"
   # The hub is not needed past here. Stopped now, it cannot be left running if
   # this script ends early during the uninstall (GRE-10371).
-  Stop-Tree $hubProc.Id
+  StopHub $hubProc.Id
   $hubProc = $null
 
   # 4. Uninstall: the tasks go, the data stays. unins000.exe copies itself to
@@ -149,7 +137,7 @@ try {
   Check $false "unexpected error: $($_.Exception.Message)"
 } finally {
   # A failure here must not skip the logs below.
-  try { if ($hubProc) { Stop-Tree $hubProc.Id } } catch { Write-Output "[installer-smoke] stopping the hub: $($_.Exception.Message)" }
+  try { if ($hubProc) { StopHub $hubProc.Id } } catch { Write-Output "[installer-smoke] stopping the hub: $($_.Exception.Message)" }
   # Every log, for the job to keep (the standard user may write in the checkout).
   $keep = Join-Path $repo "installer-logs"
   New-Item -ItemType Directory -Force -Path $keep | Out-Null

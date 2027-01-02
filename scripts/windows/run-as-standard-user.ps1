@@ -8,10 +8,15 @@
 # The user (gsamsmoke) is made on first use with a random password that never
 # leaves this job; it gets the checkout and the tools on PATH. The command runs
 # in the checkout with this step's PATH.
+#
+# -EndLine is a pattern for the last line the command prints when it runs to its
+# end, passed or failed. Without that line the step fails and says so: a command
+# that something else ended prints nothing about it (GRE-10693).
 param(
   [Parameter(Mandatory = $true)][string]$Command,
   [int]$TimeoutMinutes = 40,
-  [string]$Name = "run"
+  [string]$Name = "run",
+  [string]$EndLine = ""
 )
 $ErrorActionPreference = "Stop"
 $user = "gsamsmoke"
@@ -49,6 +54,10 @@ $proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/d", "/c", $wrapper `
 $null = $proc.Handle  # keeps ExitCode readable after the process ends
 $finished = $proc.WaitForExit($TimeoutMinutes * 60 * 1000)
 Get-Content $out, $err
+$cutShort = $finished -and $EndLine -and -not (Select-String -Path $out -Pattern $EndLine -Quiet)
+if ($cutShort) {
+  Write-Output "$Name did not run to its end: it printed no PASS and no count of failed checks (exit code $($proc.ExitCode)). If there is no error above, something ended it from outside, just after the last line it printed."
+}
 # Nothing the command started may outlive it. A process that is still ending
 # is not left running: a postgres child forked as its server was killed exits
 # by itself once it sees the server gone, so give those a short time first.
@@ -70,4 +79,4 @@ if ($left.Count -gt 0) {
 }
 if (-not $finished) { Write-Output "$Name did not finish within $TimeoutMinutes minutes"; exit 1 }
 if ($proc.ExitCode -ne 0) { exit $proc.ExitCode }
-if ($left.Count -gt 0) { exit 1 }
+if ($left.Count -gt 0 -or $cutShort) { exit 1 }
