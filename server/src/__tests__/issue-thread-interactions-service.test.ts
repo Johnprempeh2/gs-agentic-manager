@@ -31,6 +31,7 @@ import { instanceSettingsService } from "../services/instance-settings.js";
 import { issueService } from "../services/issues.js";
 import { issueThreadInteractionService } from "../services/issue-thread-interactions.js";
 import { agentService } from "../services/agents.js";
+import { projectAccessService } from "../services/project-access.js";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
@@ -4476,4 +4477,53 @@ describeEmbeddedPostgres("issueThreadInteractionService", () => {
       });
     });
   });
+
+  it("refuses suggested tasks that would land in a restricted project the accepter cannot see", async () => {
+    const companyId = randomUUID();
+    const owner = `owner-${companyId}`;
+    const ops = `ops-${companyId}`;
+    await db.insert(companies).values({
+      id: companyId,
+      name: "Restricted suggestions",
+      issuePrefix: `R${companyId.replace(/-/g, "").slice(0, 6).toUpperCase()}`,
+      requireBoardApprovalForNewAgents: false,
+    });
+    await db.insert(companyMemberships).values([
+      { companyId, principalType: "user", principalId: owner, membershipRole: "owner", status: "active" },
+      { companyId, principalType: "user", principalId: ops, membershipRole: "operator", status: "active" },
+    ]);
+    const secretProjectId = randomUUID();
+    const sourceId = randomUUID();
+    const secretTaskId = randomUUID();
+    await db.insert(projects).values({ id: secretProjectId, companyId, name: "Secret acquisition" });
+    await db.insert(issues).values([
+      { id: sourceId, companyId, title: "Source with no project", status: "in_progress", priority: "medium" },
+      { id: secretTaskId, companyId, projectId: secretProjectId, title: "Secret task", status: "todo", priority: "medium" },
+    ]);
+    await projectAccessService(db).set(companyId, secretProjectId, { mode: "restricted", userIds: [], teamIds: [] }, owner);
+    const source = { id: sourceId, companyId, goalId: null, projectId: null };
+    const card = async (payload: Record<string, unknown>) => interactionsSvc.create({ id: sourceId, companyId }, {
+      kind: "suggest_tasks",
+      continuationPolicy: "wake_assignee",
+      payload: { version: 1, tasks: [{ clientKey: "one", title: "Follow up" }], ...payload },
+    }, { userId: owner });
+    const withTask = (task: Record<string, unknown>) => ({ tasks: [{ clientKey: "one", title: "Follow up", ...task }] });
+
+    for (const payload of [
+      withTask({ projectId: secretProjectId }),
+      withTask({ parentId: secretTaskId }),
+      { defaultParentId: secretTaskId },
+    ]) {
+      const created = await card(payload);
+      await expect(interactionsSvc.acceptSuggestedTasks(source, created.id, {}, { userId: ops }))
+        .rejects.toMatchObject({ status: 404 });
+      const [stored] = await db.select().from(issueThreadInteractions).where(eq(issueThreadInteractions.id, created.id));
+      expect(stored.status).toBe("pending");
+    }
+    // Leadership may accept the same card.
+    const created = await card({ defaultParentId: secretTaskId });
+    const accepted = await interactionsSvc.acceptSuggestedTasks(source, created.id, {}, { userId: owner });
+    expect(accepted.interaction.status).toBe("accepted");
+  });
 });
+

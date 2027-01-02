@@ -4285,7 +4285,10 @@ export function issueThreadInteractionService(
       if (hiddenForAccepter.size > 0) {
         for (const task of orderedTasks) {
           const projectId = task.projectId ?? issue.projectId;
-          const parentProjectId = task.parentId ? parentById.get(task.parentId)?.projectId ?? null : null;
+          // The parent it will really get: its own, else the card's default (a
+          // parent created in this batch is checked through its own entry).
+          const parentId = task.parentClientKey ? null : (task.parentId ?? interaction.payload.defaultParentId ?? null);
+          const parentProjectId = parentId ? parentById.get(parentId)?.projectId ?? null : null;
           if ((projectId && hiddenForAccepter.has(projectId)) || (parentProjectId && hiddenForAccepter.has(parentProjectId))) {
             throw notFound("Project not found");
           }
