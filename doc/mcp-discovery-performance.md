@@ -28,7 +28,7 @@ See the [MCP transport contract](https://modelcontextprotocol.io/specification/2
 ## Reproduce the measurements
 
 The figures here and in `doc/benchmarks/2026-10-01-mcp-discovery.json` were measured
-by upstream Paperclip (commit `cad26c6bfb`). We have not rerun them on this fork.
+by the upstream project (commit `cad26c6bfb`). We have not rerun them on this fork.
 
 Build workspace dependencies, then run from `server/`:
 
