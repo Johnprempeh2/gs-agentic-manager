@@ -358,6 +358,7 @@ struct WSPipelineBoardView: View {
         }
         .sensoryFeedback(.success, trigger: model.moves)
         .modifier(DealNotice(model: model))
+        .goodMoment($model.goodMoment)
     }
 
     @ViewBuilder

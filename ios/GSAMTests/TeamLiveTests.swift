@@ -310,6 +310,7 @@ import Testing
         #expect(TeamLive.summary(TeamLive.nodes(rows, waiting: ["a", "f"])) == "4 working · 2 need you · 1 paused")
         #expect(TeamLive.summary(TeamLive.nodes(Array(rows.prefix(1)), waiting: ["a"])) == "1 working · 1 needs you")
         #expect(TeamLive.summary(TeamLive.nodes([row(agent("f", nil))], waiting: [])) == "All quiet")
+        #expect(TeamLive.summary(TeamLive.nodes([row(agent("f", nil, status: "error"))], waiting: [])) == "1 stuck")
     }
 
     @Test func accessibilityLabels() throws {
