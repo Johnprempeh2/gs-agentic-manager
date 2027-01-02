@@ -267,9 +267,7 @@ private struct TeamLiveMap: View {
     }
 
     /// Start with the whole team in view.
-    private func fitScale(_ size: CGSize) -> CGFloat {
-        min(1, size.width / max(layout.size.width, 1), size.height / max(layout.size.height, 1))
-    }
+    private func fitScale(_ size: CGSize) -> CGFloat { TeamLive.fit(layout, in: size) }
 
     var body: some View {
         GeometryReader { geo in
@@ -335,8 +333,8 @@ private struct TeamLiveMap: View {
                 transaction.disablesAnimations = first
                 withTransaction(transaction) {
                     viewport = key.size
-                    layout = TeamLive.layout(key.agents, leadId: key.leadId, links: key.links, in: key.size, spacing: key.spacing, margin: 76)
-                    badges = TeamLive.badges(layout, scale: fitScale(key.size))
+                    layout = TeamLive.layout(key.agents, leadId: key.leadId, links: key.links, fitting: key.size, spacing: key.spacing)
+                    badges = TeamLive.badges(layout, on: key.size, spacing: key.spacing)
                 }
                 #if DEBUG
                 if first, !layout.points.isEmpty, let crew = DemoMode.teamCrew,

@@ -341,11 +341,11 @@ import Testing
         #expect(try demo().agents.count == 33)
         // The ticket's canvas, then the map's room on iPhone Air and 17e.
         for viewport in [CGSize(width: 390, height: 700), CGSize(width: 420, height: 740), CGSize(width: 390, height: 640), CGSize(width: 402, height: 720)] {
-            for extra in [4, 0] { try readable(fittedDemo(viewport, extra: extra)) }
+            for extra in [4, 0] { try readable(fittedDemo(viewport, extra: extra), on: viewport) }
         }
     }
 
-    func readable(_ fitted: (layout: TeamLive.Layout, fit: CGFloat)) {
+    func readable(_ fitted: (layout: TeamLive.Layout, fit: CGFloat), on screen: CGSize) {
         let (layout, fit) = fitted
         #expect(layout.points.count >= 33)
         print("TEAMLIVE fit=\(fit) text=\(TeamLive.visibleTextSizes(at: fit))")
@@ -359,21 +359,58 @@ import Testing
         }
         // A pinch can always reach the names.
         #expect(TeamLive.showsNames(at: TeamLive.maxZoom(fit: fit) * fit))
-        // The overview's crew badges never overlap on screen, and stay on the map.
-        let badges = TeamLive.badges(layout, scale: fit)
+        // The overview's crew badges never overlap on screen, and stay on the screen.
+        let badges = TeamLive.badges(layout, on: screen, spacing: 104)
         #expect(badges.count == layout.clusters.count)
         let rects = layout.clusters.map { cluster -> CGRect in
             let size = TeamLive.badgeSize(cluster.crew), p = badges[cluster.crew]!
             return CGRect(x: p.x * fit - size.width / 2, y: p.y * fit - size.height / 2, width: size.width, height: size.height)
         }
         for i in rects.indices {
-            #expect(rects[i].minX >= -0.5 && rects[i].maxX <= layout.size.width * fit + 0.5)
-            #expect(rects[i].minY >= -0.5 && rects[i].maxY <= layout.size.height * fit + 0.5)
+            #expect(abs(rects[i].midX - layout.size.width * fit / 2) + rects[i].width / 2 <= screen.width / 2 + 0.5)
+            #expect(abs(rects[i].midY - layout.size.height * fit / 2) + rects[i].height / 2 <= screen.height / 2 + 0.5)
             for j in rects.indices where j > i { #expect(!rects[i].insetBy(dx: 0.5, dy: 0.5).intersects(rects[j]), "badges \(i) and \(j) overlap") }
         }
-        #expect(badges == TeamLive.badges(layout, scale: fit))
+        #expect(badges == TeamLive.badges(layout, on: screen, spacing: 104))
         // A small team opens with names already showing.
         #expect(TeamLive.showsNames(at: 1) && TeamLive.showsTasks(at: 1))
+    }
+
+    /// How much of the gems the overview's labels hide, as a share of one gem.
+    func hidden(_ layout: TeamLive.Layout, on screen: CGSize) -> CGFloat {
+        let fit = TeamLive.fit(layout, in: screen), badges = TeamLive.badges(layout, on: screen, spacing: 104)
+        let boxes = layout.clusters.map { cluster -> CGRect in
+            let size = TeamLive.badgeSize(cluster.crew), p = badges[cluster.crew]!
+            return CGRect(x: p.x * fit - size.width / 2, y: p.y * fit - size.height / 2, width: size.width, height: size.height)
+        }
+        var area: CGFloat = 0, one: CGFloat = 1
+        for point in layout.points.values {
+            let gem = TeamLive.gem(at: point, spacing: 104).applying(.init(scaleX: fit, y: fit))
+            one = gem.width * gem.height
+            for under in boxes.map({ $0.intersection(gem) }) where !under.isNull { area += under.width * under.height }
+        }
+        return area / one
+    }
+
+    /// Five agents opened without their names, and two of them under a label.
+    @Test func aSmallTeamShowsItsNamesAndLabelsKeepOffTheGems() throws {
+        let jobs = ["Lead", "Bookings", "Sales", "Website", "Reports", "QA", "Content Writer", "Platform Engineer", "Market Analyst", "Designer", "Support", "Account Lead"]
+        let team = jobs.enumerated().map { agent("m\($0)", $0 == 0 ? nil : $0 > 8 ? "m3" : "m0", role: $0 == 0 ? "ceo" : nil, title: $1) }
+        for screen in [CGSize(width: 402, height: 740), CGSize(width: 390, height: 640)] {
+            for count in 1 ... team.count {
+                let some = Array(team.prefix(count))
+                let layout = TeamLive.layout(some, leadId: "m0", links: [], fitting: screen, spacing: 104)
+                let fit = TeamLive.fit(layout, in: screen)
+                if count <= 8 { #expect(TeamLive.showsNames(at: fit), "\(count) agents at \(fit)") }
+                // With names showing there is no badge to hide anybody.
+                else { #expect(hidden(layout, on: screen) < 0.3, "\(count) agents") }
+                #expect(layout == TeamLive.layout(some.reversed(), leadId: "m0", links: [], fitting: screen, spacing: 104))
+            }
+        }
+        for screen in [CGSize(width: 402, height: 740), CGSize(width: 390, height: 640)] {
+            // All six labels together hide less than half a gem in a team of over thirty.
+            for extra in [4, 0] { #expect(hidden(try fittedDemo(screen, extra: extra).layout, on: screen) < 0.5) }
+        }
     }
 
     @Test func tappingACrewZoomsToIt() throws {

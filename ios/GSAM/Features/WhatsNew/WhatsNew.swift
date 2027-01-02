@@ -58,6 +58,8 @@ enum WhatsNew {
     /// The best of each build, in a line; the update log has everything. A test
     /// fails once this falls ten builds behind.
     static let all: [Entry] = [
+        Entry(build: 260, symbol: "party.popper", title: "Hats for the whole team",
+              detail: "Open Agents, then Dress the team: party hats for everybody, or a different one each.", link: .link(.open("gsam://page/agents"))),
         Entry(build: 259, symbol: "diamond", title: "Solid Obsidian and Opal",
               detail: "Black glass with glowing edges, and a milky stone that changes colour as it turns.", link: .link(.open("gsam://settings/profile"))),
         Entry(build: 258, symbol: "magnifyingglass", title: "Start anything from Search",
