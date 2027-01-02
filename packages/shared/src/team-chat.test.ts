@@ -133,7 +133,7 @@ describe("teamChatSnippet leaves out what only a machine needs", () => {
   it("stays fast on a huge message", () => {
     const start = performance.now();
     for (const piece of ["-", "a", "a/", "[", "(", "```", " ", "0a"]) teamChatSnippet(piece.repeat(200_000));
-    expect(performance.now() - start).toBeLessThan(2_000);
+    expect(performance.now() - start).toBeLessThan(1_000);
   });
 });
 

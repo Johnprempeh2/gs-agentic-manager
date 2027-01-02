@@ -147,14 +147,14 @@ const SHORT_ID = "(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\\b";
 const MACHINE_TEXT: readonly (readonly [RegExp, string])[] = [
   [/:\s*```[\s\S]*?(?:```|$)/g, ". "], // code, also when the text was cut inside it
   [/```[\s\S]*?(?:```|$)/g, " "],
-  [/\[([^\]\n]*)]\([^)\n]*\)/g, "$1"],
+  [/\[([^[\]\n]*)]\([^)\n]*\)/g, "$1"],
   [/https?:\/\/(?:www\.)?([^/\s)>\]]+)[^\s)>\]]*/g, "$1"], // an address: its site
   [/(^|[^\w/.:\\])(?:~|[A-Za-z]:)?(?:[/\\][\w.@%+-]+){2,}[/\\]([\w.@%+-]*\w)/g, "$1$2"], // a path: its last part
-  [/(^|[^\w/.])(?:[\w.@-]+\/){2,}([\w.@+-]+\.\w{1,8})\b/g, "$1$2"],
-  [new RegExp(`\\s*\\([^()\\n]*${UUID}[^()\\n]*\\)`, "g"), ""], // "(interaction 0366…, accepted …)"
-  [new RegExp(`\`?[\\w:./#-]*${UUID}[\\w:/#-]*\`?`, "g"), ""],
-  [new RegExp(`\\s*\\((?:[\\w -]{0,24} )?\`?\\b${SHORT_ID}\`?\\)`, "g"), ""],
-  [new RegExp(`\\s+(?:(?:as|at|in|on|from|commit)\\s+){0,2}\`?\\b${SHORT_ID}\`?`, "g"), ""],
+  [/(^|[^\w/.@-])(?:[\w.@-]+\/){2,}([\w.@+-]+\.\w{1,8})\b/g, "$1$2"],
+  [new RegExp(`\\s?\\([^()\\n]*${UUID}[^()\\n]*\\)`, "g"), ""], // "(interaction 0366…, accepted …)"
+  [new RegExp(`\`?[\\w:./#-]{0,60}${UUID}[\\w:/#-]*\`?`, "g"), ""],
+  [new RegExp(`\\s?\\((?:[\\w -]{0,24} )?\`?\\b${SHORT_ID}\`?\\)`, "g"), ""],
+  [new RegExp(`\\s(?:(?:as|at|in|on|from|commit)\\s){0,2}\`?\\b${SHORT_ID}\`?`, "g"), ""],
 ];
 
 function withoutMachineText(text: string): string {
