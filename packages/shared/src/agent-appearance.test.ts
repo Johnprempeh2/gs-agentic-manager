@@ -214,6 +214,10 @@ describe("gem avatars", () => {
     const blue = Array.from({ length: plane / 2 }, (_, i) => galaxy![i * 4 + 2]!);
     expect(blue.reduce((sum, value) => sum + value, 0) / blue.length).toBeLessThan(60);
     expect(blue.reduce((most, value) => Math.max(most, value), 0)).toBeGreaterThan(200);
+    // Glass shows what is behind it, least behind the face, where eyes have to show on a dark page. Nothing else does.
+    const glass = colourGem(skin, gemAppearance("gs-tide", "glass")), side = (100 * GEM_MAP_SIDE + 60) * 4;
+    expect([glass[side + 3]! > 100, glass[side + 3]! < glass[face + 3]!, glass[face + 3]! < 235]).toEqual([true, true, true]);
+    expect([metal!, marble!, agate!, galaxy!, opal!].map(stone => stone[face + 3])).toEqual([255, 255, 255, 255, 255]);
     expect(() => colourGem(map.subarray(4), gemAppearance("gs-lime"))).toThrow("map size");
   });
   it("keeps the look when the colour changes and compares looks", () => {
