@@ -27,6 +27,8 @@ name: Windows CI
 
 on:
   pull_request:
+    # ready_for_review: a draft's last run may be a skip (see the dedupe job).
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - ".github/workflows/windows-ci.yml"
       - ".github/actions/**"
@@ -66,8 +68,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # GRE-10692 (register row 1016): a draft pull request skips both Windows jobs
+  # when only ios/ files changed since its newest green full Windows CI run on
+  # the same base. scripts/ios-only-skip.mjs holds the rule and every case that
+  # runs in full; Fork CI asks it too. On main, nightly and manual runs this job
+  # is skipped and the Windows jobs run; they also run when this job fails.
+  dedupe:
+    name: Already tested
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # Earlier runs, their logs and the pull request.
+      actions: read
+      pull-requests: read
+    outputs:
+      ios_only: ${{ steps.paths.outputs.ios_only }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+      - id: paths
+        name: Only iOS files to test?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ios-only-skip.mjs windows-ci.yml
+
   windows:
     name: Windows (native)
+    needs: dedupe
+    if: ${{ !cancelled() && needs.dedupe.outputs.ios_only != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:
@@ -190,7 +221,8 @@ jobs:
 
   installer:
     name: Windows installer (build and install as a standard user)
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    needs: dedupe
+    if: ${{ !cancelled() && needs.dedupe.outputs.ios_only != 'true' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
     runs-on: windows-latest
     timeout-minutes: 120
     defaults:

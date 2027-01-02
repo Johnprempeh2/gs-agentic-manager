@@ -63,6 +63,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # ready_for_review: a draft's last run may be a skip (see the dedupe job).
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
   # The nightly full run on main: the safety net now that a merge whose files a
   # pull request run already tested, or that a newer main run supersedes,
@@ -104,6 +106,11 @@ jobs:
   # be read, or is cut off at GitHub's 3000 file limit, the run is full. The
   # release gate does not count such a run (its Tests lanes are skipped), so
   # the merge gets its own full main run.
+  #
+  # GRE-10692 (register row 1016): a draft pull request with other files skips
+  # the same jobs when only ios/ files changed since its newest green full run
+  # on the same base. scripts/ios-only-skip.mjs holds both rules and every case
+  # that runs in full; Windows CI asks it too.
   dedupe:
     name: Already tested
     runs-on: ubuntu-latest
@@ -112,27 +119,15 @@ jobs:
       skip: ${{ steps.gate.outputs.skip }}
       ios_only: ${{ steps.paths.outputs.ios_only }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
       - id: paths
-        name: iOS-only pull request?
+        name: Only iOS files to test?
         if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          CHANGED: ${{ github.event.pull_request.changed_files }}
-        run: |
-          # One line per file: its name, then its old name if it was renamed.
-          if rows="$(gh api --paginate "repos/${{ github.repository }}/pulls/$PR/files?per_page=100" --jq '.[] | [.filename, .previous_filename // empty] | join("\t")')" \
-            && count="$(grep -c . <<< "$rows")" && [ "$count" -eq "$CHANGED" ] \
-            && ! tr '\t' '\n' <<< "$rows" | grep -qv '^ios/'; then
-            echo "ios_only=true" >> "$GITHUB_OUTPUT"
-            echo "All $count changed files are under ios/: typecheck, build, server, UI, e2e and runner jobs are skipped (ios.yml tests them, GRE-10071)." | tee -a "$GITHUB_STEP_SUMMARY"
-          else
-            echo "ios_only=false" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: actions/checkout@v4
-        if: github.event_name == 'push'
-        with:
-          sparse-checkout: scripts
+        run: node scripts/ios-only-skip.mjs fork-ci.yml
       - id: gate
         env:
           GH_TOKEN: ${{ github.token }}
@@ -235,6 +230,12 @@ jobs:
       # real failure or attempt 4 is not).
       - name: iOS capacity rerun rule
         run: node --test scripts/ios-capacity-rerun.test.mjs
+
+      # GRE-10692 (register row 1016): when Fork CI and Windows CI skip their
+      # heavy jobs because only ios/ files need a test, and each case that runs
+      # in full. GitHub is stubbed. Under a second.
+      - name: iOS-only skip rule
+        run: node --test scripts/ios-only-skip.test.mjs
 
       # GRE-10607 (register row 841): the iOS Screenshots script retries one
       # screenshot, once, only when the simulator lost its screen (fake xcrun).
