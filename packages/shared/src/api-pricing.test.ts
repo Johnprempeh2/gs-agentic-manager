@@ -83,6 +83,10 @@ describe("api pricing", () => {
     expect(computeApiEquivalentCents({ ...usage, model: "gpt-6-astra" }, "2026-10-22")).toBeCloseTo(1140, 6);
     expect(computeApiEquivalentCents({ ...usage, model: "gpt-6-sol" }, "2026-10-22")).toBeCloseTo(228, 6);
     expect(computeApiEquivalentCents({ ...usage, model: "gpt-6-luna" }, "2026-10-22")).toBeCloseTo(11.4, 6);
+    expect(computeApiEquivalentCents({ ...usage, model: "gpt-6.3-astra" }, "2027-01-02")).toBeCloseTo(896, 6);
+    expect(computeApiEquivalentCents({ ...usage, model: "gpt-6.2-astra" }, "2027-01-02")).toBeCloseTo(896, 6);
+    expect(computeApiEquivalentCents({ ...usage, model: "gpt-6.2-sol" }, "2027-01-02")).toBeCloseTo(224, 6);
+    expect(computeApiEquivalentCents({ ...usage, model: "gpt-6.1-terra" }, "2027-01-02")).toBeCloseTo(112, 6);
     expect(computeApiEquivalentCents({ ...usage, model: "gpt-5.6-sol" }, "2026-10-22")).toBeCloseTo(456, 6);
     expect(computeApiEquivalentCents({ ...usage, model: "gpt-5.6-sol" }, "2026-08-20")).toBeCloseTo(620, 6);
   });
