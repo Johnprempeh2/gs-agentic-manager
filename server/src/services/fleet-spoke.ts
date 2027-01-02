@@ -153,7 +153,7 @@ export async function advanceSpokeSetup(db: Db, config: FleetSpokeConfig, paths:
   if (!operator?.email || !operator.password) throw new Error("fleet/operator.json is not readable");
   await ensureOperatorLogin(db, { email: operator.email, password: operator.password });
   // Hourly backups (the config's interval), every one kept 30 days.
-  await instanceSettingsService(db).updateGeneral({ backupRetention: { dailyDays: 30, weeklyWeeks: 4, monthlyMonths: 1 } });
+  await instanceSettingsService(db).updateGeneral({ backupRetention: { hourlyDays: 30, dailyDays: 30, weeklyWeeks: 4, monthlyMonths: 1 } });
   rmSync(paths.operator, { force: true });
   logger.info("fleet spoke: owner found, operator log-in made, set-up finished");
   return true;

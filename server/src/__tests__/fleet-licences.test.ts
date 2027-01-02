@@ -284,7 +284,7 @@ describeEmbeddedPostgres("fleet licences and the Mac spoke", () => {
     expect(await verifyPassword({ hash: account!.password!, password: operator.password })).toBe(true);
     expect(await db.select().from(instanceUserRoles).where(eq(instanceUserRoles.userId, user!.id))).toHaveLength(1);
     const [settings] = await db.select().from(instanceSettings);
-    expect((settings!.general as { backupRetention?: unknown }).backupRetention).toEqual({ dailyDays: 30, weeklyWeeks: 4, monthlyMonths: 1 });
+    expect((settings!.general as { backupRetention?: unknown }).backupRetention).toEqual({ hourlyDays: 30, dailyDays: 30, weeklyWeeks: 4, monthlyMonths: 1 });
   });
 
   it("an existing install: the local board is the only admin until the owner takes it over with the bootstrap invite", async () => {

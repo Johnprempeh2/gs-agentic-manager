@@ -14,8 +14,10 @@ export type InstanceSettingsWriteDb = Pick<
 import {
   DEFAULT_FEEDBACK_DATA_SHARING_PREFERENCE,
   DEFAULT_BACKUP_RETENTION,
+  DEFAULT_HOURLY_RETENTION_DAYS,
   DEFAULT_STRATEGY_BOARD_EMAIL_SETTINGS,
   GSAM_CLOUD_MANAGED_BY,
+  type BackupRetentionPolicy,
   instanceGeneralSettingsSchema,
   type InstanceGeneralSettings,
   instanceExperimentalSettingsSchema,
@@ -236,7 +238,18 @@ export async function resolveWorktreeRunExecutionActivationState(options: {
   }
 }
 
-function normalizeGeneralSettings(raw: unknown): InstanceGeneralSettings {
+/**
+ * Fills in `hourlyDays` for a policy stored before the field existed
+ * (GRE-10701). The default 7 days thins to one backup a day after 2 days. A
+ * client install, or any other number of days, keeps every backup as before.
+ */
+export function resolveBackupRetention(policy: BackupRetentionPolicy, clientInstall: boolean): BackupRetentionPolicy {
+  if (policy.hourlyDays !== undefined) return policy;
+  const thin = !clientInstall && policy.dailyDays === DEFAULT_BACKUP_RETENTION.dailyDays;
+  return { ...policy, hourlyDays: thin ? DEFAULT_HOURLY_RETENTION_DAYS : policy.dailyDays };
+}
+
+function normalizeGeneralSettings(raw: unknown, clientInstall: boolean): InstanceGeneralSettings {
   const parsed = instanceGeneralSettingsStorageSchema.safeParse(raw ?? {});
   if (parsed.success) {
     return {
@@ -244,7 +257,7 @@ function normalizeGeneralSettings(raw: unknown): InstanceGeneralSettings {
       keyboardShortcuts: parsed.data.keyboardShortcuts ?? false,
       feedbackDataSharingPreference:
         parsed.data.feedbackDataSharingPreference ?? DEFAULT_FEEDBACK_DATA_SHARING_PREFERENCE,
-      backupRetention: parsed.data.backupRetention ?? DEFAULT_BACKUP_RETENTION,
+      backupRetention: resolveBackupRetention(parsed.data.backupRetention ?? DEFAULT_BACKUP_RETENTION, clientInstall),
       // Absent => unrestricted; only carry through an explicit policy.
       ...(parsed.data.executionMode ? { executionMode: parsed.data.executionMode } : {}),
       // Absent => server defaults; only carry through explicit limits.
@@ -265,7 +278,7 @@ function normalizeGeneralSettings(raw: unknown): InstanceGeneralSettings {
     censorUsernameInLogs: false,
     keyboardShortcuts: false,
     feedbackDataSharingPreference: DEFAULT_FEEDBACK_DATA_SHARING_PREFERENCE,
-    backupRetention: DEFAULT_BACKUP_RETENTION,
+    backupRetention: resolveBackupRetention(DEFAULT_BACKUP_RETENTION, clientInstall),
     teamCatalogFilter: "greatstone",
     teamCatalogAddMode: "request",
     strategyBoardEmail: DEFAULT_STRATEGY_BOARD_EMAIL_SETTINGS,
@@ -693,6 +706,7 @@ export function instanceSettingsService(db: Db, options: InstanceSettingsService
   // Fail closed: a malformed GSAM_MANAGED_CONFIG throws here (and at
   // boot in index.ts) rather than silently running without the overlay.
   const managedConfig = getManagedInstanceConfig(options.runtimeEnv ?? process.env);
+  const clientInstall = managedConfig !== null;
   // Same posture for GSAM_SETTING_DEFAULTS: parsed once, applied per
   // read, never persisted (see applyOperatorGeneralDefaults) — including on
   // the write path, where a full-GET echo of the overlaid value is stripped
@@ -700,7 +714,7 @@ export function instanceSettingsService(db: Db, options: InstanceSettingsService
   const operatorDefaults = getOperatorSettingDefaults(options.runtimeEnv ?? process.env);
 
   function toGeneralView(raw: unknown): InstanceGeneralSettings {
-    return applyOperatorGeneralDefaults(normalizeGeneralSettings(raw), operatorDefaults);
+    return applyOperatorGeneralDefaults(normalizeGeneralSettings(raw, clientInstall), operatorDefaults);
   }
 
   // GRE-1078: the signed entitlement document narrows managed product
@@ -823,13 +837,13 @@ export function instanceSettingsService(db: Db, options: InstanceSettingsService
 
     updateGeneral: async (patch: PatchInstanceGeneralSettings): Promise<InstanceSettings> => {
       const current = await getOrCreateRow();
-      const storedGeneral = normalizeGeneralSettings(current.general);
+      const storedGeneral = normalizeGeneralSettings(current.general, clientInstall);
       // A full-GET echo carries the overlaid operator value for a field the
       // user never chose; stripping it keeps the overlay strictly read-time,
       // so changing or unsetting the variable later still takes effect.
       const nextGeneral = stripOperatorGeneralEchoes(
         storedGeneral,
-        normalizeGeneralSettings({ ...storedGeneral, ...patch }),
+        normalizeGeneralSettings({ ...storedGeneral, ...patch }, clientInstall),
         operatorDefaults,
       );
       const now = new Date();

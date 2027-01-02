@@ -1,10 +1,17 @@
 import type { FeedbackDataSharingPreference } from "./feedback.js";
 import type { AiAccessRoute } from "../ai-connections.js";
 
+export const HOURLY_RETENTION_PRESETS = [2, 3, 7, 14, 30] as const;
 export const DAILY_RETENTION_PRESETS = [3, 7, 14, 30] as const;
 export const WEEKLY_RETENTION_PRESETS = [1, 2, 4] as const;
 export const MONTHLY_RETENTION_PRESETS = [1, 3, 6] as const;
 export interface BackupRetentionPolicy {
+  /**
+   * Days that keep every backup; after that, one a day up to `dailyDays`.
+   * Absent in settings stored before this field existed: the server fills it
+   * in on read (see `resolveBackupRetention`).
+   */
+  hourlyDays?: (typeof HOURLY_RETENTION_PRESETS)[number];
   dailyDays: (typeof DAILY_RETENTION_PRESETS)[number];
   weeklyWeeks: (typeof WEEKLY_RETENTION_PRESETS)[number];
   monthlyMonths: (typeof MONTHLY_RETENTION_PRESETS)[number];
@@ -15,6 +22,8 @@ export const DEFAULT_BACKUP_RETENTION: BackupRetentionPolicy = {
   weeklyWeeks: 4,
   monthlyMonths: 1,
 };
+/** `hourlyDays` for an install on the default `dailyDays` that has not chosen its own. */
+export const DEFAULT_HOURLY_RETENTION_DAYS = 2 satisfies BackupRetentionPolicy["hourlyDays"];
 
 /**
  * Instance-wide execution policy.
