@@ -145,6 +145,34 @@ function starAt(across: number, down: number, start: number): number {
   return 1 - ease(size * 0.4, size, Math.hypot(across - column - 0.12 - 0.76 * (n / 1009), down - row - 0.12 - 0.76 * (((n * 37) % 1009) / 1009)));
 }
 
+/** A fizzy drink set hard: deep where the light goes in, bright where it comes out, and full of bubbles, but for a few near the face. */
+function fizz(tint: { deep: Colour; lit: Colour; glow: Colour }, mirror: number, face: number, across: number, u: number, v: number): Colour {
+  const middle = middleOf(u, v), clear = 1 - 0.95 * middle, light = ease(0, 0.7, face), seen = clear * ease(0.2, 0.5, face);
+  let stone = mix(tint.deep, tint.lit, light);
+  stone = mix(stone, tint.glow, 0.9 * ease(0.35, 1, across) * (0.45 + 0.55 * light));
+  stone = mix(stone, tint.deep, 0.42 * (1 - ease(0.05, 0.55, across)) * (1 - 0.6 * middle));
+  stone = mix(stone, tint.glow, 0.22 * ease(0.1, 1, Math.sin(v * 9 - u * 6 + 1.6 * Math.sin(u * 9))) * clear * light);
+  // Small ones at the back, big ones in front.
+  for (const [grid, start] of [[14, 5], [9, 11], [6, 2]] as const) {
+    const bubble = bubbleAt(u * grid, v * grid, start);
+    stone = mix(mix(mix(stone, tint.deep, bubble.rim * seen), tint.glow, bubble.low * seen), [1, 1, 1], bubble.lamp * seen);
+  }
+  return mix(stone, [1, 1, 1], 0.6 * ease(0.6, 1, mirror));
+}
+
+/** One bubble at most in each square of a grid: its dark rim, the light it gathers low down, and the lamp in it. */
+function bubbleAt(across: number, down: number, start: number): { rim: number; low: number; lamp: number } {
+  const column = Math.floor(across), row = Math.floor(down), n = scatter(column + start, row);
+  if (n % 7 >= 4) return { rim: 0, low: 0, lamp: 0 };
+  const size = 0.09 + 0.2 * ((((n * 71) % 1009) / 1009) ** 2);
+  const x = (across - column - 0.3 - 0.4 * (n / 1009)) / size, y = (down - row - 0.3 - 0.4 * (((n * 37) % 1009) / 1009)) / size, out = Math.hypot(x, y);
+  return {
+    rim: 0.55 * ease(0.55, 0.95, out) * (1 - ease(0.95, 1.03, out)),
+    low: 0.45 * (1 - ease(0.2, 0.8, Math.hypot(x - 0.25, y - 0.4))),
+    lamp: 0.75 * (1 - ease(0.25, 0.9, Math.hypot(x + 0.3, y + 0.35))),
+  };
+}
+
 /**
  * A cut stone's shape in the light: bright where it faces the lamp, dark where it turns away, light gathered
  * at its far side, and the lamps again in its edges.
@@ -174,7 +202,7 @@ function glass(tint: { deep: Colour; lit: Colour; glow: Colour }, mirror: number
  * Seen by the light on their surface, not by light broken up inside: they have a map of their own, `<shape>-solid.gem`.
  * Glass too: it shows what is behind it.
  */
-export const isSolidStone = (appearance: GemAgentAppearance) => ["metal", "marble", "opal", "agate", "obsidian", "glass", "candy", "galaxy", "lava"].includes(appearance.gemStyle);
+export const isSolidStone = (appearance: GemAgentAppearance) => ["metal", "marble", "opal", "agate", "obsidian", "glass", "candy", "galaxy", "lava", "fizz"].includes(appearance.gemStyle);
 /**
  * The stone alone, as 512 x 512 RGBA. `map` has four planes: light through the stone, which way it leans, shine, and shape.
  * For a solid stone they are what metal and glass mirror, the light on its surface, gloss, and shape. A cut stone is lit by
@@ -195,6 +223,10 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
       // Nearer to the brighter of its two colours: a sweet is never dark.
       const strong = saturate(mix(c, bright, 0.35), 1.15), sweet = each(k => Math.min(1, strong[k] + 0.04));
       return { own: c, deep: saturate(each(k => sweet[k] * 0.52), 1.35), lit: sweet, glow: each(k => Math.min(1, sweet[k] * 0.6 + 0.45)) };
+    }
+    if (appearance.gemStyle === "fizz") {
+      const drink = saturate(c, 1.3), through = saturate(bright, 1.5);
+      return { own: c, deep: saturate(each(k => drink[k] * 0.3), 1.5), lit: drink, glow: each(k => Math.min(1, through[k] * 0.82 + 0.2)) };
     }
     // Black, whatever its colours: the brighter one glows in its edges.
     if (black) return { own: c, deep: saturate(each(k => bright[k] * 0.6), 1.25), lit: saturate(bright, 1.15), glow: each(k => Math.min(1, bright[k] * 0.5 + 0.5)) };
@@ -222,6 +254,7 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
       : appearance.gemStyle === "candy" ? candy(tint, lit, lean, across)
       : appearance.gemStyle === "opal" ? opal(tint.own, lit, lean, across, x, y)
       : appearance.gemStyle === "obsidian" ? obsidian(tint, lit, lean, across)
+      : appearance.gemStyle === "fizz" ? fizz(tint, lit, lean, across, x, y)
       : appearance.gemStyle === "lava" ? lava(bright, ember, lit, lean, across, x, y)
       : appearance.gemStyle === "agate" ? agate(tint.own, lean, x, y)
       : appearance.gemStyle === "galaxy" ? galaxy({ own: tint.own, bright }, lit, lean, across, x, y) : null;

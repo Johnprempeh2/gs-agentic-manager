@@ -237,6 +237,14 @@ describe("gem avatars", () => {
     };
     expect(Math.max(...rock.slice(face, face + 3))).toBeLessThan(110);
     expect([green(20, 140) > 0.02, green(390, 510) > green(20, 140) * 1.2, green(390, 510) < 0.5]).toEqual([true, true, true]);
+    // Fizz is a bright drink full of bubbles, each a light spot and a dark rim. Where the face is there are hardly any.
+    const drink = colourGem(whole, gemAppearance("gs-lime", "fizz")), uneven = (left: number, top: number) => {
+      const reds = Array.from({ length: 100 * 100 }, (_, i) => drink[((top + Math.floor(i / 100)) * GEM_MAP_SIDE + left + (i % 100)) * 4]!);
+      const mean = reds.reduce((sum, red) => sum + red, 0) / reds.length;
+      return reds.reduce((sum, red) => sum + Math.abs(red - mean), 0) / reds.length;
+    };
+    expect([drink[face + 1]! > 130, drink[face + 1]! > drink[face + 2]! + 60]).toEqual([true, true]);
+    expect(uneven(380, 60)).toBeGreaterThan(uneven(206, 236) * 1.5);
     // A cut stone is lit by its outside too: darker where it turns away, white where an edge mirrors a lamp.
     const [facing, away, caught] = [skin, shade, lamp].map(one => [...colourGem(map, gemAppearance("gs-lime"), false, one).slice(at, at + 4)]);
     expect([away![1]! < facing![1]! - 30, away![1]! > 40, caught![2]! > facing![2]! + 40, facing![3]]).toEqual([true, true, true, 255]);
