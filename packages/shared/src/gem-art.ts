@@ -135,7 +135,8 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
     const c = each(k => a[k] + (b[k] - a[k]) * (step / 255));
     if (metal) return { own: c, deep: saturate(each(k => c[k] * 0.16), 1.2), lit: saturate(each(k => c[k] * 0.86), 1.08), glow: each(k => Math.min(1, c[k] * 0.34 + 0.68)) };
     if (appearance.gemStyle === "candy") {
-      const sweet = each(k => Math.min(1, saturate(c, 1.15)[k] + 0.04));
+      // Nearer to the brighter of its two colours: a sweet is never dark.
+      const strong = saturate(mix(c, bright, 0.35), 1.15), sweet = each(k => Math.min(1, strong[k] + 0.04));
       return { own: c, deep: saturate(each(k => sweet[k] * 0.52), 1.35), lit: sweet, glow: each(k => Math.min(1, sweet[k] * 0.6 + 0.45)) };
     }
     if (clear) return { own: c, deep: saturate(each(k => c[k] * 0.3), 1.3), lit: saturate(each(k => clamp(c[k] * 1.15)), 1.45), glow: mix([1, 1, 1], saturate(c, 1.25), 0.8) };
