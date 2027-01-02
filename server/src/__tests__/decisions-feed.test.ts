@@ -2058,7 +2058,7 @@ describeEmbeddedPostgres("one Decisions feed (GRE-263)", () => {
         ],
       }]);
       expect(card.recommendation).toEqual({ by: { id: seeded.flintId, name: "Flint" }, text: "November: the holiday slowdown starts in December.", actionId: null, source: "interaction" });
-      expect(card.why.text).toBe("Flint cannot carry on with GRE-1237 Pick the launch month until this is decided.");
+      expect(card.why.text).toBe("Flint cannot carry on until this is decided.");
       expect(card.actions.map((candidate) => candidate.id)).toEqual(["open", "cancel_task", "not_now"]);
     });
 

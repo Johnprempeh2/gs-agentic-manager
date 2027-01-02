@@ -146,7 +146,7 @@ describeEmbeddedPostgres("missing-permission refusal opens a Grant / Deny item (
         agentId: blocked.agentId,
         permissionKey: "inbox:manage",
         issueId: blocked.issueId,
-        title: `Cairn needs inbox:manage for ${blocked.identifier}`,
+        title: "Cairn asks to manage the inbox",
       }),
     });
     const links = await ctx.db.select().from(issueApprovals).where(eq(issueApprovals.approvalId, rows[0]!.id));
@@ -179,14 +179,16 @@ describeEmbeddedPostgres("missing-permission refusal opens a Grant / Deny item (
       .get(`/api/companies/${company.companyId}/attention?all=true`)
       .expect(200);
     const item = own.body.items.find((entry: any) => entry.subject.id === approval.id);
-    expect(item.subject.title).toBe(`Cairn needs inbox:manage for ${blocked.identifier}`);
+    expect(item.subject.title).toBe("Cairn asks to manage the inbox");
     expect(item.decisionVerbs.map((verb: any) => verb.label)).toEqual(["Deny", "Grant"]);
 
     const feed = await request(routeApp(ctx.db, company.actor, decisionsFeedRoutes as never))
       .get(`/api/companies/${company.companyId}/decisions-feed`)
       .expect(200);
     const card = feed.body.cards.find((entry: any) => entry.items.some((row: any) => row.subject.id === approval.id));
-    expect(card.reason).toBe(`Cairn needs inbox:manage for ${blocked.identifier}`);
+    expect(card.reason).toBe("Cairn asks to manage the inbox");
+    expect(card.decision).toBe("May Cairn manage the inbox?");
+    expect(card.why.text).toBe("Cairn cannot carry on until this is decided.");
     expect(card.nextStep).toBe("Cairn stays blocked until you grant or deny the permission.");
     const labels = card.actions.map((action: any) => action.label);
     expect(labels).toEqual(expect.arrayContaining(["Grant", "Deny"]));

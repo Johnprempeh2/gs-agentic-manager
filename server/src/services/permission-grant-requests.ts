@@ -1,6 +1,6 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { agents, approvals, heartbeatRuns, issueApprovals, issues, type Db } from "@greatstone/db";
-import { isMemoryPermissionKey, PERMISSION_KEYS, type PermissionKey } from "@greatstone/shared";
+import { isMemoryPermissionKey, PERMISSION_KEYS, permissionKeyPhrase, type PermissionKey } from "@greatstone/shared";
 import { accessService } from "./access.js";
 import { logActivity } from "./activity-log.js";
 import { issueService } from "./issues.js";
@@ -114,9 +114,7 @@ export function permissionGrantRequestService(db: Db) {
         permissionKey: input.permissionKey,
         issueId: issue?.id ?? null,
         issueIdentifier: issue?.identifier ?? null,
-        title: issue?.identifier
-          ? `${agent.name} needs ${input.permissionKey} for ${issue.identifier}`
-          : `${agent.name} needs ${input.permissionKey}`,
+        title: `${agent.name} asks to ${permissionKeyPhrase(input.permissionKey)}`,
       };
       const approval = await tx
         .insert(approvals)

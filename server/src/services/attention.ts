@@ -1455,6 +1455,7 @@ export function attentionService(db: Db, serviceOptions: AttentionServiceOptions
               requestedByAgentId: approval.requestedByAgentId,
               requestedByUserId: approval.requestedByUserId,
               issueId: approvalIssueMap.get(approval.id) ?? null,
+              ...(approval.type === "permission_grant" ? { permissionKey: approval.payload.permissionKey } : {}),
             },
           },
           whyNow: approval.escalationNote
