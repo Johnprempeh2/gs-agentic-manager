@@ -98,6 +98,7 @@ struct CalendarTab: View {
                 GSPicker("View", selection: Binding(get: { model.mode }, set: { model.mode = $0 }),
                          options: CalendarMode.allCases.map { .init($0, $0.label) })
             })
+            .watchUndo(Bindable(model).lastChange, failure: Bindable(model).undoFailure) { await model.undoChange() }
             .sheet(item: $opened) { entry in
                 CalendarEntrySheet(entry: entry, model: model, session: session, lead: agents.lead,
                                    canEdit: model.permission == .granted && !isDemo) { editing = .existing($0) }

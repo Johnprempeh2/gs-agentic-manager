@@ -323,6 +323,32 @@ import Testing
         #expect(transport.sent.count == asked + 2)
     }
 
+    /// From a card: each change is sent, the days are read again, and Undo puts back what was there.
+    @Test func changesFromACardCanBeUndone() async throws {
+        transport.on("GET /api/companies/c1/calendar", json: Self.items)
+        transport.on("GET /api/companies/c1/tabled-issues", json: "[]")
+        transport.on("PATCH /api/issues/", json: "{}")
+        transport.on("POST /api/issues/", .init(status: 500, body: "{}"))
+        let model = CalendarModel(source: CalendarTests.FakeSource(access: .granted), session: session,
+                                  defaults: UserDefaults(suiteName: "calendar-change-\(UUID())")!, calendar: calendar, now: date("2026-12-18", 10))
+        model.refresh()
+        await model.loadGSAM()
+        let entry = try #require(model.entries.first { $0.kind == .task })
+        func patches() -> [String] { transport.sent.filter { $0.httpMethod == "PATCH" }.map { String(decoding: $0.httpBody ?? Data(), as: UTF8.self) } }
+        let item = try #require(entry.item), asked = transport.sent.count
+        try await model.change(entry, to: .due("2027-01-08"))
+        #expect(patches() == [#"{"dueDate":"2027-01-08"}"#] && transport.sent.count == asked + 3)
+        #expect(model.lastChange?.said.hasSuffix(": \(entry.title)") == true)
+        await model.undoChange()
+        #expect(patches().last == #"{"dueDate":"\#(item.date)"}"# && model.lastChange == nil)
+        try await model.change(entry, to: .status("done"))
+        await model.undoChange()
+        #expect(patches().suffix(2) == [#"{"status":"done"}"#, #"{"status":"\#(item.status)"}"#])
+        // Refused: nothing to undo.
+        await #expect(throws: (any Error).self) { try await model.change(entry, to: .bringBack) }
+        #expect(model.lastChange == nil)
+    }
+
     @Test func agentToggleIsSavedOnlyWhenChanged() {
         let defaults = UserDefaults(suiteName: "calendar-agents-\(UUID())")!
         var writes = 0
