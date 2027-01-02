@@ -218,6 +218,11 @@ describe("gem avatars", () => {
     const glass = colourGem(skin, gemAppearance("gs-tide", "glass")), side = (100 * GEM_MAP_SIDE + 60) * 4;
     expect([glass[side + 3]! > 100, glass[side + 3]! < glass[face + 3]!, glass[face + 3]! < 235]).toEqual([true, true, true]);
     expect([metal!, marble!, agate!, galaxy!, opal!].map(stone => stone[face + 3])).toEqual([255, 255, 255, 255, 255]);
+    // Candy is a stone of its own in the gem's colour, darker in the shade but never black, and white where it mirrors a lamp.
+    const shade = new Uint8Array(skin), lamp = new Uint8Array(skin); shade.fill(20, plane, plane * 2); lamp.fill(255, 0, plane);
+    const [candy, dark, bright] = [skin, shade, lamp].map(one => [...colourGem(one, gemAppearance("gs-lime", "candy")).slice(at, at + 4)]);
+    expect([metal!, marble!, lime].map(stone => stone.slice(at, at + 4).join())).not.toContain(candy!.join());
+    expect([candy![1]! > candy![2]! + 60, dark![1]! < candy![1]!, dark![1]! > 60, bright![2]! > candy![2]! + 60, candy![3]]).toEqual([true, true, true, true, 255]);
     expect(() => colourGem(map.subarray(4), gemAppearance("gs-lime"))).toThrow("map size");
   });
   it("keeps the look when the colour changes and compares looks", () => {

@@ -34,6 +34,12 @@ const VEINS = [
   [0.86, -0.5, 0.33, 0.05, 0.02, 4.1, 0.7], [0.3, 0.95, 0.86, 0.05, 0.011, 5.2, 0.4],
 ] as const;
 
+/** A boiled sweet: smooth colour with shadows as strong as itself, light coming through at the far side, and lamps in its polish. */
+function candy(tint: { deep: Colour; lit: Colour; glow: Colour }, mirror: number, face: number, across: number): Colour {
+  const light = ease(0.05, 0.75, face), body = mix(tint.deep, tint.lit, light);
+  return mix(mix(body, tint.glow, 0.35 * ease(0.5, 1, across) * (1 - 0.4 * light)), [1, 1, 1], 0.55 * ease(0.62, 1, mirror));
+}
+
 /** A solid stone in the light: its shadows are a little cool. */
 function shaded(stone: Colour, face: number): Colour {
   const light = Math.min(0.94, 0.47 + 0.64 * face), dark = 1 - ease(0.35, 0.85, face);
@@ -112,7 +118,7 @@ function glass(tint: { deep: Colour; lit: Colour; glow: Colour }, mirror: number
  * Seen by the light on their surface, not by light broken up inside: they have a map of their own, `<shape>-solid.gem`.
  * Glass too: it shows what is behind it.
  */
-export const isSolidStone = (appearance: GemAgentAppearance) => ["metal", "marble", "agate", "glass"].includes(appearance.gemStyle);
+export const isSolidStone = (appearance: GemAgentAppearance) => ["metal", "marble", "agate", "glass", "candy"].includes(appearance.gemStyle);
 /**
  * The stone alone, as 512 x 512 RGBA. `map` has four planes: light through the stone, which way it leans, shine, and shape.
  * For a solid stone they are what metal and glass mirror, the light on its surface, gloss, and shape.
@@ -128,6 +134,11 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
   const blend = Array.from({ length: 256 }, (_, step) => {
     const c = each(k => a[k] + (b[k] - a[k]) * (step / 255));
     if (metal) return { own: c, deep: saturate(each(k => c[k] * 0.16), 1.2), lit: saturate(each(k => c[k] * 0.86), 1.08), glow: each(k => Math.min(1, c[k] * 0.34 + 0.68)) };
+    if (appearance.gemStyle === "candy") {
+      // Nearer to the brighter of its two colours: a sweet is never dark.
+      const strong = saturate(mix(c, bright, 0.35), 1.15), sweet = each(k => Math.min(1, strong[k] + 0.04));
+      return { own: c, deep: saturate(each(k => sweet[k] * 0.52), 1.35), lit: sweet, glow: each(k => Math.min(1, sweet[k] * 0.6 + 0.45)) };
+    }
     if (clear) return { own: c, deep: saturate(each(k => c[k] * 0.3), 1.3), lit: saturate(each(k => clamp(c[k] * 1.15)), 1.45), glow: mix([1, 1, 1], saturate(c, 1.25), 0.8) };
     return { own: c, deep: saturate(each(k => c[k] * 0.26), 1.35), lit: saturate(c, 1.12), glow: each(k => Math.min(1, c[k] * 0.35 + (obsidian ? bright[k] * 0.4 : 0.68))) };
   });
@@ -149,6 +160,7 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
       continue;
     }
     const other = appearance.gemStyle === "marble" ? marble(tint.own, lean, x, y)
+      : appearance.gemStyle === "candy" ? candy(tint, lit, lean, across)
       : appearance.gemStyle === "opal" ? opal(tint.own, lit, lean, across)
       : appearance.gemStyle === "agate" ? agate(tint.own, lean, x, y)
       : appearance.gemStyle === "galaxy" ? galaxy(tint.own, lit, lean - middle, x, y) : null;
