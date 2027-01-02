@@ -87,7 +87,7 @@ struct NotificationSettingsView: View {
             } header: {
                 Text("Daily rhythm")
             } footer: {
-                Text(rhythmNote ?? "On weekdays. The morning one plays your briefing; the evening one opens Today. On this device only. The server's morning summary and evening wrap-up above are separate: turn one off if you get both.")
+                Text(rhythmNote ?? "These come on weekdays, on this device only. The morning one plays your briefing. The evening one opens Today. If you also get the server's summaries above, turn one of them off.")
             }
             // Each change (and a time picked) rebuilds the alerts; same identifiers, so never twice.
             .task(id: "\(morningOn) \(morningMinutes) \(eveningOn) \(eveningMinutes)") { await updateRhythm() }

@@ -276,7 +276,7 @@ private struct HireForm: View {
                     NotificationRouter.shared.teamChanged += 1
                 }
             } footer: {
-                Text("Hiring first checks that the AI account answers, which can take a minute. Personal means the account of whoever gives it work. It starts with no monthly limit and wakes only when it has work. Set a limit in Budgets.")
+                Text("GSAM first checks that the AI account works. This can take a minute. \u{201C}Personal\u{201D} uses the account of whoever gives the agent work. The agent wakes only when it has work, and has no spending limit until you set one in Budgets.")
             }
             .task(id: harness) {
                 editor.draft.model = ""
