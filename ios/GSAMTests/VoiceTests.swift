@@ -378,8 +378,8 @@ final class FakeCallAudio: CallAudio, @unchecked Sendable {
         let audio = PhoneCallAudio()
         try audio.start(onSpeechStart: { _ in }, onUtterance: { _ in })
         defer { audio.stop() }
-        let tone = (0 ..< 12_000).map { Float(sin(Double($0) / 8)) * 0.2 }
-        let clip = WAV.encode(tone, inputRate: 24_000, targetRate: 24_000)
+        // Silent: whoever is at the Mac hears the tests.
+        let clip = WAV.encode([Float](repeating: 0, count: 12_000), inputRate: 24_000, targetRate: 24_000)
         #expect(await audio.play(clip, contentType: "audio/wav"))
         #expect(await audio.play(clip, contentType: "audio/wav"))
         #expect(audio.isEngineRunning)
@@ -449,7 +449,7 @@ extension Trait where Self == RealAudio {
 
     /// A tone of `seconds`, as the server's read-aloud WAV.
     static func wav(seconds: Double) -> Data {
-        WAV.encode((0 ..< Int(8_000 * seconds)).map { Float(0.2 * sin(Double($0) * 0.3)) }, inputRate: 8_000, targetRate: 8_000)
+        WAV.encode([Float](repeating: 0, count: Int(8_000 * seconds)), inputRate: 8_000, targetRate: 8_000)
     }
 
     /// A real recording file: CAF as agents send, m4a as the app records.
@@ -468,7 +468,7 @@ extension Trait where Self == RealAudio {
             let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames))
             buffer.frameLength = frames
             let samples = try #require(buffer.floatChannelData?[0])
-            for index in 0 ..< Int(frames) { samples[index] = Float(0.2 * sin(2 * .pi * 220 * Double(index) / rate)) }
+            for index in 0 ..< Int(frames) { samples[index] = 0 }
             try file.write(from: buffer)
         }
         return try Data(contentsOf: url)
