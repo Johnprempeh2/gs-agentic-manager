@@ -72,7 +72,7 @@ struct PasswordSession: Sendable {
         guard (200 ..< 300).contains(http.statusCode) else {
             let refusal = try? JSONDecoder().decode(Refusal.self, from: data)
             // A 401 here is a wrong password, never "your GSAM sign-in ended".
-            throw PasswordRefusal(message: refusal?.message ?? refusal?.error ?? "GSAM refused that (\(http.statusCode)). Try again.")
+            throw PasswordRefusal(message: refusal?.message ?? refusal?.error ?? ServerWords.say(nil, status: http.statusCode))
         }
         do { return try GSAMClient.decoder.decode(Response.self, from: data.isEmpty || data == Data("null".utf8) ? Data("{}".utf8) : data) }
         catch { throw GSAMError.unreadableResponse }

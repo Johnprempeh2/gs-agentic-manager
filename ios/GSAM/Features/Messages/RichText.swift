@@ -209,7 +209,7 @@ struct RichTextView: View {
     @ScaledMetric(relativeTo: .body) private var lineGap: CGFloat = 3
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             let anchorAt = highlight?.anchor == nil ? nil : ChatFind.block(holding: highlight?.term ?? "", in: blocks)
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 if index == anchorAt, let anchor = highlight?.anchor {
@@ -255,7 +255,7 @@ struct RichTextView: View {
         case let .paragraph(text):
             prose(inline(isDocument ? text.replacingOccurrences(of: "\n", with: " ") : text) + end)
         case let .list(items):
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(item.number ?? (item.level == 0 ? "•" : "◦"))

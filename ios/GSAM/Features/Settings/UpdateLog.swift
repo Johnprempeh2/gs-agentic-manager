@@ -64,6 +64,14 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 284...284, date: "2027-01-02", headline: "More room in chats, and errors you can understand",
+              changes: [
+                  "Messages in a chat have clear space between them, also when one person sends several in a row. So do cards, and the paragraphs and lists inside a long message.",
+                  "When something goes wrong, the app says what happened and what to do next. Before, it could repeat words meant for programmers, such as “Issue not found” or “Validation error”.",
+                  "When someone changed a thing before you did, the app says so and asks you to open it again.",
+                  "An error keeps its number only where it helps the person you ask about it.",
+              ],
+              tags: [.chat, .fixes], tryIt: .messages),
         Build(builds: 283...283, date: "2027-01-02", headline: "The question, wherever you decide",
               changes: [
                   "Today's top card shows what you are asked, above its buttons. Before, it could show only the task's name.",
