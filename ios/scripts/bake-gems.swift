@@ -3,8 +3,10 @@ import ImageIO
 import simd
 import UniformTypeIdentifiers
 // Traces the light in each agent gem once and packs it for the app (GemArt.swift) and the server.
-//   xcrun --sdk macosx swiftc -Ounchecked bake-gems.swift -o bake-gems && ./bake-gems <folder> [--turn] [shape ...]
+//   xcrun --sdk macosx swiftc -Ounchecked bake-gems.swift -o bake-gems && ./bake-gems <folder> [--turn] [--solid] [shape ...]
 // With --turn it packs each stone seen from 17 sides instead (<shape>-turn.heic, for GemTurn.swift).
+// With --solid it packs stones that let no light through (<shape>-solid.gem): what polished metal mirrors, the light on the
+// skin of marble and agate, their gloss, and the shape.
 // The shapes are the ones in packages/shared/src/gem-avatar.ts, given depth: outline, table and facets as a height map with
 // rounded edges, lit as a polished stone. Each file is 512 x 512 in four planes (raw deflate): light that came through,
 // which way it leans (mixes the two colours), shine on the surface, and the shape.
@@ -44,7 +46,7 @@ func faces(_ cut: String, back: Bool) -> [T3] {
 nonisolated(unsafe) var turn: Float = 0
 func turned(_ v: V) -> V { V(50 + (v.x-50)*cos(turn) + v.z*sin(turn), v.y, v.z*cos(turn) - (v.x-50)*sin(turn)) }
 func solid(_ cut: String) -> [T3] { [false, true].flatMap { faces(cut, back: $0) }.map { (turned($0.0), turned($0.1), turned($0.2)) } }
-let turning = CommandLine.arguments.contains("--turn")
+let turning = CommandLine.arguments.contains("--turn"), opaque = CommandLine.arguments.contains("--solid"), kind = opaque ? "-solid" : ""
 let out = turning ? 320 : 512, ss = 2, N = out*ss, scale = Float(100)/Float(N)
 func blur(_ s: [Float], _ sigma: Float) -> [Float] { let r = Int(ceil(sigma*3)); var w = (-r...r).map { exp(-Float($0*$0)/(2*sigma*sigma)) }; let t = w.reduce(0,+); w = w.map { $0/t }
     func pass(_ s: [Float], _ dx: Int, _ dy: Int) -> [Float] { var o = [Float](repeating: 0, count: N*N); o.withUnsafeMutableBufferPointer { b in nonisolated(unsafe) let b = b; s.withUnsafeBufferPointer { s in nonisolated(unsafe) let s = s
@@ -69,6 +71,11 @@ func sm(_ a: Float, _ b: Float, _ x: Float) -> Float { let t = min(1,max(0,(x-a)
 func coat(_ d: V) -> Float { // what the polished surface mirrors: a window up left, a strip right, a low bounce
     let q = P2(d.x,d.y)/max(0.25,d.z+1); let win = sm(0.30,0.20,abs(q.x+0.36))*sm(0.24,0.16,abs(q.y+0.44)); let strip = sm(0.09,0.05,abs(q.x-0.66))*sm(0.55,0.4,abs(q.y+0.05)); let low = sm(0.5,0.9,d.y)*0.16
     return win*1.0 + strip*0.55 + low + 0.10*sm(0.2,-0.9,d.y) }
+func room(_ d: V) -> Float { // what metal mirrors: a pale ceiling over a dark horizon, a lit floor, a wall behind us with two soft strips of light, and lamps
+    let up = -d.y, side = d.x, front = sm(0.72,0.985,d.z), streak = side*0.62 + up*0.78
+    var v = up > 0 ? 0.20 + 0.52*sm(0.02,0.80,up) : 0.16 + 0.40*sm(0.04,0.95,-up)
+    v += (0.56 + 0.20*(up*0.9 - side*0.7) - v)*front + 0.26*front*(sm(0.02,0.07,streak)*sm(0.24,0.17,streak) + 0.6*sm(0.27,0.30,streak)*sm(0.38,0.34,streak))
+    return min(1, v + 0.60*sm(0.84,0.97,dot(d,normalize(V(-0.60,-0.60,0.52)))) + 0.34*sm(0.10,0.02,abs(side-0.66))*sm(-0.6,0.2,up)) }
 func inside(_ d: V) -> Float { 0.34 + 0.55*sm(-0.5,0.95,d.y) + 0.75*sm(0.55,0.95,dot(d,normalize(V(0.45,0.55,-0.6)))) + 0.45*sm(0.6,0.95,dot(d,normalize(V(-0.6,-0.45,-0.6)))) }
 struct Tri { var a: V, e1: V, e2: V, n: V }
 @inline(__always) func hit(_ g: [Tri], _ o: V, _ d: V) -> (Float, Int)? {
@@ -127,6 +134,17 @@ func bake(_ cut: String) -> [UInt8] {
             let cosv = max(0,-dot(n,view)), fres = 0.05 + 0.95*pow(1-cosv,5), r = reflect(view, n: n)
             let crease = max(0, h[i]-wide[i])*sm(0.0,1.0,m0[i]) // cut edges stand proud and catch the light
             let spec = coat(r)*(0.42+fres*1.5) + min(0.50, crease*1.7*(0.25+0.75*sm(0.9,-0.7,pos.x*0.5+pos.y)))
+            if opaque { // a wider view than the camera's, so each flat face has light running over it
+                var mirror: Float = 0; let wide = normalize(V(pos.x,pos.y,-1)), key = normalize(V(-0.48,-0.74,0.62)), lit = max(0,dot(n,key)*0.5+0.5)
+                for k in 0..<16 { let a = Float(k)*2.39996, q = sqrt((Float(k)+0.5)/16)*0.06; mirror += room(reflect(wide, n: normalize(n+V(cos(a)*q,sin(a)*q,0))))/16 }
+                mirror += max(0, 0.50-mirror)*0.75*(1-sm(0.34,0.72,length(pos*V(0.95,1.15,0).xy-P2(0,faceY(cut))))) // never dark behind the face
+                let all = mirror*(0.86+0.14*lit) + min(0.30, crease*0.8) + 0.18*pow(1-cosv,3) + spec*0.22
+                // Marble and agate: the light on their skin, from a lamp up left and from all round, and a soft gloss.
+                let face = 0.30 + 0.52*pow(lit,1.6) + 0.14*(0.5-0.5*n.y) - 0.16*pow(1-cosv,2)
+                var gloss: Float = 0
+                for k in 0..<16 { let a = Float(k)*2.39996, q = sqrt((Float(k)+0.5)/16)*0.11; gloss += coat(reflect(view, n: normalize(n+V(cos(a)*q,sin(a)*q,0))))/16 }
+                let polish = (gloss*(0.45+fres) + min(0.30, crease))*(1-0.7*pow(1-cosv,1.5)) // the rim keeps its own colour, or white stone is lost on a white page
+                o[i] = SIMD4(all < 0.6 ? all : 1-0.4*exp((0.6-all)/0.4), min(1,max(0,face)), min(1,polish), 1)*mask[i]; continue } // the brightest keep their shape
             var through: Float = 0; var way: Float = 0
             for k in 0..<12 { let a = Float(k)*2.39996, q = sqrt((Float(k)+0.5)/12)*0.045, nn = normalize(n+V(cos(a)*q,sin(a)*q,0)) // a little cloudy
                 let t = normalize(refract(view, n: nn, eta: 1/1.45)); var p = V(Float(x)*scale,Float(y)*scale,H[i])
@@ -145,9 +163,9 @@ func bake(_ cut: String) -> [UInt8] {
     return res }
 extension SIMD3 { var xy: SIMD2<Scalar> { [x,y] } }
 // The last bits only cost space: nobody can see them.
-let keep: [UInt8] = [0xFE, 0xF8, 0xFC, 0xFF]
+let keep: [UInt8] = [0xFE, opaque ? 0xFE : 0xF8, 0xFC, 0xFF]
 let folder = URL(fileURLWithPath: CommandLine.arguments[1])
-let named = CommandLine.arguments.dropFirst(2).filter { $0 != "--turn" }
+let named = CommandLine.arguments.dropFirst(2).filter { !$0.hasPrefix("--") }
 let chosen = !named.isEmpty ? Array(named)
     : ["brilliant", "round", "cushion", "emerald", "oval", "heart", "hexagon", "pear", "trillion", "star", "crystal", "pebble", "stack", "cat", "cloud", "flower", "mountain", "shield"]
 for cut in chosen where turning {
@@ -156,11 +174,11 @@ for cut in chosen where turning {
     for (i, degrees) in turns.enumerated() { turn = degrees * .pi / 180; let baked = bake(cut)
         for k in 0..<4 { for y in 0..<out { for x in 0..<out { sheet[(k*out+y)*wide + i*out + x] = baked[(y*out+x)*4+k] } } } }
     let image = CGImage(width: wide, height: out*4, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: wide, space: CGColorSpace(name: CGColorSpace.genericGrayGamma2_2)!, bitmapInfo: [], provider: CGDataProvider(data: Data(sheet) as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
-    let file = CGImageDestinationCreateWithURL(folder.appendingPathComponent("\(cut)-turn.heic") as CFURL, UTType.heic.identifier as CFString, 1, nil)!
+    let file = CGImageDestinationCreateWithURL(folder.appendingPathComponent("\(cut)\(kind)-turn.heic") as CFURL, UTType.heic.identifier as CFString, 1, nil)!
     CGImageDestinationAddImage(file, image, [kCGImageDestinationLossyCompressionQuality: 0.6] as CFDictionary)
     guard CGImageDestinationFinalize(file) else { fatalError("\(cut) was not written") }
 }
 for cut in chosen where !turning {
     let baked = bake(cut), planes = Data((0..<4).flatMap { k in stride(from: k, to: baked.count, by: 4).map { baked[$0] & keep[k] } })
-    try (planes as NSData).compressed(using: .zlib).write(to: folder.appendingPathComponent("\(cut).gem"))
+    try (planes as NSData).compressed(using: .zlib).write(to: folder.appendingPathComponent("\(cut)\(kind).gem"))
 }

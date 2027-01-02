@@ -524,11 +524,13 @@ struct GSAMClient: Sendable {
             throw saved
         } catch {
             // No answer at all (not a 401/403/404).
+            await watchForReturn()
             if let value = await lastGood(serverIsAway: false) { return value }
             throw GSAMError.cannotReach
         }
         guard let http = response as? HTTPURLResponse else { throw GSAMError.unreadableResponse }
         if GSAMError.away.contains(http.statusCode) {
+            await watchForReturn()
             if let value = await lastGood(serverIsAway: true) { return value }
         } else if self.cache != nil {
             await OfflineStatus.shared.reachedServer()
@@ -538,6 +540,16 @@ struct GSAMClient: Sendable {
         let value = try Self.decode(Response.self, from: data)
         if let url = request.url { cache?.store(data, for: url) }
         return value
+    }
+
+    /// Has `OfflineStatus` ask until GSAM answers again, without the sign-in. Only for the app itself, which has saved answers.
+    private func watchForReturn() async {
+        guard cache != nil else { return }
+        let request = URLRequest(url: baseURL.appending(path: "api/health"), timeoutInterval: 10)
+        await OfflineStatus.shared.noAnswer { [transport] in
+            guard let (_, response) = try? await transport.send(request), let http = response as? HTTPURLResponse else { return false }
+            return !GSAMError.away.contains(http.statusCode)
+        }
     }
 
     private static func decode<Response: Decodable>(_ type: Response.Type, from data: Data) throws -> Response {

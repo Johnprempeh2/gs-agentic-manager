@@ -6,7 +6,9 @@ enum GemArt {
     private static let full = 512
 
     /// Four planes: light through the stone, which way it leans, the shine on top, and the shape.
-    private static func planes(_ shape: GemLook.Shape) -> [UInt8]? { planes(shape.rawValue, "gem", count: 4) }
+    private static func planes(_ look: GemLook) -> [UInt8]? { planes(map(look), "gem", count: 4) }
+    /// No light goes through a solid stone: it has a map of its own, of what metal mirrors, the light on its surface, gloss, and shape.
+    static func map(_ look: GemLook) -> String { look.shape.rawValue + (look.style.isSolid ? "-solid" : "") }
 
     static func planes(_ name: String, _ kind: String, count: Int) -> [UInt8]? {
         guard let url = Bundle.main.url(forResource: name, withExtension: kind), let packed = try? Data(contentsOf: url),
@@ -16,7 +18,7 @@ enum GemArt {
 
     /// `blinks`: with its eyes shut, for a moment.
     static func image(_ look: GemLook, side: Int, blinks: Bool = false) -> UIImage? {
-        guard let colours = GemLook.colours(look.palette), let planes = planes(look.shape),
+        guard let colours = GemLook.colours(look.palette), let planes = planes(look),
               let stone = stone(look, a: colours.a, b: colours.b, planes: planes, full: full, half: side <= full / 2) else { return nil }
         let bright = luminance(colours.a) >= luminance(colours.b) ? colours.a : colours.b
         let worn = look.wears.flatMap { Self.planes("wear-\($0)", "hat", count: 5) }.flatMap { Self.worn(look, planes: $0, full: full) }
@@ -122,12 +124,13 @@ enum GemArt {
         let shine = obsidian ? bright : white
 
         // Everything that depends on one value only is worked out once.
-        let low = (0..<256).map { ease(0.03, 0.50, Float($0) / 255) }, high = (0..<256).map { ease(0.50, 1, Float($0) / 255) * 0.72 }
+        let metal = look.style == .metal, solid = look.style.isSolid
+        let low = (0..<256).map { metal ? ease(0.05, 0.60, Float($0) / 255) : ease(0.03, 0.50, Float($0) / 255) }
+        let high = (0..<256).map { metal ? ease(0.55, 0.95, Float($0) / 255) : ease(0.50, 1, Float($0) / 255) * 0.72 }
         let blend = (0..<256).map { step -> (deep: SIMD3<Float>, lit: SIMD3<Float>, glow: SIMD3<Float>) in
             let colour = a + (b - a) * (Float(step) / 255)
-            if look.style == .metal {
-                let metal = saturate(colour, 1.12)
-                return (saturate(metal * 0.34, 1.2), metal, simd_min(metal * 0.55 + 0.47, white))
+            if metal {
+                return (saturate(colour * 0.16, 1.2), saturate(colour * 0.86, 1.08), simd_min(colour * 0.34 + SIMD3(repeating: 0.68), white))
             }
             if look.style == .marble { return (.zero, saturate(colour * 0.85, 1.25), white) }
             if [.opal, .agate, .galaxy].contains(look.style) { return (.zero, colour, white) }
@@ -148,17 +151,16 @@ enum GemArt {
                     for x in 0..<side {
                         let alpha = value(3, x, y)
                         guard alpha > 0 else { continue }
-                        let light = value(0, x, y), turn = Float(value(1, x, y)) / 255, top = Float(value(2, x, y)) / 255 * 0.85
+                        let light = value(0, x, y), turn = Float(value(1, x, y)) / 255, top = metal ? 0 : Float(value(2, x, y)) / 255 * 0.85
                         let u = Float(x) / Float(side), v = Float(y) / Float(side)
                         let across = ((u - 0.27) * 0.6 + v - 0.17) / 0.976
-                        let mix = blend[Int(min(1, max(0, across * 0.92 + (turn - middle) * 0.7 + 0.04)) * 255)]
+                        let mix = blend[Int(min(1, max(0, across * 0.92 + (solid ? 0 : turn - middle) * 0.7 + 0.04)) * 255)]
                         var colour: SIMD3<Float>
                         // Where on the stone this is, while it turns.
                         let on = 0.5 + (u - 0.5 - slide) / narrow
                         switch look.style {
-                        case .metal: colour = metal(mix, light: Float(light) / 255, lean: turn - middle, u, v)
-                        case .marble: colour = marble(mix.lit, light: Float(light) / 255, lean: turn - middle, on, v)
-                        case .agate: colour = agate(mix.lit, light: Float(light) / 255, lean: turn - middle, on, v)
+                        case .marble: colour = marble(mix.lit, face: turn, on, v)
+                        case .agate: colour = agate(mix.lit, face: turn, on, v)
                         case .galaxy: colour = galaxy(mix.lit, light: Float(light) / 255, lean: turn - middle, on, v)
                         case .opal: colour = opal(mix.lit, light: Float(light) / 255, lean: turn, across: across)
                         default:
@@ -187,23 +189,20 @@ enum GemArt {
     /// 1 where the face is, 0 a little way from it.
     private static func middle(_ u: Float, _ v: Float) -> Float { 1 - ease(0.06, 0.30, hypot(u - 0.5, (v - 0.56) * 1.15)) }
 
-    /// Polished metal: bands of a bright room in it, lighter behind the face.
-    private static func metal(_ mix: (deep: SIMD3<Float>, lit: SIMD3<Float>, glow: SIMD3<Float>), light: Float, lean: Float, _ u: Float, _ v: Float) -> SIMD3<Float> {
-        let place: Float = light * 0.62 + lean * 1.5 + 0.28 - (v - 0.5) * 0.35
-        var band = ease(0, 1, 0.5 + 0.5 * cos(min(1, max(0, place)) * 3 * .pi))
-        band += (1 - band) * middle(u, v) * 0.55
-        let colour = mix.deep + (mix.lit - mix.deep) * ease(0, 0.55, band)
-        return colour + (mix.glow - colour) * ease(0.5, 1, band)
-    }
-
     /// Each vein: its line across the stone (x, y, where), how much it wanders, how wide and how strong it is, and its own start.
     private static let veins: [(x: Float, y: Float, at: Float, wander: Float, width: Float, start: Float, strength: Float)] = [
         (0.80, -0.60, 0.02, 0.055, 0.030, 1.0, 0.9), (0.70, -0.71, -0.27, 0.045, 0.016, 2.3, 0.6),
         (0.86, -0.50, 0.33, 0.050, 0.020, 4.1, 0.7), (0.30, 0.95, 0.86, 0.050, 0.011, 5.2, 0.4),
     ]
 
+    /// A solid stone in the light: its shadows are a little cool.
+    private static func shaded(_ stone: SIMD3<Float>, _ face: Float) -> SIMD3<Float> {
+        let light: Float = min(0.94, 0.47 + 0.64 * face), dark: Float = 1 - ease(0.35, 0.85, face)
+        return simd_min(stone * (SIMD3<Float>(0, 0.012, 0.035) * dark + light), SIMD3(repeating: 1))
+    }
+
     /// White stone with veins in the gem's colours. They run over its edges, for they go right through it.
-    private static func marble(_ vein: SIMD3<Float>, light: Float, lean: Float, _ u: Float, _ v: Float) -> SIMD3<Float> {
+    private static func marble(_ vein: SIMD3<Float>, face: Float, _ u: Float, _ v: Float) -> SIMD3<Float> {
         var line: Float = 0
         for each in veins {
             var wave: Float = sin(u * 5.3 + v * 2.1 + each.start)
@@ -214,9 +213,8 @@ enum GemArt {
             line = max(line, max(sharp, soft) * each.strength)
         }
         line *= 1 - 0.5 * middle(u, v)
-        let shade: Float = 0.90 + lean * 0.55 + (ease(0, 0.7, light) - 0.6) * 0.14
         let stone = SIMD3<Float>(0.985, 0.978, 0.965)
-        return (stone + (vein - stone) * line) * min(1, max(0.7, shade))
+        return shaded(stone + (vein - stone) * line, face)
     }
 
     /// Milky, with every colour in it: which one depends on how each face leans.
@@ -231,7 +229,7 @@ enum GemArt {
     }
 
     /// Cut through a geode: rings in light and dark of the gem's colours, pale in the middle, where the face is.
-    private static func agate(_ own: SIMD3<Float>, light: Float, lean: Float, _ u: Float, _ v: Float) -> SIMD3<Float> {
+    private static func agate(_ own: SIMD3<Float>, face: Float, _ u: Float, _ v: Float) -> SIMD3<Float> {
         let white = SIMD3<Float>(repeating: 1), x = u - 0.5, y = (v - 0.56) * 1.12, turn = atan2(y, x)
         let out: Float = hypot(x, y) + 0.016 * sin(3 * turn + 1) + 0.007 * sin(5 * turn + 2)
         let ring: Float = out * 104 + 1.3 * sin(out * 21)
@@ -240,8 +238,7 @@ enum GemArt {
         colour += (deep - colour) * ease(0.1, 0.8, sin(ring * 0.29 + 4.4)) * 0.85
         colour += (white - colour) * ease(0.75, 1, sin(ring * 0.43 + 5.2)) * 0.9
         colour += (pale - colour) * (1 - ease(0.185, 0.2, out))
-        let shade: Float = 0.97 + lean * 0.36 + (ease(0, 0.7, light) - 0.6) * 0.16
-        return simd_min(colour * min(1.06, max(0.8, shade)), white)
+        return shaded(colour, face)
     }
 
     /// A night sky inside the stone: a bright band of the gem's colours across it, and stars.

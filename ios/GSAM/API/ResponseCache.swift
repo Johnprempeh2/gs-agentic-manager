@@ -30,7 +30,7 @@ final class ResponseCache: Sendable {
         }
         if ["/api/pipelines/", "/api/cases/", "/api/goals/", "/api/projects/"].contains(where: { path.hasPrefix($0) }) { return true }
         guard path.hasPrefix("/api/companies/") else { return false }
-        let suffixes = ["/attention", "/blocked-work", "/morning-summary", "/decisions-feed", "/issues", "/agents", "/chats", "/team-chats", "/projects",
+        let suffixes = ["/attention", "/blocked-work", "/morning-summary", "/decisions-feed", "/approvals", "/issues", "/agents", "/chats", "/team-chats", "/projects",
                         "/resource-memberships/me", "/pipelines", "/goals", "/deliverables", "/organisations", "/calendar", "/activity/mine", "/weekly-report", "/year-report"]
         // "/search/": the sales pages, such as closing deals. A search for words has a `q`.
         return ["/intelligence/", "/organisations/", "/search/", "/email/tasks/"].contains { path.contains($0) } || suffixes.contains { path.hasSuffix($0) }
@@ -100,5 +100,28 @@ final class OfflineStatus {
 
     func reachedServer() {
         if updatedAt != nil { updatedAt = nil }
+    }
+
+    /// Goes up each time GSAM was away and answers again: the open pages load again (`reloadsWhenBack`).
+    private(set) var returns = 0
+    @ObservationIgnored private var watch: Task<Void, Never>?
+
+    /// A request got no answer. Asks until GSAM answers. When it answers at the
+    /// first ask it was not away (one slow page), and nothing loads again: a
+    /// page that always fails would otherwise reload for ever.
+    func noAnswer(every pause: Duration = .seconds(5), answers: @escaping @Sendable () async -> Bool) {
+        guard watch == nil else { return }
+        watch = Task {
+            var wasAway = false
+            while await !answers() {
+                wasAway = true
+                try? await Task.sleep(for: pause)
+            }
+            watch = nil
+            if wasAway {
+                reachedServer()
+                returns += 1
+            }
+        }
     }
 }

@@ -98,7 +98,7 @@ struct AgentsView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .refreshable {
+        .gsRefreshable {
             session.client.agentsStore.clear()
             await model.load()
         }

@@ -179,7 +179,7 @@ struct DecisionsView: View {
         }
         .modifier(SwipeContainer())
         .gsScrollEdgeFade()
-        .refreshable {
+        .gsRefreshable {
             async let projects: Void = desk.loadProjects(force: true)
             if segment == .decisions {
                 await model.load()

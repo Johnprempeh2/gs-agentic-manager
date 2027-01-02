@@ -182,7 +182,7 @@ struct MessagesView: View {
             .scrollContentBackground(.hidden)
             .gsScrollEdgeFade()
             .animation(reduceMotion ? nil : .snappy, value: model.visible.map(\.id))
-            .refreshable { await model.load() }
+            .gsRefreshable { await model.load() }
             .overlay { stateOverlay }
     }
 

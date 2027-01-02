@@ -98,7 +98,7 @@ struct ProjectsListView: View {
                 GSNewButton("New project") { showsNewProject = true }
             }
         }
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .task { await model.load() }
         // Side by side, this list never leaves the screen: a change has to reach it.
         .onReceive(NotificationCenter.default.publisher(for: .gsamProjectEdited)) { _ in Task { await model.load() } }

@@ -55,7 +55,7 @@ struct ProjectDeliverablesView: View {
         .navigationTitle("Deliverables")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search \(project.item.name)")
-        .refreshable { await feed.load() }
+        .gsRefreshable { await feed.load() }
         .task(id: search) {
             let words = search.trimmingCharacters(in: .whitespacesAndNewlines)
             let loaded: Bool = if case .loaded = feed.state { true } else { false }

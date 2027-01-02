@@ -103,7 +103,7 @@ struct TeamLiveView: View {
                     ProgressView().tint(GS.foreground)
                 case let .failed(message):
                     GSEmptyState(title: "Could not load the team", symbol: "wifi.exclamationmark", message: message) {
-                        Button("Try again") { Task { await agents.load() } }
+                        TryAgainButton { await agents.load() }
                             .buttonStyle(GSPrimaryButtonStyle())
                     }
                 case .loaded:

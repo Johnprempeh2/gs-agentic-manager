@@ -66,6 +66,31 @@ import Testing
         await #expect(throws: GSAMError.cannotReach) { try await client.attention(companyId: "c1") }
     }
 
+    /// The open pages load again once GSAM was away and answers, and only then.
+    @Test func pagesLoadAgainOnceGSAMIsBack() async throws {
+        let status = OfflineStatus()
+        let answers = FakeTransport()
+        answers.on("GET /api/health", .init(status: 502), Self.offline, .init())
+        @Sendable func asks() async -> Bool {
+            guard let (_, response) = try? await answers.send(URLRequest(url: Fixtures.baseURL.appending(path: "api/health"))) else { return false }
+            return (response as? HTTPURLResponse)?.statusCode == 200
+        }
+        status.servedSaved(from: .now)
+        status.noAnswer(every: .milliseconds(5), answers: asks)
+        status.noAnswer(every: .milliseconds(5), answers: asks) // one watch, however many pages failed
+        for _ in 0 ..< 400 where status.returns == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(status.returns == 1)
+        #expect(status.updatedAt == nil)
+        #expect(answers.sent.count == 3)
+
+        // It answers at once: one page failed, GSAM was not away.
+        status.noAnswer(every: .milliseconds(5), answers: asks)
+        for _ in 0 ..< 400 where answers.sent.count == 3 { try await Task.sleep(for: .milliseconds(5)) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(answers.sent.count == 4)
+        #expect(status.returns == 1)
+    }
+
     @Test func signInAndChatPollsAreNotSaved() async throws {
         transport.on("GET /api/cli-auth/me", .init(body: Fixtures.account), Self.offline)
         transport.on("GET /api/issues/chat1/typing", .init(body: #"{"typing":[]}"#), Self.offline)

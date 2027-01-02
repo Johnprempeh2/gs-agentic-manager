@@ -66,6 +66,7 @@ struct TaskBoardView: View {
             .animation(.snappy, value: columns)
         }
         .padding(.top, 4)
+        .reloadsWhenBack { await model.load() } // here, not once for each column
         .overlay {
             switch model.state {
             case .loading:

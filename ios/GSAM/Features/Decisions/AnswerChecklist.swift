@@ -360,7 +360,7 @@ struct QuestionAnswerSheet: View {
             ProgressView("Loading what to answer…").frame(maxWidth: .infinity, maxHeight: .infinity)
         case let .failed(message):
             GSEmptyState(title: "Could not load the questions", symbol: "wifi.exclamationmark", message: message) {
-                Button("Try again") { Task { await model.load() } }.buttonStyle(GSPrimaryButtonStyle())
+                TryAgainButton { await model.load() }.buttonStyle(GSPrimaryButtonStyle())
             }
         case let .loaded(items) where items.isEmpty:
             GSEmptyState(title: "Already answered", symbol: "checkmark.circle", message: "This question is answered or closed.")

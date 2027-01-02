@@ -42,7 +42,7 @@ struct WeekRecapView: View {
                     .accessibilityLabel("Loading your week")
             case let .failed(message):
                 GSEmptyState(title: "Your week did not load", symbol: "wifi.exclamationmark", message: message) {
-                    Button("Try again") { Task { await model.load() } }
+                    TryAgainButton { await model.load() }
                         .buttonStyle(GSPrimaryButtonStyle())
                 }
                 .padding(24)

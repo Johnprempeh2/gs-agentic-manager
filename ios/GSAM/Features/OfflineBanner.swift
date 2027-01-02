@@ -31,3 +31,28 @@ struct OfflineBanner: View {
         }
     }
 }
+
+extension View {
+    /// Loads again by itself once GSAM was away and answers.
+    func reloadsWhenBack(_ load: @escaping () async -> Void) -> some View {
+        onChange(of: OfflineStatus.shared.returns) { Task { await load() } }
+    }
+
+    /// Pull to refresh, and the same by itself once GSAM was away and answers.
+    func gsRefreshable(_ load: @escaping @Sendable () async -> Void) -> some View {
+        refreshable(action: load).reloadsWhenBack(load)
+    }
+}
+
+/// "Try again" where something could not load; presses itself once GSAM
+/// answers. Only for loading, never for sending, and only on a page without
+/// `gsRefreshable`, which loads again as a whole.
+struct TryAgainButton: View {
+    let load: () async -> Void
+
+    init(_ load: @escaping () async -> Void) { self.load = load }
+
+    var body: some View {
+        Button("Try again") { Task { await load() } }.reloadsWhenBack(load)
+    }
+}

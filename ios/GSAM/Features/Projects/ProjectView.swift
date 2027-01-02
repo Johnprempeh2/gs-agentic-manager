@@ -302,7 +302,7 @@ struct ProjectView: View {
         }
         .onChange(of: saved) { NotificationCenter.default.post(name: .gsamProjectEdited, object: nil) }
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .task {
             await model.load()
             openLinkedSession()
@@ -500,7 +500,7 @@ struct ProjectView: View {
                     Label("Could not load deliverables. \(message)", systemImage: "exclamationmark.triangle.fill")
                         .font(GS.font(.footnote, .medium))
                         .foregroundStyle(GS.destructive)
-                    Button("Try again") { Task { await feed.load() } }
+                    TryAgainButton { await feed.load() }
                         .font(GS.font(.subheadline, .semibold))
                 }
                 .wsRow()

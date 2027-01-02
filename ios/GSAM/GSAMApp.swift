@@ -112,7 +112,7 @@ struct RootView: View {
                 } description: {
                     Text(message)
                 } actions: {
-                    Button("Try again") { Task { await store.restore() } }
+                    TryAgainButton { await store.restore() }
                         .buttonStyle(GSPrimaryButtonStyle())
                     Button("Sign out", role: .destructive) { Task { await store.signOut() } }
                 }
