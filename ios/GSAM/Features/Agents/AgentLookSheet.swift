@@ -22,7 +22,7 @@ struct LookSheet: View {
     @State private var picked: PhotosPickerItem?
     /// A choice about the gem puts the gem in place of the agent's photo.
     @State private var wantsGem = false
-    @State private var part = Part.shape
+    @State private var part: Part
     @State private var saving = false
     @State private var failure: String?
     @Environment(\.dismiss) private var dismiss
@@ -42,10 +42,12 @@ struct LookSheet: View {
         photo = picture.flatMap { $0.hasPrefix("/api/assets/") ? $0 : nil }
         first = picture.flatMap(GemLook.init(path:))
         _look = State(initialValue: start ?? GemLook(picture: picture) ?? GemLook(palette: "gs-emerald"))
+        // Nobody wears it yet: start from a whole look.
+        _part = State(initialValue: knowsNewer && first == nil && photo == nil ? .readyMade : .shape)
     }
 
     private enum Part: String, CaseIterable {
-        case shape = "Shape", colour = "Colour", style = "Style", face = "Face", wear = "Wear", symbol = "Symbol"
+        case readyMade = "Ready-made", shape = "Shape", colour = "Colour", style = "Style", face = "Face", wear = "Wear", symbol = "Symbol"
         static let first: [Part] = [.shape, .colour, .style]
     }
 
@@ -78,10 +80,9 @@ struct LookSheet: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel("\(title): \(summary)")
 
-            Picker("What to change", selection: $part) {
-                ForEach(knowsNewer ? Part.allCases : Part.first, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
+            WSChips(chips: (knowsNewer ? Part.allCases : Part.first).map { .init(id: $0.rawValue, label: $0.rawValue) },
+                    selection: Binding(get: { part.rawValue }, set: { part = Part(rawValue: $0) ?? part }))
+                .padding(.horizontal, -GS.Space.margin)
             if hasRoom {
                 ViewThatFits(in: .vertical) {
                     choices.padding(GS.Space.l)
@@ -122,6 +123,7 @@ struct LookSheet: View {
     /// A long list opens at the choice that is on.
     private func show(_ page: ScrollViewProxy) {
         switch part {
+        case .readyMade: page.scrollTo(look, anchor: .center)
         case .shape: page.scrollTo(look.shape, anchor: .center)
         case .style: page.scrollTo(look.style, anchor: .center)
         case .colour: page.scrollTo(look.palette, anchor: .center)
@@ -173,6 +175,8 @@ struct LookSheet: View {
 
     @ViewBuilder private var choices: some View {
         switch part {
+        case .readyMade:
+            grid { ForEach(GemLook.readyMade, id: \.look) { ready in tile(ready.title, \.self, ready.look) } }
         case .shape:
             grid { ForEach(shapes, id: \.self) { shape in tile(shape.title, \.shape, shape) } }
         case .colour:

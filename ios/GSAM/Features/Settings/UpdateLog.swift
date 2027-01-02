@@ -64,6 +64,14 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 265...265, date: "2027-01-02", headline: "Ready-made gems, and a clearer calendar",
+              changes: [
+                  "Eighteen ready-made gems, such as Molten, Black cat, Banker and Night sky. Swipe through them on your profile, tap one and save it, or change it first.",
+                  "An agent's look has the same gems under Ready-made, when your GSAM server knows the newer ones.",
+                  "The calendar's hours and days sit on paper of their own. Before, the background's lines ran between them.",
+                  "A long word in the narrow columns of Week breaks with a hyphen, where a dictionary would.",
+              ],
+              tags: [.team, .settings, .workspace], tryIt: .open("gsam://settings/profile")),
         Build(builds: 264...264, date: "2027-01-02", headline: "Lists that are easier to read",
               changes: [
                   "Messages, tasks, projects, clients, goals and agents each sit on a card of their own. Before, the background's lines ran through the words.",
