@@ -211,7 +211,7 @@ struct MessagesView: View {
             if model.canTogglePin(conversation) { pinButton(conversation) }
         }
         .gsTransition(.move(edge: .top).combined(with: .opacity))
-        .wsCardRow()
+        .wsCardRow(selected: sizeClass == .regular && selection?.id == conversation.id)
     }
 
     private func pinButton(_ conversation: Conversation) -> some View {

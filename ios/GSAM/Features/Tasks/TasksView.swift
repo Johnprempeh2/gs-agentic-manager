@@ -191,7 +191,7 @@ struct TasksView: View {
                 if let ids = picked {
                     TaskPickRow(isPicked: ids.contains(row.id), label: label) { picked?.formSymmetricDifference([row.id]) }
                 } else {
-                    NavigationLink(value: row) { label.wsCard() }
+                    NavigationLink(value: row) { label.wsCard(selected: split && selection?.id == row.id) }
                         .gsHidesDisclosure()
                         .contextMenu {
                             AskAboutButton(AskAbout.task(row))

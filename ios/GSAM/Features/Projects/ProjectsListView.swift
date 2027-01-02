@@ -155,6 +155,11 @@ struct ProjectsListView: View {
         }
     }
 
+    /// Open beside the list.
+    private func isOpen(_ card: ProjectCard) -> Bool {
+        if case let .project(link, _) = selection?.wrappedValue { link.id == card.link.id } else { false }
+    }
+
     private func rows(_ cards: [ProjectCard]) -> some View {
         ForEach(cards) { card in
             NavigationLink(value: ProjectRoute.project(card.link)) {
@@ -173,7 +178,7 @@ struct ProjectsListView: View {
                 }
                 AskAboutButton(AskAbout.project(card.link))
             }
-            .wsCardRow()
+            .wsCardRow(selected: isOpen(card))
             .gsTransition(.opacity.combined(with: .move(edge: .top)))
         }
     }
