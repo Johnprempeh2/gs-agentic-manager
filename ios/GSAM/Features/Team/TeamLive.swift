@@ -22,7 +22,7 @@ struct TeamLiveNode: Identifiable, Equatable {
         var parts = [row.agent.name]
         if row.isLead { parts.append("lead") }
         switch activity {
-        case .working: parts.append(task.map { "working on \($0.task.title)" } ?? "working")
+        case .working: parts.append(task.map { "working on \($0.task.listTitle)" } ?? "working")
         case .paused: parts.append("paused")
         case .other: parts.append(row.agent.statusLabel.lowercased())
         }

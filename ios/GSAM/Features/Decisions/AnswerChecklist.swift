@@ -476,11 +476,9 @@ struct AnswerPage<Content: View, Footer: View>: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 AnswerContextLabel(decision: context.decision, canOpen: context.canOpenTask, link: context.$link)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(RichText.words(context.item.headline))
-                        .font(GS.font(.title3, .semibold))
+                VStack(alignment: .leading, spacing: 10) {
+                    LongAskText(text: context.item.headline) { GS.font($0 ? .title3 : .body, $0 ? .semibold : .regular) }
                         .foregroundStyle(GS.foreground)
-                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                     if context.documents.isEmpty { howTo }
                 }

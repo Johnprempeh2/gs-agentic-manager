@@ -711,10 +711,11 @@ struct TodayView: View {
                         .foregroundStyle(GS.foreground)
                     // The button below decides in one tap: say what it decides.
                     if let ask = next.card.ask {
-                        Text(ask)
+                        Text(LongAsk.short(ask))
                             .font(GS.font(.subheadline))
                             .foregroundStyle(GS.foreground)
                             .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+                        LongAskHint(text: ask)
                     }
                     if let text = next.card.recommendation?.text, !text.isEmpty {
                         Label {
@@ -838,7 +839,7 @@ struct TodayView: View {
                                     .font(GS.font(.subheadline, .semibold))
                                     .foregroundStyle(GS.foreground)
                                     .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                                Text(decision.card.ask ?? decision.card.primaryAction?.label ?? decision.card.kindLabel)
+                                Text(decision.card.ask.map(LongAsk.short) ?? decision.card.primaryAction?.label ?? decision.card.kindLabel)
                                     .font(GS.font(.footnote))
                                     .foregroundStyle(GS.mutedForeground)
                                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)

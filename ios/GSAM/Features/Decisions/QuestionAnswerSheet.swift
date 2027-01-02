@@ -443,11 +443,9 @@ struct QuestionStepper: View {
         let instruction = (question.options.isEmpty ? "Answer in your own words" : question.isMulti ? "Choose any that apply" : "Choose one")
             + (question.required == true ? " · Required" : "")
         return VStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(RichText.words(question.prompt))
-                    .font(GS.font(.title3, .semibold))
+            VStack(alignment: .leading, spacing: 10) {
+                LongAskText(text: question.prompt) { GS.font($0 ? .title3 : .body, $0 ? .semibold : .regular) }
                     .foregroundStyle(GS.foreground)
-                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityValue(question.required == true ? "Required" : "")
                     .accessibilityFocused($promptFocused)

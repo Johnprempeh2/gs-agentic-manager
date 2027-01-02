@@ -334,7 +334,7 @@ struct BringInSheet: View {
                                     .foregroundStyle(GS.status(task.status))
                                     .accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(task.title).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
+                                    Text(task.listTitle).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
                                         .multilineTextAlignment(.leading)
                                     Text([task.identifier, TaskItem.statusLabel(task.status)].compactMap { $0 }.joined(separator: " · "))
                                         .font(GS.font(.caption)).foregroundStyle(GS.mutedForeground)

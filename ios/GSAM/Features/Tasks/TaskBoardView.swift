@@ -156,7 +156,7 @@ private struct BoardColumn: View {
         .padding(.top, 14)
         .padding(.bottom, 10)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(TaskItem.statusLabel(column.status)), \(column.rows.count) tasks")
+        .accessibilityLabel("\(TaskItem.statusLabel(column.status)), \(column.rows.count) task\(column.rows.count == 1 ? "" : "s")")
         .accessibilityAddTraits(.isHeader)
     }
 

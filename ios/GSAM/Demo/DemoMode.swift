@@ -624,12 +624,18 @@ struct DemoTransport: HTTPTransport {
         """
     }
 
+    /// `-GSAMLongAsk YES`: Mica asks in one long block, as agents often do.
+    private static func ask(_ short: String) -> String {
+        guard UserDefaults.standard.bool(forKey: "GSAMLongAsk") else { return short }
+        return "I tried both headers on the board this week. The emerald one is easier to read in daylight, and the logo stands out more. The charcoal one fits the new dark theme better. Four people looked at them on Tuesday. Two liked each one, so that did not settle it. Which header should I ship? The old header stays until you choose. If you are not sure, I can show emerald to half of the visitors for a week and compare. That takes one more day of work."
+    }
+
     /// Mica's open questions as an agent asks them (`ask_user_questions`), first in the deck.
     private static var triageDecisions: String {
         """
         {"count":1,"assignableAgents":[{"id":"ag2","name":"Mica"}],"cards":[
           {"id":"task:i10","kind":"question","task":{"kind":"issue","id":"i10","title":"Pick the new board header","identifier":"GRE-4101","status":"blocked","href":"/GRE/issues/GRE-4101"},
-           "title":"Pick the new board header","decision":"Mica has two questions before shipping the redesign.",
+           "title":"Pick the new board header","decision":"\(ask("Mica has two questions before shipping the redesign."))",
            "why":{"text":"The redesign waits on it.","waitingSince":"\(ago(86_400))"},
            "recommendation":{"by":{"id":"ag2","name":"Mica"},"text":"The emerald header. It reads better in daylight.","actionId":null},
            "questions":[],"reason":"Mica asked a question.","waiting":{"id":"ag2","name":"Mica"},"nextStep":"Mica builds the one you pick.","severity":"high","activityAt":"\(ago(600))",
@@ -645,7 +651,7 @@ struct DemoTransport: HTTPTransport {
 
     private static let questionSet = """
     [{"id":"int10","kind":"ask_user_questions","status":"pending","payload":{"questions":[
-      {"id":"q1","prompt":"Which header should Mica ship?","selectionMode":"single","required":true,"allowOther":false,
+      {"id":"q1","prompt":"\(ask("Which header should Mica ship?"))","selectionMode":"single","required":true,"allowOther":false,
        "options":[{"id":"emerald","label":"Emerald","description":"Mica's pick. Reads better in daylight."},{"id":"charcoal","label":"Charcoal"}]},
       {"id":"q2","prompt":"Anything Mica should change?","selectionMode":"single","options":[]}]}}]
     """
@@ -667,7 +673,7 @@ struct DemoTransport: HTTPTransport {
              {"id":"reassign","label":"Give to another agent","description":"Another agent takes it over.","recommended":false,"disabledReason":null,"type":"request","requests":[{"method":"PATCH","path":"/issues/i9","body":{}}],"href":null,"input":{"field":"assigneeAgentId","type":"agent","label":"Agent","required":true,"options":null}}
            ],"atDesk":null},
           {"id":"task:i10","kind":"question","task":{"kind":"issue","id":"i10","title":"Pick the new board header","identifier":"GRE-4101","status":"blocked","href":"/GRE/issues/GRE-4101"},
-           "title":"Pick the new board header","decision":"Choose which header Mica ships.",
+           "title":"Pick the new board header","decision":"\(ask("Choose which header Mica ships."))",
            "why":{"text":"The redesign waits on it.","waitingSince":"\(ago(86_400))"},
            "recommendation":{"by":{"id":"ag2","name":"Mica"},"text":"The emerald header. It reads better in daylight.","actionId":null},
            "questions":[{"prompt":"Which header?","options":[{"id":"o1","label":"Emerald","description":null,"recommended":true},{"id":"o2","label":"Charcoal","description":null,"recommended":false}]}],

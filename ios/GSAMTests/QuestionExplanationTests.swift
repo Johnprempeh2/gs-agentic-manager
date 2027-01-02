@@ -99,6 +99,29 @@ import Testing
         #expect(QuestionExplanation.recommendedOptionId(Self.question(help: Self.ticket, options: flagged)) == "later")
     }
 
+    /// One long block reads as short paragraphs with the question on its own; a closed card shows the question.
+    @Test func aLongQuestionComesInParts() {
+        func parts(_ text: String) -> [String] { LongAsk.parts(text).map { ($0.asks ? "? " : "") + $0.text } }
+        let long = "I tried both headers this week. Version 2.1 is easier to read in daylight. The other one fits the dark theme. Four people looked at them on Tuesday. Two liked each. Which header should I ship to the board? The old one stays until you choose."
+        #expect(parts(long) == [
+            "I tried both headers this week. Version 2.1 is easier to read in daylight.",
+            "The other one fits the dark theme. Four people looked at them on Tuesday.",
+            "Two liked each.", "? Which header should I ship to the board?", "The old one stays until you choose.",
+        ])
+        #expect(LongAsk.short(long) == "Which header should I ship to the board?")
+        // Short enough to read at once.
+        #expect(parts("The deck is ready. May I send it?") == ["? The deck is ready. May I send it?"])
+        #expect(LongAsk.short("The deck is ready. May I send it?") == "The deck is ready. May I send it?")
+        // No question in it: the words as they are.
+        let told = String(repeating: "The team checks each page by hand. ", count: 7).trimmingCharacters(in: .whitespaces)
+        #expect(LongAsk.short(told) == told)
+        #expect(LongAsk.parts(told).count == 4)
+        #expect(LongAsk.parts(told).filter(\.asks).isEmpty)
+        // Lines stay apart, and bold over two parts keeps the text whole.
+        #expect(parts("One thing.\nAnother thing.\n" + told).prefix(2) == ["One thing.", "Another thing."])
+        #expect(parts("**" + told + "**").count == 1)
+    }
+
     /// A long message: one sentence from the phone, then the question in its own words.
     @Test func aMessageKeepsItsOwnQuestion() {
         func ask(_ text: String) -> String? { ExplainDecision.question(in: text) }
@@ -108,6 +131,7 @@ import Testing
         #expect(ask("So what happened? It ran. It passed. It went out. Nobody noticed.") == nil)
         #expect(ask("| Ready? |\n\n```\nok?\n```\n\nAll is well.") == nil)
         #expect(ask("") == nil)
+        #expect(ask("May I send the offer to Harbour on Monday? Let me know before Friday at noon, please.") == "May I send the offer to Harbour on Monday?")
 
         let short = DecisionExplanation(asked: "The booking form fails.")
         let lines = ExplainDecision.lines(short, of: .message("It fails. Should we ship the fix before Monday morning?", from: "Everest"))

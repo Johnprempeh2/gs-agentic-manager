@@ -25,7 +25,7 @@ enum Spotlight {
 
     static func agents(_ rows: [AgentRow]) -> [Entry] {
         rows.map { row in
-            let now = row.current.map { "Working on \($0.task.title)" } ?? (row.isPaused ? "Paused" : nil)
+            let now = row.current.map { "Working on \($0.task.listTitle)" } ?? (row.isPaused ? "Paused" : nil)
             return Entry(
                 link: .open(href(row.company, "agents", row.agent.id)),
                 title: row.agent.name,

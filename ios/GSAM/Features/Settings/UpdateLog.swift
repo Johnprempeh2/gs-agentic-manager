@@ -64,6 +64,14 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 286...286, date: "2027-01-02", headline: "Long questions are easier to read",
+              changes: [
+                  "When an agent asks in one long block, the app shows it in short paragraphs, with the question in bold.",
+                  "A closed decision on your Desk or Today shows the question itself, not how the text starts, and says when there is more to read.",
+                  "More lists show a task's name without the number in brackets that agents put at the end: agents, the team view, blocked tasks, put-off tasks, Catch me up and a project's sessions.",
+                  "The page for environments says what an environment is.",
+              ],
+              tags: [.decisions, .tasks, .team, .settings], tryIt: .decisions),
         Build(builds: 285...285, date: "2027-01-02", headline: "More room on cards and lists",
               changes: [
                   "An open decision on your Desk has clear space between why, who waits and what happens next.",
