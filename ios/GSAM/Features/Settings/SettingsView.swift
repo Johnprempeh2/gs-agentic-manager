@@ -521,10 +521,12 @@ struct SettingsLabel: View {
     let symbol: String
     var subtitle: String? = nil
     var opensOnWeb = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(spacing: GS.Space.m) {
-            SettingsIcon(symbol: symbol).settingsPicture(width: SettingsIcon.size)
+            // At the largest text sizes the words need the room: beside the picture, long ones broke in the middle.
+            if !typeSize.isAccessibilitySize { SettingsIcon(symbol: symbol).settingsPicture(width: SettingsIcon.size) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).foregroundStyle(GS.foreground)
                 if let subtitle {

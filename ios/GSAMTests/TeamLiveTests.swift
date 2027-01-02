@@ -372,6 +372,13 @@ import Testing
             for j in rects.indices where j > i { #expect(!rects[i].insetBy(dx: 0.5, dy: 0.5).intersects(rects[j]), "badges \(i) and \(j) overlap") }
         }
         #expect(badges == TeamLive.badges(layout, on: screen, spacing: 104))
+        // With larger text the badges are wider, and still on the screen.
+        let big = TeamLive.badges(layout, on: screen, spacing: 156)
+        for cluster in layout.clusters {
+            let half = TeamLive.badgeSize(cluster.crew, spacing: 156).width / 2, x = big[cluster.crew]!.x * fit
+            #expect(half > TeamLive.badgeSize(cluster.crew).width / 2)
+            #expect(abs(x - layout.size.width * fit / 2) + half <= screen.width / 2 + 0.5)
+        }
         // A small team opens with names already showing.
         #expect(TeamLive.showsNames(at: 1) && TeamLive.showsTasks(at: 1))
     }

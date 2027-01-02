@@ -64,6 +64,16 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 280...280, date: "2027-01-02", headline: "Better with very large text",
+              changes: [
+                  "Long words no longer break in the middle on project pages, in Search, Settings and Review.",
+                  "Catch me up takes only part of a chat and scrolls, and its close button always shows.",
+                  "When something does not load, the whole message shows, with Try again below it.",
+                  "Deliverables, files in chats and the task you answer about show their whole names.",
+                  "In Team view, the crew names stay inside the screen.",
+                  "When you share to GSAM, the agents' names are no longer cut to one letter.",
+              ],
+              tags: [.accessibility, .fixes], tryIt: .search),
         Build(builds: 279...279, date: "2027-01-02", headline: "Long messages, in short",
               changes: [
                   "A long reply from an agent has a new button, In short. It gives you the message in one plain sentence.",

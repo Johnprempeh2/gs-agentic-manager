@@ -235,13 +235,15 @@ struct WSDeliverableCard: View {
                     Text(context)
                         .font(GS.font(.caption))
                         .foregroundStyle(GS.mutedForeground)
-                        .lineLimit(1)
+                        .gsLineLimit(1)
                 }
                 Spacer(minLength: 0)
-                HStack(spacing: 6) {
+                GSAdaptiveStack(spacing: 6) {
                     if let stage = deliverable.stageParts {
-                        Image(systemName: stage.symbol).foregroundStyle(stage.color)
-                        Text(stage.label)
+                        HStack(spacing: 6) {
+                            Image(systemName: stage.symbol).foregroundStyle(stage.color)
+                            Text(stage.label)
+                        }
                     }
                     Spacer(minLength: 0)
                     if let updated = deliverable.updatedAt {

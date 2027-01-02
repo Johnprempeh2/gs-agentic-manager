@@ -97,19 +97,23 @@ struct ReviewView: View {
             Text(model.title)
                 .font(GS.font(size: 22, .bold, relativeTo: .title2))
                 .foregroundStyle(GS.foreground)
-            HStack(spacing: 8) {
+            GSWrap(spacing: 8, lineSpacing: 4) {
                 if let agent = model.agentName {
-                    Avatar(name: agent, who: model.agentId, size: 24)
-                    Text(agent)
+                    HStack(spacing: 8) {
+                        Avatar(name: agent, who: model.agentId, size: 24)
+                        Text(agent)
+                    }
                 }
                 if let version = model.versionLabel {
                     Text(version)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 2)
                         .background(Capsule().fill(GS.limeWash))
+                        // As high as the picture, so the line reads level.
+                        .frame(minHeight: 24)
                 }
                 if let kind = model.deliverable?.kind {
-                    Text(WSDeliverable.kindLabel(kind))
+                    Text(WSDeliverable.kindLabel(kind)).frame(minHeight: 24)
                 }
             }
             .font(GS.font(.caption, .medium))

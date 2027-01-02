@@ -94,7 +94,9 @@ import Testing
         #expect(model.visible.map(\.id) == ["3", "1"])
         let late = try #require(model.row(id: "3"))
         await model.change(.due("2027-01-15"), for: [late])
-        #expect(model.visible.map(\.id) == ["1", "3"] && model.lastMove?.change.label.hasPrefix("Now due 15 Jan") == true)
+        // The day is written in the phone's own order: "Jan 15" in the US, which is how GitHub's simulator is set.
+        let day = try #require(WSDay.label("2027-01-15"))
+        #expect(model.visible.map(\.id) == ["1", "3"] && model.lastMove?.change.label == "Now due \(day)")
         await model.undoMove()
         #expect(model.visible.map(\.id) == ["3", "1"] && model.row(id: "3")?.task.dueDate == "2026-12-30")
         await model.change(.due(nil), for: [late])

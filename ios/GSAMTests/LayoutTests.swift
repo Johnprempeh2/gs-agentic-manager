@@ -18,6 +18,20 @@ import Testing
         GSPicker("Show", selection: box.binding, options: [.init(.one, "One"), .init(.two, "Two", count: 3), .init(.three, "Three")])
     }
 
+    /// Catch me up at the largest text size: never more than its share of the chat. A short one stays as tall as its words.
+    @Test func catchMeUpLeavesRoomForTheChat() {
+        func height(_ items: Int, _ size: DynamicTypeSize) -> CGFloat {
+            // All different: the card leaves out what it has said already.
+            let said = ["The deck stays at ten slides.", "Lunch is booked for forty people.", "Priya opens the workshop at noon.", "Nobody has tested the projector yet.", "A survey goes out on Friday."]
+            let summary = ChatSummary(decided: Array(said.prefix(items)))
+            let card = GSMaxHeight(limit: 420) { ChatCatchUpCard(phase: .ready(summary), onDismiss: {}) }.dynamicTypeSize(size)
+            return UIHostingController(rootView: card).sizeThatFits(in: CGSize(width: 402, height: 874)).height
+        }
+        #expect(height(5, .accessibility5) == 420)
+        #expect(height(1, .large) < 200)
+        #expect(height(2, .large) > height(1, .large))
+    }
+
     @Test func pickerSelectsTheTappedSegment() {
         let box = Box(Segment.one)
         let picker = picker(box)

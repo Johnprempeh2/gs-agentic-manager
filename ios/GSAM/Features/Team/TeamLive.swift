@@ -437,8 +437,11 @@ enum TeamLive {
     /// How far in a pinch may go: 4× the fitted map, and always far enough for names.
     static func maxZoom(fit: CGFloat) -> CGFloat { max(4, 1.6 / max(fit, 0.01)) }
 
-    /// A crew's badge in the overview, on screen: its name and counts.
-    static func badgeSize(_ crew: Crew) -> CGSize { CGSize(width: max(CGFloat(crew.title.count) * 8, 104) + 28, height: 46) }
+    /// A crew's badge in the overview, on screen: its name and counts. It grows with the text, as `spacing` does, up to the largest it is drawn at.
+    static func badgeSize(_ crew: Crew, spacing: CGFloat = 104) -> CGSize {
+        let text = min(max(spacing / 104, 1), 1.5)
+        return CGSize(width: max(CGFloat(crew.title.count) * 8, 104) * text + 28, height: 31 * text + 15)
+    }
 
     /// Where an agent's gem can be, with its ring and its raised hand. The name and the
     /// task hang below it, so it is drawn above its point, higher with a task than without.
@@ -463,7 +466,7 @@ enum TeamLive {
         var placed: [CGRect] = []
         var spots: [Crew: CGPoint] = [:]
         for cluster in layout.clusters {
-            let size = badgeSize(cluster.crew)
+            let size = badgeSize(cluster.crew, spacing: spacing)
             let own = cluster.members.compactMap { layout.points[$0] }.map(drawn)
             let start = CGPoint(x: cluster.label.x * scale, y: cluster.label.y * scale)
             func rect(_ p: CGPoint) -> CGRect { CGRect(x: p.x - size.width / 2, y: p.y - size.height / 2, width: size.width, height: size.height) }

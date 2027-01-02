@@ -95,6 +95,19 @@ struct GSAdaptiveStack<Content: View>: View {
     }
 }
 
+/// Its content at its own height, up to a limit.
+struct GSMaxHeight: Layout {
+    let limit: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: limit)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
 /// Chips in a row that go on to the next line when they do not fit, each kept whole.
 struct GSWrap: Layout {
     var spacing: CGFloat = 8
