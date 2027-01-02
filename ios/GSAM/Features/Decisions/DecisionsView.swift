@@ -501,7 +501,7 @@ struct DecisionsView: View {
 }
 
 /// Lets cards in a ScrollView take swipe actions (iOS 27 and later).
-private struct SwipeContainer: ViewModifier {
+struct SwipeContainer: ViewModifier {
     /// Fixed brand shades so white swipe labels stay readable in dark mode too.
     static let emerald = Color(red: 0x1B / 255, green: 0x50 / 255, blue: 0x39 / 255)
     static let slate = Color(red: 0x4F / 255, green: 0x57 / 255, blue: 0x50 / 255)

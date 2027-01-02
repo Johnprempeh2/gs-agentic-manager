@@ -429,7 +429,7 @@ struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
     var assigneeAgentId: String?
     var assigneeUserId: String?
     /// Set while an agent is working on it right now.
-    let executionRunId: String?
+    var executionRunId: String?
     let updatedAt: Date
     var lastActivityAt: Date?
     var isUnreadForMe: Bool?

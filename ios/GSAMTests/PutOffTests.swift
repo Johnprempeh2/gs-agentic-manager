@@ -38,6 +38,10 @@ import Testing
         #expect(PutOff.tomorrow.day(from: evening, calendar: calendar) == (try Date("2027-03-28T08:00:00Z", strategy: .iso8601)))
         #expect(PutOff.inAWeek.day(from: evening, calendar: calendar) == (try Date("2027-04-03T08:00:00Z", strategy: .iso8601)))
         #expect(PutOff.untilBack.day(from: evening, calendar: calendar) == nil)
+        // Any other day is from tomorrow, and the server takes the last one too.
+        let days = PutOff.days(from: evening, calendar: calendar)
+        #expect(calendar.isDate(days.lowerBound, inSameDayAs: try Date("2027-03-28T12:00:00Z", strategy: .iso8601)))
+        #expect(days.upperBound.timeIntervalSince(evening) < 5 * 366 * 24 * 60 * 60)
     }
 
     @Test func theDayGoesWithTheRequest() async throws {
@@ -90,6 +94,10 @@ import Testing
         #expect(try await client.decisionsFeed(companyId: "harbour").cards.count == 2)
         let paused = try #require(try await client.putOffTasks(companyId: "harbour").first)
         #expect(paused.id == "t42" && paused.status == "backlog" && paused.tabledUntil == PutOff.tomorrow.day())
+
+        // Paused again, it only changes the day.
+        #expect(try await client.putOff(taskId: "t42", until: PutOff.inAWeek.day()).tabledUntil == PutOff.inAWeek.day())
+        #expect(try await client.putOff(taskId: "t42", until: nil).tabledUntil == nil)
 
         #expect(try await client.bringBack(taskId: "t42").status == before)
         #expect(try await client.putOffTasks(companyId: "harbour").isEmpty)
