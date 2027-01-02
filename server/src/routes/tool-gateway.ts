@@ -132,6 +132,21 @@ function isCallScopedFailure(err: ToolGatewayHttpError) {
   return err.status === 404 || err.status >= 500;
 }
 
+async function discoveryRequest<T>(req: Request, res: Response, work: (signal: AbortSignal) => Promise<T>) {
+  const controller = new AbortController();
+  const aborted = () => controller.abort();
+  const closed = () => { if (!res.writableEnded) controller.abort(); };
+  req.once("aborted", aborted);
+  res.once("close", closed);
+  if (req.aborted || res.destroyed) controller.abort();
+  try {
+    return await work(controller.signal);
+  } finally {
+    req.removeListener("aborted", aborted);
+    res.removeListener("close", closed);
+  }
+}
+
 async function handleMcpGatewayProtocol(
   req: Request,
   res: Response,
@@ -184,11 +199,12 @@ async function handleMcpGatewayProtocol(
       return;
     }
     if (body.method === "tools/list") {
-      const { tools, allowedActions } = await toolGateway.discoverNamedGatewayTools({
+      const { tools, allowedActions } = await discoveryRequest(req, res, (signal) => toolGateway.discoverNamedGatewayTools({
         ...locator,
         bearerToken: token,
         callerHeaders: headers,
-      });
+        signal,
+      }));
       res.json({
         jsonrpc: "2.0",
         id,
@@ -276,6 +292,7 @@ async function handleMcpGatewayProtocol(
     // the client its session is gone.
     sendMcpMethodNotFound(res, id);
   } catch (err) {
+    if (res.destroyed) return;
     if (err instanceof ToolGatewayHttpError) {
       const id = (req.body as { id?: unknown } | undefined)?.id ?? null;
       // Provider tool failures are MCP tool results, not successful calls or
@@ -394,6 +411,7 @@ function outcomeCondition(outcome: string) {
 }
 
 function sendGatewayError(res: import("express").Response, err: unknown) {
+  if (res.destroyed) return;
   if (err instanceof ToolGatewayHttpError) {
     res.status(err.status).json({
       error: err.message,
@@ -641,7 +659,7 @@ export function toolGatewayRoutes(db: Db, toolGateway: ToolGatewayService) {
         res.status(401).json({ error: "Tool gateway session token is required" });
         return;
       }
-      const tools = await toolGateway.listToolsForSession(token);
+      const tools = await discoveryRequest(req, res, (signal) => toolGateway.listToolsForSession(token, { signal }));
       res.json(tools);
     } catch (err) {
       sendGatewayError(res, err);
