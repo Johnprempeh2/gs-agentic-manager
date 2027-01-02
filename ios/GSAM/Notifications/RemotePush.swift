@@ -89,6 +89,46 @@ enum RemotePush {
         return (try? await client.postComment(issueId: issueId, body: body, clientRequestId: requestId)) != nil
     }
 
+    // MARK: Try again from the notification
+
+    /// The server's alert for one agent that stopped (`agentId` and `agentName` in the payload).
+    static let stuckCategoryId = "GSAM_AGENT_STUCK"
+    static let retryAction = "TRY_AGAIN"
+
+    static func stuckCategory() -> UNNotificationCategory {
+        let retry = UNNotificationAction(identifier: retryAction, title: "Try again", options: [.authenticationRequired])
+        let open = UNNotificationAction(identifier: "OPEN", title: "Open", options: [.foreground])
+        return UNNotificationCategory(identifier: stuckCategoryId, actions: [retry, open], intentIdentifiers: [], options: [])
+    }
+
+    /// Starts the agent's failed work again, as "Try again" on its page does, and says how that went.
+    /// An agent that is no longer stuck is left alone: the alert can be hours old.
+    @MainActor
+    static func retry(_ info: PushInfo, client: GSAMClient? = try? SiriCommands.live().client) async -> UNMutableNotificationContent {
+        let background = UIApplication.shared.beginBackgroundTask(withName: "retry")
+        defer { UIApplication.shared.endBackgroundTask(background) }
+        let note = UNMutableNotificationContent()
+        // A tap opens the agent, as the alert itself does.
+        note.userInfo = ["url": info.url ?? "", "companyId": info.companyId]
+        let name = info.agentName.isEmpty ? "Your agent" : info.agentName
+        do {
+            guard let client, !info.agentId.isEmpty else { throw GSAMError.signedOut }
+            let last = try await client.agentRuns(companyId: info.companyId, agentId: info.agentId, limit: 1).first
+            guard let last, last.failed else {
+                note.title = "\(name) is not stuck any more"
+                note.body = "Nothing was started. Tap to see what it is doing."
+                return note
+            }
+            try await client.retryRun(last.id, agentId: info.agentId)
+            note.title = "\(name) is trying again"
+            note.body = "Tap to see how it goes."
+        } catch {
+            note.title = "\(name) did not start again"
+            note.body = settingsReason(error)
+        }
+        return note
+    }
+
     /// Where a push's web link opens in the app, as any link in GSAM does.
     /// Today when the app has no screen for it.
     static func deepLink(forWebPath path: String) -> URL {
@@ -105,12 +145,16 @@ struct PushInfo: Equatable {
     var companyId = ""
     var cardId = ""
     var issueId = ""
+    var agentId = ""
+    var agentName = ""
 
     init(_ info: [AnyHashable: Any]) {
         url = info["url"] as? String
         companyId = info["companyId"] as? String ?? ""
         cardId = info["cardId"] as? String ?? ""
         issueId = info["issueId"] as? String ?? ""
+        agentId = info["agentId"] as? String ?? ""
+        agentName = info["agentName"] as? String ?? ""
     }
 }
 

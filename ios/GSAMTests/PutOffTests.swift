@@ -38,6 +38,10 @@ import Testing
         #expect(PutOff.tomorrow.day(from: evening, calendar: calendar) == (try Date("2027-03-28T08:00:00Z", strategy: .iso8601)))
         #expect(PutOff.inAWeek.day(from: evening, calendar: calendar) == (try Date("2027-04-03T08:00:00Z", strategy: .iso8601)))
         #expect(PutOff.untilBack.day(from: evening, calendar: calendar) == nil)
+        // Any other day is from tomorrow, and the server takes the last one too.
+        let days = PutOff.days(from: evening, calendar: calendar)
+        #expect(calendar.isDate(days.lowerBound, inSameDayAs: try Date("2027-03-28T12:00:00Z", strategy: .iso8601)))
+        #expect(days.upperBound.timeIntervalSince(evening) < 5 * 366 * 24 * 60 * 60)
     }
 
     @Test func theDayGoesWithTheRequest() async throws {
@@ -61,6 +65,7 @@ import Testing
         transport.on("GET /api/companies/c1/tabled-issues",
                      .init(body: "[\(Self.paused(until: #""2027-01-06T09:00:00.000Z""#))]"), .init(error: URLError(.notConnectedToInternet)))
         transport.on("POST /api/issues/i1/bring-back", .init(status: 500, body: "{}"), .init(status: 409, body: #"{"error":"Issue is not tabled"}"#))
+        transport.on("GET /api/issues/i1", json: TaskBoardTests.task("i1", status: "todo", at: "2026-12-15T10:00:00.000Z"))
         let model = DecisionsModel(session: session)
         await model.loadPutOff()
         // One failed read keeps what is there.
@@ -90,6 +95,10 @@ import Testing
         #expect(try await client.decisionsFeed(companyId: "harbour").cards.count == 2)
         let paused = try #require(try await client.putOffTasks(companyId: "harbour").first)
         #expect(paused.id == "t42" && paused.status == "backlog" && paused.tabledUntil == PutOff.tomorrow.day())
+
+        // Paused again, it only changes the day.
+        #expect(try await client.putOff(taskId: "t42", until: PutOff.inAWeek.day()).tabledUntil == PutOff.inAWeek.day())
+        #expect(try await client.putOff(taskId: "t42", until: nil).tabledUntil == nil)
 
         #expect(try await client.bringBack(taskId: "t42").status == before)
         #expect(try await client.putOffTasks(companyId: "harbour").isEmpty)

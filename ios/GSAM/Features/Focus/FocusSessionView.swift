@@ -245,7 +245,7 @@ private struct SessionWorkSheet: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(GS.background)
-            .refreshable { await model.refreshWork() }
+            .gsRefreshable { await model.refreshWork() }
             .navigationTitle(model.progress.map { "Tasks · \($0.count)" } ?? "Tasks")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

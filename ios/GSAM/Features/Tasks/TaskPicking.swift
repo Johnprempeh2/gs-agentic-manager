@@ -16,7 +16,7 @@ struct TaskPickRow: View {
                     .accessibilityHidden(true)
                 label
             }
-            .contentShape(Rectangle())
+            .wsCard()
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isPicked ? .isSelected : [])
@@ -57,6 +57,10 @@ struct TaskPickBar: View {
                 menu("Status", symbol: "circle.lefthalf.filled") {
                     ForEach(TaskItem.statusOrder, id: \.self) { status in
                         Button(TaskItem.statusLabel(status), systemImage: TaskItem.statusSymbol(status)) { change(.status(status)) }
+                    }
+                    if rows.allSatisfy(\.task.isPaused) { Button("Bring back", systemImage: "play.circle") { change(.bringBack) } }
+                    Menu("Pause", systemImage: "pause.circle") {
+                        ForEach(PutOff.allCases) { choice in Button(choice.title) { change(.pause(until: choice.day())) } }
                     }
                 }
                 menu("Assign", symbol: "person.crop.circle") {

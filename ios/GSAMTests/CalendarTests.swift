@@ -62,6 +62,12 @@ import Testing
 
     // MARK: Layers
 
+    @Test func aLongWordBreaksWithAHyphen() {
+        let british = Locale(identifier: "en_GB"), title = EventBlock.hyphenated("Northwind pricing", locale: british)
+        #expect(title.contains("\u{AD}") && title.replacing("\u{AD}", with: "") == "Northwind pricing")
+        #expect(EventBlock.hyphenated("Team standup", locale: british) == "Team standup" && EventBlock.hyphenated("", locale: british).isEmpty)
+    }
+
     @Test func mergesPhoneEventsAndGSAMItemsAllDayFirst() {
         let gsam = CalendarLayers.entries([
             (company, GSAMCalendarItem(kind: "task", id: "t1", date: "2026-12-18", title: "Invoices", identifier: "GRE-1", status: "todo")),
