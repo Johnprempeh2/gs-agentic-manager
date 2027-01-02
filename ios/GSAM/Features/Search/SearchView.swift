@@ -224,7 +224,7 @@ struct SearchView: View {
                             Text(recent)
                                 .font(GS.font(.body, .medium))
                                 .foregroundStyle(GS.foreground)
-                                .lineLimit(1)
+                                .gsLineLimit(1)
                             Spacer(minLength: 0)
                             Image(systemName: "arrow.up.left")
                                 .font(.footnote.weight(.semibold))
@@ -408,11 +408,13 @@ struct SearchHitRow: View {
     let hit: SearchHit
     let query: String
     var showsCompany = false
-    @ScaledMetric(relativeTo: .body) private var icon: CGFloat = 36
+    @ScaledMetric(relativeTo: .body) private var scaled: CGFloat = 36
+    private var icon: CGFloat { min(scaled, 56) }
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 12) {
+        // At the largest text sizes the picture stands above the words, which broke in the middle beside it.
+        GSAdaptiveStack(spacing: 12) {
             leading
             VStack(alignment: .leading, spacing: 3) {
                 Text(Self.highlighted(hit.title, query: query, bold: GS.font(size: 15, .bold, relativeTo: .subheadline)))
@@ -427,15 +429,17 @@ struct SearchHitRow: View {
                         .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                 }
             }
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(GS.mutedForeground.opacity(0.6))
-                .accessibilityHidden(true)
+            if !typeSize.isAccessibilitySize {
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(GS.mutedForeground.opacity(0.6))
+                    .accessibilityHidden(true)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .frame(minHeight: 56)
+        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel([hit.kind == .other || hit.kind == .page ? nil : hit.kind == .intelligence ? hit.kind.title : String(hit.kind.title.dropLast()), hit.title, hit.project.map { "in \($0.name)" }, detail]

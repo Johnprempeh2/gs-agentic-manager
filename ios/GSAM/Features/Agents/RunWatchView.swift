@@ -203,6 +203,7 @@ private struct RunWatchHeader: View {
     let row: AgentRow
     let run: WatchedRun?
     let task: TaskRow?
+    @Environment(\.dynamicTypeSize.isAccessibilitySize) private var large
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -234,7 +235,7 @@ private struct RunWatchHeader: View {
             }
             if let task {
                 NavigationLink(value: task) {
-                    HStack(spacing: 10) {
+                    GSAdaptiveStack(spacing: 10) {
                         Image(systemName: "square.stack.3d.up.fill")
                             .font(.footnote.weight(.bold))
                             .foregroundStyle(GS.primary)
@@ -248,16 +249,19 @@ private struct RunWatchHeader: View {
                             Text(task.task.title)
                                 .font(GS.font(.subheadline, .semibold))
                                 .foregroundStyle(GS.foreground)
-                                .lineLimit(2)
+                                .gsLineLimit(2)
                                 .multilineTextAlignment(.leading)
                         }
-                        Spacer(minLength: 4)
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(GS.mutedForeground)
-                            .accessibilityHidden(true)
+                        if !large {
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(GS.mutedForeground)
+                                .accessibilityHidden(true)
+                        }
                     }
                     .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(GS.muted.opacity(0.55)))
                     .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
@@ -451,7 +455,7 @@ private struct StatusRow: View {
     let at: Date
 
     var body: some View {
-        HStack(spacing: 8) {
+        GSAdaptiveStack(vertical: .center, spacing: 8) {
             Text(text)
                 .font(GS.font(.caption, .semibold))
                 .foregroundStyle(GS.mutedForeground)

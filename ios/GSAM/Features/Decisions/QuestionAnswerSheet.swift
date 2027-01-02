@@ -629,7 +629,7 @@ struct AnswerContextLabel: View {
         let title = task?.title ?? decision.card.title
         let label = HStack(spacing: 6) {
             Image(systemName: "checklist").font(.caption.weight(.semibold)).foregroundStyle(GS.mutedForeground)
-            Text(title).font(GS.font(.footnote, .medium)).foregroundStyle(GS.mutedForeground).lineLimit(1)
+            Text(title).font(GS.font(.footnote, .medium)).foregroundStyle(GS.mutedForeground).multilineTextAlignment(.leading).gsLineLimit(1)
             if task != nil, canOpen {
                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(GS.mutedForeground)
             }

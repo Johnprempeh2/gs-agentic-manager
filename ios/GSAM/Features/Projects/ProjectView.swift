@@ -354,7 +354,7 @@ struct ProjectView: View {
     /// Name, health and progress; the rest lives further down.
     private var header: some View {
         let progress = model.progress
-        return HStack(alignment: .center, spacing: 12) {
+        return GSAdaptiveStack(spacing: 12) {
             ProjectTile(project: project, size: 40)
             VStack(alignment: .leading, spacing: 6) {
                 // The health pill goes under the name at the largest sizes, so the name never breaks mid-word.

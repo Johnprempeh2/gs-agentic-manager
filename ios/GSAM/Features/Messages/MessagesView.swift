@@ -203,8 +203,12 @@ struct MessagesView: View {
         }
     }
 
+    @ViewBuilder
     private var newMessageButton: some View {
-        GSNewButton("New message") { showingNewMessage = true }.disabled(model.agents.isEmpty)
+        // With nothing loaded there is nobody to write to, and it hid "Try again".
+        if case .failed = model.state {} else {
+            GSNewButton("New message") { showingNewMessage = true }.disabled(model.agents.isEmpty)
+        }
     }
 }
 
