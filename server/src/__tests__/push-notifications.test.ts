@@ -571,6 +571,15 @@ describe("decision push message", () => {
     expect(decisionPushMessage([numbered, card("task:b", "Two")], 2, "GRE").body).toBe("Fix the header and 1 more");
   });
 
+  it("says what is asked when the card's heading does not", () => {
+    const ask = (decision: string) =>
+      decisionPushMessage([{ ...card("task:a", "GRE-12 Fix the header"), task: { identifier: "GRE-12" }, decision } as DecisionCard], 1, "GRE");
+    expect(ask("May Cairn **publish** the site?")).toMatchObject({ title: "Fix the header", body: "May Cairn publish the site?", cardId: "task:a" });
+    expect(ask("Approve or reject: GRE-12 Fix the header.")).toMatchObject({ title: "Fix the header", body: "Approve or reject: Fix the header." });
+    expect(ask("GRE-12 Fix the header")).toMatchObject({ title: "A decision needs you", body: "Fix the header" });
+    expect(ask("Why? ".repeat(100)).body.length).toBeLessThanOrEqual(240);
+  });
+
   it("summarises several decisions that arrive together", () => {
     expect(decisionPushMessage([card("task:a", "One"), card("task:b", "Two"), card("task:c", "Three")], 5, "GRE")).toEqual({
       title: "3 decisions need you",
