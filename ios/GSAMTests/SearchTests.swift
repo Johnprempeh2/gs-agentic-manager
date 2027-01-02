@@ -102,7 +102,7 @@ import Testing
         transport.on("GET /api/companies/", json: #"{"error":"Search rate limit exceeded"}"#, status: 429)
         let model = SearchModel(session: session)
         await model.search("deck")
-        #expect(model.status == .failed("GSAM said: Search rate limit exceeded"))
+        #expect(model.status == .failed("That was too much at once. Wait a minute, then try again."))
     }
 
     @Test func signedOutEndsTheSession() async {

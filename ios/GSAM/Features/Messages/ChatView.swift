@@ -314,7 +314,7 @@ struct ChatView: View {
         if let actions {
             ForEach(actions.cards(after: after, before: before)) { decision in
                 ChatDecisionCardView(decision: decision, model: actions)
-                    .padding(.top, 12)
+                    .padding(.top, 20)
             }
         }
     }
@@ -329,7 +329,7 @@ struct ChatView: View {
             ChatLinkCardView(link: chatLink) { link = chatLink.target }
                 .frame(maxWidth: ChatLayout.bubbleMaxWidth(in: width), alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 4)
+                .padding(.top, 8)
         }
     }
 
@@ -348,8 +348,8 @@ struct ChatView: View {
                 .padding(.vertical, 4)
                 .background(Capsule().fill(GS.card))
                 .overlay(Capsule().strokeBorder(GS.border))
-                .padding(.top, index == 0 ? 8 : 16)
-                .padding(.bottom, 8)
+                .padding(.top, index == 0 ? 8 : 24)
+                .padding(.bottom, 12)
                 .accessibilityAddTraits(.isHeader)
         }
         let startsRun = ChatRun.starts(message, after: previous)
@@ -1087,10 +1087,10 @@ enum ChatLayout {
         return min((width - sideMargin * 2) * 0.8, 520)
     }
 
-    /// As in WhatsApp: a new speaker gets clear space, one speaker's
-    /// bubbles sit tight. The day pill already spaces a day's first message.
+    /// Every message stands clear of the one before, by more than two paragraphs inside one do,
+    /// and a new speaker by more again. The day pill already spaces a day's first message.
     static func gapAbove(startsRun: Bool, startsDay: Bool) -> CGFloat {
-        startsDay ? 0 : startsRun ? 12 : 3
+        startsDay ? 0 : startsRun ? 22 : 12
     }
 
     /// A reply folds to its first `foldedLines` lines with "Read more" once

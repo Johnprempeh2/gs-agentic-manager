@@ -75,16 +75,14 @@ enum GSAMError: Error, Equatable, LocalizedError {
         case .forbidden:
             "Your role does not allow this. Ask an owner or admin."
         case let .server(status, message):
-            message.map { "GSAM said: \($0)" }
-                ?? (Self.away.contains(status) ? "GSAM is not answering. It may be starting again after an update. Try again in a minute."
-                    : "GSAM answered with an error (\(status)). Try again.")
+            ServerWords.say(message, status: status)
         case .unreadableResponse:
-            "GSAM sent an answer the app cannot read. Update the app or the server."
+            ServerWords.unreadable
         }
     }
 
     /// What stands in front of a server that is down or starting answers for it.
-    static let away: Set<Int> = [502, 503, 504]
+    static let away = ServerWords.away
 
     /// GSAM itself did not answer: no connection, or the server is away. Worth trying again as it is.
     var isNoAnswer: Bool {

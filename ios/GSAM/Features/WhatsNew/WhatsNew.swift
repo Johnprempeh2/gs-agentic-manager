@@ -58,6 +58,8 @@ enum WhatsNew {
     /// The best of each build, in a line; the update log has everything. A test
     /// fails once this falls ten builds behind.
     static let all: [Entry] = [
+        Entry(build: 284, symbol: "bubble.left.and.text.bubble.right", title: "More room in your chats",
+              detail: "Messages no longer sit on top of each other, so a long chat is easier to read.", link: .link(.messages)),
         Entry(build: 283, symbol: "questionmark.bubble", title: "The question, wherever you decide",
               detail: "Desk, Today, the medium widgets and Siri now say what you are asked before you say yes.", link: .link(.today)),
         Entry(build: 281, symbol: "text.badge.checkmark", title: "Updates that read like sentences",
