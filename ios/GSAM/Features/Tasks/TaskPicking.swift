@@ -16,7 +16,7 @@ struct TaskPickRow: View {
                     .accessibilityHidden(true)
                 label
             }
-            .contentShape(Rectangle())
+            .wsCard()
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isPicked ? .isSelected : [])

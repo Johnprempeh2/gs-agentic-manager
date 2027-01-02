@@ -12,12 +12,13 @@ struct CreateSheet<Fields: View>: View {
     /// Something was typed: leaving asks first.
     let unsaved: Bool
     var action = "Create"
+    var scrolls = true
     let onCreate: () async -> Void
     @ViewBuilder let fields: () -> Fields
 
     var body: some View {
         NavigationStack {
-            SettingsScroll {
+            SettingsScroll(scrolls: scrolls) {
                 fields()
                 if let failure {
                     SettingsSection {

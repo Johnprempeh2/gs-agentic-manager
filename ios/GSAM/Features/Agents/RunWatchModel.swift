@@ -523,13 +523,17 @@ extension RunItem.Kind {
 struct FollowState: Equatable {
     private(set) var following = true
     private(set) var unseen = 0
+    /// A step was opened at the bottom and has not grown past it yet.
+    private var opening = false
     /// How near the bottom counts as "at the bottom".
     static let slack: CGFloat = 60
 
     /// The scroll position changed. Only the person's own scrolling pauses;
     /// new rows growing the content must not.
     mutating func scrolled(distanceFromBottom: CGFloat, byUser: Bool) {
+        if byUser || distanceFromBottom > Self.slack { opening = false }
         if distanceFromBottom <= Self.slack {
+            guard !opening else { return }
             following = true
             unseen = 0
         } else if byUser {
@@ -548,6 +552,13 @@ struct FollowState: Equatable {
     mutating func jumpToLatest() {
         following = true
         unseen = 0
+        opening = false
+    }
+
+    /// Someone opened a step to read it: new ones must not push it away.
+    mutating func openedStep() {
+        following = false
+        opening = true
     }
 }
 
