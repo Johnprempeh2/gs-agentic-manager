@@ -9,6 +9,8 @@ enum GemArt {
     private static func planes(_ look: GemLook) -> [UInt8]? { planes(map(look), "gem", count: 4) }
     /// A solid stone has a map of its own: what metal and glass mirror, the light on its surface, gloss, and shape.
     static func map(_ look: GemLook) -> String { look.shape.rawValue + (look.style.isSolid ? "-solid" : "") }
+    /// A cut stone is lit by both: the light inside it from its own map, and the light on its outside from the solid one.
+    static func outside(_ look: GemLook) -> String? { look.style.isSolid ? nil : look.shape.rawValue + "-solid" }
 
     static func planes(_ name: String, _ kind: String, count: Int) -> [UInt8]? {
         guard let url = Bundle.main.url(forResource: name, withExtension: kind), let packed = try? Data(contentsOf: url),
@@ -19,7 +21,8 @@ enum GemArt {
     /// `blinks`: with its eyes shut, for a moment.
     static func image(_ look: GemLook, side: Int, blinks: Bool = false) -> UIImage? {
         guard let colours = GemLook.colours(look.palette), let planes = planes(look),
-              let stone = stone(look, a: colours.a, b: colours.b, planes: planes, full: full, half: side <= full / 2) else { return nil }
+              let stone = stone(look, a: colours.a, b: colours.b, planes: planes, outside: outside(look).flatMap { Self.planes($0, "gem", count: 4) },
+                                full: full, half: side <= full / 2) else { return nil }
         let bright = luminance(colours.a) >= luminance(colours.b) ? colours.a : colours.b
         let worn = look.wears.flatMap { Self.planes("wear-\($0)", "hat", count: 5) }.flatMap { Self.worn(look, planes: $0, full: full) }
         return draw(side) { canvas in
@@ -114,7 +117,7 @@ enum GemArt {
     // MARK: Stone
 
     /// `turned` is how far the stone has turned, in radians.
-    static func stone(_ look: GemLook, a: SIMD3<Float>, b: SIMD3<Float>, planes source: [UInt8], full: Int, half: Bool, turned: Float = 0) -> CGImage? {
+    static func stone(_ look: GemLook, a: SIMD3<Float>, b: SIMD3<Float>, planes source: [UInt8], outside: [UInt8]? = nil, full: Int, half: Bool, turned: Float = 0) -> CGImage? {
         let step = half ? 2 : 1, side = full / step, plane = full * full
         let white = SIMD3<Float>(repeating: 1), obsidian = look.style == .obsidian
         let bright = luminance(a) >= luminance(b) ? a : b
@@ -138,25 +141,26 @@ enum GemArt {
             // Black, whatever its colours: the brighter one glows in its edges.
             if obsidian { return (saturate(bright * 0.6, 1.25), saturate(bright, 1.15), simd_min(bright * 0.5 + SIMD3(repeating: 0.5), white)) }
             if look.style == .marble { return (.zero, saturate(colour * 0.85, 1.25), white) }
-            if [.opal, .agate, .galaxy].contains(look.style) { return (.zero, colour, white) }
+            if look.style == .galaxy { return (saturate(bright, 1.2), colour, simd_min(bright * 0.5 + SIMD3(repeating: 0.5), white)) }
+            if [.opal, .agate].contains(look.style) { return (.zero, colour, white) }
             return (saturate(colour * 0.26, 1.35), saturate(colour, 1.12), simd_min(colour * 0.35 + SIMD3(repeating: 0.68), white))
         }
         let slide: Float = 0.19 * sin(turned), narrow = cos(turned)
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
-        source.withUnsafeBufferPointer { source in
+        source.withUnsafeBufferPointer { source in (outside ?? []).withUnsafeBufferPointer { outside in
             var lean = 0, count = 0
             for i in stride(from: 0, to: plane, by: 7) where source[3 * plane + i] > 200 { lean += Int(source[plane + i]); count += 1 }
             let middle = Float(lean) / Float(max(count, 1)) / 255
-            func value(_ channel: Int, _ x: Int, _ y: Int) -> Int {
+            func value(_ source: UnsafeBufferPointer<UInt8>, _ channel: Int, _ x: Int, _ y: Int) -> Int {
                 let i = channel * plane + y * step * full + x * step
                 return half ? (Int(source[i]) + Int(source[i + 1]) + Int(source[i + full]) + Int(source[i + full + 1])) / 4 : Int(source[i])
             }
             pixels.withUnsafeMutableBufferPointer { out in
                 for y in 0..<side {
                     for x in 0..<side {
-                        let alpha = value(3, x, y)
+                        let alpha = value(source, 3, x, y)
                         guard alpha > 0 else { continue }
-                        let light = value(0, x, y), turn = Float(value(1, x, y)) / 255, top = metal ? 0 : Float(value(2, x, y)) / 255 * 0.85
+                        let light = value(source, 0, x, y), turn = Float(value(source, 1, x, y)) / 255, top = metal ? 0 : Float(value(source, 2, x, y)) / 255 * 0.85
                         let u = Float(x) / Float(side), v = Float(y) / Float(side)
                         let across = ((u - 0.27) * 0.6 + v - 0.17) / 0.976
                         let mix = blend[Int(min(1, max(0, across * 0.92 + (solid ? 0 : turn - middle) * 0.7 + 0.04)) * 255)]
@@ -164,7 +168,7 @@ enum GemArt {
                         let on = 0.5 + (u - 0.5 - slide) / narrow
                         let i = (y * side + x) * 4
                         if glass {
-                            let gloss = Float(value(2, x, y)) / 255
+                            let gloss = Float(value(source, 2, x, y)) / 255
                             let seen = Self.glass(mix, mirror: Float(light) / 255, face: turn, gloss: gloss, across: across, middle: Self.middle(on, v)) * Float(alpha)
                             for part in 0..<4 { out[i + part] = UInt8(min(255, max(0, seen[part]))) }
                             continue
@@ -174,12 +178,15 @@ enum GemArt {
                         case .candy: colour = candy(mix, mirror: Float(light) / 255, face: turn, across: across)
                         case .marble: colour = marble(mix.lit, face: turn, on, v)
                         case .agate: colour = agate(mix.lit, face: turn, on, v)
-                        case .galaxy: colour = galaxy(mix.lit, light: Float(light) / 255, lean: turn - middle, on, v)
+                        case .galaxy: colour = galaxy(mix, mirror: Float(light) / 255, face: turn, across: across, on: on, u, v)
                         case .opal: colour = opal(mix.lit, mirror: Float(light) / 255, face: turn, across: across, turned: turned, on, v)
                         case .obsidian: colour = Self.obsidian(mix, mirror: Float(light) / 255, face: turn, across: across)
                         default:
                             colour = mix.deep + (mix.lit - mix.deep) * low[light]
                             colour += (mix.glow - colour) * high[light]
+                            if !outside.isEmpty {
+                                colour = lit(colour, glow: mix.glow, mirror: Float(value(outside, 0, x, y)) / 255, face: Float(value(outside, 1, x, y)) / 255, across: across)
+                            }
                         }
                         colour += (shine - colour) * top
                         let strength = Float(alpha)
@@ -190,7 +197,7 @@ enum GemArt {
                     }
                 }
             }
-        }
+        } }
         return picture(pixels, side: side)
     }
 
@@ -222,6 +229,15 @@ enum GemArt {
         over(white, 0.70 * ease(0.55, 0.98, mirror))
         over(white, gloss)
         return seen
+    }
+
+    /// A cut stone's shape in the light: bright where it faces the lamp, dark where it turns away, light gathered
+    /// at its far side, and the lamps again in its edges.
+    private static func lit(_ stone: SIMD3<Float>, glow: SIMD3<Float>, mirror: Float, face: Float, across: Float) -> SIMD3<Float> {
+        let white = SIMD3<Float>(repeating: 1), light: Float = 0.46 + 0.70 * ease(0.1, 0.85, face)
+        var colour = saturate(simd_min(stone * light, white), 1.16)
+        colour += (glow - colour) * 0.42 * ease(0.62, 1, across) * (1 - 0.5 * face)
+        return colour + (white - colour) * 0.35 * ease(0.8, 1, mirror)
     }
 
     /// A boiled sweet: smooth colour with shadows as strong as itself, light coming through at the far side, and lamps in its polish.
@@ -289,27 +305,36 @@ enum GemArt {
         return shaded(colour, face)
     }
 
-    /// A night sky inside the stone: a bright band of the gem's colours across it, and stars.
-    private static func galaxy(_ own: SIMD3<Float>, light: Float, lean: Float, _ u: Float, _ v: Float) -> SIMD3<Float> {
-        let white = SIMD3<Float>(repeating: 1), half = SIMD3<Float>(repeating: 0.5)
-        let inner: Float = sin(v * 5.3 + 0.8 * sin(u * 9.7 - v * 4.1)), other: Float = sin(u * 11 + v * 8)
-        let swirl: Float = sin(u * 7.1 + 1.9 * inner) + 0.5 * sin(u * 17 - v * 13 + 1.4 * other)
-        let away: Float = abs(0.62 * u + 0.78 * v - 0.70 + 0.05 * swirl)
+    /// A night sky inside a polished stone: a bright band of the gem's colours across it, and stars near and far.
+    /// While the stone turns the band goes with it (`on`), and the stars stay where they are: they are far away.
+    private static func galaxy(_ tint: (deep: SIMD3<Float>, lit: SIMD3<Float>, glow: SIMD3<Float>), mirror: Float, face: Float, across: Float,
+                               on: Float, _ u: Float, _ v: Float) -> SIMD3<Float> {
+        let white = SIMD3<Float>(repeating: 1), light: Float = ease(0.05, 0.85, face)
+        let inner: Float = sin(v * 5.3 + 0.8 * sin(on * 9.7 - v * 4.1)), other: Float = sin(on * 11 + v * 8)
+        let swirl: Float = sin(on * 7.1 + 1.9 * inner) + 0.5 * sin(on * 17 - v * 13 + 1.4 * other)
+        let away: Float = abs(0.62 * on + 0.78 * v - 0.70 + 0.05 * swirl)
         let band: Float = (1 - ease(0, 0.34, away)) * (0.62 + 0.25 * swirl)
-        let colour = saturate(own, 1.4), night = SIMD3<Float>(0.035, 0.035, 0.085)
-        var sky = night + (colour - night) * (min(1, max(0, band)) * 0.85 + 0.08)
-        sky += (colour + (white - colour) * 0.6 - sky) * ease(0.55, 1, band) * 0.55
-        sky *= 0.62 + 0.75 * ease(0, 0.8, light) + lean * 0.5
-        // One star at most in each square of a grid, and none over the face.
-        let across = u * 17, down = v * 17, column = Int(across.rounded(.down)), row = Int(down.rounded(.down))
-        let n = abs(column * column * 131 + column * 977 + row * row * 211 + row * 523 + column * row * 67) % 1009
-        if n % 7 < 4 {
-            let part = Float(n * 71 % 1009) / 1009, size: Float = 0.07 + 0.2 * part * part * part
-            let right: Float = across - Float(column) - 0.12 - 0.76 * Float(n) / 1009
-            let below: Float = down - Float(row) - 0.12 - 0.76 * Float(n * 37 % 1009) / 1009
-            sky += (white - sky) * (1 - ease(size * 0.4, size, hypot(right, below))) * (1 - 0.85 * middle(u, v))
-        }
-        return sky + (simd_mix(colour, white, half) - sky) * ease(0.6, 1, light) * 0.35
+        let colour = saturate(tint.lit, 1.4), night = SIMD3<Float>(0.03, 0.03, 0.085)
+        var sky = night + (colour - night) * (min(1, max(0, band)) * 0.95 + 0.06)
+        sky += (colour + (white - colour) * 0.7 - sky) * ease(0.5, 1, band) * 0.7
+        sky *= 0.5 + 0.62 * light
+        // None over the face.
+        let clear: Float = 1 - 0.85 * middle(on, v)
+        sky += (white - sky) * star(u * 24, v * 24, 5) * 0.55 * clear
+        sky += (white - sky) * star(u * 14, v * 14, 0) * clear
+        sky += (tint.deep - sky) * 0.7 * ease(0.5, 1, across) * (1 - ease(0.1, 0.75, face))
+        return sky + (tint.glow - sky) * 0.55 * ease(0.6, 1, mirror)
+    }
+
+    /// One star at most in each square of a grid: 1 in its middle, 0 outside it.
+    private static func star(_ across: Float, _ down: Float, _ start: Int) -> Float {
+        let column = Int(across.rounded(.down)), row = Int(down.rounded(.down)), c = column + start
+        let n = abs(c * c * 131 + c * 977 + row * row * 211 + row * 523 + c * row * 67) % 1009
+        guard n % 7 < 4 else { return 0 }
+        let part = Float(n * 71 % 1009) / 1009, size: Float = 0.07 + 0.2 * part * part * part
+        let right: Float = across - Float(column) - 0.12 - 0.76 * Float(n) / 1009
+        let below: Float = down - Float(row) - 0.12 - 0.76 * Float(n * 37 % 1009) / 1009
+        return 1 - ease(size * 0.4, size, hypot(right, below))
     }
 
     static func luminance(_ c: SIMD3<Float>) -> Float { 0.3 * c.x + 0.59 * c.y + 0.11 * c.z }

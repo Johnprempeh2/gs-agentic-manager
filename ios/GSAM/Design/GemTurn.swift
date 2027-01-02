@@ -117,10 +117,11 @@ extension GemArt {
 
     static func makeTurned(_ look: GemLook) -> Turned? {
         guard let colours = GemLook.colours(look.palette), let shape = views(map(look), planes: 4) else { return nil }
+        let outside = outside(look).flatMap { views($0, planes: 4) }
         let hats = look.wears.flatMap { views("wear-\($0)", planes: 5) }
         let stones = shape.views.enumerated().compactMap { view, planes -> CGImage? in
             let degrees = Double(view) * Turned.step - Turned.limit
-            guard let stone = Self.stone(look, a: colours.a, b: colours.b, planes: planes, full: shape.side, half: false, turned: Float(degrees * .pi / 180)) else { return nil }
+            guard let stone = Self.stone(look, a: colours.a, b: colours.b, planes: planes, outside: outside?.views[view], full: shape.side, half: false, turned: Float(degrees * .pi / 180)) else { return nil }
             guard let hats, let worn = Self.worn(look, planes: hats.views[view], full: hats.side) else { return stone }
             return dressed(stone, look, worn)
         }

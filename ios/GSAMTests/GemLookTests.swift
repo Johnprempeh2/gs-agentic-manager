@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 import UIKit
 @testable import GSAM
@@ -44,25 +45,30 @@ struct GemLookTests {
     }
 
     /// It is on the picture, inside it, and turns with the stone.
-    @Test func everythingToWearDrawsAndTurns() throws {
-        func pixels(_ image: CGImage) -> [UInt8] {
+    @Test func everythingToWearDrawsAndTurns() async throws {
+        @Sendable func pixels(_ image: CGImage) -> [UInt8] {
             var all = [UInt8](repeating: 0, count: image.width * image.height * 4)
             CGContext(data: &all, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?
                 .draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
             return all
         }
+        let worn = GemLook.Wear.allCases.flatMap { wears in GemLook.Shape.allCases.map { GemLook(palette: "gs-lime", shape: $0, wears: wears) } }
+        let still = await Self.drawn(worn) { GemArt.image($0, side: 96)?.cgImage.map(pixels) }
         var seen: Set<[UInt8]> = []
-        for (index, wears) in GemLook.Wear.allCases.enumerated() {
-            for shape in GemLook.Shape.allCases {
-                let drawn = pixels(try #require(GemArt.image(GemLook(palette: "gs-lime", shape: shape, wears: wears), side: 96)?.cgImage, "\(wears) \(shape)"))
-                #expect((0..<96).allSatisfy { drawn[$0 * 96 * 4 + 3] == 0 && drawn[($0 * 96 + 95) * 4 + 3] == 0 }, "\(wears) \(shape) touches the side")
-                if shape == .round { seen.insert(drawn) }
-            }
-            let look = GemLook(palette: "gs-lime", shape: GemLook.Shape.allCases[index * 2], wears: wears), turned = try #require(GemArt.makeTurned(look), "\(wears)")
-            #expect(turned.stones.count == 17 && pixels(turned.stones[0]) != pixels(turned.stones[16]), "\(wears)")
-            #expect(pixels(turned.stones[8]) != pixels(try #require(GemArt.makeTurned(GemLook(palette: "gs-lime", shape: look.shape))).stones[8]), "\(wears)")
+        for (look, drawn) in zip(worn, still) {
+            let drawn = try #require(drawn, "\(look)")
+            #expect((0..<96).allSatisfy { drawn[$0 * 96 * 4 + 3] == 0 && drawn[($0 * 96 + 95) * 4 + 3] == 0 }, "\(look) touches the side")
+            if look.shape == .round { seen.insert(drawn) }
         }
         #expect(seen.count == GemLook.Wear.allCases.count)
+        let looks = GemLook.Wear.allCases.enumerated().map { GemLook(palette: "gs-lime", shape: GemLook.Shape.allCases[$0 * 2], wears: $1) }
+        let turned = await Self.drawn(looks) { look in
+            (GemArt.makeTurned(look)?.stones.map(pixels), GemArt.makeTurned(GemLook(palette: "gs-lime", shape: look.shape)).map { pixels($0.stones[8]) })
+        }
+        for (look, (dressed, bare)) in zip(looks, turned) {
+            let dressed = try #require(dressed, "\(look)")
+            #expect(dressed.count == 17 && dressed[0] != dressed[16] && dressed[8] != bare, "\(look)")
+        }
     }
 
     @Test func aSurpriseIsSomethingTheServerKnows() {
@@ -88,20 +94,33 @@ struct GemLookTests {
         #expect(LookSheet.reason(GSAMError.forbidden, for: GemLook(palette: "gs-lime", style: .opal)) == settingsReason(GSAMError.forbidden))
     }
 
-    @Test func everyShapeTurns() throws {
-        for shape in GemLook.Shape.allCases {
-            let turned = try #require(GemArt.makeTurned(GemLook(palette: "gs-lime", shape: shape)), "\(shape)")
-            #expect(turned.stones.count == 17 && turned.stones.allSatisfy { $0.width == 320 && $0.height == 320 }, "\(shape)")
+    @Test func everyShapeTurns() async throws {
+        let shapes = GemLook.Shape.allCases.map { GemLook(palette: "gs-lime", shape: $0, front: .plain) }
+        let styles = [GemLook.Style.metal, .marble, .agate, .glass, .candy, .galaxy].map { GemLook(palette: "gs-lime", style: $0, shape: .cloud, front: .plain) }
+        let drawn = await Self.drawn(shapes + styles) { (GemArt.image($0, side: 512)?.cgImage.map(Self.middle), GemArt.makeTurned($0)) }
+        for (look, (still, turned)) in zip(shapes + styles, drawn) {
+            let still = try #require(still, "\(look)"), turned = try #require(turned, "\(look)")
+            #expect(turned.stones.count == 17 && turned.stones.allSatisfy { $0.width == 320 && $0.height == 320 }, "\(look)")
+            #expect(Bundle.main.url(forResource: "\(look.shape)-solid-turn", withExtension: "heic") != nil, "\(look)")
             // Seen from the front it is the stone people know: the middle has the same colour.
-            let still = try #require(GemArt.image(GemLook(palette: "gs-lime", shape: shape, front: .plain), side: 512)?.cgImage)
-            let (a, b) = (Self.middle(still), Self.middle(turned.stones[8]))
-            #expect(zip(a, b).allSatisfy { abs(Int($0) - Int($1)) < 14 }, "\(shape) \(a) \(b)")
-            #expect(Bundle.main.url(forResource: "\(shape)-solid-turn", withExtension: "heic") != nil, "\(shape)")
+            let front = Self.middle(turned.stones[8])
+            #expect(zip(still, front).allSatisfy { abs(Int($0) - Int($1)) < 14 }, "\(look) \(still) \(front)")
         }
-        for style in [GemLook.Style.metal, .marble, .agate, .glass, .candy] {
-            let look = GemLook(palette: "gs-lime", style: style, shape: .cloud, front: .plain)
-            let still = try #require(GemArt.image(look, side: 512)?.cgImage), turned = try #require(GemArt.makeTurned(look))
-            #expect(zip(Self.middle(still), Self.middle(turned.stones[8])).allSatisfy { abs(Int($0) - Int($1)) < 14 }, "\(style)")
+    }
+
+    /// Many stones take a slow build most of a minute, and the simulator gives Swift's own background work one thread: drawn
+    /// here or there, they held up every test that waits for a page. So they are drawn beside each other, on queues of their own.
+    private nonisolated static func drawn<Input: Sendable, Output: Sendable>(_ inputs: [Input], _ draw: @escaping @Sendable (Input) -> Output) async -> [Output] {
+        await withCheckedContinuation { done in
+            DispatchQueue.global().async {
+                let drawn = OSAllocatedUnfairLock(initialState: [Int: Output]())
+                DispatchQueue.concurrentPerform(iterations: inputs.count) { index in
+                    let one = draw(inputs[index])
+                    drawn.withLock { $0[index] = one }
+                }
+                let all = drawn.withLock { $0 }
+                done.resume(returning: inputs.indices.map { all[$0]! })
+            }
         }
     }
 
@@ -114,8 +133,16 @@ struct GemLookTests {
         }
     }
 
+    /// The light broken up inside a cut stone is the same all round. What gives it its shape is the lamp outside, up and to the left.
+    @Test func aCutStoneIsLitFromOutsideToo() throws {
+        let stone = try #require(GemArt.image(GemLook(palette: "gs-tide", shape: .round, front: .plain), side: 512)?.cgImage)
+        func light(_ x: Int, _ y: Int) throws -> Int { Self.middle(try #require(stone.cropping(to: CGRect(x: x, y: y, width: 90, height: 90)))).prefix(3).reduce(0) { $0 + Int($1) } }
+        let (lamp, away) = (try light(110, 110), try light(310, 310))
+        #expect(Double(lamp) > Double(away) * 1.25, "\(lamp) \(away)")
+    }
+
     /// The colour of the middle of a picture.
-    private static func middle(_ image: CGImage) -> [UInt8] {
+    private nonisolated static func middle(_ image: CGImage) -> [UInt8] {
         var pixel = [UInt8](repeating: 0, count: 4)
         let canvas = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         let part = CGFloat(image.width) * 0.3

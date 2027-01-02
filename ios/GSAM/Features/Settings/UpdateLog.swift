@@ -64,6 +64,13 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 261...261, date: "2027-01-02", headline: "Deeper Classic, Playful and Galaxy gems",
+              changes: [
+                  "Classic, Playful and Badge gems have more shape: each side catches the light in its own way, brighter where it faces the lamp and darker where it turns away.",
+                  "Galaxy is a polished stone with a night sky inside: a brighter band in your gem's colours, with near stars and faint far ones. Turn it, and the stars stay where they are.",
+                  "They keep their colours, shapes, faces and hats. Nothing you picked has changed.",
+              ],
+              tags: [.team], tryIt: .open("gsam://settings/profile")),
         Build(builds: 260...260, date: "2027-01-02", headline: "Hats for the whole team",
               changes: [
                   "Dress the team has Hats: party hats for everybody, a different one each, or none. Before, you gave them out one agent at a time.",
