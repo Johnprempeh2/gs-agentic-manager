@@ -1758,6 +1758,12 @@ export const requestConfirmationSecretProposalPayloadSchema = z.object({
   expiresAt: z.string().datetime({ offset: true }),
 });
 
+/** The saved document revision, on the card's own issue, that holds the exact diff being approved. */
+export const requestConfirmationProofDocumentSchema = z.object({
+  key: issueDocumentKeySchema,
+  revisionId: z.string().guid(),
+});
+
 export const requestConfirmationPayloadSchema = z.object({
   version: z.literal(1),
   prompt: z.string().trim().min(1).max(1000),
@@ -1776,6 +1782,7 @@ export const requestConfirmationPayloadSchema = z.object({
   detailsMarkdown: z.string().max(20000).nullable().optional(),
   supersedeOnUserComment: z.boolean().optional(),
   target: requestConfirmationTargetSchema.nullable().optional(),
+  proofDocument: requestConfirmationProofDocumentSchema.nullable().optional(),
   toolAction: requestConfirmationToolActionPayloadSchema.optional(),
   secretProposal: requestConfirmationSecretProposalPayloadSchema.optional(),
   atDesk: interactionAtDeskSchema.nullable().optional(),

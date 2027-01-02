@@ -17,7 +17,7 @@ tags:
 
 You are coaching another agent. You are **not** that agent. Read their recent execution record, name the patterns, and propose the smallest durable change — to their `AGENTS.md`, to a reusable skill, or to a tool description — that would make them more effective going forward.
 
-This skill runs **on a target agent** and produces a reviewable proposal. You may have permission to apply changes, but application is always gated: a displayed diff, an accepted task interaction, and a separate follow-up run. You never propose and apply in the same run.
+This skill runs **on a target agent** and produces a reviewable proposal. You may have permission to apply changes, but application is always gated: an exact diff saved in a document and linked from the card, an accepted task interaction, and a separate follow-up run. You never propose and apply in the same run.
 
 Two load-bearing rules: **trajectories, not scores, are load-bearing**, and **changes apply only from a reviewed diff after an accepted interaction — never hot-swapped**.
 
@@ -159,8 +159,26 @@ From a reflection issue (assigned to the target's manager or the requester):
 
 1. Attach the proposal document: `PUT /api/issues/{issueId}/documents/reflection-proposal`.
 2. If a draft skill was written, commit it under `skills/<skill-slug>/` (or attach it) and link it in the proposal.
-3. Open the acceptance gate with a task interaction on the reflection issue. Mutations that change instructions, skills, or tool descriptions must use `request_confirmation`, show the diff in `payload.detailsMarkdown`, set `continuationPolicy: wake_assignee_on_accept`, and include the exact `payload.target.key` listed below.
-4. Leave a comment summarizing: target agent, window, clusters found, surfaces touched, link to the proposal, link to the interaction, and the next-step owner.
+3. Save the exact diff for each target in its own document on the same issue, for example `PUT /api/issues/{issueId}/documents/exact-change`, in a ```` ```diff ```` block. Keep the `latestRevisionId` from the response.
+4. Open the acceptance gate with a task interaction on the reflection issue. Mutations that change instructions, skills, or tool descriptions must use `request_confirmation`, set `resolverPolicy: human_only` and `continuationPolicy: wake_assignee_on_accept`, include the exact `payload.target.key` listed below, and name the diff document in `payload.proofDocument`:
+
+   ```json
+   {
+     "kind": "request_confirmation",
+     "resolverPolicy": "human_only",
+     "continuationPolicy": "wake_assignee_on_accept",
+     "payload": {
+       "version": 1,
+       "prompt": "Should <agent> <do the new thing>?",
+       "detailsMarkdown": "<In plain words: what changes, why, and what the agent will do differently.>",
+       "target": { "type": "custom", "key": "agent:<agentId>:instructions", "label": "<Agent>'s instructions" },
+       "proofDocument": { "key": "exact-change", "revisionId": "<latestRevisionId>" }
+     }
+   }
+   ```
+
+   Write the card in plain words for a person. Keep code, diffs, file names and ids in the document, not in the prompt or details. The card shows an "Open the exact change" button. Approval covers that saved revision only: a later edit to the document is not approved and needs a new card.
+5. Leave a comment summarizing: target agent, window, clusters found, surfaces touched, link to the proposal, link to the interaction, and the next-step owner.
 
 Server-enforced mutation target keys:
 
@@ -175,11 +193,11 @@ Server-enforced mutation target keys:
 
 When the interaction resolves **accepted**, apply the change in a *separate* run:
 
-- **AGENTS.md** — update the target's managed instruction file exactly as the accepted diff specified.
+- **AGENTS.md** — update the target's managed instruction file exactly as the diff in the accepted `proofDocument` revision specified.
 - **Skill** — install/update the skill in the company library, then `POST /api/agents/<targetAgentId>/skills/sync` with `{"mode":"add","desiredSkills":["<skill-ref>"]}` when the target should receive it. Use `remove` only for the named assignments. Use `replace` only after explicit confirmation to overwrite the complete desired skill set.
 - **Tool description** — update the target agent's description/profile field that the accepted diff named.
 
-The server rejects Reflection Coach mutations unless the accepted `request_confirmation` was created by Reflection Coach in a previous run, has a displayed diff, and is bound to the resource by one of the target keys above. If the interaction was rejected or is still pending, apply nothing. If you were asked to apply without a reviewed diff and an accepted interaction, refuse and name the gate — no-same-run-apply is load-bearing.
+The server rejects Reflection Coach mutations unless the accepted `request_confirmation` was created by Reflection Coach in a previous run, was accepted by a person, names a document revision on the same issue that holds the diff (or shows the diff in `payload.detailsMarkdown`), and is bound to the resource by one of the target keys above. If the interaction was rejected or is still pending, apply nothing. If you were asked to apply without a reviewed diff and an accepted interaction, refuse and name the gate — no-same-run-apply is load-bearing.
 
 ## Pitfalls
 
@@ -198,5 +216,5 @@ The server rejects Reflection Coach mutations unless the accepted `request_confi
 - [ ] `AGENTS.md` growth ≤ 20%, skills ≤ 15KB, tool descriptions ≤ 500 chars
 - [ ] Replay set has ≥3 past issues the rules still pass against
 - [ ] Proposal document linked from the reflection issue
-- [ ] An acceptance interaction (showing the diff) is open before any mutation
+- [ ] An acceptance interaction in plain words, naming the exact diff revision in `payload.proofDocument`, is open before any mutation
 - [ ] No claim that the target has already "been updated" before acceptance + follow-up run

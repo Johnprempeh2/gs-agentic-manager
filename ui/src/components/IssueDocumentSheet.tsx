@@ -13,6 +13,8 @@ export interface IssueDocumentRef {
   key: string;
   /** The revision the card asks about; the latest when absent. */
   revisionId?: string | null;
+  /** Show an error, never the latest text, when that revision is not found. */
+  exactRevision?: boolean;
   label: string;
   /** The task page, for "Open in task". */
   taskHref?: string | null;
@@ -76,14 +78,15 @@ export function IssueDocumentSheet({
 }
 
 function IssueDocumentBody({ document }: { document: IssueDocumentRef }) {
-  const { issueId, key, revisionId } = document;
+  const { issueId, key, revisionId, exactRevision } = document;
   const { data, isLoading, error } = useQuery({
-    queryKey: ["issues", "documents", issueId, key, revisionId ?? "latest"],
+    queryKey: ["issues", "documents", issueId, key, revisionId ?? "latest", exactRevision ? "exact" : "fallback"],
     queryFn: async () => {
       if (revisionId) {
         const revisions = await issuesApi.listDocumentRevisions(issueId, key);
         const revision = revisions.find((entry) => entry.id === revisionId);
         if (revision) return revision.body;
+        if (exactRevision) throw new Error("Document revision not found");
       }
       return (await issuesApi.getDocument(issueId, key)).body;
     },

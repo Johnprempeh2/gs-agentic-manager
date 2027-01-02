@@ -3626,6 +3626,49 @@ describeEmbeddedPostgres("issueThreadInteractionService", () => {
     });
   });
 
+  it("opens a card only when its proof document revision is on the issue and holds a diff", async () => {
+    const { companyId, issueId } = await seedConfirmationIssue("Proof document");
+    const plan = await attachPlanDocument(companyId, issueId);
+    const diffRevisionId = randomUUID();
+    await db.insert(documentRevisions).values({
+      id: diffRevisionId,
+      companyId,
+      documentId: plan.documentId,
+      revisionNumber: 2,
+      title: "Plan",
+      format: "markdown",
+      body: "```diff\n+Check the page on a phone first.\n```",
+    });
+    const create = (proofDocument: { key: string; revisionId: string }) => interactionsSvc.create(
+      { id: issueId, companyId },
+      {
+        kind: "request_confirmation",
+        continuationPolicy: "wake_assignee_on_accept",
+        payload: {
+          version: 1,
+          prompt: "Should Mason check pages on a phone first?",
+          target: { type: "custom", key: `agent:${randomUUID()}:instructions` },
+          proofDocument,
+        },
+      },
+      { userId: "local-board" },
+    );
+
+    await expect(create({ key: "plan", revisionId: randomUUID() })).rejects.toMatchObject({
+      status: 422,
+      message: expect.stringContaining("proofDocument"),
+    });
+    await expect(create({ key: "plan", revisionId: plan.revisionId })).rejects.toMatchObject({
+      status: 422,
+      message: expect.stringContaining("diff"),
+    });
+    const created = await create({ key: "plan", revisionId: diffRevisionId });
+    expect(created).toMatchObject({
+      status: "pending",
+      payload: { proofDocument: { key: "plan", revisionId: diffRevisionId } },
+    });
+  });
+
   it("rejects creating a plan confirmation against a stale document revision and accepts the current one", async () => {
     const companyId = randomUUID();
     const goalId = randomUUID();

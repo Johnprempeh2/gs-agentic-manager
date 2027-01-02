@@ -43,6 +43,7 @@ import { StepsCard } from "@/components/StepsCard";
 import { AgentQuestionCard } from "@/components/AgentQuestionCard";
 import { MarkdownBody } from "@/components/MarkdownBody";
 import { CopyMarkdownButton } from "@/components/CopyMarkdownButton";
+import { ProofDocumentButton } from "@/components/ProofDocumentButton";
 import {
   InteractionGuideSheet,
   InteractionGuideText,
@@ -591,6 +592,11 @@ function ReceiptDisclosure({
             </MarkdownBody>
           </div>
         ) : null}
+        {interaction.payload.proofDocument ? (
+          <div>
+            <ProofDocumentButton interaction={interaction} />
+          </div>
+        ) : null}
         {interaction.payload.toolAction ? (
           <div className="rounded-sm bg-muted/45 px-3 py-2.5 text-sm">
             <p>
@@ -1099,6 +1105,11 @@ function ConfirmationCard({
           </MarkdownBody>
         </Details>
       ) : null}
+      {interaction.payload.proofDocument ? (
+        <div className="mt-3">
+          <ProofDocumentButton interaction={interaction} />
+        </div>
+      ) : null}
       {interaction.payload.toolAction ? (
         <div className="mt-3 space-y-2 rounded-sm bg-muted/45 px-3 py-2.5 text-sm">
           <div className="flex flex-wrap items-center gap-2">
@@ -1174,6 +1185,7 @@ function ConfirmationCard({
           markdown={guideMarkdown}
           externalReferences={externalReferences}
         >
+          <ProofDocumentButton interaction={interaction} />
           {actionArea}
         </InteractionGuideSheet>
       ) : null}

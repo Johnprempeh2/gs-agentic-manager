@@ -1,6 +1,7 @@
 import { currentContinuationOrigins } from "./execution-continuation.js";
 import { assertAgentRunWriteAllowed } from "../agent-run-cancellation.js";
 import { connectionIntentDeliveries } from "@greatstone/db";
+import { getProofDocumentRevision, markdownHasDiffBlock } from "./change-consent-gate.js";
 import { isDeepStrictEqual } from "node:util";
 import {
   and,
@@ -54,6 +55,7 @@ import type {
   IssueThreadInteractionResolverPolicyProvenance,
   RequestCheckboxConfirmationInteraction,
   RequestConfirmationInteraction,
+  RequestConfirmationProofDocument,
   RequestConfirmationTarget,
   RequestDraftReviewInteraction,
   RequestStepsInteraction,
@@ -1990,6 +1992,33 @@ async function assertRequestConfirmationTargetIsCurrent(
   }
 }
 
+async function assertRequestConfirmationProofDocument(
+  db: Db,
+  args: {
+    companyId: string;
+    issueId: string;
+    proofDocument?: RequestConfirmationProofDocument | null;
+  },
+) {
+  if (!args.proofDocument) return;
+  const revision = await getProofDocumentRevision(db, {
+    companyId: args.companyId,
+    issueId: args.issueId,
+    key: args.proofDocument.key,
+    revisionId: args.proofDocument.revisionId,
+  });
+  if (!revision) {
+    throw unprocessable(
+      "request_confirmation proofDocument must name a saved document revision on this issue",
+    );
+  }
+  if (!markdownHasDiffBlock(revision.body)) {
+    throw unprocessable(
+      "request_confirmation proofDocument revision must hold the exact change in a ```diff block",
+    );
+  }
+}
+
 async function expireStaleRequestConfirmationTarget(
   db: Db | any,
   args: {
@@ -3897,6 +3926,13 @@ export function issueThreadInteractionService(
               issueId: issue.id,
               target: data.payload.target ?? null,
               lockForUpdate: true,
+            });
+          }
+          if (data.kind === "request_confirmation") {
+            await assertRequestConfirmationProofDocument(tx as unknown as Db, {
+              companyId: issue.companyId,
+              issueId: issue.id,
+              proofDocument: data.payload.proofDocument,
             });
           }
           const [row] = await tx

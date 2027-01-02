@@ -59,6 +59,7 @@ const ConnectionIntentInteractionBody = lazy(() =>
 );
 import { ReauthCancelledError } from "./ReauthDialog";
 import { IssueDocumentSheet } from "./IssueDocumentSheet";
+import { ProofDocumentButton } from "./ProofDocumentButton";
 import { DraftReviewCard } from "./DraftReviewCard";
 import { StepsCard } from "./StepsCard";
 
@@ -2856,6 +2857,11 @@ function RequestConfirmationCard({
             interaction={interaction}
             target={interaction.payload.target}
           />
+          {interaction.payload.proofDocument ? (
+            <div>
+              <ProofDocumentButton interaction={interaction} />
+            </div>
+          ) : null}
           <div className="flex justify-end">
             <CopyMarkdownButton markdown={details ? `${prompt}\n\n${details}` : prompt} />
           </div>
@@ -2875,12 +2881,16 @@ function RequestConfirmationCard({
               markdown={guideMarkdown}
               externalReferences={externalReferences}
             >
+              <ProofDocumentButton interaction={interaction} />
               {actionRow}
             </InteractionGuideSheet>
           ) : null}
         </>
       ) : (
-        <RequestConfirmationResolution interaction={interaction} />
+        <>
+          <RequestConfirmationResolution interaction={interaction} />
+          <ProofDocumentButton interaction={interaction} />
+        </>
       )}
     </div>
   );

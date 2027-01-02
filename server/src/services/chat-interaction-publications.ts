@@ -177,6 +177,7 @@ export function nativeTelegramConfirmation(
     interaction.payload.toolAction !== undefined ||
     interaction.payload.secretProposal !== undefined ||
     interaction.payload.connectionAuthorization !== undefined ||
+    interaction.payload.proofDocument ||
     interaction.payload.target?.type === "issue_document"
   ) {
     return null;

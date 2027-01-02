@@ -16,6 +16,18 @@ export const runnerApiReference: Record<string, { section: string; description?:
     "section": "Agents",
     "description": "List all agents in company"
   },
+  "GET /api/companies/{}/agents/directory?q=": {
+    "section": "Agents",
+    "description": "Find who can help: agents ranked by capabilities, title and role"
+  },
+  "GET /api/companies/{}/workflow-templates": {
+    "section": "Agents",
+    "description": "List saved workflows (reusable sets of step tasks)"
+  },
+  "POST /api/workflow-templates/{}/start": {
+    "section": "Agents",
+    "description": "Start a workflow: creates the coordinator task and its step tasks"
+  },
   "POST /api/companies/{}/agents": {
     "section": "Agents",
     "description": "Create agent directly (no approval)"
@@ -79,7 +91,7 @@ export const runnerApiReference: Record<string, { section: string; description?:
   },
   "GET /api/companies/{}/issues": {
     "section": "Issues (Tasks)",
-    "description": "List issues, sorted by priority. Filters: `?status=`, `?assigneeAgentId=`, `?assigneeUserId=`, `?projectId=`, `?labelId=`, `?q=` (full-text search across title, identifier, description, comments)"
+    "description": "List issues. Default order is priority first, then latest activity, so it is not newest first: `?limit=` alone can leave out new low-priority tasks. Sort: `?sortField=updated` (latest activity) or `?sortField=id`, with `?sortDir=asc` or `?sortDir=desc` (other values return 400; `updated` defaults to `desc`, `id` to `asc`). For an agent's newest tasks use `?assigneeAgentId=<id>&sortField=updated&sortDir=desc&limit=N`. Filters: `?status=`, `?assigneeAgentId=`, `?assigneeUserId=`, `?projectId=`, `?labelId=`, `?q=` (full-text search across title, identifier, description, comments), `?originKindPrefix=` (only issues whose `originKind` starts with it), `?excludeOriginKindPrefix=` (comma-separated prefixes; leaves out tasks whose `originKind` starts with any of them, for example `strategy_board_,chat_channel`; an empty item such as `a,,b` returns 400), `?excludeGoalKind=` (comma-separated goal kinds, for example `objective,kpi`; leaves out tasks whose goal has one of those kinds, while tasks with no goal, a goal with no kind, or the company `vision` goal stay). Use `?projectId=none&excludeGoalKind=objective,kpi&excludeOriginKindPrefix=strategy_board_` to list unfiled tasks without goal and KPI alert tasks. Kinds: vision, value, csf, pillar, objective, kpi, initiative. Each row's `goalKind` is the kind of the goal the task links to (`goalId`), not a sign that the task is a goal: most tasks link to the company `vision` goal, so they show `goalKind: \"vision\"` and `excludeGoalKind=vision` leaves out nearly all of them. `GET /api/issues/:id` does not return `goalKind`; read `GET /api/goals/:goalId` for it"
   },
   "GET /api/companies/{}/issues/count": {
     "section": "Issues (Tasks)",
@@ -191,7 +203,7 @@ export const runnerApiReference: Record<string, { section: string; description?:
   },
   "POST /api/issues/{}/interactions": {
     "section": "Issues (Tasks)",
-    "description": "Create issue-thread interaction (`suggest_tasks`, `ask_user_questions`, `request_confirmation`, `request_checkbox_confirmation`, `request_item_verdicts`)",
+    "description": "Create issue-thread interaction (`suggest_tasks`, `ask_user_questions`, `request_confirmation`, `request_checkbox_confirmation`, `request_item_verdicts`, `request_draft_review`)",
     "examples": [
       {
         "body": {
@@ -379,7 +391,7 @@ export const runnerApiReference: Record<string, { section: string; description?:
   },
   "POST /api/issues/{}/interactions/{}/accept": {
     "section": "Issues (Tasks)",
-    "description": "Accept suggested tasks or confirmation (body: `selectedClientKeys` for `suggest_tasks`; `selectedOptionIds` for `request_checkbox_confirmation`)",
+    "description": "Accept suggested tasks or confirmation (body: `selectedClientKeys` for `suggest_tasks`; `selectedOptionIds` for `request_checkbox_confirmation`; `editedBody` and `learnFromEdits` for `request_draft_review`)",
     "examples": [
       {
         "body": {
@@ -437,7 +449,7 @@ export const runnerApiReference: Record<string, { section: string; description?:
   },
   "GET /api/issues/{}/documents/{}": {
     "section": "Issues (Tasks)",
-    "description": "Get issue document by key"
+    "description": "Get issue document by key. Read part of a long one: `?section=<heading>` returns only that heading's section (404 lists the headings); `?grep=<words>` returns only lines with all the words, with line numbers (both together: grep inside the section)"
   },
   "PUT /api/issues/{}/documents/{}": {
     "section": "Issues (Tasks)",
@@ -445,7 +457,7 @@ export const runnerApiReference: Record<string, { section: string; description?:
   },
   "GET /api/issues/{}/documents/{}/revisions": {
     "section": "Issues (Tasks)",
-    "description": "Document revision history"
+    "description": "Document revision history. Shared documents: `PUT .../documents/:key/approved-revision` with `{ \"revisionId\" }` (or `null`) marks the approved version; `PUT .../documents/:key/maker` with `{ \"makerAgentId\" }` names one extra agent who may write that document (both: board or the task assignee only); `GET\\"
   },
   "DELETE /api/issues/{}/documents/{}": {
     "section": "Issues (Tasks)",
@@ -596,6 +608,14 @@ export const runnerApiReference: Record<string, { section: string; description?:
   "PATCH /api/goals/{}": {
     "section": "Companies, Projects, Goals",
     "description": "Update goal"
+  },
+  "GET /api/goals/{}/readings": {
+    "section": "Companies, Projects, Goals",
+    "description": "List a KPI's readings"
+  },
+  "POST /api/goals/{}/readings": {
+    "section": "Companies, Projects, Goals",
+    "description": "Record a KPI reading (`value`, `readingDate` `YYYY-MM-DD`, optional `note` with the task link, `source`: `owner_reported` default, or `agent_verified` for a non-owner agent). Required before closing a task that took the reading; a comment does not update the KPI"
   },
   "POST /api/companies/{}/openclaw/invite-prompt": {
     "section": "Companies, Projects, Goals",
@@ -765,7 +785,7 @@ export const runnerApiReference: Record<string, { section: string; description?:
   },
   "GET /api/companies/{}/activity": {
     "section": "Approvals, Costs, Activity, Dashboard",
-    "description": "Activity log"
+    "description": "Activity log. Filters: `agentId`, `entityType`, `entityId`, `action` (comma list, up to 20), `since` (ISO date), `limit` (up to 500)"
   },
   "GET /api/companies/{}/dashboard": {
     "section": "Approvals, Costs, Activity, Dashboard",

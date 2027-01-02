@@ -411,6 +411,39 @@ describe("TaskChatInteractionCard", () => {
     expect(reasonGroup?.className).not.toContain("mt-3");
   });
 
+  it.each([
+    ["pending", "takeover"],
+    ["accepted", "timeline"],
+  ] as const)("links the exact change from a %s confirmation with a proof document", (status, presentation) => {
+    const interaction = createRequestConfirmation({
+      status,
+      result: status === "accepted" ? { version: 1, outcome: "accepted" } : null,
+      payload: {
+        version: 1,
+        prompt: "Should Mason check pages on a phone first?",
+        target: { type: "custom", key: "agent:agent-2:instructions", label: "Mason's instructions" },
+        proofDocument: { key: "exact-change", revisionId: "revision-1" },
+      },
+    });
+    flushSync(() => {
+      root.render(
+        <TooltipProvider>
+          <ThemeProvider>
+            <TaskChatInteractionCard
+              item={interactionItem(interaction)}
+              presentation={presentation}
+              onAcceptInteraction={vi.fn()}
+              onRejectInteraction={vi.fn()}
+            />
+          </ThemeProvider>
+        </TooltipProvider>,
+      );
+    });
+    expect(
+      container.querySelector('[data-testid="proof-document-open"]')?.textContent,
+    ).toBe("Open the exact change");
+  });
+
   it("opens the revision note for a plan even when the request does not require a reason", async () => {
     const reject = vi.fn();
     const interaction = createRequestConfirmation({

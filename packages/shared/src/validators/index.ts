@@ -501,6 +501,7 @@ export {
   REQUEST_CONFIRMATION_CUSTOM_TARGET_KEY_MAX_LENGTH,
   requestConfirmationTargetSchema,
   requestConfirmationPayloadSchema,
+  requestConfirmationProofDocumentSchema,
   requestConfirmationResumeFailureSchema,
   requestConfirmationResultSchema,
   requestConfirmationSecretProposalPayloadSchema,
