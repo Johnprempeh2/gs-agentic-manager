@@ -295,7 +295,54 @@ export type ReopenClosedIsolatedExecutionWorkspaceResult =
   // generation, so a stale actor never clears a newer reopen's fence.
   | { ok: true; workspace: ExecutionWorkspace; reopened: true; generation: number }
   | { ok: true; workspace: ExecutionWorkspace; reopened: false; generation: number }
+  // `message` reaches the caller. It never holds a host path, a repo URL, a
+  // branch name, or git output.
   | { ok: false; code: "not_reopenable" | "rebuild_failed"; message: string };
+
+const WORKSPACE_FOLDER_MISSING_CAUSE = "The workspace folder no longer exists.";
+const WORKSPACE_REBUILD_UNKNOWN_CAUSE =
+  "The workspace could not be rebuilt. The server log has the cause.";
+
+const WORKSPACE_REBUILD_CAUSE_BY_REASON_CODE: Record<string, string> = {
+  missing_worktree: WORKSPACE_FOLDER_MISSING_CAUSE,
+  not_a_git_checkout: "The workspace folder is not a git checkout.",
+  not_registered: "The workspace folder is not a registered git worktree.",
+  wrong_repository_root: "The workspace folder belongs to a different git repository.",
+  branch_mismatch: "The workspace folder is on a different branch than the one recorded for it.",
+};
+
+// Turn a rebuild error into a cause that is safe to show to the caller. Every
+// answer is a fixed sentence, because the raw error can hold host paths, repo
+// URLs, and git output. An error this does not know points to the server log.
+function describeWorkspaceRebuildFailure(error: unknown): string {
+  const validation = (
+    error as { resultJson?: { workspaceValidation?: Record<string, unknown> } } | null
+  )?.resultJson?.workspaceValidation;
+  if (validation) {
+    const byReasonCode = WORKSPACE_REBUILD_CAUSE_BY_REASON_CODE[String(validation.reasonCode)];
+    if (byReasonCode) return byReasonCode;
+    const provenance = validation.provenance as { registeredPathFound?: boolean } | undefined;
+    if (provenance) {
+      if (provenance.registeredPathFound === false) {
+        return WORKSPACE_REBUILD_CAUSE_BY_REASON_CODE.not_registered!;
+      }
+      return validation.cleanliness === "dirty"
+        ? "The workspace folder has uncommitted changes and is on a different branch than the one recorded for it."
+        : WORKSPACE_REBUILD_CAUSE_BY_REASON_CODE.branch_mismatch!;
+    }
+  }
+  const message = error instanceof Error ? error.message : "";
+  if (message.includes("the base project checkout")) {
+    return "The project's base checkout is missing.";
+  }
+  if (message.includes("no branch name is recorded")) {
+    return "The workspace folder no longer exists and no branch is recorded for it.";
+  }
+  if (message.includes("its operator-owned branch")) {
+    return "The workspace's branch no longer exists.";
+  }
+  return WORKSPACE_REBUILD_UNKNOWN_CAUSE;
+}
 
 export type ExecutionWorkspaceServiceOptions = {
   resolvePullRequestDetails?: PullRequestMergeDetailsResolver;
@@ -3601,6 +3648,7 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
         });
 
         let rebuildError: string | null = null;
+        let rebuildCause = WORKSPACE_REBUILD_UNKNOWN_CAUSE;
         try {
           const realized = await ensurePersistedExecutionWorkspaceAvailable({
             db: tx as unknown as Db,
@@ -3644,9 +3692,11 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
           });
           if (!realized) {
             rebuildError = "Execution workspace could not be rebuilt";
+            rebuildCause = WORKSPACE_FOLDER_MISSING_CAUSE;
           }
         } catch (error) {
           rebuildError = error instanceof Error ? error.message : String(error);
+          rebuildCause = describeWorkspaceRebuildFailure(error);
         }
 
         if (rebuildError) {
@@ -3694,7 +3744,7 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
               generation: nextGeneration,
             },
           });
-          return { ok: false, code: "rebuild_failed", message: "Failed to rebuild the execution workspace" };
+          return { ok: false, code: "rebuild_failed", message: rebuildCause };
         }
 
         // The rebuild succeeded. Publish the row as active in one write, and clear
@@ -3719,7 +3769,7 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
           .returning()
           .then((rows) => rows[0] ?? null);
         if (!activeRow) {
-          return { ok: false, code: "rebuild_failed", message: "Failed to rebuild the execution workspace" };
+          return { ok: false, code: "rebuild_failed", message: rebuildCause };
         }
         logger.info(
           {
