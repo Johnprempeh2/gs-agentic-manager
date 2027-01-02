@@ -298,6 +298,7 @@ describeEmbeddedPostgres("activity service", () => {
         cache_read_input_tokens: 3,
         billingType: "metered",
         costUsd: 0.42,
+        cacheAdjustedCostUsd: 0.4,
         enormousBlob: "x".repeat(256_000),
       },
       resultJson: {
@@ -336,6 +337,7 @@ describeEmbeddedPostgres("activity service", () => {
       cache_read_input_tokens: 3,
       billingType: "metered",
       billing_type: "metered",
+      cacheAdjustedCostUsd: 0.4,
       costUsd: 0.42,
       cost_usd: 0.42,
       total_cost_usd: 0.42,

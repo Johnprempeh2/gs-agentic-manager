@@ -64,6 +64,21 @@ describe("api pricing", () => {
     expect(cents).toBeCloseTo(850, 6);
   });
 
+  it("prices Anthropic cache writes at 1.25x input", () => {
+    const usage = { provider: "anthropic", model: "claude-haiku-5-5", inputTokens: 51_691, cachedInputTokens: 85_797, outputTokens: 1_022 };
+    // 4 input and 51,687 cache write at $0.10 x 1.25, 85,797 cache read at $0.01, 1,022 output at $0.50
+    const expected = (4 * 0.1 + 51_687 * 0.125 + 85_797 * 0.01 + 1_022 * 0.5) / 10_000;
+    expect(computeApiEquivalentCents({ ...usage, cacheWriteInputTokens: 51_687 })).toBeCloseTo(expected, 10);
+    // A count above the input it sits inside is capped at that input.
+    expect(computeApiEquivalentCents({ ...usage, cacheWriteInputTokens: 90_000 }))
+      .toBe(computeApiEquivalentCents({ ...usage, cacheWriteInputTokens: 51_691 }));
+  });
+
+  it("adds no cache-write surcharge for providers without one", () => {
+    const usage = { provider: "openai", model: "gpt-5", inputTokens: 1_000_000, cachedInputTokens: 0, outputTokens: 0 };
+    expect(computeApiEquivalentCents({ ...usage, cacheWriteInputTokens: 500_000 })).toBe(computeApiEquivalentCents(usage));
+  });
+
   it("does not double count OpenAI cached tokens, which sit inside input", () => {
     // 1M input of which 800k cached: 200k at $1.25 + 800k at $0.125 + 50k output at $10
     // = 0.25 + 0.10 + 0.50 = $0.85

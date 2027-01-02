@@ -525,6 +525,7 @@ describe("claudeModelUsageTotals", () => {
       inputTokens: 4_650,
       outputTokens: 77_000,
       cachedInputTokens: 260_000,
+      cacheWriteInputTokens: 4_500,
     });
   });
 
@@ -563,9 +564,24 @@ describe("parseClaudeStreamJson usage extraction", () => {
       inputTokens: 2_090,
       outputTokens: 77_000,
       cachedInputTokens: 300_000,
+      cacheWriteInputTokens: 2_000,
     });
     expect(parsed.usageBasis).toBe("per_run");
     expect(parsed.costUsd).toBeCloseTo(1.25);
+  });
+
+  it("counts cache writes as input in the fallback usage block too", () => {
+    const parsed = parseClaudeStreamJson(
+      `${resultEvent({
+        usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 20, cache_creation_input_tokens: 30 },
+      })}\n`,
+    );
+    expect(parsed.usage).toEqual({
+      inputTokens: 40,
+      outputTokens: 5,
+      cachedInputTokens: 20,
+      cacheWriteInputTokens: 30,
+    });
   });
 
   it("falls back to the result usage block when modelUsage is absent", () => {

@@ -1535,7 +1535,12 @@ describe("shared ACPX engine runtime behavior", () => {
     expect(result.exitCode).toBe(0);
     expect(statusCalls).toBe(2);
     // Cache-write tokens count as input tokens; cached reads stay separate.
-    expect(result.usage).toEqual({ inputTokens: 150, outputTokens: 4500, cachedInputTokens: 900 });
+    expect(result.usage).toEqual({
+      inputTokens: 150,
+      outputTokens: 4500,
+      cachedInputTokens: 900,
+      cacheWriteInputTokens: 30,
+    });
     expect(result.usageBasis).toBe("per_run");
     // Agent-reported cost is cumulative; this run pays the delta.
     expect(result.costUsd).toBeCloseTo(0.75);

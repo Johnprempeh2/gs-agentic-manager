@@ -19,6 +19,8 @@ export interface ApiModelPrice {
 interface ProviderPriceTable {
   /** Anthropic reports cache reads outside input; OpenAI and Google include them. */
   cachedIncludedInInput: boolean;
+  /** Price of a cache-write token as a multiple of the input rate. Omitted: same as input. */
+  cacheWriteInputMultiplier?: number;
   models: Record<string, ApiModelPrice[]>;
 }
 
@@ -40,6 +42,8 @@ const openai = (input: number, cached: number, output: number) => [price(input, 
 export const API_PRICE_TABLE: Record<string, ProviderPriceTable> = {
   anthropic: {
     cachedIncludedInInput: false,
+    // Published rate for 5-minute cache writes. Runs report one write total, not its lifetime.
+    cacheWriteInputMultiplier: 1.25,
     models: {
       // Checked 2026-12-29 against the pricing page. Haiku 5.5 is the price for prompts up to
       // 100K tokens (5x above that); we only see per-run totals, so long prompts are under-estimated.
@@ -131,6 +135,8 @@ export interface ApiEquivalentInput {
   inputTokens: number;
   cachedInputTokens: number;
   outputTokens: number;
+  /** Cache-write tokens, already counted inside inputTokens. */
+  cacheWriteInputTokens?: number;
 }
 
 /** Fractional cents; null means the model is unpriced on that UTC day. */
@@ -144,7 +150,9 @@ export function computeApiEquivalentCents(usage: ApiEquivalentInput, at: Date | 
   // Cached tokens normally sit inside input; when a run reports more cached than input
   // (seen on live Codex runs), its input figure is already the uncached part.
   const uncachedInput = table.cachedIncludedInInput && cached <= input ? input - cached : input;
-  return ((uncachedInput * modelPrice.inputPerMTok + cached * modelPrice.cachedInputPerMTok + output * modelPrice.outputPerMTok) / 1_000_000) * 100;
+  const cacheWrite = Math.min(input, Math.max(0, usage.cacheWriteInputTokens ?? 0));
+  const cacheWriteSurcharge = cacheWrite * ((table.cacheWriteInputMultiplier ?? 1) - 1);
+  return (((uncachedInput + cacheWriteSurcharge) * modelPrice.inputPerMTok + cached * modelPrice.cachedInputPerMTok + output * modelPrice.outputPerMTok) / 1_000_000) * 100;
 }
 
 export interface DatedUsage extends ApiEquivalentInput { occurredAt: Date | string }

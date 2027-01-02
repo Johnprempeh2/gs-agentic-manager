@@ -3424,12 +3424,14 @@ export function summarizeAcpxTurnUsage(input: {
   const cachedWriteTokens = Math.max(0, Math.floor(asNumber(breakdown?.cachedWriteTokens, 0)));
   const hasTokens = inputTokens > 0 || outputTokens > 0 || cachedReadTokens > 0 || cachedWriteTokens > 0;
   // Cache-write tokens are prompt tokens the provider billed to create cache
-  // entries; UsageSummary has no dedicated field, so count them as input.
+  // entries, so count them as input. Anthropic bills them above the input rate,
+  // so also pass the count on for pricing.
   const usage: UsageSummary | null = hasTokens
     ? {
         inputTokens: inputTokens + cachedWriteTokens + (codex ? cachedReadTokens : 0),
         outputTokens,
         cachedInputTokens: cachedReadTokens,
+        ...(!codex && cachedWriteTokens > 0 ? { cacheWriteInputTokens: cachedWriteTokens } : {}),
       }
     : null;
   const usageCompleteness = codex && usage && !input.eventBreakdown ? "partial" : null;

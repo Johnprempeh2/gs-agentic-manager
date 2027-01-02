@@ -3980,6 +3980,8 @@ type UsageTotals = {
   inputTokens: number;
   cachedInputTokens: number;
   outputTokens: number;
+  /** Already counted inside inputTokens. Absent when the adapter reported none. */
+  cacheWriteInputTokens?: number;
 };
 
 type SessionCompactionDecision = {
@@ -5586,14 +5588,13 @@ export function resolveLedgerCostStatus(input: {
 }
 
 /**
- * API-equivalent USD for a run whose adapter reported tokens but no cost
- * (Codex), from the published price table. Null when the model is unpriced.
- * Never billed: it is shown as an estimate and does not touch costCents.
+ * API-equivalent USD for a run's tokens, from the published price table.
+ * Null when the model is unpriced.
  */
 export function estimateRunCostUsd(
   provider: string,
   model: string,
-  usage: { inputTokens: number; cachedInputTokens: number; outputTokens: number } | null | undefined,
+  usage: UsageTotals | null | undefined,
   at: Date = new Date(),
 ): number | null {
   if (!usage) return null;
@@ -5622,6 +5623,52 @@ export function resolveCacheAdjustedCostUsd(input: {
     return reported;
   }
   return null;
+}
+
+/**
+ * The cost to record for a run.
+ *
+ * Anthropic models with a price-table row use the table figure: Claude Code's
+ * own figure uses wrong rates for some models (Haiku 5.5, Sonnet 5.6). It is an
+ * estimate, but it is also what a metered run is billed, so it is returned as
+ * `billedCostUsd`. Claude Code's figure is kept as `reportedCostUsd`.
+ *
+ * Every other run keeps the adapter's own cost. A run with tokens but no cost
+ * (Codex) gets a table estimate that is shown but never billed.
+ */
+export function resolveRunCost(
+  result: Pick<AdapterExecutionResult, "provider" | "model" | "costUsd" | "cacheAdjustedCostUsd">,
+  usage: UsageTotals | null | undefined,
+  at: Date = new Date(),
+) {
+  const provider = readNonEmptyString(result.provider) ?? "unknown";
+  const model = readNonEmptyString(result.model) ?? "unknown";
+  const reportedCostUsd = resolveCacheAdjustedCostUsd(result);
+  const tokens = {
+    inputTokens: usage?.inputTokens ?? 0,
+    cachedInputTokens: usage?.cachedInputTokens ?? 0,
+    outputTokens: usage?.outputTokens ?? 0,
+  };
+  const hasTokenUsage =
+    tokens.inputTokens > 0 || tokens.cachedInputTokens > 0 || tokens.outputTokens > 0;
+  const tableCostUsd = estimateRunCostUsd(provider, model, usage, at);
+  if (provider.toLowerCase() === "anthropic" && hasTokenUsage && tableCostUsd != null) {
+    return {
+      costUsd: tableCostUsd,
+      billedCostUsd: tableCostUsd,
+      reportedCostUsd,
+      estimatePrice: resolveApiPrice(provider, model, at),
+      costStatus: "estimated" as CostStatus,
+    };
+  }
+  const estimatedCostUsd = reportedCostUsd == null ? tableCostUsd : null;
+  return {
+    costUsd: estimatedCostUsd ?? result.costUsd ?? null,
+    billedCostUsd: reportedCostUsd,
+    reportedCostUsd: null,
+    estimatePrice: estimatedCostUsd != null ? resolveApiPrice(provider, model, at) : null,
+    costStatus: resolveLedgerCostStatus({ costUsd: reportedCostUsd, estimatedCostUsd, ...tokens }),
+  };
 }
 
 export async function resolveLedgerScopeForRun(
@@ -5750,6 +5797,10 @@ function normalizeUsageTotals(
   usage: UsageSummary | null | undefined,
 ): UsageTotals | null {
   if (!usage) return null;
+  const cacheWriteInputTokens = Math.max(
+    0,
+    Math.floor(asNumber(usage.cacheWriteInputTokens, 0)),
+  );
   return {
     inputTokens: Math.max(0, Math.floor(asNumber(usage.inputTokens, 0))),
     cachedInputTokens: Math.max(
@@ -5757,6 +5808,7 @@ function normalizeUsageTotals(
       Math.floor(asNumber(usage.cachedInputTokens, 0)),
     ),
     outputTokens: Math.max(0, Math.floor(asNumber(usage.outputTokens, 0))),
+    ...(cacheWriteInputTokens > 0 ? { cacheWriteInputTokens } : {}),
   };
 }
 
@@ -5790,10 +5842,21 @@ function readRawUsageTotals(usageJson: unknown): UsageTotals | null {
     return null;
   }
 
+  const cacheWriteInputTokens = Math.max(
+    0,
+    Math.floor(
+      asNumber(
+        parsed.rawCacheWriteInputTokens,
+        asNumber(parsed.cacheWriteInputTokens, 0),
+      ),
+    ),
+  );
+
   return {
     inputTokens,
     cachedInputTokens,
     outputTokens,
+    ...(cacheWriteInputTokens > 0 ? { cacheWriteInputTokens } : {}),
   };
 }
 
@@ -5816,11 +5879,18 @@ function deriveNormalizedUsageDelta(
     current.outputTokens >= previous.outputTokens
       ? current.outputTokens - previous.outputTokens
       : current.outputTokens;
+  const currentCacheWrite = current.cacheWriteInputTokens ?? 0;
+  const previousCacheWrite = previous.cacheWriteInputTokens ?? 0;
+  const cacheWriteInputTokens =
+    currentCacheWrite >= previousCacheWrite
+      ? currentCacheWrite - previousCacheWrite
+      : currentCacheWrite;
 
   return {
     inputTokens: Math.max(0, inputTokens),
     cachedInputTokens: Math.max(0, cachedInputTokens),
     outputTokens: Math.max(0, outputTokens),
+    ...(cacheWriteInputTokens > 0 ? { cacheWriteInputTokens } : {}),
   };
 }
 
@@ -22034,23 +22104,13 @@ export function heartbeatService(
     const outputTokens = usage?.outputTokens ?? 0;
     const cachedInputTokens = usage?.cachedInputTokens ?? 0;
     const billingType = normalizeLedgerBillingType(result.billingType);
-    const billedCostUsd = resolveCacheAdjustedCostUsd(result);
+    const { billedCostUsd, costStatus } = resolveRunCost(result, usage);
     const additionalCostCents = normalizeBilledCostCents(
       billedCostUsd,
       billingType,
     );
     const hasTokenUsage =
       inputTokens > 0 || outputTokens > 0 || cachedInputTokens > 0;
-    const costStatus = resolveLedgerCostStatus({
-      costUsd: billedCostUsd,
-      estimatedCostUsd:
-        billedCostUsd == null
-          ? estimateRunCostUsd(result.provider ?? "unknown", result.model ?? "unknown", usage)
-          : null,
-      inputTokens,
-      cachedInputTokens,
-      outputTokens,
-    });
     const provider = result.provider ?? "unknown";
     const biller = resolveLedgerBiller(result);
     const ledgerScope = await resolveLedgerScopeForRun(
@@ -23182,17 +23242,11 @@ export function heartbeatService(
             ? "timed_out"
             : "failed";
 
-    const cacheAdjustedCostUsd = resolveCacheAdjustedCostUsd(adapterResult);
-    const usageProvider = readNonEmptyString(adapterResult.provider) ?? "unknown";
-    const usageModel = readNonEmptyString(adapterResult.model) ?? "unknown";
-    const estimatedCostUsd =
-      cacheAdjustedCostUsd == null
-        ? estimateRunCostUsd(usageProvider, usageModel, normalizedUsage)
-        : null;
+    const runCost = resolveRunCost(adapterResult, normalizedUsage);
     const usageJson =
       normalizedUsage ||
       adapterResult.costUsd != null ||
-      cacheAdjustedCostUsd != null
+      runCost.billedCostUsd != null
         ? ({
             ...(normalizedUsage ?? {}),
             ...(rawUsage
@@ -23200,6 +23254,9 @@ export function heartbeatService(
                   rawInputTokens: rawUsage.inputTokens,
                   rawCachedInputTokens: rawUsage.cachedInputTokens,
                   rawOutputTokens: rawUsage.outputTokens,
+                  ...(rawUsage.cacheWriteInputTokens != null
+                    ? { rawCacheWriteInputTokens: rawUsage.cacheWriteInputTokens }
+                    : {}),
                 }
               : {}),
             ...(sessionUsageResolution.derivedFromSessionTotals
@@ -23232,26 +23289,17 @@ export function heartbeatService(
               readNonEmptyString(adapterResult.provider) ?? "unknown",
             biller: resolveLedgerBiller(adapterResult),
             model: readNonEmptyString(adapterResult.model) ?? "unknown",
-            ...(adapterResult.costUsd != null
-              ? { costUsd: adapterResult.costUsd }
+            ...(runCost.costUsd != null ? { costUsd: runCost.costUsd } : {}),
+            // Absent on an estimate that is never billed (Codex).
+            ...(runCost.billedCostUsd != null
+              ? { cacheAdjustedCostUsd: runCost.billedCostUsd }
               : {}),
-            ...(cacheAdjustedCostUsd != null
-              ? { cacheAdjustedCostUsd }
+            // What Claude Code reported, kept to compare with the table figure.
+            ...(runCost.reportedCostUsd != null
+              ? { reportedCostUsd: runCost.reportedCostUsd }
               : {}),
-            // API-equivalent estimate; costStatus "estimated" marks it as never billed.
-            ...(estimatedCostUsd != null
-              ? {
-                  costUsd: estimatedCostUsd,
-                  estimatePrice: resolveApiPrice(usageProvider, usageModel),
-                }
-              : {}),
-            costStatus: resolveLedgerCostStatus({
-              costUsd: cacheAdjustedCostUsd,
-              estimatedCostUsd,
-              inputTokens: normalizedUsage?.inputTokens ?? 0,
-              cachedInputTokens: normalizedUsage?.cachedInputTokens ?? 0,
-              outputTokens: normalizedUsage?.outputTokens ?? 0,
-            }),
+            ...(runCost.estimatePrice ? { estimatePrice: runCost.estimatePrice } : {}),
+            costStatus: runCost.costStatus,
             billingType: normalizeLedgerBillingType(
               adapterResult.billingType,
             ),
