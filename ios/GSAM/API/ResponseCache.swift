@@ -3,7 +3,7 @@ import Foundation
 import Observation
 
 /// The last good answer for each main list (Today, Decisions, Inbox, Messages,
-/// Tasks, the workspace) and each chat's newest messages, kept as files in Caches so the app still shows them when the server
+/// Tasks, the workspace), each page opened from one (a deal, a client, a goal, a task) and each chat's newest messages, kept as files in Caches so the app still shows them when the server
 /// cannot be reached, and at once when a screen first opens (`SavedAnswers`).
 /// Never used for 401/403/404. Cleared on sign-out.
 final class ResponseCache: Sendable {
@@ -24,12 +24,16 @@ final class ResponseCache: Sendable {
               ["after", "before", "cursor", "offset", "q", "search"].allSatisfy({ (query[$0] ?? "").isEmpty }) else { return false }
         // The chat order: without it, a saved chat list would jump once the server answers.
         if path == "/api/companies" || path == "/api/sidebar-preferences/me/layout" { return true }
-        if path.hasPrefix("/api/issues/") { return path.hasSuffix("/comments") || path.hasSuffix("/attachments") }
-        if path.hasPrefix("/api/pipelines/") { return true }
+        if path.hasPrefix("/api/issues/") {
+            // The task itself, or one of these parts of it.
+            return path.split(separator: "/").count == 3 || ["/comments", "/attachments", "/documents", "/work-products", "/tree"].contains { path.hasSuffix($0) }
+        }
+        if ["/api/pipelines/", "/api/cases/", "/api/goals/", "/api/projects/"].contains(where: { path.hasPrefix($0) }) { return true }
         guard path.hasPrefix("/api/companies/") else { return false }
-        let suffixes = ["/attention", "/blocked-work", "/morning-summary", "/decisions-feed", "/issues", "/agents", "/chats", "/team-chats", "/projects",
-                        "/resource-memberships/me", "/pipelines", "/goals", "/deliverables", "/organisations", "/calendar", "/activity/mine"]
-        return path.contains("/intelligence/") || suffixes.contains { path.hasSuffix($0) }
+        let suffixes = ["/attention", "/blocked-work", "/morning-summary", "/decisions-feed", "/approvals", "/issues", "/agents", "/chats", "/team-chats", "/projects",
+                        "/resource-memberships/me", "/pipelines", "/goals", "/deliverables", "/organisations", "/calendar", "/activity/mine", "/weekly-report", "/year-report"]
+        // "/search/": the sales pages, such as closing deals. A search for words has a `q`.
+        return ["/intelligence/", "/organisations/", "/search/", "/email/tasks/"].contains { path.contains($0) } || suffixes.contains { path.hasSuffix($0) }
     }
 
     func store(_ data: Data, for url: URL) {
@@ -86,12 +90,38 @@ final class OfflineStatus {
 
     /// When the oldest saved answer on screen was loaded; nil when online.
     private(set) var updatedAt: Date?
+    /// The phone is online: it is the server that is away, such as during an update.
+    private(set) var serverIsAway = false
 
-    func servedSaved(from date: Date) {
+    func servedSaved(from date: Date, serverIsAway: Bool = false) {
         updatedAt = min(updatedAt ?? date, date)
+        self.serverIsAway = serverIsAway
     }
 
     func reachedServer() {
         if updatedAt != nil { updatedAt = nil }
+    }
+
+    /// Goes up each time GSAM was away and answers again: the open pages load again (`reloadsWhenBack`).
+    private(set) var returns = 0
+    @ObservationIgnored private var watch: Task<Void, Never>?
+
+    /// A request got no answer. Asks until GSAM answers. When it answers at the
+    /// first ask it was not away (one slow page), and nothing loads again: a
+    /// page that always fails would otherwise reload for ever.
+    func noAnswer(every pause: Duration = .seconds(5), answers: @escaping @Sendable () async -> Bool) {
+        guard watch == nil else { return }
+        watch = Task {
+            var wasAway = false
+            while await !answers() {
+                wasAway = true
+                try? await Task.sleep(for: pause)
+            }
+            watch = nil
+            if wasAway {
+                reachedServer()
+                returns += 1
+            }
+        }
     }
 }
