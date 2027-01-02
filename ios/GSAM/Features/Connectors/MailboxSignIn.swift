@@ -204,7 +204,7 @@ struct MailboxSignInPage: View {
                     SettingsSection {
                         if let error = model.error {
                             Text(error).foregroundStyle(GS.mutedForeground)
-                            Button("Try again") { Task { await model.load() } }
+                            TryAgainButton { await model.load() }
                         } else { ProgressView().frame(maxWidth: .infinity) }
                     }
                 } else { form }

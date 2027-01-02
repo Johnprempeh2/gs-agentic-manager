@@ -28,6 +28,8 @@ struct BriefingFacts: Equatable, Sendable {
     var finishedCount = 0
     var finished: [String] = []
     var working: [String] = []
+    /// Agents that stopped on a problem.
+    var stuck: [String] = []
     /// Where John left off.
     var focus: String?
     /// The day's Intelligence headline.
@@ -49,7 +51,7 @@ enum BriefingScript {
         var body: [String] = []
         let decisions = facts.decisions.prefix(3)
         if facts.decisionCount == 0 {
-            body.append("Nothing needs you right now.")
+            body.append(facts.stuck.isEmpty ? "Nothing needs you right now." : "Nothing is waiting for a decision.")
         } else {
             body.append(facts.decisionCount.map { $0 == 1 ? "One thing needs you." : "\(words($0, capital: true)) things need you." } ?? "I could not check everything that needs you.")
             for decision in decisions {
@@ -65,6 +67,7 @@ enum BriefingScript {
             let more = (facts.decisionCount ?? 0) - decisions.count
             if more > 0 { body.append("And \(words(more)) more in the app.") }
         }
+        if let problem = stuck(facts.stuck) { body.append(problem) }
         if let first = facts.late.first.map(clean) {
             body.append(facts.late.count == 1 ? "One task is late: \(first)." : "\(words(facts.late.count, capital: true)) tasks are late, starting with \(first).")
         }
@@ -96,6 +99,15 @@ enum BriefingScript {
             lines.remove(at: lines.count - 2)
         }
         return lines.joined(separator: " ")
+    }
+
+    /// Who stopped on a problem, in a sentence; Siri says the same.
+    static func stuck(_ names: [String]) -> String? {
+        switch names.count {
+        case 0: nil
+        case 1...3: "\(names.map(clean).formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))) stopped on a problem and \(names.count == 1 ? "needs" : "need") your help."
+        default: "\(words(names.count, capital: true)) agents stopped on a problem and need your help."
+        }
     }
 
     /// The script's sentences, for the caption.
@@ -164,6 +176,7 @@ struct BriefingSource: Sendable {
             let headline = await news
             source.facts.news = source.facts.news ?? headline
             source.facts.working += live.filter(\.isWorking).map(\.name)
+            source.facts.stuck += live.filter { $0.status == "error" }.map(\.name)
             if let feed = await feed {
                 cards += feed.cards.filter { $0.atDesk == nil }.map { CompanyDecision(company: company, card: $0, agents: []) }
             } else {
@@ -254,6 +267,9 @@ final class BriefingPlayer: NSObject {
     @ObservationIgnored private var deviceBase = 0
     @ObservationIgnored private var artwork: UIImage?
     @ObservationIgnored private var job: Task<Void, Never>?
+
+    /// The iPhone voice's loudness. The tests turn it down: they came out of the Mac's speakers.
+    static var voiceVolume: Float = 1
 
     /// The iPhone voice's pace, for its clock (it has no duration).
     static let charactersPerSecond = 14.0
@@ -479,6 +495,7 @@ final class BriefingPlayer: NSObject {
         deviceOffset = offset
         let next = AVSpeechUtterance(string: text)
         next.voice = Self.bestVoice
+        next.volume = Self.voiceVolume
         next.rate = Self.speeds.first { $0.speed == speed }?.rate ?? AVSpeechUtteranceDefaultSpeechRate
         utterance = next
         synthesizer.stopSpeaking(at: .immediate)

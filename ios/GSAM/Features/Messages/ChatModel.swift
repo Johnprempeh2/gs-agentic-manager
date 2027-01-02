@@ -462,7 +462,7 @@ final class ChatModel {
         } catch GSAMError.signedOut {
             onSessionEnded()
             return nil
-        } catch GSAMError.cannotReach {
+        } catch let error as GSAMError where error.isNoAnswer {
             queue(text, requestId: requestId, files: files)
             return nil
         } catch {
