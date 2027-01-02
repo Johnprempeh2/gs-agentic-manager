@@ -578,7 +578,8 @@ describeEmbeddedPostgres("organization memory gateway API", () => {
 
       const write = await request(agent).post(`${base}/records`).send({ scopeId: scope.id, content: `kept while ${mode}` });
       expect(write.status).toBe(201);
-      expect(write.body).toMatchObject({ engineAvailable: false });
+      // A slow engine is not a failed one (GRE-10712).
+      expect(write.body).toMatchObject({ engineAvailable: mode === "hang" });
       expect(write.body.message).toMatch(/^Saved\. /);
       expect(write.body.record.syncState).toBe("pending");
       expect(Date.now() - started).toBeLessThan(3_000);
@@ -586,7 +587,8 @@ describeEmbeddedPostgres("organization memory gateway API", () => {
     const pending = await ctx.db.select().from(memoryRecords);
     expect(pending.map((row) => row.syncState)).toEqual(["pending", "pending"]);
     const outcomes = (await ctx.db.select().from(memoryOperations)).map((op) => op.outcome);
-    expect(outcomes.filter((outcome) => outcome === "unavailable")).toHaveLength(4);
+    expect(outcomes.filter((outcome) => outcome === "unavailable")).toHaveLength(3);
+    expect(outcomes.filter((outcome) => outcome === "queued")).toHaveLength(1);
   });
 
   it("reports daily plan use by memory from the token counts the engine returns", async () => {

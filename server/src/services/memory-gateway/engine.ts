@@ -76,7 +76,7 @@ export function unconfiguredMemoryEngine(): MemoryEngine {
 }
 
 export const MEMORY_ENGINE_TIMEOUT_MS = 8_000;
-/** Upper bound for one retain at the adapter; the request path still caps it with `withEngineTimeout`. */
+/** Upper bound for one retain at the adapter; a caller stops waiting after `MEMORY_ENGINE_TIMEOUT_MS`. */
 export const MEMORY_ENGINE_RETAIN_TIMEOUT_MS = 120_000;
 /**
  * Recall shares the engine process with retain's fact extraction (an LLM call
@@ -122,6 +122,20 @@ export function createEngineCallSlots(max: number): EngineCallSlots {
 
 /** Shared by every gateway instance in the process: they all use one engine. */
 export const directRetainSlots = createEngineCallSlots(MEMORY_DIRECT_RETAIN_CONCURRENCY);
+
+/** What `work` gives within `timeoutMs`, else `late`. The work itself goes on. */
+export async function answerWithin<T, L>(work: Promise<T>, timeoutMs: number, late: L): Promise<T | L> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<L>((resolve) => {
+    timer = setTimeout(() => resolve(late), timeoutMs);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** Bounds every engine call so a stuck engine never hangs an agent run. */
 export async function withEngineTimeout<T>(work: Promise<T>, timeoutMs = MEMORY_ENGINE_TIMEOUT_MS): Promise<T> {

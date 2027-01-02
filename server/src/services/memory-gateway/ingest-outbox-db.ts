@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, asc, eq, gte, isNotNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, lte, ne, or, sql } from "drizzle-orm";
 import { memoryIngestOutbox, memoryRecords, type Db } from "@greatstone/db";
 import type { MemorySyncState } from "@greatstone/shared";
 import type {
@@ -101,9 +101,13 @@ export async function enqueueMemoryIngest(
 }
 
 /**
- * Records the result of the gateway's own first engine call for an entry it
- * just queued. Guarded on `pending`: if a drain already claimed the entry, the
- * drain's outcome wins and this is a no-op (the replay is idempotent).
+ * Records the result of the gateway's own first engine call, on the entry and
+ * on its record together. The call may answer long after the caller has gone
+ * (GRE-10712), so both writes are guarded: if a drain already claimed the
+ * entry, the drain's outcome wins and this is a no-op (the replay is
+ * idempotent), and a late retain never speaks for a deleted record. A retain
+ * cancelled by a delete during the call was delivered after all, so its
+ * success still counts as synced, with its tokens.
  * Returns false when nothing was written.
  */
 export async function settleDirectMemoryIngest(
@@ -113,34 +117,53 @@ export async function settleDirectMemoryIngest(
     | { now: Date; outcome: "synced"; usage: MemoryIngestUsage | null }
     | { now: Date; outcome: "deferred"; nextAttemptAt: Date; kind: MemoryEngineErrorKind; error: string },
 ): Promise<boolean> {
-  const guard = and(eq(memoryIngestOutbox.id, entryId), eq(memoryIngestOutbox.state, "pending"));
-  const rows =
-    input.outcome === "synced"
-      ? await database
-          .update(memoryIngestOutbox)
-          .set({
-            state: "synced",
-            syncedAt: input.now,
-            lastErrorKind: null,
-            lastError: null,
-            inputTokens: input.usage?.inputTokens ?? 0,
-            outputTokens: input.usage?.outputTokens ?? 0,
-            updatedAt: input.now,
-          })
-          .where(guard)
-          .returning({ id: memoryIngestOutbox.id })
-      : await database
-          .update(memoryIngestOutbox)
-          .set({
-            attempts: sql`${memoryIngestOutbox.attempts} + 1`,
-            nextAttemptAt: input.nextAttemptAt,
-            lastErrorKind: input.kind,
-            lastError: input.error,
-            updatedAt: input.now,
-          })
-          .where(guard)
-          .returning({ id: memoryIngestOutbox.id });
-  return rows.length > 0;
+  return database.transaction(async (tx) => {
+    const settled = { recordId: memoryIngestOutbox.recordId, op: memoryIngestOutbox.op };
+    const [row] =
+      input.outcome === "synced"
+        ? await tx
+            .update(memoryIngestOutbox)
+            .set({
+              state: "synced",
+              syncedAt: input.now,
+              lastErrorKind: null,
+              lastError: null,
+              inputTokens: input.usage?.inputTokens ?? 0,
+              outputTokens: input.usage?.outputTokens ?? 0,
+              updatedAt: input.now,
+            })
+            .where(and(eq(memoryIngestOutbox.id, entryId), inArray(memoryIngestOutbox.state, ["pending", "cancelled"])))
+            .returning(settled)
+        : await tx
+            .update(memoryIngestOutbox)
+            .set({
+              attempts: sql`${memoryIngestOutbox.attempts} + 1`,
+              nextAttemptAt: input.nextAttemptAt,
+              lastErrorKind: input.kind,
+              lastError: input.error,
+              updatedAt: input.now,
+            })
+            .where(and(eq(memoryIngestOutbox.id, entryId), eq(memoryIngestOutbox.state, "pending")))
+            .returning(settled);
+    if (!row) return false;
+    await setRecordSyncState(
+      tx,
+      row.recordId,
+      row.op,
+      input.outcome === "synced"
+        ? { state: "synced", error: null, now: input.now }
+        : { state: "pending", error: `${input.kind}: ${input.error}`.slice(0, 500), now: input.now },
+    );
+    return true;
+  });
+}
+
+/** Lets the drain take an entry from `notBefore`, when the gateway did not make its own first call after all. */
+export async function releaseMemoryIngest(database: DbOrTransaction, entryId: string, notBefore: Date) {
+  await database
+    .update(memoryIngestOutbox)
+    .set({ nextAttemptAt: notBefore })
+    .where(and(eq(memoryIngestOutbox.id, entryId), eq(memoryIngestOutbox.state, "pending")));
 }
 
 /**
