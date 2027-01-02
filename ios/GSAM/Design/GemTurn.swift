@@ -80,10 +80,10 @@ private struct TurnedGem: View, Animatable {
                 let all = CGRect(origin: .zero, size: size), unit = size.width / 100
                 context.draw(Image(uiImage: views.behind), in: all)
                 if views.look.style == .badge {
-                    // As GemArt.image sets a stone in its badge.
+                    let (scale, middle) = GemArt.badge(views.look)
                     context.translateBy(x: 50 * unit, y: 50 * unit)
-                    context.scaleBy(x: 0.72, y: 0.72)
-                    context.translateBy(x: -50 * unit, y: -53 * unit)
+                    context.scaleBy(x: scale, y: scale)
+                    context.translateBy(x: -50 * unit, y: -middle * unit)
                 }
                 let place = (turn + limit) / GemArt.Turned.step, low = min(Int(place), views.stones.count - 2), part = place - Double(low)
                 context.drawLayer { layer in
@@ -115,28 +115,38 @@ extension GemArt {
 
     @concurrent static func turned(_ look: GemLook) async -> Turned? { makeTurned(look) }
 
-    /// `<shape>-turn.heic` has a column for each view and a row for each of the four planes.
     static func makeTurned(_ look: GemLook) -> Turned? {
-        guard let url = Bundle.main.url(forResource: "\(look.shape.rawValue)-turn", withExtension: "heic"), let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let sheet = CGImageSourceCreateImageAtIndex(source, 0, nil), let colours = GemLook.colours(look.palette), let space = sheet.colorSpace else { return nil }
-        let side = sheet.height / 4, count = sheet.width / side, width = sheet.width
+        guard let colours = GemLook.colours(look.palette), let shape = views(map(look), planes: 4) else { return nil }
+        let hats = look.wears.flatMap { views("wear-\($0)", planes: 5) }
+        let stones = shape.views.enumerated().compactMap { view, planes -> CGImage? in
+            let degrees = Double(view) * Turned.step - Turned.limit
+            guard let stone = Self.stone(look, a: colours.a, b: colours.b, planes: planes, full: shape.side, half: false, turned: Float(degrees * .pi / 180)) else { return nil }
+            guard let hats, let worn = Self.worn(look, planes: hats.views[view], full: hats.side) else { return stone }
+            return dressed(stone, look, worn)
+        }
+        guard stones.count == shape.views.count else { return nil }
+        return Turned(look: look, behind: behind(look), stones: stones, front: front(look), blink: look.canBlink ? image(look, side: 512, blinks: true) : nil)
+    }
+
+    /// `<name>-turn.heic` has a column for each view and a row for each plane.
+    private static func views(_ name: String, planes: Int) -> (side: Int, views: [[UInt8]])? {
+        guard let url = Bundle.main.url(forResource: "\(name)-turn", withExtension: "heic"), let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let sheet = CGImageSourceCreateImageAtIndex(source, 0, nil), let space = sheet.colorSpace else { return nil }
+        let side = sheet.height / planes, count = sheet.width / side, width = sheet.width
         guard count == Int(Turned.limit * 2 / Turned.step) + 1 else { return nil }
         var grey = [UInt8](repeating: 0, count: width * sheet.height)
         // The same colour space in and out: the numbers stay as they were written.
         guard space.model == .monochrome, let canvas = CGContext(data: &grey, width: width, height: sheet.height, bitsPerComponent: 8, bytesPerRow: width, space: space, bitmapInfo: 0) else { return nil }
         canvas.draw(sheet, in: CGRect(x: 0, y: 0, width: width, height: sheet.height))
-        let stones = (0..<count).compactMap { view -> CGImage? in
-            var planes = [UInt8]()
-            planes.reserveCapacity(side * side * 4)
-            for row in 0..<side * 4 {
+        return (side, (0..<count).map { view in
+            var all = [UInt8]()
+            all.reserveCapacity(side * side * planes)
+            for row in 0..<side * planes {
                 let start: Int = row * width + view * side
-                planes += grey[start..<start + side]
+                all += grey[start..<start + side]
             }
-            let degrees = Double(view) * Turned.step - Turned.limit
-            return stone(look, a: colours.a, b: colours.b, planes: planes, full: side, half: false, turned: Float(degrees * .pi / 180))
-        }
-        guard stones.count == count else { return nil }
-        return Turned(look: look, behind: behind(look), stones: stones, front: front(look), blink: look.canBlink ? image(look, side: 512, blinks: true) : nil)
+            return all
+        })
     }
 }
 

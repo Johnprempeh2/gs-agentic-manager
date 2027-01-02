@@ -94,7 +94,7 @@ enum TeamLive {
         return links
     }
 
-    /// "4 working · 2 need you · 1 paused", leaving out what is zero.
+    /// "4 working · 2 need you · 1 stuck · 1 paused", leaving out what is zero.
     static func summary(_ nodes: [TeamLiveNode]) -> String {
         let working = nodes.filter { $0.activity == .working }.count
         let needsYou = nodes.filter(\.needsYou).count
@@ -102,6 +102,8 @@ enum TeamLive {
         var parts: [String] = []
         if working > 0 { parts.append("\(working) working") }
         if needsYou > 0 { parts.append("\(needsYou) \(needsYou == 1 ? "needs" : "need") you") }
+        let stuck = nodes.filter { $0.row.agent.status == "error" }.count
+        if stuck > 0 { parts.append("\(stuck) stuck") }
         if paused > 0 { parts.append("\(paused) paused") }
         return parts.isEmpty ? "All quiet" : parts.joined(separator: " · ")
     }
