@@ -982,6 +982,7 @@ export {
   type PluginEventType,
   type PluginBridgeErrorCode,
 } from "./constants.js";
+export { PERMISSION_KEY_LABELS, permissionKeyLabel, permissionKeyPhrase } from "./permission-labels.js";
 
 export {
   generateSummarySlotSchema,

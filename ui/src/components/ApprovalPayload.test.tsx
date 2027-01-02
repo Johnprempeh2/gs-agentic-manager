@@ -4,7 +4,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import { ApprovalPayloadRenderer, approvalActionLabels, approvalLabel, permissionKeyLabel, scopeTypeLabel } from "./ApprovalPayload";
+import { permissionKeyLabel } from "@greatstone/shared";
+import { ApprovalPayloadRenderer, approvalActionLabels, approvalLabel, scopeTypeLabel } from "./ApprovalPayload";
 import { ThemeProvider } from "../context/ThemeContext";
 
 vi.mock("@/lib/router", () => ({

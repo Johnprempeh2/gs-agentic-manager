@@ -19,6 +19,7 @@ import {
   DECISION_CARD_KINDS,
   aiConnectionMetadataSchema,
   aiCredentialExpiryState,
+  permissionKeyPhrase,
   readAiCredentialRecord,
 } from "@greatstone/shared";
 import type {
@@ -1532,6 +1533,8 @@ function buildCard(input: {
     const target = actions.find((action) => action.id === recommendation.actionId);
     if (target) target.recommended = true;
   }
+  // The card's heading already names the task: the sentences below it do not say it again.
+  const titleShowsTask = taskLabel !== null && title === taskLabel;
   const holdsUp = task ? context.holdsUp.get(task.id) ?? [] : [];
   const blockerChain = task ? context.blockerChain.get(task.id) ?? [] : [];
   const holdsUpText = holdsUp.length > 0
@@ -1539,9 +1542,9 @@ function buildCard(input: {
     : shared
       ? `${shared.tasks.length} tasks of ${sharedAgent?.name ?? "one agent"} wait on it.`
       : waiting && taskLabel
-        ? `${waiting.name} cannot carry on with ${taskLabel} until this is decided.`
+        ? `${waiting.name} cannot carry on${titleShowsTask ? "" : ` with ${taskLabel}`} until this is decided.`
         : taskLabel
-          ? `${taskLabel} cannot move on until this is decided.`
+          ? `${titleShowsTask ? "This task" : taskLabel} cannot move on until this is decided.`
           : reason;
   const links: Array<{ label: string; href: string }> = [];
   if (taskHref && taskLabel) links.push({ label: `Open ${task!.identifier ?? "the task"}`, href: taskHref });
@@ -1571,7 +1574,7 @@ function buildCard(input: {
       main,
       task,
       taskLabel,
-      titleShowsTask: taskLabel !== null && title === taskLabel,
+      titleShowsTask,
       waiting,
       review,
       stalledReview,
@@ -1770,7 +1773,7 @@ function askSentence(input: {
     }
     case "approval":
       return main?.subject.metadata?.type === "permission_grant"
-        ? `Grant or deny ${agent}'s request: ${main.subject.title ?? "a permission"}.`
+        ? `May ${agent} ${permissionKeyPhrase(readString(main.subject.metadata, "permissionKey") ?? "have a new permission")}?`
         : `Approve or reject: ${main?.subject.title ?? label}.`;
     case "decision":
       return main?.subject.title ?? `Decide for ${agent}: ${label}.`;
