@@ -168,7 +168,7 @@ struct BotActivityView: View {
         }
         .settingsPage("What it did")
         .task { await load() }
-        .refreshable { await load() }
+        .gsRefreshable { await load() }
         .confirmationDialog("Did it arrive?", isPresented: Binding(get: { settling != nil }, set: { if !$0 { settling = nil } }), titleVisibility: .visible, presenting: settling) { item in
             ForEach(item.choices) { choice in
                 Button(choice.title, role: choice == .drop ? .destructive : nil) { act(choice.title) { try await client.settle(item, choice, botId: botId) } }

@@ -349,10 +349,39 @@ extension View {
             .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
     }
 
+    /// A row on a card of its own, so the background's lines do not run through its words.
+    func wsCardRow() -> some View { wsCard().wsCardPlace() }
+
+    /// The card alone: inside a button's label, so that its edges answer to a tap too.
+    func wsCard() -> some View { modifier(CardRow()) }
+
+    func wsCardPlace() -> some View {
+        listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: GS.Space.xs, leading: GS.Space.margin, bottom: GS.Space.xs, trailing: GS.Space.margin))
+    }
+
     func wsHeaderRow() -> some View {
         listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 6, trailing: 0))
+    }
+}
+
+/// The card's colour, thin enough for the background to show through. Not glass: a list can have hundreds.
+/// Solid under Reduce Transparency or Increase Contrast.
+private struct CardRow: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous)
+        content
+            .padding(GS.Space.m)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(GS.card.opacity(reduceTransparency || contrast == .increased ? 1 : 0.75)))
+            .overlay(shape.strokeBorder(GS.border))
+            .contentShape([.interaction, .contextMenuPreview], shape)
     }
 }
 
@@ -498,8 +527,7 @@ struct WSClientsView: View {
                             WSClientRow(org: org, showsStatus: model.status.isEmpty)
                         }
                         .gsHidesDisclosure()
-                        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                        .wsRow()
+                        .wsCardRow()
                     }
                 } header: {
                     if session.companies.count > 1 { WSSectionHeader(title: section.company.name) }
@@ -523,7 +551,7 @@ struct WSClientsView: View {
         .gsScrollEdgeFade()
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .refreshable {
+        .gsRefreshable {
             async let recent: Void = contact.load()
             await model.load()
             await recent
@@ -741,7 +769,7 @@ struct WSClientDetailView: View {
         .appLink($openLink, session: session, onSessionEnded: onSessionEnded, push: true)
         .filePreview(item: $openFile)
         .logsContact($log, place: place, people: contacts, taskFrom: $taskFrom)
-        .refreshable { await load() }
+        .gsRefreshable { await load() }
         .task { await load() }
         .toolbar {
             // Only once it is all here: the list's rows leave some of it out.
@@ -1006,7 +1034,7 @@ struct WSProjectsView: View {
                 list
             }
         }
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .overlay {
             WSListOverlay(
                 model: model, noun: "projects", isEmpty: visible.isEmpty && (query.isEmpty || layout == .timeline), isFiltered: !query.isEmpty,
@@ -1040,7 +1068,7 @@ struct WSProjectsView: View {
                         }
                         .gsHidesDisclosure()
                         .contextMenu { AskAboutButton(AskAbout.project(WSLink(company: section.company, item: project))) }
-                        .wsRow()
+                        .wsCardRow()
                     }
                 } header: {
                     if session.companies.count > 1 { WSSectionHeader(title: section.company.name) }
@@ -1180,7 +1208,7 @@ struct WSGoalsView: View {
                 list
             }
         }
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .overlay {
             WSListOverlay(
                 model: model, noun: "goals", isEmpty: visible.isEmpty && (query.isEmpty || layout == .timeline), isFiltered: !query.isEmpty,
@@ -1220,7 +1248,7 @@ struct WSGoalsView: View {
                         }
                         .gsHidesDisclosure()
                         .contextMenu { AskAboutButton(AskAbout.goal(WSLink(company: section.company, item: goal))) }
-                        .wsRow()
+                        .wsCardRow()
                     }
                 } header: {
                     if session.companies.count > 1 { WSSectionHeader(title: section.company.name) }
@@ -1317,6 +1345,7 @@ struct WSGoalDetailView: View {
     @State private var checkIns: [WSCheckIn]?
     @State private var showsEveryCheckIn = false
     @State private var checkingIn = false
+    @State private var goodMoment: GoodMoment?
     /// Who wrote each check-in, by agent or person id.
     @State private var names: [String: String] = [:]
     @State private var opened: AppLink?
@@ -1414,7 +1443,12 @@ struct WSGoalDetailView: View {
         .sheet(item: $editing) { goal in
             EditGoalSheet(goal: goal, session: session) {
                 editing = nil
-                Task { await load() }
+                Task {
+                    await load()
+                    if goal.status != "achieved", self.goal.status == "achieved" {
+                        goodMoment = GoodMoment(title: "Goal reached", detail: goal.title, companyId: link.company.id)
+                    }
+                }
             }
         }
         // However it closes: the number may be in even when the note was not sent.
@@ -1422,8 +1456,9 @@ struct WSGoalDetailView: View {
             CheckInSheet(goal: goal, session: session) { checkingIn = false }
         }
         .appLink($opened, session: session, onSessionEnded: onSessionEnded)
+        .goodMoment($goodMoment)
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
+        .gsRefreshable { await load() }
         .task { await load() }
     }
 
