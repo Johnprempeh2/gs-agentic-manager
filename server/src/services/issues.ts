@@ -216,6 +216,7 @@ import {
 import { staleAgentQuestionCondition } from "./recovery/agent-question-stale.js";
 import { isIdleUserOwnedBlocker } from "./recovery/user-blocker-idle.js";
 import { agentChatVisibleTo, visibleIssueCondition } from "./issue-visibility.js";
+import { projectVisibleTo } from "./project-access.js";
 import { finalizeStatusCardsForStalledGeneration } from "./status-card-finalization.js";
 import { finalizeSummarySlotsForTerminalIssue } from "./summary-slot-finalization.js";
 import {
@@ -1939,6 +1940,8 @@ export interface IssueFilters {
   attention?: "blocked";
   /** Only this person's agent chats (plus non-chat tasks); null or unset sees all. */
   chatViewerUserId?: string | null;
+  /** Restricted projects this person is not on drop out; null or unset sees every project. */
+  projectViewerUserId?: string | null;
   status?: string | readonly string[];
   /**
    * Filter by assignee agent ID.
@@ -8720,6 +8723,8 @@ export function issueService(db: Db) {
       ];
       const chatVisible = agentChatVisibleTo(filters?.chatViewerUserId);
       if (chatVisible) conditions.push(chatVisible);
+      const projectVisible = projectVisibleTo(issues.projectId, filters?.projectViewerUserId);
+      if (projectVisible) conditions.push(projectVisible);
       if (!filters?.q?.trim()) {
         conditions.push(isNull(issues.conversationAgentId));
         if (!filters?.touchedByUserId && !filters?.unreadForUserId && !filters?.inboxArchivedByUserId) {
@@ -8890,7 +8895,7 @@ export function issueService(db: Db) {
       const issueSource = db.select(issueListSelect).from(issues);
       const searchedSource = hasSearch
         ? issueSource.innerJoin(sql`(
-            ${taskSearchCtes(companyId, taskSearch, true, and(...conditions), agentChatVisibleTo(filters?.chatViewerUserId))}
+            ${taskSearchCtes(companyId, taskSearch, true, and(...conditions), and(agentChatVisibleTo(filters?.chatViewerUserId), projectVisibleTo(issues.projectId, filters?.projectViewerUserId)))}
             SELECT m.id, ${taskSearchScore(taskSearch)} AS score FROM matched m
           ) task_search`, sql`task_search.id = ${issues.id}`)
         : issueSource;

@@ -50,6 +50,7 @@ import {
 import { ErrorState } from "../components/ErrorState";
 import { ProjectClientChips } from "../components/ProjectClientChips";
 import { ProjectGitAuthorization } from "../components/ProjectGitAuthorization";
+import { ProjectAccessSettings } from "../components/ProjectAccessSettings";
 import { ProjectDeliverablesTab, useProjectDeliverables } from "../components/deliverables/ProjectDeliverables";
 import { BuildsSection, useBuildCount } from "../components/builds/BuildList";
 import { ProjectMyWork } from "../components/project-focus/ProjectMyWork";
@@ -988,7 +989,10 @@ export function ProjectDetail() {
         <div className="max-w-4xl">
           <ProjectProperties
             project={project}
-            gitAuthorization={<ProjectGitAuthorization key={project.id} companyId={project.companyId} projectId={project.id} />}
+            gitAuthorization={<>
+              <ProjectAccessSettings key={`access-${project.id}`} companyId={project.companyId} projectId={project.id} />
+              <ProjectGitAuthorization key={project.id} companyId={project.companyId} projectId={project.id} />
+            </>}
             onUpdate={(data) => updateProject.mutate(data)}
             onFieldUpdate={updateProjectField}
             getFieldSaveState={(field) => fieldSaveStates[field] ?? "idle"}

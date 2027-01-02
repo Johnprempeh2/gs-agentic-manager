@@ -42,6 +42,7 @@ import {
 import { companyArtifactsService } from "./company-artifacts.js";
 import { companySearchExtractService } from "./company-search-extract.js";
 import { agentChatVisibleTo, visibleIssueCondition, visibleIssueSql } from "./issue-visibility.js";
+import { projectVisibleTo } from "./project-access.js";
 import { parseTaskSearch, taskSearchCtes, taskSearchScore, taskSearchFieldMatch, taskSearchTermMatch } from "./task-search.js";
 
 const SNIPPET_MAX_CHARS = 240;
@@ -687,10 +688,15 @@ export function companySearchService(db: Db) {
     search: async (
       companyId: string,
       query: CompanySearchQuery,
-      opts: { chatViewerUserId?: string | null } = {},
+      opts: { chatViewerUserId?: string | null; projectViewerUserId?: string | null } = {},
     ): Promise<CompanySearchResponse> => {
-      // Someone else's agent chat never shows up in this viewer's search.
-      const chatVisible = agentChatVisibleTo(opts.chatViewerUserId);
+      // Someone else's agent chat never shows up in this viewer's search, and
+      // nor does anything in a restricted project they are not on.
+      const chatVisible = and(
+        agentChatVisibleTo(opts.chatViewerUserId),
+        projectVisibleTo(issues.projectId, opts.projectViewerUserId),
+      );
+      const projectRowVisible = projectVisibleTo(projects.id, opts.projectViewerUserId);
       const taskSearch = parseTaskSearch(query.q);
       const normalizedQuery = taskSearch.normalizedQuery;
       const hasSearchText = normalizedQuery.length > 0;
@@ -1049,7 +1055,7 @@ export function companySearchService(db: Db) {
             updatedAt: projects.updatedAt,
           })
           .from(projects)
-          .where(and(eq(projects.companyId, companyId), isNull(projects.archivedAt), projectCondition))
+          .where(and(eq(projects.companyId, companyId), isNull(projects.archivedAt), projectCondition, projectRowVisible))
           .orderBy(desc(projects.updatedAt), desc(projects.id))
           .limit(fetchLimit);
       }
@@ -1137,7 +1143,7 @@ export function companySearchService(db: Db) {
         const rows = await db
           .select({ count: sql<number>`count(*)::int` })
           .from(projects)
-          .where(and(eq(projects.companyId, companyId), isNull(projects.archivedAt), projectCondition));
+          .where(and(eq(projects.companyId, companyId), isNull(projects.archivedAt), projectCondition, projectRowVisible));
         return Number(rows[0]?.count ?? 0);
       }
 

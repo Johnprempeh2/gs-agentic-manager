@@ -4,7 +4,8 @@ import type { Db } from "@greatstone/db";
 import { normalizeIssueIdentifier } from "@greatstone/shared";
 import { validate } from "../middleware/validate.js";
 import { activityService, normalizeActivityLimit } from "../services/activity.js";
-import { assertAuthenticated, assertBoard, assertCompanyAccess, getAccessibleResource, hasCompanyAccess, hasCompanyBoardRole } from "./authz.js";
+import { assertAuthenticated, assertBoard, assertCompanyAccess, getAccessibleResource, hasCompanyAccess, hasCompanyBoardRole, projectViewerUserId } from "./authz.js";
+import { filterActivityForProjectViewer } from "../services/project-access.js";
 import { MEMBER_ACTIVITY_TYPES, memberActivityService, type MemberActivityType } from "../services/member-activity.js";
 import { accessService, heartbeatService, issueService } from "../services/index.js";
 import { sanitizeRecord } from "../redaction.js";
@@ -265,7 +266,9 @@ export function activityRoutes(db: Db) {
       limit: normalizeActivityLimit(Number(req.query.limit)),
     };
     const result = await svc.list(filters);
-    res.json(result);
+    // Nothing about a restricted project this person is not on (2 Jan 2027).
+    const viewer = req.canSeeProject ? projectViewerUserId(req, companyId) : null;
+    res.json(viewer === null ? result : await filterActivityForProjectViewer(db, companyId, viewer, result));
   });
 
   // What others did on the signed-in person's own tasks. The company list above is

@@ -1,5 +1,7 @@
 import type {
   Project,
+  ProjectAccess,
+  UpdateProjectAccess,
   ProjectTree,
   ProjectRepositoryOptions,
   ProjectGitAuthorization,
@@ -22,6 +24,10 @@ function projectPath(id: string, companyId?: string, suffix = "") {
 }
 
 export const projectsApi = {
+  /** Who can see the project (restricted projects, 2 Jan 2027). */
+  access: (id: string, companyId: string) => api.get<ProjectAccess>(projectPath(id, companyId, "/access")),
+  setAccess: (id: string, companyId: string, data: UpdateProjectAccess) =>
+    api.put<ProjectAccess>(projectPath(id, companyId, "/access"), data),
   gitAuthorization: (id: string, companyId: string) =>
     api.get<ProjectGitAuthorization>(projectPath(id, companyId, "/git-authorization")),
   setGitAuthorization: (id: string, companyId: string, grantId: string | null) =>

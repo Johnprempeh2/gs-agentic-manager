@@ -14,6 +14,8 @@ export const projects = pgTable(
     name: text("name").notNull(),
     description: text("description"),
     status: text("status").notNull().default("backlog"),
+    /** Who can see the project: "everyone" in the company, or only "restricted" to its access list (plus owners and admins). */
+    accessMode: text("access_mode").notNull().default("everyone"),
     leadAgentId: uuid("lead_agent_id").references(() => agents.id),
     targetDate: date("target_date"),
     color: text("color"),
