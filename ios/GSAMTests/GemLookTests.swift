@@ -27,6 +27,44 @@ struct GemLookTests {
         #expect(GemLook(path: newer.path) == newer)
     }
 
+    @Test func whatAGemWearsIsReadAndSaved() {
+        let plain = GemLook(palette: "gs-tide", shape: .round), look = GemLook(palette: "gs-tide", shape: .round, wears: .crown)
+        #expect(look.path == "/api/agent-avatars/gem-v2/gs-tide/refined.round.face.crown.rest.png" && look.isNew && look.summary.hasSuffix(", crown"))
+        #expect(look.saved == .object(["schemaVersion": .number(1), "characterVersion": .string("gem-v2"), "paletteId": .string("gs-tide"), "gemStyle": .string("refined"), "gemCut": .string("round"), "mark": .string("face"), "wears": .string("crown")]))
+        #expect(plain.path.contains("/gem-v1/") && plain.wears == nil)
+        for wears in GemLook.Wear.allCases {
+            let look = GemLook(palette: "gs-tide", style: .opal, shape: .cat, front: .symbol("mail"), wears: wears)
+            #expect(GemLook(path: look.path) == look, "\(wears)")
+        }
+        for wrong in ["gem-v2/gs-tide/refined.round.face.teapot.rest.png", "gem-v1/gs-tide/refined.round.crown.rest.png", "gem-v2/gs-tide/refined.round.face.crown.crown.rest.png"] {
+            #expect(GemLook(path: "/api/agent-avatars/" + wrong) == nil, "\(wrong)")
+        }
+        #expect((0..<60).allSatisfy { _ in GemLook.random(newer: false, not: plain).wears == nil && GemLook.random(newer: true, not: nil).wears == nil })
+        #expect(Set((0..<300).map { _ in GemLook.random(newer: true, not: plain).wears }).count == GemLook.Wear.allCases.count + 1)
+    }
+
+    /// It is on the picture, inside it, and turns with the stone.
+    @Test func everythingToWearDrawsAndTurns() throws {
+        func pixels(_ image: CGImage) -> [UInt8] {
+            var all = [UInt8](repeating: 0, count: image.width * image.height * 4)
+            CGContext(data: &all, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?
+                .draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return all
+        }
+        var seen: Set<[UInt8]> = []
+        for (index, wears) in GemLook.Wear.allCases.enumerated() {
+            for shape in GemLook.Shape.allCases {
+                let drawn = pixels(try #require(GemArt.image(GemLook(palette: "gs-lime", shape: shape, wears: wears), side: 96)?.cgImage, "\(wears) \(shape)"))
+                #expect((0..<96).allSatisfy { drawn[$0 * 96 * 4 + 3] == 0 && drawn[($0 * 96 + 95) * 4 + 3] == 0 }, "\(wears) \(shape) touches the side")
+                if shape == .round { seen.insert(drawn) }
+            }
+            let look = GemLook(palette: "gs-lime", shape: GemLook.Shape.allCases[index * 2], wears: wears), turned = try #require(GemArt.makeTurned(look), "\(wears)")
+            #expect(turned.stones.count == 17 && pixels(turned.stones[0]) != pixels(turned.stones[16]), "\(wears)")
+            #expect(pixels(turned.stones[8]) != pixels(try #require(GemArt.makeTurned(GemLook(palette: "gs-lime", shape: look.shape))).stones[8]), "\(wears)")
+        }
+        #expect(seen.count == GemLook.Wear.allCases.count)
+    }
+
     @Test func aSurpriseIsSomethingTheServerKnows() {
         let old = GemLook(palette: "gs-lime")
         for _ in 0..<60 {
@@ -131,7 +169,7 @@ struct GemLookTests {
         let client = GSAMClient(baseURL: SampleCompany.address, token: "sample", transport: SampleServer(now: { .now }))
         let before = try await client.agents(companyId: "harbour")
         #expect(before.allSatisfy { $0.avatarPath.flatMap(GemLook.init(path:)) != nil })
-        let look = GemLook(palette: "gs-paper", style: .glass, shape: .pebble, front: .symbol("mail"))
+        let look = GemLook(palette: "gs-paper", style: .glass, shape: .pebble, front: .symbol("mail"), wears: .hardhat)
         try await client.updateAgent(id: "iris", ["appearance": look.saved])
         client.agentsStore.clear()
         let iris = try await client.agents(companyId: "harbour").first { $0.id == "iris" }
@@ -154,7 +192,7 @@ struct GemLookTests {
 
     /// The sample keeps the photo like a server does, and still knows the gem under it.
     @Test func aPhotoGoesOverTheGemAndTheGemComesBack() async throws {
-        let gem = GemLook(palette: "gs-tide", style: .glass, shape: .heart)
+        let gem = GemLook(palette: "gs-tide", style: .glass, shape: .heart), crowned = GemLook(palette: "gs-tide", style: .glass, shape: .heart, wears: .crown)
         #expect(gem.saved(photo: "p1") == .object(["schemaVersion": .number(1), "characterVersion": .string("gem-v2"), "paletteId": .string("gs-tide"), "gemStyle": .string("glass"), "gemCut": .string("heart"), "mark": .string("face"), "photo": .string("p1")]))
 
         let wide = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 100)).image { context in
@@ -172,5 +210,7 @@ struct GemLookTests {
         #expect(path.hasPrefix("/api/assets/\(photo)/content")) // the size asked for follows
         #expect(await AvatarCache().image(path: path, client: client)?.size.width == 512)
         #expect(try await client.gem(agentId: "iris", companyId: "harbour") == gem)
+        try await client.updateAgent(id: "iris", ["appearance": crowned.saved(photo: photo)])
+        #expect(try await client.gem(agentId: "iris", companyId: "harbour") == crowned)
     }
 }

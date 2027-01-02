@@ -64,6 +64,13 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 251...251, date: "2027-01-01", headline: "Hats and headphones for gems",
+              changes: [
+                  "A gem can wear headphones, a woolly hat, a cap, a hard hat, a graduation cap, a top hat, a crown or a party hat. They are 3D like the stones, take their colours from the gem, and turn with it.",
+                  "They fit every shape and stone. Dressing the whole team again leaves each agent what it wears.",
+                  "Open an agent, tap its picture, then Wear. Agents need the next update of your GSAM for these; your own gem can have them now.",
+              ],
+              tags: [.team, .settings], tryIt: .open("gsam://settings/profile")),
         Build(builds: 250...250, date: "2027-01-01", headline: "Your pages stay when GSAM restarts",
               changes: [
                   "While GSAM starts again after an update, pages keep what they last loaded, and a line at the top says GSAM is not answering. Before, they turned into an error.",

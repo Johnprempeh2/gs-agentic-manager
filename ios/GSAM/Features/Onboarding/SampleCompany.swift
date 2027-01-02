@@ -170,7 +170,7 @@ actor SampleServer: HTTPTransport {
             if let look = call.body["appearance"] as? Row {
                 let part = { (key: String) in look[key] as? String ?? "face" }
                 let photo = (look["photo"] as? String).map { "/api/assets/\($0)/content" }
-                set("agents", call.id(1), ["appearance": look, "avatarUrl": photo ?? "/api/agent-avatars/gem-v2/\(part("paletteId"))/\(part("gemStyle")).\(part("gemCut")).\(part("mark")).rest.png"])
+                set("agents", call.id(1), ["appearance": look, "avatarUrl": photo ?? "/api/agent-avatars/gem-v2/\(part("paletteId"))/\(part("gemStyle")).\(part("gemCut")).\(part("mark"))\((look["wears"] as? String).map { ".\($0)" } ?? "").rest.png"])
             }
             return row("agents", call.id(1))
         case "POST agents/*/pause", "POST agents/*/resume":
