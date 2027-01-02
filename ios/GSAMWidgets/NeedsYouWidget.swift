@@ -237,8 +237,10 @@ struct NeedsYouView: View {
                     }
                     Spacer(minLength: 0)
                 } else if let top = data.top {
-                    Text(top.title).font(W.font(14)).lineLimit(2)
-                    if let text = top.recommendation?.text {
+                    Text(top.title).font(W.font(14)).lineLimit(top.ask == nil ? 2 : 1)
+                    if let ask = top.ask {
+                        Text(ask).font(W.font(12, "Montserrat-Medium")).lineLimit(4)
+                    } else if let text = top.recommendation?.text {
                         Text(text).font(W.font(11, "Montserrat-Medium")).foregroundStyle(.soft).lineLimit(2)
                     }
                     Spacer(minLength: 0)

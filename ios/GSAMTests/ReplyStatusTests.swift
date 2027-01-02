@@ -40,7 +40,7 @@ import Testing
         #expect(ReplyStatus.from(queued) == .queued(since: ISO8601.parse("2026-12-19T10:00:05.000Z")!))
         #expect(ReplyStatus.from(try runs("[\(Self.run("running"))]")) == .starting)
         #expect(ReplyStatus.from(try runs("[\(Self.run("running", step: "Reading the task"))]")) == .working("Reading the task"))
-        #expect(ReplyStatus.from(try runs("[\(Self.run("running", tool: "Bash"))]")) == .working("Using Bash"))
+        #expect(ReplyStatus.from(try runs("[\(Self.run("running", tool: "Bash"))]")) == .working("Running a command"))
         // Running beats queued; nothing listed says nothing.
         #expect(ReplyStatus.from(try runs("[\(Self.run("queued")),\(Self.run("running", step: "Writing"))]")) == .working("Writing"))
         #expect(ReplyStatus.from([]) == .unknown)

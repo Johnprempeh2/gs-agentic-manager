@@ -161,7 +161,7 @@ import Testing
     {"id":"p1","name":"New business","stages":[
       {"id":"s2","key":"qualified","name":"Qualified","position":1},
       {"id":"s1","key":"lead","name":"Lead","position":0},
-      {"id":"s3","key":"won","name":"Won","position":2}]}
+      {"id":"s3","key":"won","name":"Won","kind":"done","position":2}]}
     """
 
     static let deals = """
@@ -196,6 +196,7 @@ import Testing
         #expect(model.columns[2].deals.first?.case.version == 5)
         #expect(model.columns[1].deals.isEmpty)
         #expect(model.moves == 1)
+        #expect(model.goodMoment?.title == "Won" && model.goodMoment?.detail == "Qualified one")
         let sent = try #require(transport.sent.last { $0.url?.path().hasSuffix("/transition") == true })
         let body = try JSONSerialization.jsonObject(with: sent.httpBody ?? Data()) as? [String: Any]
         #expect(body?["toStageKey"] as? String == "won")
@@ -230,6 +231,7 @@ import Testing
 
         #expect(model.columns[1].deals.map(\.id) == ["d3"])
         #expect(model.notice != nil)
+        #expect(model.goodMoment == nil)
     }
 
     // MARK: Deal cards and Needs you
@@ -282,7 +284,7 @@ import Testing
 
     private func boardModel() throws -> PipelineBoardModel {
         let pipeline = try GSAMClient.decoder.decode(WSPipeline.self, from: Data(Self.pipeline.utf8))
-        return PipelineBoardModel(pipeline: pipeline, session: session)
+        return PipelineBoardModel(pipeline: pipeline, session: session, company: Company(id: "c1", name: "Acme", issuePrefix: "ACM"))
     }
 }
 

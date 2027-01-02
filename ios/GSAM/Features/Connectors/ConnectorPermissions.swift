@@ -279,7 +279,7 @@ struct ConnectorPermissionsView: View {
             case let .failed(message):
                 SettingsSection {
                     Text(message).foregroundStyle(GS.mutedForeground)
-                    Button("Try again") { Task { await model.load() } }
+                    TryAgainButton { await model.load() }
                 }
             case .loaded:
                 if let error = model.error {
@@ -493,7 +493,7 @@ struct AgentAccessView: View {
         }
         .searchable(text: $query, prompt: "Search agents and apps")
         .settingsPage("Agent access to apps")
-        .refreshable { await load() }
+        .gsRefreshable { await load() }
         .task { await load() }
     }
 

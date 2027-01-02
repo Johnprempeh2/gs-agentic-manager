@@ -152,11 +152,31 @@ enum RichText {
     /// Inline Markdown (bold, italic, `code`, links), with task ids and bare
     /// web addresses made tappable.
     static func inline(_ text: String, issuePrefixes: Set<String> = []) -> AttributedString {
-        let linked = autolink(AppLink.linkifyTaskIds(text, prefixes: issuePrefixes))
+        let linked = autolink(AppLink.linkifyTaskIds(readableTimes(text), prefixes: issuePrefixes))
         return (try? AttributedString(
             markdown: linked,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
         )) ?? AttributedString(text)
+    }
+
+    /// The same with nothing to tap, for a question or a choice that is itself a button.
+    static func words(_ text: String) -> AttributedString {
+        var words = inline(text)
+        words.link = nil
+        return words
+    }
+
+    /// "2027-01-02T12:42:06Z" as "2 Jan at 12:42", in the reader's own time. Code and links stay as they are.
+    static func readableTimes(_ text: String) -> String {
+        guard text.range(of: #"\dT\d\d:"#, options: .regularExpression) != nil else { return text }
+        let pattern = /(`[^`\n]*`|\]\([^)]*\)|<[^>\s]+>|https?:\/\/\S+)|\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(:\d{2})?(?:\.\d+)?(Z|[+-]\d{2}:\d{2})(?!\w)/
+        return text.replacing(pattern) { match in
+            guard let start = match.2, let zone = match.4,
+                  let date = try? Date("\(start)\(match.3 ?? ":00")\(zone)", strategy: .iso8601) else { return String(match.0) }
+            let thisYear = Calendar.current.isDate(date, equalTo: .now, toGranularity: .year)
+            let day = Date.FormatStyle.dateTime.day().month(.abbreviated).hour().minute()
+            return date.formatted(thisYear ? day : day.year())
+        }
     }
 
     /// Bare "https://…" (or "gsam://…") becomes a Markdown autolink; links already written
@@ -189,7 +209,7 @@ struct RichTextView: View {
     @ScaledMetric(relativeTo: .body) private var lineGap: CGFloat = 3
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             let anchorAt = highlight?.anchor == nil ? nil : ChatFind.block(holding: highlight?.term ?? "", in: blocks)
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 if index == anchorAt, let anchor = highlight?.anchor {
@@ -203,8 +223,13 @@ struct RichTextView: View {
 
     /// A heading belongs to what follows it, so it stands off what came before.
     private func gap(above index: Int) -> CGFloat {
-        if index > 0, case .heading = blocks[index] { return 10 }
-        return 0
+        guard index > 0 else { return 0 }
+        switch blocks[index] {
+        case .heading: return 10
+        // A line that is all bold, which agents write as a heading.
+        case let .paragraph(text) where text.wholeMatch(of: /\*\*[^*\n]+\*\*:?/) != nil: return 10
+        default: return 0
+        }
     }
 
     private func headingFont(_ level: Int) -> Font {
@@ -230,7 +255,7 @@ struct RichTextView: View {
         case let .paragraph(text):
             prose(inline(isDocument ? text.replacingOccurrences(of: "\n", with: " ") : text) + end)
         case let .list(items):
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(item.number ?? (item.level == 0 ? "•" : "◦"))
@@ -250,7 +275,7 @@ struct RichTextView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         case let .code(language, text):
-            CodeBlockView(language: language, code: text)
+            CodeBlockView(language: language, code: text, change: CodeChange(language: language, text))
         case let .table(header, rows):
             TableBlockView(header: header, rows: rows, cell: inline)
         case .rule:
@@ -269,16 +294,153 @@ struct RichTextView: View {
     }
 }
 
-/// Monospaced on a quiet card, scrolling sideways, with Copy.
+extension View {
+    /// The start of a long text over a fade, or all of it.
+    func folded(_ folds: Bool, height: CGFloat) -> some View {
+        frame(height: folds ? height : nil, alignment: .top)
+            .clipped()
+            .mask {
+                LinearGradient(stops: folds ? [.init(color: .black, location: 0.7), .init(color: .clear, location: 1)] : [.init(color: .black, location: 0), .init(color: .black, location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+    }
+}
+
+/// What an agent wrote on a page of the app, laid out; a long one shows its start.
+struct FoldingText: View {
+    let text: String
+    var issuePrefixes: Set<String> = []
+    var lines: CGFloat = 8
+    @State private var expanded = false
+    @State private var fullHeight: CGFloat = 0
+    @ScaledMetric(relativeTo: .body) private var lineHeight: CGFloat = 24
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        // Never for the sake of a line or two.
+        let folds = fullHeight > lineHeight * (lines + 2)
+        VStack(alignment: .leading, spacing: 6) {
+            RichTextView(blocks: RichText.blocks(text), issuePrefixes: issuePrefixes)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                .folded(folds && !expanded, height: lineHeight * lines)
+                // Folded, the rest lies unseen behind what follows: VoiceOver reads it all in one go, not mixed with that.
+                .contentShape(.accessibility, Rectangle())
+                .accessibilityElement(children: folds && !expanded ? .ignore : .contain)
+                .accessibilityLabel(folds && !expanded ? CatchUp.plainText(text) : "")
+                .accessibilityAddTraits(folds && !expanded ? .isStaticText : [])
+            if folds {
+                Button(expanded ? "Show less" : "Show more") { withAnimation(reduceMotion ? nil : .snappy) { expanded.toggle() } }
+                    .font(GS.font(.subheadline, .semibold))
+                    .foregroundStyle(GS.primary)
+                    .buttonStyle(.gsTap)
+            }
+        }
+    }
+}
+
+/// A change written as a diff, as lines added and removed.
+struct CodeChange: Equatable {
+    enum Kind: String { case added = "Added", removed = "Removed", same = "", note = " " }
+    struct Line: Equatable {
+        let kind: Kind
+        let text: String
+    }
+
+    var lines: [Line] = []
+    /// A document in words rather than code, so its lines may be set as words.
+    var isProse = true
+
+    /// Nil for anything not marked as a diff.
+    init?(language: String?, _ text: String) {
+        guard ["diff", "patch"].contains(language?.lowercased()) else { return nil }
+        func path(_ line: Substring) -> String {
+            let name = line.dropFirst(4).split(separator: "\t").first.map(String.init) ?? ""
+            return name.hasPrefix("a/") || name.hasPrefix("b/") ? String(name.dropFirst(2)) : name
+        }
+        let all = text.split(separator: "\n", omittingEmptySubsequences: false)
+        var index = 0
+        while index < all.count {
+            let line = all[index]
+            if line.hasPrefix("--- "), index + 1 < all.count, all[index + 1].hasPrefix("+++ ") {
+                let (old, new) = (path(line), path(all[index + 1]))
+                let note = old == new ? new : old == "/dev/null" ? "New file: \(new)" : new == "/dev/null" ? "File removed: \(old)" : "\(old) is now \(new)"
+                lines.append(Line(kind: .note, text: note))
+                let file = new == "/dev/null" ? old : new
+                isProse = isProse && [".md", ".txt", ".mdx"].contains(where: file.lowercased().hasSuffix)
+                index += 2
+                continue
+            }
+            // Git's own lines; the file's name follows.
+            if line.hasPrefix("diff --git ") || line.firstMatch(of: /^index [0-9a-f]+\.\.[0-9a-f]+/) != nil { index += 1; continue }
+            if let place = line.wholeMatch(of: /@@(?: -[\d,]+ \+[\d,]+ @@)?(.*)/) {
+                let name = place.1.trimmingCharacters(in: CharacterSet(charactersIn: " @"))
+                if !name.isEmpty { lines.append(Line(kind: .note, text: name)) } else if lines.contains(where: { $0.kind != .note }) { lines.append(Line(kind: .note, text: "…")) }
+            } else if line.hasPrefix("+") {
+                lines.append(Line(kind: .added, text: String(line.dropFirst())))
+            } else if line.hasPrefix("-") {
+                lines.append(Line(kind: .removed, text: String(line.dropFirst())))
+            } else {
+                lines.append(Line(kind: .same, text: String(line.hasPrefix(" ") ? line.dropFirst() : line)))
+            }
+            index += 1
+        }
+    }
+
+    /// "1 line added, 2 removed".
+    var summary: String {
+        let added = lines.filter { $0.kind == .added }.count, removed = lines.filter { $0.kind == .removed }.count
+        func named(_ count: Int) -> String { count == 1 ? "1 line" : "\(count) lines" }
+        if added > 0, removed > 0 { return "\(named(added)) added, \(removed) removed" }
+        return added > 0 ? "\(named(added)) added" : removed > 0 ? "\(named(removed)) removed" : "No lines changed"
+    }
+}
+
+/// The lines of a change, each on its own tint with a plus or a minus, and wrapped so nothing hides off the side.
+private struct CodeChangeView: View {
+    let change: CodeChange
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(change.lines.enumerated()), id: \.offset) { _, line in
+                let tint = line.kind == .added ? GS.status("done") : line.kind == .removed ? GS.status("blocked") : .clear
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if line.kind != .note {
+                        Text(line.kind == .added ? "+" : line.kind == .removed ? "\u{2212}" : " ")
+                            .font(.system(.body, design: .monospaced, weight: .bold))
+                            .foregroundStyle(tint)
+                    }
+                    Text(line.text.isEmpty ? " " : line.text)
+                        .font(line.kind == .note ? GS.font(.caption, .semibold) : change.isProse ? GS.font(.subheadline) : .system(.footnote, design: .monospaced))
+                        .foregroundStyle(line.kind == .added || line.kind == .removed ? GS.foreground : GS.mutedForeground)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, line.kind == .note ? 8 : 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(tint.opacity(0.14))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel([line.kind.rawValue.trimmingCharacters(in: .whitespaces), line.text].filter { !$0.isEmpty }.joined(separator: ": "))
+                .accessibilityHidden(line.text.trimmingCharacters(in: .whitespaces).isEmpty && line.kind == .same)
+            }
+        }
+        .padding(.vertical, 4)
+        .textSelection(.enabled)
+    }
+}
+
+/// Monospaced on a quiet card, scrolling sideways, with Copy. A change shows its lines added and removed.
 struct CodeBlockView: View {
     let language: String?
     let code: String
+    var change: CodeChange? = nil
     @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(language ?? "code")
+                Text(change?.summary ?? language ?? "code")
                     .font(GS.font(.caption, .semibold))
                     .foregroundStyle(GS.mutedForeground)
                 Spacer()
@@ -300,16 +462,20 @@ struct CodeBlockView: View {
             .padding(.leading, 10)
             .padding(.trailing, 8)
             Rectangle().fill(GS.border).frame(height: 1)
-            ScrollView(.horizontal) {
-                Text(code)
-                    .font(.system(.footnote, design: .monospaced))
-                    .foregroundStyle(GS.foreground)
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: true, vertical: true)
-                    .padding(10)
+            if let change {
+                CodeChangeView(change: change)
+            } else {
+                ScrollView(.horizontal) {
+                    Text(code)
+                        .font(.system(.footnote, design: .monospaced))
+                        .foregroundStyle(GS.foreground)
+                        .lineSpacing(3)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: true, vertical: true)
+                        .padding(10)
+                }
+                .scrollIndicators(.hidden)
             }
-            .scrollIndicators(.hidden)
         }
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(GS.muted))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border))

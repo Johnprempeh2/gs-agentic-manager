@@ -36,7 +36,7 @@
     {"n": 44, "title": "Plan the spring campaign", "status": "blocked", "agent": "maya", "project": "launch", "at": "@-1500m", "due": "@d+8", "priority": "medium", "blockedBy": ["t43"], "unblock": "Get the photos, then say so on the task.",
      "about": "Three posts and one email. It waits on the client's photos."},
     {"n": 45, "title": "Write the launch day running order", "status": "todo", "agent": "ada", "project": "launch", "at": "@-300m", "due": "@d+12", "priority": "medium", "parent": "t40"},
-    {"n": 46, "title": "Check 40 pages for broken links", "status": "in_progress", "agent": "theo", "project": "site", "at": "@-3m", "priority": "medium", "running": true,
+    {"n": 46, "title": "Check 40 pages for broken links", "status": "in_progress", "agent": "theo", "project": "site", "at": "@-3m", "due": "@d-1", "priority": "medium", "running": true,
      "about": "Every page, every night. Fix what is safe and list the rest."},
     {"n": 47, "title": "Publish the new About page", "status": "in_review", "agent": "theo", "project": "site", "at": "@-150m", "due": "@d+2", "priority": "medium",
      "about": "Shorter, with the team's photos and one clear way to get in touch."},

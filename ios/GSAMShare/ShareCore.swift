@@ -172,13 +172,15 @@ struct ShareAPI: Sendable {
         case 401: throw ShareError("Your GSAM sign-in has ended. Open GSAM and sign in again.")
         case 403: throw ShareError("Your GSAM login cannot send to this agent.")
         case let status:
-            let message = (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
-            throw ShareError(message.map { "GSAM said: \($0)" } ?? "GSAM answered with an error (\(status)). Try again.")
+            throw ShareError(ServerWords.say((try? JSONDecoder().decode(Fault.self, from: data))?.error, status: status))
         }
         do {
             return try JSONDecoder().decode(T.self, from: data)
         } catch {
-            throw ShareError("GSAM sent an answer the app cannot read. Update the app or the server.")
+            throw ShareError(ServerWords.unreadable)
         }
     }
 }
+
+/// The reason in a refused request's answer, whatever details come with it.
+private struct Fault: Decodable { var error: String? }

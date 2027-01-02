@@ -93,6 +93,29 @@ struct RunItem: Identifiable, Equatable, Sendable {
     let at: Date
 }
 
+/// One kind of step in a finished run, and how often the agent took it.
+struct StepTally: Identifiable, Equatable {
+    let did: String
+    let symbol: String
+    var times = 0
+    var failed = 0
+
+    var id: String { did }
+
+    /// The most frequent first; those taken as often stay in the order they came.
+    static func of(_ items: [RunItem]) -> [StepTally] {
+        var kinds: [StepTally] = []
+        for case let .tool(tool) in items.map(\.kind) {
+            let did = ToolWords(tool.name).did
+            let at = kinds.firstIndex { $0.did == did } ?? kinds.endIndex
+            if at == kinds.endIndex { kinds.append(StepTally(did: did, symbol: RunWatch.symbol(for: tool.name))) }
+            kinds[at].times += 1
+            if tool.failed { kinds[at].failed += 1 }
+        }
+        return kinds.enumerated().sorted { ($1.element.times, $0.offset) < ($0.element.times, $1.offset) }.map(\.element)
+    }
+}
+
 /// Builds the timeline from run-log events, a page at a time. Native runs
 /// carry provider-neutral PRP events (`payload.prpEvent`), projected the way
 /// the website's native-run-events.ts does; older runs carry plain rows.
@@ -523,13 +546,17 @@ extension RunItem.Kind {
 struct FollowState: Equatable {
     private(set) var following = true
     private(set) var unseen = 0
+    /// A step was opened at the bottom and has not grown past it yet.
+    private var opening = false
     /// How near the bottom counts as "at the bottom".
     static let slack: CGFloat = 60
 
     /// The scroll position changed. Only the person's own scrolling pauses;
     /// new rows growing the content must not.
     mutating func scrolled(distanceFromBottom: CGFloat, byUser: Bool) {
+        if byUser || distanceFromBottom > Self.slack { opening = false }
         if distanceFromBottom <= Self.slack {
+            guard !opening else { return }
             following = true
             unseen = 0
         } else if byUser {
@@ -548,6 +575,13 @@ struct FollowState: Equatable {
     mutating func jumpToLatest() {
         following = true
         unseen = 0
+        opening = false
+    }
+
+    /// Someone opened a step to read it: new ones must not push it away.
+    mutating func openedStep() {
+        following = false
+        opening = true
     }
 }
 

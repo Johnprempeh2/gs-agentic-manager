@@ -43,8 +43,8 @@ struct TaskDocument: Decodable, Equatable, Identifiable, Sendable {
 
 extension TaskDocument {
     /// Only its key: the sheet that shows it loads the rest.
-    init(key: String) {
-        self.init(id: key, key: key, title: nil, format: nil, body: nil, latestRevisionNumber: nil, createdByAgentId: nil,
+    init(key: String, title: String? = nil) {
+        self.init(id: key, key: key, title: title, format: nil, body: nil, latestRevisionNumber: nil, createdByAgentId: nil,
                   createdByUserId: nil, updatedByAgentId: nil, updatedByUserId: nil, updatedAt: nil)
     }
 }
@@ -227,6 +227,13 @@ extension GSAMClient {
 
     func taskDocument(issueId: String, key: String) async throws -> TaskDocument {
         try await send("GET", "/api/issues/\(issueId)/documents/\(key)")
+    }
+
+    /// One saved version of a document, or nil when the server no longer has it. Never the newest in its place.
+    func taskDocumentText(issueId: String, key: String, revisionId: String) async throws -> String? {
+        struct Revision: Decodable { let id: String; let body: String? }
+        let all: [Revision] = try await send("GET", "/api/issues/\(issueId)/documents/\(key)/revisions")
+        return all.first { $0.id == revisionId }.map { $0.body ?? "" }
     }
 
     func taskAttachments(issueId: String) async throws -> [TaskAttachment] {
