@@ -64,6 +64,13 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 259...259, date: "2027-01-02", headline: "Obsidian and Opal gems, now solid",
+              changes: [
+                  "Obsidian is black volcanic glass now: dark and polished, with your gem's colour glowing in its edges.",
+                  "Opal is a smooth, milky stone whose colours change as it turns. Before, it was broken up into many small pieces.",
+                  "Both keep their colours, shapes, faces and hats. Nothing you picked has changed.",
+              ],
+              tags: [.team], tryIt: .open("gsam://settings/profile")),
         Build(builds: 258...258, date: "2027-01-02", headline: "Start anything from Search",
               changes: [
                   "Type \"new\" in Search to start a project, a session, a client or a goal, as well as a task or a message. Once it is made, its page opens.",
