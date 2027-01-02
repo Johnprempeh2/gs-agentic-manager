@@ -147,6 +147,17 @@ import Testing
 
     // MARK: Auto-scroll
 
+    @Test func aFinishedRunAddsUpItsSteps() {
+        func step(_ name: String, failed: Bool = false) -> RunItem {
+            RunItem(id: UUID().uuidString, kind: .tool(.init(name: name, failed: failed, done: true)), at: .now)
+        }
+        let items = [step("Read"), step("Bash"), RunItem(id: "t", kind: .text("Done"), at: .now), step("shell", failed: true), step("Grep"), step("Terminal")]
+        let kinds = StepTally.of(items)
+        #expect(kinds.map(\.did) == ["Ran a command", "Read a file", "Searched files"])
+        #expect(kinds.map(\.times) == [3, 1, 1] && kinds.map(\.failed) == [1, 0, 0])
+        #expect(StepTally.of([]).isEmpty)
+    }
+
     @Test func anOpenedStepStaysInView() {
         var follow = FollowState()
         follow.openedStep()
