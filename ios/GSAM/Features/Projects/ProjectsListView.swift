@@ -84,7 +84,6 @@ struct ProjectsListView: View {
                 List { content }
                     .modifier(ProjectRoutes(session: session, tasks: tasks, onSessionEnded: onSessionEnded))
             }
-            GSNewButton.Room()
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -132,7 +131,7 @@ struct ProjectsListView: View {
         .wsHeaderRow()
 
         if case .loading = model.state {
-            ForEach(0 ..< 4, id: \.self) { _ in ProjectRowView.skeleton.wsRow() }
+            ForEach(0 ..< 4, id: \.self) { _ in ProjectRowView.skeleton.wsCardRow() }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Loading projects")
         }
@@ -145,6 +144,7 @@ struct ProjectsListView: View {
                 if !model.pinned.isEmpty { WSSectionHeader(title: "Projects") }
             }
         }
+        GSNewButton.Room()
     }
 
     private func openLinked() async {
@@ -173,7 +173,7 @@ struct ProjectsListView: View {
                 }
                 AskAboutButton(AskAbout.project(card.link))
             }
-            .wsRow()
+            .wsCardRow()
             .gsTransition(.opacity.combined(with: .move(edge: .top)))
         }
     }

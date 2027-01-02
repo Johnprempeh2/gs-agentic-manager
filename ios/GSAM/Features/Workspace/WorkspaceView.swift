@@ -349,10 +349,39 @@ extension View {
             .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
     }
 
+    /// A row on a card of its own, so the background's lines do not run through its words.
+    func wsCardRow() -> some View { wsCard().wsCardPlace() }
+
+    /// The card alone: inside a button's label, so that its edges answer to a tap too.
+    func wsCard() -> some View { modifier(CardRow()) }
+
+    func wsCardPlace() -> some View {
+        listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: GS.Space.xs, leading: GS.Space.margin, bottom: GS.Space.xs, trailing: GS.Space.margin))
+    }
+
     func wsHeaderRow() -> some View {
         listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 6, trailing: 0))
+    }
+}
+
+/// The card's colour, thin enough for the background to show through. Not glass: a list can have hundreds.
+/// Solid under Reduce Transparency or Increase Contrast.
+private struct CardRow: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous)
+        content
+            .padding(GS.Space.m)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(GS.card.opacity(reduceTransparency || contrast == .increased ? 1 : 0.75)))
+            .overlay(shape.strokeBorder(GS.border))
+            .contentShape([.interaction, .contextMenuPreview], shape)
     }
 }
 
@@ -498,8 +527,7 @@ struct WSClientsView: View {
                             WSClientRow(org: org, showsStatus: model.status.isEmpty)
                         }
                         .gsHidesDisclosure()
-                        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                        .wsRow()
+                        .wsCardRow()
                     }
                 } header: {
                     if session.companies.count > 1 { WSSectionHeader(title: section.company.name) }
@@ -1040,7 +1068,7 @@ struct WSProjectsView: View {
                         }
                         .gsHidesDisclosure()
                         .contextMenu { AskAboutButton(AskAbout.project(WSLink(company: section.company, item: project))) }
-                        .wsRow()
+                        .wsCardRow()
                     }
                 } header: {
                     if session.companies.count > 1 { WSSectionHeader(title: section.company.name) }
@@ -1220,7 +1248,7 @@ struct WSGoalsView: View {
                         }
                         .gsHidesDisclosure()
                         .contextMenu { AskAboutButton(AskAbout.goal(WSLink(company: section.company, item: goal))) }
-                        .wsRow()
+                        .wsCardRow()
                     }
                 } header: {
                     if session.companies.count > 1 { WSSectionHeader(title: section.company.name) }
