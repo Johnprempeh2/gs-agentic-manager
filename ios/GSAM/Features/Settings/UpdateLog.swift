@@ -71,7 +71,7 @@ enum UpdateLog {
                   "When you fill in missing details for your deals, a double tap no longer skips the next deal.",
                   "VoiceOver now says what the bookmark on a tool does.",
               ],
-              tags: [.workspace, .tasks, .accessibility, .fixes], tryIt: .open("gsam://page/intelligence")),
+              tags: [.workspace, .tasks, .accessibility, .fixes], tryIt: .intelligence),
         Build(builds: 256...256, date: "2027-01-02", headline: "Candy, a new stone for gems",
               changes: [
                   "Gems have an eleventh style: Candy. It is smooth and glossy, in the same shapes and colours, with every face and hat.",

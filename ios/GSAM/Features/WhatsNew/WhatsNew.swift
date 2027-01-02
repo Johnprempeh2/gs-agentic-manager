@@ -59,7 +59,7 @@ enum WhatsNew {
     /// fails once this falls ten builds behind.
     static let all: [Entry] = [
         Entry(build: 257, symbol: "checklist", title: "Make a task from a tool",
-              detail: "See a tool worth trying in Intelligence? Hand it to your team with one tap.", link: .link(.open("gsam://page/intelligence"))),
+              detail: "See a tool worth trying in Intelligence? Hand it to your team with one tap.", link: .link(.intelligence)),
         Entry(build: 256, symbol: "birthday.cake", title: "Candy gems",
               detail: "A new, glossy stone for gems. Find it under Style when you make one.", link: .link(.open("gsam://settings/profile"))),
         Entry(build: 255, symbol: "hand.tap", title: "No more accidental answers",
