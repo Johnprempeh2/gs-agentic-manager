@@ -104,6 +104,7 @@ final class GoalWatchModel: FreshLoading {
     private(set) var state: LoadState<GoalWatch> = .loading
     var opensFromSaved: Bool { true }
     var lastChange: WatchChange?
+    var goodMoment: GoodMoment?
     var actionError: String?
     @ObservationIgnored let session: Session
     @ObservationIgnored let onSessionEnded: @MainActor () -> Void
@@ -114,23 +115,26 @@ final class GoalWatchModel: FreshLoading {
         freshness = Freshness(now: session.client.now)
     }
 
-    func markAchieved(_ goal: WSGoal) async {
-        await change(goal, ["status": .string("achieved")], saying: "Achieved: \(goal.title)")
+    func markAchieved(_ goal: WSGoal, of company: Company) async {
+        guard await change(goal, ["status": .string("achieved")], saying: "Achieved: \(goal.title)") else { return }
+        goodMoment = GoodMoment(title: "Goal reached", detail: goal.title, companyId: company.id)
     }
 
     func move(_ goal: WSGoal, to day: String) async {
         await change(goal, ["targetDate": .string(day)], saying: "Now due \(WSDay.label(day) ?? day): \(goal.title)")
     }
 
-    private func change(_ goal: WSGoal, _ changes: [String: JSONValue], saying said: String) async {
+    @discardableResult
+    private func change(_ goal: WSGoal, _ changes: [String: JSONValue], saying said: String) async -> Bool {
         let before: [String: JSONValue] = ["status": .string(goal.status ?? "active"), "targetDate": goal.targetDate.map { .string(String($0.prefix(10))) } ?? .null]
-        guard await send(goal.id, changes) else { return }
+        guard await send(goal.id, changes) else { return false }
         lastChange = WatchChange(id: goal.id, said: said, undo: before.filter { changes[$0.key] != nil })
+        return true
     }
 
     func undo() async {
         guard let change = lastChange else { return }
-        lastChange = nil
+        (lastChange, goodMoment) = (nil, nil)
         if await !send(change.id, change.undo) { lastChange = change }
     }
 
@@ -198,7 +202,7 @@ struct GoalWatchView: View {
             .padding(.bottom, GS.Space.xl)
         }
         .gsScrollEdgeFade()
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .overlay {
             switch model.state {
             case .loading: ProgressView()
@@ -224,6 +228,7 @@ struct GoalWatchView: View {
             CheckInSheet(goal: goal, session: model.session) { checkingIn = nil }
         }
         .watchUndo($model.lastChange, failure: $model.actionError) { await model.undo() }
+        .goodMoment($model.goodMoment)
         .task { await model.loadIfStale() }
         // Back from a goal: a new date or a check-in takes it off the list.
         .onChange(of: openLink) { _, link in if link != nil { model.expire() } }
@@ -254,7 +259,7 @@ struct GoalWatchView: View {
             if row.kind == .quiet {
                 WatchAction(label: "Check in", symbol: "text.bubble", spoken: "Check in on \(goal.title)") { checkingIn = goal }
             } else if row.isReached {
-                WatchAction(label: "Mark as achieved", symbol: "checkmark.circle", spoken: "Mark \(goal.title) as achieved") { Task { await model.markAchieved(goal) } }
+                WatchAction(label: "Mark as achieved", symbol: "checkmark.circle", spoken: "Mark \(goal.title) as achieved") { Task { await model.markAchieved(goal, of: row.company) } }
             } else if row.kind == .late || row.kind == .soon {
                 NewDateMenu(about: goal.title, now: model.session.client.now(), due: goal.targetDate) { day in Task { await model.move(goal, to: day) } }
             }

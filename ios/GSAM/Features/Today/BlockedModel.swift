@@ -147,7 +147,7 @@ struct BlockedListView: View {
         .gsTopGlow(height: 420)
         .navigationTitle("Blocked")
         .navigationBarTitleDisplayMode(.large)
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .overlay {
             if !model.loaded {
                 ProgressView()

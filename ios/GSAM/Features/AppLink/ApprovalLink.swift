@@ -76,7 +76,7 @@ struct ApprovalLinkSheet: View {
             ProgressView().accessibilityLabel("Loading the approval")
         case let .failed(message):
             GSEmptyState(title: "Could not open this", symbol: "exclamationmark.magnifyingglass", message: message) {
-                Button("Try again") { Task { await load() } }.buttonStyle(GSPrimaryButtonStyle())
+                TryAgainButton { await load() }.buttonStyle(GSPrimaryButtonStyle())
             }
         case let .loaded(.gone(status, task)):
             let pending = status == "pending"

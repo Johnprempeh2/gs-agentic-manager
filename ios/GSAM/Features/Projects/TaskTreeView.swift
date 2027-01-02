@@ -92,7 +92,7 @@ struct TaskTreeView: View {
                 TaskMapSkeleton()
             case let .failed(message):
                 GSEmptyState(title: "Could not load the task map", symbol: "wifi.exclamationmark", message: message) {
-                    Button("Try again") { Task { await model.load() } }.buttonStyle(GSPrimaryButtonStyle())
+                    TryAgainButton { await model.load() }.buttonStyle(GSPrimaryButtonStyle())
                 }
                 .frame(maxHeight: .infinity)
             case let .loaded(map):

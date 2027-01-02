@@ -19,6 +19,7 @@ import Testing
 
     @Test func idleSaysIdle() {
         #expect(ChatHeader.subtitle(isWorking: false, task: nil) == "Idle")
+        #expect(ChatHeader.subtitle(isWorking: false, task: nil, status: "Paused") == "Paused")
         #expect(ChatHeader.subtitle(isWorking: false, task: "Verify the December invoices") == "Idle")
     }
 

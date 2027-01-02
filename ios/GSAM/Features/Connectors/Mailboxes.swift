@@ -237,7 +237,7 @@ struct MailboxesView: View {
             }
         }
         .settingsPage("Mailboxes")
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .task { await model.load() }
         .sheet(item: $signingIn, onDismiss: { Task { await model.load() } }) { provider in
             MailboxSignInPage(model: MailboxSignInModel(provider: provider, client: model.client, companyId: model.companyId), agents: model.agents)

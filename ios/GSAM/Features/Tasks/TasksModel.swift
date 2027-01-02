@@ -29,13 +29,26 @@ enum TaskChange: Equatable, Sendable {
     case priority(String)
     /// One holder: an agent, a person or nobody, so the other side is cleared.
     case assignee(agent: Agent?, userId: String?)
+    /// Until that day, or until a person brings it back. The task waits in Backlog.
+    case pause(until: Date?)
+    /// Where it was before the pause, which only the server knows.
+    case bringBack
+
+    /// Finished work has nothing to pause, and Backlog is paused already.
+    static func canPause(_ row: TaskRow) -> Bool { !["done", "cancelled", "backlog"].contains(row.task.status) }
 
     func applied(to row: TaskRow) -> TaskRow {
         var row = row
         switch self {
-        case let .status(status): row.task.status = status
+        case let .status(status):
+            if row.task.status != status { (row.task.status, row.task.tabledAt, row.task.tabledUntil) = (status, nil, nil) }
         case let .priority(priority): row.task.priority = priority
         case let .assignee(agent, userId): row = row.assigned(agent: agent, userId: userId)
+        case let .pause(day):
+            // Paused again, only the day moves.
+            if Self.canPause(row) || row.task.isPaused { (row.task.status, row.task.executionRunId, row.task.tabledAt, row.task.tabledUntil) = ("backlog", nil, row.task.tabledAt ?? .now, day) }
+        case .bringBack:
+            if row.task.isPaused { (row.task.status, row.task.tabledAt, row.task.tabledUntil) = ("todo", nil, nil) }
         }
         return row
     }
@@ -43,6 +56,7 @@ enum TaskChange: Equatable, Sendable {
     /// The change of the same kind that puts back what `row` has.
     func reversed(by row: TaskRow) -> TaskChange {
         switch self {
+        case .pause, .bringBack: row.task.isPaused ? .pause(until: row.task.tabledUntil) : .status(row.task.status)
         case .status: .status(row.task.status)
         case .priority: .priority(row.task.priority ?? "medium")
         case .assignee: .assignee(agent: row.agent, userId: row.task.assigneeUserId)
@@ -57,6 +71,7 @@ enum TaskChange: Equatable, Sendable {
             "assigneeAgentId": agent.map { .string($0.id) } ?? .null,
             "assigneeUserId": userId.map { .string($0) } ?? .null,
         ]
+        case .pause, .bringBack: [:] // Each has a request of its own.
         }
     }
 
@@ -65,6 +80,8 @@ enum TaskChange: Equatable, Sendable {
         case .status: "Could not change the status."
         case .priority: "Could not change the priority."
         case .assignee: "Could not change who has it."
+        case .pause: "The pause was not saved."
+        case .bringBack: "The task did not come back."
         }
     }
 
@@ -74,6 +91,8 @@ enum TaskChange: Equatable, Sendable {
         case let .status(status): TaskItem.statusLabel(status)
         case let .priority(priority): "\(priority.capitalized) priority"
         case let .assignee(agent, userId): agent.map { "Given to \($0.name)" } ?? (userId == nil ? "Given to nobody" : "Given to you")
+        case let .pause(day): PutOff.done(until: day)
+        case .bringBack: "Brought back"
         }
     }
 }
@@ -84,7 +103,7 @@ enum TaskChange: Equatable, Sendable {
 @Observable
 final class TasksModel: FreshLoading {
     enum Filter: String, CaseIterable, Identifiable, Sendable {
-        case active, mine, blocked, done
+        case active, mine, blocked, done, paused
 
         var id: String { rawValue }
         var label: String {
@@ -92,6 +111,7 @@ final class TasksModel: FreshLoading {
             case .active: "Active"
             case .mine: "Mine"
             case .blocked: "Blocked"
+            case .paused: "Paused"
             case .done: "Done"
             }
         }
@@ -101,6 +121,7 @@ final class TasksModel: FreshLoading {
             case .active: ["todo", "in_progress", "in_review", "blocked"]
             case .mine: ["backlog", "todo", "in_progress", "in_review", "blocked"]
             case .blocked: ["blocked"]
+            case .paused: ["backlog"]
             case .done: ["done"]
             }
         }
@@ -213,13 +234,20 @@ final class TasksModel: FreshLoading {
                         async let agents = client.agents(companyId: company.id)
                         async let tasks = board
                             ? client.tasks(companyId: company.id, statuses: TasksModel.Filter.active.statuses)
+                            : filter == .paused ? client.putOffTasks(companyId: company.id)
                             : client.tasks(companyId: company.id, statuses: filter.statuses, mine: filter == .mine)
+                        // The list does not say what is paused, nor until when.
+                        async let paused = !board && filter == .mine ? (try? await client.putOffTasks(companyId: company.id)) ?? [] : []
                         // The board's Done column: only the recent ones.
                         async let done = board ? client.tasks(companyId: company.id, statuses: ["done"], limit: TaskBoard.recentDone) : []
                         async let unread = client.unreadTaskIds(companyId: company.id)
                         let live = try await agents.filter { $0.status != "terminated" }
                         // A task finished between the two calls comes once.
-                        let active = try await tasks
+                        var active = try await tasks
+                        for task in await paused {
+                            guard let index = active.firstIndex(where: { $0.id == task.id }) else { continue }
+                            (active[index].tabledAt, active[index].tabledUntil) = (task.tabledAt, task.tabledUntil)
+                        }
                         let recent = try await done.filter { task in !active.contains { $0.id == task.id } }
                         return (index, CompanyAgents(company: company, agents: live), (active + recent).marked(unread: await unread))
                     }
@@ -239,7 +267,7 @@ final class TasksModel: FreshLoading {
                     TaskRow(company: companyAgents.company, task: $0, agent: $0.assigneeAgentId.flatMap { byId[$0] }, names: names)
                 }
             }
-            state = .loaded(rows.sorted { $0.task.activityAt > $1.task.activityAt })
+            state = .loaded(ordered(rows))
             loadedKey = key
             freshness.mark(key)
             if !board, filter == .active { Spotlight.replace(.tasks, with: Spotlight.tasks(rows)) }
@@ -271,8 +299,8 @@ final class TasksModel: FreshLoading {
         // A row may have left the list (done from Active); put it back first.
         if case var .loaded(rows) = state {
             let shown = Set(rows.map(\.id))
-            rows += now.filter { !shown.contains($0.id) }
-            state = .loaded(rows.sorted { $0.task.activityAt > $1.task.activityAt })
+            rows += now.filter { !shown.contains($0.id) && belongs($0) }
+            state = .loaded(ordered(rows))
         }
         await send(zip(now, move.rows).map { ($0, move.change.reversed(by: $1)) })
     }
@@ -290,15 +318,22 @@ final class TasksModel: FreshLoading {
             var status = change.applied(to: row).task.status
             do {
                 if stops { throw CancellationError() }
-                try await session.client.updateTask(id: row.id, fields: change.fields)
+                switch change {
+                case let .pause(day): _ = try await session.client.putOff(taskId: row.id, until: day)
+                case .bringBack:
+                    status = try await session.client.bringBack(taskId: row.id).status
+                    update(row.id) { $0.task.status = status }
+                default: try await session.client.updateTask(id: row.id, fields: change.fields)
+                }
                 changed.append(row)
             } catch {
                 update(row.id) { $0 = change.reversed(by: row).applied(to: $0) }
+                if case .pause = change { update(row.id) { $0.task.executionRunId = row.task.executionRunId } }
                 status = row.task.status
                 // With no sign-in or no connection, the rest would fail as well.
                 switch error {
                 case GSAMError.signedOut: stops = true; onSessionEnded()
-                case GSAMError.cannotReach: stops = true; reason = error.localizedDescription
+                case let error as GSAMError where error.isNoAnswer: stops = true; reason = error.localizedDescription
                 case is CancellationError: break
                 default: reason = error.localizedDescription
                 }
@@ -309,6 +344,7 @@ final class TasksModel: FreshLoading {
                 state = .loaded(rows)
             }
         }
+        if filter == .paused, case let .loaded(rows) = state { state = .loaded(ordered(rows)) }
         if let reason, let first = edits.first {
             actionError = (edits.count == 1 ? first.change.failure : "\(edits.count - changed.count) of \(edits.count) tasks did not change.") + " " + reason
         }
@@ -384,7 +420,23 @@ final class TasksModel: FreshLoading {
 
     /// Puts a task edited elsewhere (the Edit sheet) into the list.
     func replace(_ row: TaskRow) {
-        update(row.id) { $0 = row }
+        guard case var .loaded(rows) = state else { return }
+        let wasHere = rows.contains { $0.id == row.id }
+        rows.removeAll { $0.id == row.id }
+        // Paused from Active it leaves the list, and brought back it returns.
+        if shownStatuses.contains(row.task.status), wasHere || belongs(row) { rows.append(row) }
+        state = .loaded(ordered(rows))
+    }
+
+    /// Mine takes no one else's task, such as one undone from another list.
+    private func belongs(_ row: TaskRow) -> Bool {
+        layout == .board || filter != .mine || row.task.assigneeUserId == session.account.userId
+    }
+
+    /// Newest activity first; what is paused, the soonest back first.
+    private func ordered(_ rows: [TaskRow]) -> [TaskRow] {
+        guard layout == .list, filter == .paused else { return rows.sorted { $0.task.activityAt > $1.task.activityAt } }
+        return rows.sorted { ($0.task.tabledUntil ?? .distantFuture) < ($1.task.tabledUntil ?? .distantFuture) }
     }
 
     func row(id: String) -> TaskRow? {

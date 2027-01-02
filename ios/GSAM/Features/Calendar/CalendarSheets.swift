@@ -160,7 +160,7 @@ struct CalendarEntrySheet: View {
 
     private var when: String {
         let day = entry.start.formatted(.dateTime.weekday(.wide).day().month(.wide))
-        if entry.kind == .task { return "Due \(day)" }
+        if entry.kind == .task || entry.kind == .paused { return "\(entry.dayWord) \(day)" }
         if entry.isAllDay { return "\(day), all day" }
         if entry.kind == .routine { return "\(day) at \(entry.start.formatted(date: .omitted, time: .shortened))" }
         return "\(day), \(EntryStyle.time(entry)) (\(Meeting.duration(entry.end.timeIntervalSince(entry.start))))"
@@ -204,7 +204,7 @@ struct CalendarEntrySheet: View {
     @ViewBuilder
     private var gsam: some View {
         if let item = entry.item {
-            detail("What", symbol: entry.symbol, [entry.kindLabel, item.identifier, item.closed ? "Closed" : TaskItem.statusLabel(item.status)].compactMap { $0 }.joined(separator: " · "))
+            detail("What", symbol: entry.symbol, [entry.kindLabel, item.identifier, entry.kind == .paused ? nil : item.closed ? "Closed" : TaskItem.statusLabel(item.status)].compactMap { $0 }.joined(separator: " · "))
             if let agent = item.agentName { detail("Agent", symbol: "cpu", agent) }
             if let goal = item.goalTitle { detail("Goal", symbol: "flag", goal) }
             if entry.kind == .routine, item.runCount > 1 {
