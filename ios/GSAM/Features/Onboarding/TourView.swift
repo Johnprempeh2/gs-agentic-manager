@@ -36,16 +36,19 @@ struct TourView: View {
                             // A phone-sized card on iPad, not one stretched edge to edge.
                             .frame(maxWidth: 520, maxHeight: 760)
                             .padding(.horizontal, 20)
-                            .padding(.vertical, 16)
+                            .padding(.top, 16)
+                            .padding(.bottom, 16 + Self.shadow)
                             .tag(item.id)
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
+                .padding(.bottom, -Self.shadow)
 
                 PageDots(count: Tour.pages.count, current: page)
                     .padding(.bottom, 20)
 
                 footer
+                    .settles(on: page)
                     .frame(maxWidth: 520)
                     .padding(.horizontal, 20)
                     .padding(.bottom, 12)
@@ -61,6 +64,9 @@ struct TourView: View {
         }
         .sensoryFeedback(.selection, trigger: page)
     }
+
+    /// The pages cut off what reaches outside them, so they go on under the dots: room for the card's shadow to fade.
+    private static let shadow: CGFloat = 48
 
     private var isLast: Bool { page == Tour.pages.count - 1 }
 

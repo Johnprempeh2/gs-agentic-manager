@@ -338,8 +338,9 @@ struct IntelligenceView: View {
                 }
                 if let companyId = model.company?.id {
                     HStack {
-                        IntelAskButton(item: .init(companyId: companyId, draft: "Would \(tool.name)\(tool.url.map { " (\($0))" } ?? "") help us? Say what it would do for us and what it would cost."))
-                            .padding(.leading, -GS.Space.s)
+                        IntelActions(ask: .init(companyId: companyId, draft: "Would \(tool.name)\(tool.url.map { " (\($0))" } ?? "") help us? Say what it would do for us and what it would cost.")) {
+                            making = IntelTask(IntelStory(tool))
+                        }
                         Spacer(minLength: 0)
                         SaveStoryButton(story: IntelStory(tool), companyId: companyId)
                             .labelStyle(TapSizedIcon()).foregroundStyle(GS.primary)
@@ -748,10 +749,12 @@ private struct SaveStoryButton: View {
     @AppStorage(SavedStory.key) private var data = Data()
 
     var body: some View {
-        let saved = SavedStory.has(story, companyId: companyId, in: data)
+        let saved = SavedStory.has(story, companyId: companyId, in: data), title = saved ? "Remove from Saved" : "Save for later"
         Button { data = SavedStory.toggle(story, companyId: companyId, in: data) } label: {
-            Label(saved ? "Remove from Saved" : "Save for later", systemImage: saved ? "bookmark.fill" : "bookmark")
+            Label(title, systemImage: saved ? "bookmark.fill" : "bookmark")
         }
+        // Said out loud also where only the picture shows.
+        .accessibilityLabel(title)
         .sensoryFeedback(.selection, trigger: saved)
     }
 }

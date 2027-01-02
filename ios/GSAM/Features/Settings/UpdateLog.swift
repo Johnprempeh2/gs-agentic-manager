@@ -64,6 +64,14 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 257...257, date: "2027-01-02", headline: "Make a task from a tool, and calmer first steps",
+              changes: [
+                  "In Intelligence, each tool has Make it a task, like every story. The task starts with what the tool does, what it costs and its address.",
+                  "In the first look and the tour, a double tap on Next no longer presses the button that comes after it, such as Ask for your own GSAM or Turn on alerts.",
+                  "When you fill in missing details for your deals, a double tap no longer skips the next deal.",
+                  "VoiceOver now says what the bookmark on a tool does.",
+              ],
+              tags: [.workspace, .tasks, .accessibility, .fixes], tryIt: .open("gsam://page/intelligence")),
         Build(builds: 256...256, date: "2027-01-02", headline: "Candy, a new stone for gems",
               changes: [
                   "Gems have an eleventh style: Candy. It is smooth and glossy, in the same shapes and colours, with every face and hat.",
