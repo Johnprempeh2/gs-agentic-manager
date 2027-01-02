@@ -1212,6 +1212,7 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
         | "confirmationResolutionPersistBarrier"
         | "conversationLeaseRenewalIntervalMs"
         | "questionFormOpenAuthorizationBarrier"
+        | "questionActionTokenReadBarrier"
         | "questionResolutionPersistBarrier"
         | "reactionLinkPreflightBarrier"
         | "reactionReplayConversationLockBarrier"
@@ -1913,6 +1914,7 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
         | "deferWebhookProcessing"
         | "fetch"
         | "questionFormOpenAuthorizationBarrier"
+        | "questionActionTokenReadBarrier"
         | "questionResolutionPersistBarrier"
         | "reactionReplayEndpointLockBarrier"
         | "reachAuthorizationBarrier"
@@ -33600,12 +33602,46 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
     }
   });
 
-  it("composes a parsed Discord question answer with one same-thread continuation publication", async () => {
+  // Each case holds the clicks at one exact point, so the overlap never depends
+  // on runner speed: one click commits before the other reads its answer token,
+  // or both pass validation before either one resolves the question.
+  it.each([
+    "one click commits first",
+    "both clicks validate first",
+  ] as const)("composes a parsed Discord question answer with one same-thread continuation publication (%s)", async (overlap) => {
     const fixture = await seedCompany();
+    let clicksOverlap = false;
+    let tokenReads = 0;
+    let resolutions = 0;
+    let firstClickHeld!: () => void;
+    const firstClickReachedToken = new Promise<void>((resolve) => {
+      firstClickHeld = resolve;
+    });
+    let releaseFirstClick!: () => void;
+    const concurrentClickSettled = new Promise<void>((resolve) => {
+      releaseFirstClick = resolve;
+    });
+    let releaseResolutions!: () => void;
+    const bothClicksValidated = new Promise<void>((resolve) => {
+      releaseResolutions = resolve;
+    });
     const continuationRunId = randomUUID();
     let continuationWakeCount = 0;
     const { callbacks, endpoint, runtime, service } =
       await configuredDiscordEndpoint(fixture, {
+        questionActionTokenReadBarrier: async () => {
+          if (!clicksOverlap || overlap !== "one click commits first") return;
+          if (++tokenReads === 1) {
+            firstClickHeld();
+            await concurrentClickSettled;
+          }
+        },
+        questionResolutionPersistBarrier: async () => {
+          if (!clicksOverlap || overlap !== "both clicks validate first")
+            return;
+          if (++resolutions === 2) releaseResolutions();
+          await bothClicksValidated;
+        },
         wakeup: async (agentId, options) => {
           if (options.contextSnapshot?.source !== "issue.interaction.respond") {
             return { accepted: true };
@@ -33872,10 +33908,21 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
       });
       const first = click("777777777777777711");
       const concurrent = click("777777777777777712");
-      await Promise.all([
-        parsedAdapter.handleGatewayInteraction(first),
-        parsedAdapter.handleGatewayInteraction(concurrent),
-      ]);
+      // The adapter withholds deferUpdate 2500 ms after a click. That deadline
+      // has its own tests; stop its clock here so a slow runner cannot reach it.
+      vi.useFakeTimers({ toFake: ["Date"] });
+      clicksOverlap = true;
+      try {
+        const firstHandled = parsedAdapter.handleGatewayInteraction(first);
+        if (overlap === "one click commits first") await firstClickReachedToken;
+        const concurrentHandled = parsedAdapter
+          .handleGatewayInteraction(concurrent)
+          .finally(releaseFirstClick);
+        await Promise.all([firstHandled, concurrentHandled]);
+      } finally {
+        clicksOverlap = false;
+        vi.useRealTimers();
+      }
       expect(onAction).toHaveBeenCalledTimes(2);
       expect(onAction.mock.calls[0]![0]).toMatchObject({
         endpointId: endpoint.id,
