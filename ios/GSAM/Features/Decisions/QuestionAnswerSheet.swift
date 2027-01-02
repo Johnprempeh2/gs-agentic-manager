@@ -502,7 +502,7 @@ struct QuestionStepper: View {
         let canMoveOn = question.required != true || QuestionRules.answered(question, drafts[question.id])
         let allRequired = questions.allSatisfy { $0.required != true || QuestionRules.answered($0, drafts[$0.id]) }
         let answers = QuestionRules.answers(questions, drafts)
-        return AnswerFooter {
+        return AnswerFooter(step: position) {
             if position > 0 {
                 Button { withAnimation(.snappy) { index -= 1 } } label: { AnswerSecondaryLabel(text: "Back") }
                     .buttonStyle(.plain)
@@ -721,10 +721,13 @@ struct AnswerWhy: View {
 
 /// The pinned footer row: secondary on the left, the one primary on the right.
 struct AnswerFooter<Content: View>: View {
+    /// Which question this is the footer of: "Next" on one is "Send answers" on the last.
+    var step = 0
     @ViewBuilder let content: Content
 
     var body: some View {
         HStack(spacing: 12) { content }
+            .settles(on: step)
             .padding(.horizontal, 20)
             .padding(.top, 12)
             .padding(.bottom, 8)

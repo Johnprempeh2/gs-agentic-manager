@@ -449,11 +449,30 @@ final class IntelligenceModel: FreshLoading {
         return ".!?".contains(last) ? text : text + "."
     }
 
+    private nonisolated static func tell(_ story: IntelStory) -> String? {
+        say(story.title).map { ([story.rumoured ? "Not confirmed." : nil, $0, say(story.summary)]).compactMap(\.self).joined(separator: " ") }
+    }
+
+    /// Whole items only: one that does not fit is left out, with all after it.
+    private nonisolated static func fit(_ items: [String], in room: Int) -> [String] {
+        var left = room
+        return Array(items.prefix { left -= $0.count + 1; return left >= 0 })
+    }
+
+    /// One story as its page has it, in about three minutes at most.
+    nonisolated static func script(_ story: IntelStory) -> String {
+        let parts: [String?] = [tell(story)] + story.points.map(say) + [
+            say(story.action).map { "Do this. " + $0 }, say(story.analysis), say(story.lens).map { "What it means for us. " + $0 },
+        ]
+        return fit(parts.compactMap(\.self), in: 3000).joined(separator: " ")
+    }
+
+    /// The saved stories one after another, the newest first.
+    nonisolated static func script(saved: [IntelStory]) -> String {
+        (["Your saved stories."] + fit(saved.compactMap(tell), in: 3000) + ["That is all."]).joined(separator: " ")
+    }
+
     nonisolated static func script(headline: String?, stories: [IntelStory], trends: [IntelStory], quickWin: IntelReport.QuickWin?) -> String? {
-        func tell(_ story: IntelStory) -> String? {
-            say(story.title).map { ([story.rumoured ? "Not confirmed." : nil, $0, say(story.summary)]).compactMap(\.self).joined(separator: " ") }
-        }
-        // Whole items only: one that does not fit is left out, with all after it.
         var body: [String] = []
         if let lead = stories.first.flatMap(tell) { body.append("The top story. " + lead) }
         body += stories.dropFirst().prefix(3).compactMap(tell)
@@ -462,12 +481,7 @@ final class IntelligenceModel: FreshLoading {
         guard !body.isEmpty || win != nil else { return nil }
         let opening = say(headline) ?? "Here is the news in your field."
         let closing = [win, "That is all."].compactMap(\.self).joined(separator: " ")
-        var spoken = opening
-        for item in body {
-            guard spoken.count + item.count + closing.count + 2 <= maxSpoken else { break }
-            spoken += " " + item
-        }
-        return spoken + " " + closing
+        return ([opening] + fit(body, in: maxSpoken - opening.count - closing.count - 1) + [closing]).joined(separator: " ")
     }
 
     /// Owners and admins; the server checks again.

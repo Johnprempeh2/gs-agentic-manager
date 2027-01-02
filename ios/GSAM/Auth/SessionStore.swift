@@ -19,7 +19,15 @@ struct Session: Equatable, Sendable {
     }
 
     /// Home starts again when this changes: another person, or a company that joined, left or was renamed.
-    var homeID: String { ([account.userId] + signedInTo.map { "\($0)" }).joined(separator: "\n") }
+    /// Not for a new logo: that would close the page someone just added it on.
+    var homeID: String {
+        let companies = signedInTo.map { company in
+            var company = company
+            company.logoUrl = nil
+            return "\(company)"
+        }
+        return ([account.userId] + companies).joined(separator: "\n")
+    }
 
     static func == (lhs: Session, rhs: Session) -> Bool {
         lhs.client.baseURL == rhs.client.baseURL && lhs.account == rhs.account && lhs.companies == rhs.companies

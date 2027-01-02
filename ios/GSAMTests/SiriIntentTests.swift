@@ -48,15 +48,19 @@ import Testing
         transport.on("GET /api/companies/c2/attention", json: Fixtures.emptyAttention)
         transport.on("GET /api/companies/c1/blocked-work", json: Fixtures.blocked)
         transport.on("GET /api/companies/c2/blocked-work", json: Fixtures.emptyBlocked)
+        transport.on("GET /api/companies/c1/agents", json: #"[{"id":"ag3","name":"Ridge","title":null,"role":null,"status":"error","reportsTo":null}]"#)
         transport.on("GET /api/companies", json: Fixtures.companies)
 
         let answer = try await GSAMStatusIntent().answer(using: commands)
 
-        #expect(answer == "1 item needs you and 1 task is blocked. "
+        // The other company's team could not be read: the rest is still said.
+        #expect(answer == "1 item needs you and 1 task is blocked. Ridge stopped on a problem and needs your help. "
             + "The longest wait is GRE-4196, Buy the Apple Developer account, blocked for 3 days.")
         #expect(sentRequests == [
+            "GET /api/companies/c1/agents",
             "GET /api/companies/c1/attention?sort=decide",
             "GET /api/companies/c1/blocked-work",
+            "GET /api/companies/c2/agents",
             "GET /api/companies/c2/attention?sort=decide",
             "GET /api/companies/c2/blocked-work",
             "GET /api/companies?scope=accessible",

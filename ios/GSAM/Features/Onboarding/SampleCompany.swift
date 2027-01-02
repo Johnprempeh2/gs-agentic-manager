@@ -170,7 +170,7 @@ actor SampleServer: HTTPTransport {
             if let look = call.body["appearance"] as? Row {
                 let part = { (key: String) in look[key] as? String ?? "face" }
                 let photo = (look["photo"] as? String).map { "/api/assets/\($0)/content" }
-                set("agents", call.id(1), ["appearance": look, "avatarUrl": photo ?? "/api/agent-avatars/gem-v2/\(part("paletteId"))/\(part("gemStyle")).\(part("gemCut")).\(part("mark")).rest.png"])
+                set("agents", call.id(1), ["appearance": look, "avatarUrl": photo ?? "/api/agent-avatars/gem-v2/\(part("paletteId"))/\(part("gemStyle")).\(part("gemCut")).\(part("mark"))\((look["wears"] as? String).map { ".\($0)" } ?? "").rest.png"])
             }
             return row("agents", call.id(1))
         case "POST agents/*/pause", "POST agents/*/resume":
@@ -336,7 +336,7 @@ actor SampleServer: HTTPTransport {
             return ["deleted": true]
         case "GET cases/*/events": return ["items": events(call.id(1)), "pagination": ["nextOffset": NSNull()] as Row] as Row
         case "POST cases/*/transition":
-            set("deals", call.id(1), ["stage": call.body["toStageKey"] ?? "lead", "terminal": NSNull(), "days": 0, "version": (row("deals", call.id(1))?["version"] as? Int ?? 1) + 1,
+            set("deals", call.id(1), ["stage": call.body["toStageKey"] ?? "lead", "terminal": call.body["toStageKey"] as? String == "agreed" ? "done" : NSNull() as Any, "days": 0, "version": (row("deals", call.id(1))?["version"] as? Int ?? 1) + 1,
                                          "events": events(call.id(1), adding: "transitioned", to: call.body["toStageKey"] as? String)])
             return ["case": row("deals", call.id(1)).map { deal($0)["case"] ?? [:] } ?? [:]]
 
@@ -759,7 +759,7 @@ actor SampleServer: HTTPTransport {
         let deals = openDeals
         return ["id": "work", "key": "new-work", "name": "New work", "description": "From the first call to signed work.", "stageCount": stages.count, "openCaseCount": deals.count, "attentionCount": 0,
                 "lastActivityAt": Self.stamp(now().addingTimeInterval(-2_520)), "fieldDefinitions": rows("dealFields"),
-                "stages": stages.enumerated().map { index, stage in ["id": stage[0], "key": stage[0], "name": stage[1], "position": index, "openCaseCount": deals.filter { $0["stage"] as? String == stage[0] }.count] as Row }]
+                "stages": stages.enumerated().map { index, stage in ["id": stage[0], "key": stage[0], "name": stage[1], "kind": stage[0] == "agreed" ? "done" : "open", "position": index, "openCaseCount": deals.filter { $0["stage"] as? String == stage[0] }.count] as Row }]
     }
 
     /// What happened to a deal, oldest first as on the server. The ones it starts with were made by Noah.
