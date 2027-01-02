@@ -1,11 +1,15 @@
 // node --test scripts/shared-memory/shared-memory.test.mjs
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { claudeTurns, codexTurns, isTrivialTurn } from "./extract.mjs";
-import { recall, run, syncHandoff, tailnetUrlProblem } from "./gs-memory-sync.mjs";
+import { HANDOFF_FILE_MAX_CHARS, recall, run, syncHandoff, tailnetUrlProblem } from "./gs-memory-sync.mjs";
 import { isNeverStoreFile, redact } from "./redact.mjs";
 
 // Fake secrets are built at run time so no secret-shaped literal sits in the repo.
@@ -338,6 +342,190 @@ describe("the Mac sync run", () => {
     } finally {
       cleanup();
     }
+  });
+
+  describe("a handoff note that GSAM refuses", () => {
+    const HALF_HOUR = 30 * 60_000;
+    const DAY = 86_400_000;
+    const start = Date.parse("2026-10-26T12:00:00Z");
+    const note = (words) => `# NOW: where we left off\n\n## Focus\n${words}\n`;
+
+    /** The real HTTP path: a local GSAM that answers what `answer` says and echoes the note in every error. */
+    async function refusing(work) {
+      const { dirs, env, cleanup } = sandbox();
+      const gsam = { answer: { status: 200 }, calls: [] };
+      const server = http.createServer((req, res) => {
+        const chunks = [];
+        req.on("data", (chunk) => chunks.push(chunk));
+        req.on("end", () => {
+          const route = req.url.split("/memory")[1];
+          const body = chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : null;
+          gsam.calls.push({ route, body });
+          const { status, details, raw } = gsam.answer;
+          if (raw) return res.end(raw);
+          if (status === 200) res.end(JSON.stringify({ revision: 7, markdown: body?.text ?? note("GSAM's own copy."), conflicts: [] }));
+          else res.writeHead(status).end(JSON.stringify({ error: `No: ${body?.text}`, details }));
+        });
+      });
+      await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const configFile = path.join(dirs.home, "config.json");
+      const gsamUrl = `http://127.0.0.1:${server.address().port}`;
+      fs.writeFileSync(configFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(configFile, "utf8")), gsamUrl }));
+      const nowFile = path.join(dirs.memory, "NOW.md");
+      const logs = [];
+      const notifications = [];
+      const sync = async (now) => {
+        gsam.calls.length = 0;
+        logs.length = 0;
+        const summary = await run({ env, now, log: (text) => logs.push(text), notify: (text) => notifications.push(text) });
+        return { routes: gsam.calls.map((call) => call.route), handoff: summary.handoff };
+      };
+      const stateText = () => fs.readFileSync(path.join(dirs.home, "state.json"), "utf8");
+      const status = async () => {
+        const script = fileURLToPath(new URL("./gs-memory-sync.mjs", import.meta.url));
+        const { stdout } = await promisify(execFile)(process.execPath, [script, "status"], { env: { ...process.env, ...env } });
+        return JSON.parse(stdout);
+      };
+      try {
+        await work({ gsam, nowFile, sync, logs, notifications, stateText, status });
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+        cleanup();
+      }
+    }
+
+    for (const refusal of [
+      { status: 400, details: [{ code: "too_big", path: ["text"] }], name: "too_big" },
+      { status: 422, details: { matchedTypes: ["phone"] }, name: "phone" },
+    ]) {
+      it(`${refusal.status}: sends the text once, then again only when it changes or a day has passed`, async () => {
+        await refusing(async ({ gsam, nowFile, sync, logs, stateText, status }) => {
+          gsam.answer = refusal;
+          const first = note("Zebra plan first.");
+          fs.writeFileSync(nowFile, first);
+          const one = await sync(start);
+          assert.deepEqual(one.routes, ["/handoff/file"]);
+          assert.equal(one.handoff.sentBack, false);
+
+          // The same text: no send, and no read of GSAM's handoff over it.
+          const noteFree = () => assert.doesNotMatch(logs.join("\n") + stateText(), /Zebra/);
+          noteFree();
+          for (const at of [start + HALF_HOUR, start + DAY - 1]) {
+            const two = await sync(at);
+            assert.deepEqual(two.routes, []);
+            assert.equal(two.handoff.sentBack, false);
+            assert.equal(fs.readFileSync(nowFile, "utf8"), first);
+            noteFree();
+          }
+          assert.equal((await status()).handoff.problem, `GSAM answered ${refusal.status} on /handoff/file (${refusal.name})`);
+
+          // A day later the same text is tried once more, and the day starts again.
+          assert.deepEqual((await sync(start + DAY)).routes, ["/handoff/file"]);
+          assert.deepEqual((await sync(start + DAY + HALF_HOUR)).routes, []);
+
+          // A changed file goes at once; an accepted one clears the refusal.
+          fs.writeFileSync(nowFile, note("Zebra plan second."));
+          gsam.answer = { status: 200 };
+          const changed = await sync(start + DAY + 2 * HALF_HOUR);
+          assert.deepEqual(changed.routes, ["/handoff/file"]);
+          assert.match(gsam.calls[0].body.text, /Zebra plan second/);
+          assert.equal(changed.handoff.sentBack, true);
+          assert.equal(JSON.parse(stateText()).handoff.refused, undefined);
+          assert.equal((await status()).handoff.problem, null);
+        });
+      });
+    }
+
+    it("the daily retry gets the note through once the server takes it", async () => {
+      await refusing(async ({ gsam, nowFile, sync }) => {
+        gsam.answer = { status: 422 };
+        fs.writeFileSync(nowFile, note("Zebra plan."));
+        await sync(start);
+        gsam.answer = { status: 200 };
+        assert.deepEqual((await sync(start + HALF_HOUR)).routes, []);
+        const retried = await sync(start + DAY);
+        assert.deepEqual(retried.routes, ["/handoff/file"]);
+        assert.equal(retried.handoff.sentBack, true);
+      });
+    });
+
+    for (const status of [401, 403, 408, 409, 429, 500, 503]) {
+      it(`${status} is not a refusal of the file: the next run sends it again`, async () => {
+        await refusing(async ({ gsam, nowFile, sync, logs, stateText }) => {
+          gsam.answer = { status };
+          fs.writeFileSync(nowFile, note("Zebra plan."));
+          assert.deepEqual((await sync(start)).routes, ["/handoff/file"]);
+          assert.deepEqual((await sync(start + HALF_HOUR)).routes, ["/handoff/file"]);
+          assert.equal(fs.readFileSync(nowFile, "utf8"), note("Zebra plan."));
+          assert.doesNotMatch(logs.join("\n") + stateText(), /Zebra/);
+        });
+      });
+    }
+
+    it("an answer that is not JSON is retried, and its text is not logged", async () => {
+      await refusing(async ({ gsam, nowFile, sync, logs, stateText }) => {
+        gsam.answer = { status: 200, raw: "Zebra" };
+        fs.writeFileSync(nowFile, note("Zebra plan."));
+        for (const at of [start, start + HALF_HOUR]) {
+          assert.deepEqual((await sync(at)).routes, ["/handoff/file"]);
+          assert.doesNotMatch(logs.join("\n") + stateText(), /Zebra/);
+        }
+      });
+    });
+
+    it("a network error is not a refusal of the file", async () => {
+      await refusing(async ({ nowFile, sync }) => {
+        fs.writeFileSync(nowFile, note("Zebra plan."));
+        const state = {};
+        const config = { memoryDir: path.dirname(nowFile) };
+        let sends = 0;
+        const send = async () => {
+          sends += 1;
+          throw new Error("fetch failed");
+        };
+        for (const now of [start, start + HALF_HOUR]) {
+          assert.equal((await syncHandoff({ config, token: "t", state, send, now })).offline, true);
+        }
+        assert.equal(sends, 2);
+        assert.deepEqual((await sync(start + 2 * HALF_HOUR)).routes, ["/handoff/file"]);
+      });
+    });
+
+    it("does not send text over the limit: one log line a run, one notification a day, NOW.md unchanged", async () => {
+      await refusing(async ({ nowFile, sync, logs, notifications, stateText, status }) => {
+        const atLimit = note("Zebra ").padEnd(HANDOFF_FILE_MAX_CHARS, "z ");
+        const tooLong = `${atLimit}z`;
+        const reason = `NOW.md is too long: ${HANDOFF_FILE_MAX_CHARS + 1} characters, the limit is ${HANDOFF_FILE_MAX_CHARS}`;
+        fs.writeFileSync(nowFile, tooLong);
+        for (const at of [start, start + HALF_HOUR]) {
+          const result = await sync(at);
+          assert.deepEqual(result.routes, []);
+          assert.equal(result.handoff.sentBack, false);
+          assert.equal(logs.filter((text) => text.includes(reason)).length, 1);
+          assert.equal(fs.readFileSync(nowFile, "utf8"), tooLong);
+        }
+        assert.equal(notifications.length, 1);
+        assert.match(notifications[0], /60001 characters, the limit is 60000/);
+        assert.equal((await status()).handoff.problem, reason);
+        assert.doesNotMatch(logs.join("\n") + notifications.join("\n") + stateText(), /Zebra/);
+
+        // Exactly at the limit it goes. Too long again the same day: no second notification.
+        fs.writeFileSync(nowFile, atLimit);
+        assert.deepEqual((await sync(start + 2 * HALF_HOUR)).routes, ["/handoff/file"]);
+        assert.equal((await status()).handoff.problem, null);
+        fs.writeFileSync(nowFile, tooLong);
+        await sync(start + 3 * HALF_HOUR);
+        assert.equal(notifications.length, 1);
+        await sync(start + DAY);
+        assert.equal(notifications.length, 2);
+      });
+    });
+
+    it("uses the server's limit", () => {
+      const shared = fs.readFileSync(new URL("../../packages/shared/src/memory-handoff.ts", import.meta.url), "utf8");
+      const limit = /HANDOFF_FILE_MAX_CHARS = ([\d_]+);/.exec(shared)[1];
+      assert.equal(HANDOFF_FILE_MAX_CHARS, Number(limit.replaceAll("_", "")));
+    });
   });
 
   it("dry run counts and sends nothing", async () => {
