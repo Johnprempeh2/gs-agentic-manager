@@ -39,7 +39,7 @@ final class ChatModel {
         var steer: ChatSteer.Note? = nil
     }
 
-    private(set) var conversation: Conversation
+    var conversation: Conversation
 
     /// Someone joined or the reader muted it. A person who left keeps their name on old messages.
     func membersChanged(_ chat: TeamChatSummary) {
@@ -462,7 +462,7 @@ final class ChatModel {
         } catch GSAMError.signedOut {
             onSessionEnded()
             return nil
-        } catch GSAMError.cannotReach {
+        } catch let error as GSAMError where error.isNoAnswer {
             queue(text, requestId: requestId, files: files)
             return nil
         } catch {

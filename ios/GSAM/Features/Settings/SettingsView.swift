@@ -521,10 +521,12 @@ struct SettingsLabel: View {
     let symbol: String
     var subtitle: String? = nil
     var opensOnWeb = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(spacing: GS.Space.m) {
-            SettingsIcon(symbol: symbol).settingsPicture(width: SettingsIcon.size)
+            // At the largest text sizes the words need the room: beside the picture, long ones broke in the middle.
+            if !typeSize.isAccessibilitySize { SettingsIcon(symbol: symbol).settingsPicture(width: SettingsIcon.size) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).foregroundStyle(GS.foreground)
                 if let subtitle {
@@ -635,20 +637,31 @@ extension View {
 
 /// A settings page: a scroll of glass cards over the person's background.
 struct SettingsScroll<Content: View>: View {
+    /// False for a page whose last card scrolls by itself, under parts that stay in view.
+    var scrolls = true
     @ViewBuilder var content: Content
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: GS.Space.section) { content }
-                .padding(.horizontal, GS.Space.margin)
-                .padding(.top, GS.Space.s)
-                .padding(.bottom, GS.Space.xxl)
-                // A row that sets no font of its own would fall back to the system's.
-                .font(GS.font(.body))
+        Group {
+            if scrolls {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: GS.Space.section) { content }
+                        .padding(.horizontal, GS.Space.margin)
+                        .padding(.top, GS.Space.s)
+                        .padding(.bottom, GS.Space.xxl)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                // Several of these pages sit above the tab bar: nothing may read through it.
+                .gsScrollEdgeFade()
+            } else {
+                VStack(alignment: .leading, spacing: GS.Space.l) { content }
+                    .padding(.horizontal, GS.Space.margin)
+                    .padding(.vertical, GS.Space.s)
+                    .frame(maxHeight: .infinity, alignment: .top)
+            }
         }
-        .scrollDismissesKeyboard(.interactively)
-        // Several of these pages sit above the tab bar: nothing may read through it.
-        .gsScrollEdgeFade()
+        // A row that sets no font of its own would fall back to the system's.
+        .font(GS.font(.body))
         .background { AuroraBackground().overlay { Backdrop(strength: 0.45) }.ignoresSafeArea() }
     }
 }
@@ -689,6 +702,7 @@ struct SettingsSection<Content: View, Header: View, Footer: View>: View {
                         .font(GS.font(.footnote, .semibold))
                         .foregroundStyle(GS.mutedForeground)
                         .textCase(nil)
+                        .gsOffLines()
                         .padding(.horizontal, GS.Space.l)
                         .accessibilityAddTraits(.isHeader)
                     VStack(spacing: 0) {
@@ -709,6 +723,7 @@ struct SettingsSection<Content: View, Header: View, Footer: View>: View {
                     footer
                         .font(GS.font(.caption))
                         .foregroundStyle(GS.mutedForeground)
+                        .gsOffLines()
                         .padding(.horizontal, GS.Space.l)
                 }
             }

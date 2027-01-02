@@ -24,8 +24,8 @@ protocol CatchUpSummarising: Sendable {
     func inbox(_ input: String) -> AsyncThrowingStream<InboxSummary, any Error>
     /// Three short replies to the chat's last message (SmartReplies.swift).
     func replies(_ input: String) async throws -> [String]
-    /// What a decision card asks, in plain words (ExplainDecision.swift).
-    func explain(_ input: String) -> AsyncThrowingStream<DecisionExplanation, any Error>
+    /// What a decision card asks, or what a task is about, in plain words (ExplainDecision.swift).
+    func explain(_ input: String, of subject: ExplainDecision.Subject) -> AsyncThrowingStream<DecisionExplanation, any Error>
 }
 
 /// "Catch me up": what goes in to the model and what comes out, as pure functions.
@@ -125,6 +125,8 @@ enum CatchUp {
         var text = markdown
         let rules: [(String, String)] = [
             (#"```[^\n]*"#, ""),                    // code fences
+            (#"(?m)^\s*\|?[\s:|-]*-{3,}[\s:|-]*$"#, ""), // the line under a table's header, rules
+            (#"(?m)^\s*\|(.+)\|\s*$"#, "$1"),      // a table row's outer bars
             (#"!\[([^\]]*)\]\([^)]*\)"#, "$1"),    // images
             (#"\[([^\]]*)\]\([^)]*\)"#, "$1"),     // links
             (#"(?m)^\s{0,3}#{1,6}\s+"#, ""),       // headings

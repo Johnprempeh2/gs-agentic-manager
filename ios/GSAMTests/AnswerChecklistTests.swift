@@ -72,6 +72,27 @@ import UIKit
         #expect(try await client().taskDocument(issueId: plan.issueId, key: plan.key).body == "Go")
     }
 
+    /// The card stays in plain words and names one saved version of a document with the exact change.
+    @Test func theExactChangeIsTheVersionTheCardNames() async throws {
+        func ask(_ extra: String) throws -> AgentQuestionSet {
+            let json = #"{"id":"p","kind":"request_confirmation","status":"pending","payload":{"version":1,"prompt":"Change the rule?"\#(extra)}}"#
+            return try GSAMClient.decoder.decode(AgentQuestionSet.self, from: Data(json.utf8))
+        }
+        let change = try #require(AnswerDocument(exactChangeIn: try ask(#","proofDocument":{"key":"exact-change","revisionId":"r1"}"#), issueId: "i1"))
+        #expect(change.title == "Open the exact change")
+        #expect(change.issueId == "i1")
+        #expect(change.revisionId == "r1")
+        // Without one, a card looks as it did.
+        #expect(AnswerDocument(exactChangeIn: try ask(""), issueId: "i1") == nil)
+        #expect(AnswerDocument(exactChangeIn: try ask(#","proofDocument":null"#), issueId: "i1") == nil)
+
+        // Edited since: still the version the card names. Gone: nothing, and never the newest.
+        transport.on("GET /api/issues/i1/documents/exact-change/revisions", json: #"[{"id":"r2","body":"Later"},{"id":"r1","body":"Approved"}]"#)
+        #expect(try await client().taskDocumentText(issueId: "i1", key: "exact-change", revisionId: "r1") == "Approved")
+        #expect(try await client().taskDocumentText(issueId: "i1", key: "exact-change", revisionId: "r0") == nil)
+        #expect(!transport.sent.contains { $0.url?.path().hasSuffix("/documents/exact-change") == true })
+    }
+
     // MARK: Decoding
 
     @Test func decodesEveryKind() throws {

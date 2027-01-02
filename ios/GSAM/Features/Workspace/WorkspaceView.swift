@@ -332,6 +332,16 @@ enum WSDay {
         date(text).flatMap { calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: $0)).day }
     }
 
+    /// Near dates to move something to. While its own is still to come they count on from it;
+    /// `soon` offers today and tomorrow too.
+    static func near(now: Date, due: String?, soon: Bool = false) -> [(label: String, day: String)] {
+        func day(_ days: Int, from date: Date) -> String { TaskEditSheet.day(Calendar.current.date(byAdding: .day, value: days, to: date) ?? date) }
+        let ahead = due.flatMap(date).flatMap { $0 > now ? $0 : nil }
+        let labels = ahead == nil ? ["In a week", "In two weeks", "In 30 days"] : ["A week later", "Two weeks later", "30 days later"]
+        let first = soon ? [("Today", day(0, from: now)), ("Tomorrow", day(1, from: now))].filter { $0.1 != due } : []
+        return first + zip(labels, [7, 14, 30]).map { ($0, day($1, from: ahead ?? now)) }
+    }
+
     /// "Was due 18 Dec, 12 days ago", "Due 8 Jan, in 9 days".
     static func due(_ text: String, late: Bool, now: Date, calendar: Calendar) -> String {
         let away = RelativeDateTimeFormatter()
@@ -349,10 +359,51 @@ extension View {
             .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
     }
 
+    /// A row on a card of its own, so the background's lines do not run through its words.
+    /// `selected` marks the one that is open beside the list.
+    func wsCardRow(selected: Bool = false) -> some View { wsCard(selected: selected).wsCardPlace() }
+
+    /// The card alone: inside a button's label, so that its edges answer to a tap too.
+    func wsCard(selected: Bool = false) -> some View { modifier(CardRow(selected: selected)) }
+
+    func wsCardPlace() -> some View {
+        listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: GS.Space.xs, leading: GS.Space.margin, bottom: GS.Space.xs, trailing: GS.Space.margin))
+    }
+
     func wsHeaderRow() -> some View {
         listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 6, trailing: 0))
+    }
+}
+
+/// The card's colour, thin enough for the background to show through. Not glass: a list can have hundreds.
+/// Solid under Reduce Transparency or Increase Contrast.
+struct CardGround<S: InsettableShape>: View {
+    let shape: S
+    var selected = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        shape.fill(GS.card.opacity(reduceTransparency || contrast == .increased ? 1 : 0.75))
+            .overlay(shape.strokeBorder(selected ? GS.primary : GS.border, lineWidth: selected ? 2 : 1))
+    }
+}
+
+private struct CardRow: ViewModifier {
+    let selected: Bool
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous)
+        content
+            .padding(GS.Space.m)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(CardGround(shape: shape, selected: selected))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .contentShape([.interaction, .contextMenuPreview], shape)
     }
 }
 
@@ -498,8 +549,7 @@ struct WSClientsView: View {
                             WSClientRow(org: org, showsStatus: model.status.isEmpty)
                         }
                         .gsHidesDisclosure()
-                        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                        .wsRow()
+                        .wsCardRow()
                     }
                 } header: {
                     if session.companies.count > 1 { WSSectionHeader(title: section.company.name) }
@@ -523,7 +573,7 @@ struct WSClientsView: View {
         .gsScrollEdgeFade()
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .refreshable {
+        .gsRefreshable {
             async let recent: Void = contact.load()
             await model.load()
             await recent
@@ -741,7 +791,7 @@ struct WSClientDetailView: View {
         .appLink($openLink, session: session, onSessionEnded: onSessionEnded, push: true)
         .filePreview(item: $openFile)
         .logsContact($log, place: place, people: contacts, taskFrom: $taskFrom)
-        .refreshable { await load() }
+        .gsRefreshable { await load() }
         .task { await load() }
         .toolbar {
             // Only once it is all here: the list's rows leave some of it out.
@@ -1006,7 +1056,7 @@ struct WSProjectsView: View {
                 list
             }
         }
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .overlay {
             WSListOverlay(
                 model: model, noun: "projects", isEmpty: visible.isEmpty && (query.isEmpty || layout == .timeline), isFiltered: !query.isEmpty,
@@ -1040,7 +1090,7 @@ struct WSProjectsView: View {
                         }
                         .gsHidesDisclosure()
                         .contextMenu { AskAboutButton(AskAbout.project(WSLink(company: section.company, item: project))) }
-                        .wsRow()
+                        .wsCardRow()
                     }
                 } header: {
                     if session.companies.count > 1 { WSSectionHeader(title: section.company.name) }
@@ -1180,7 +1230,7 @@ struct WSGoalsView: View {
                 list
             }
         }
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .overlay {
             WSListOverlay(
                 model: model, noun: "goals", isEmpty: visible.isEmpty && (query.isEmpty || layout == .timeline), isFiltered: !query.isEmpty,
@@ -1220,7 +1270,7 @@ struct WSGoalsView: View {
                         }
                         .gsHidesDisclosure()
                         .contextMenu { AskAboutButton(AskAbout.goal(WSLink(company: section.company, item: goal))) }
-                        .wsRow()
+                        .wsCardRow()
                     }
                 } header: {
                     if session.companies.count > 1 { WSSectionHeader(title: section.company.name) }
@@ -1317,6 +1367,7 @@ struct WSGoalDetailView: View {
     @State private var checkIns: [WSCheckIn]?
     @State private var showsEveryCheckIn = false
     @State private var checkingIn = false
+    @State private var goodMoment: GoodMoment?
     /// Who wrote each check-in, by agent or person id.
     @State private var names: [String: String] = [:]
     @State private var opened: AppLink?
@@ -1355,7 +1406,7 @@ struct WSGoalDetailView: View {
 
                 if let description = goal.description?.trimmingCharacters(in: .whitespacesAndNewlines), !description.isEmpty {
                     WSCard(title: "About") {
-                        Text(description).font(GS.font(.subheadline)).foregroundStyle(GS.foreground)
+                        FoldingText(text: description)
                     }
                 }
 
@@ -1414,7 +1465,12 @@ struct WSGoalDetailView: View {
         .sheet(item: $editing) { goal in
             EditGoalSheet(goal: goal, session: session) {
                 editing = nil
-                Task { await load() }
+                Task {
+                    await load()
+                    if goal.status != "achieved", self.goal.status == "achieved" {
+                        goodMoment = GoodMoment(title: "Goal reached", detail: goal.title, companyId: link.company.id)
+                    }
+                }
             }
         }
         // However it closes: the number may be in even when the note was not sent.
@@ -1422,8 +1478,9 @@ struct WSGoalDetailView: View {
             CheckInSheet(goal: goal, session: session) { checkingIn = false }
         }
         .appLink($opened, session: session, onSessionEnded: onSessionEnded)
+        .goodMoment($goodMoment)
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
+        .gsRefreshable { await load() }
         .task { await load() }
     }
 
@@ -1496,7 +1553,7 @@ private struct CheckInRow: View {
                 Spacer(minLength: 0)
                 Text(when).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground)
             }
-            Text(MessageBubble.render(checkIn.body)).font(GS.font(.subheadline)).foregroundStyle(GS.foreground)
+            RichTextView(blocks: RichText.blocks(checkIn.body))
             ForEach(checkIn.blockers ?? [], id: \.self) { blocker in
                 Label(blocker, systemImage: "hand.raised.fill")
                     .labelStyle(CompactLabelStyle())

@@ -102,9 +102,7 @@ struct OrgChartView: View {
                     OrgChartRow(row: row, depth: node.depth, manager: row.agent.reportsTo.flatMap { names[$0] })
                 }
                 .gsHidesDisclosure()
-                .listRowBackground(Color.clear)
-                .listRowSeparatorTint(GS.border)
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                .wsCardRow()
             }
         }
     }
@@ -142,11 +140,10 @@ struct OrgChartView: View {
                 }
             }
             .font(GS.font(.subheadline, .semibold))
-            .contentShape(Rectangle())
+            .wsCard()
         }
         .disabled(changing != nil)
-        .listRowBackground(Color.clear)
-        .listRowSeparatorTint(GS.border)
+        .wsCardPlace()
         .accessibilityLabel("Lead agent, \(lead?.agent.name ?? "none")")
         .accessibilityHint("New chats, Ask, the widget and Siri go to the lead")
     }
