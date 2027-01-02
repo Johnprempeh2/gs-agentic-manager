@@ -198,10 +198,9 @@ describe("gem avatars", () => {
     const lime = colourGem(map, gemAppearance("gs-lime")), at = (plane / 4 + GEM_MAP_SIDE / 4) * 4;
     expect(lime[at + 1]).toBeGreaterThan(lime[at + 2]!);
     expect([lime[at + 3], lime.at(-1)]).toEqual([255, 0]);
-    expect(colourGem(map, gemAppearance("gs-lime", "obsidian"))[at + 1]).toBeLessThan(lime[at + 1]!);
     // A solid stone has the light on its surface in the second plane. Marble is white, opal is milky, and each new style is its own.
     const skin = new Uint8Array(map); skin.fill(150, plane, plane * 2);
-    const [metal, marble, opal] = (["metal", "marble", "opal"] as const).map(style => colourGem(style === "opal" ? map : skin, gemAppearance("gs-lime", style)));
+    const [metal, marble, opal] = (["metal", "marble", "opal"] as const).map(style => colourGem(skin, gemAppearance("gs-lime", style)));
     expect(Math.min(...marble!.slice(at, at + 3))).toBeGreaterThan(150);
     expect(Math.min(...opal!.slice(at, at + 3))).toBeGreaterThan(110);
     expect(new Set([lime, metal!, marble!, opal!].map(stone => stone.slice(at, at + 4).join())).size).toBe(4);
@@ -218,8 +217,14 @@ describe("gem avatars", () => {
     const glass = colourGem(skin, gemAppearance("gs-tide", "glass")), side = (100 * GEM_MAP_SIDE + 60) * 4;
     expect([glass[side + 3]! > 100, glass[side + 3]! < glass[face + 3]!, glass[face + 3]! < 235]).toEqual([true, true, true]);
     expect([metal!, marble!, agate!, galaxy!, opal!].map(stone => stone[face + 3])).toEqual([255, 255, 255, 255, 255]);
-    // Candy is a stone of its own in the gem's colour, darker in the shade but never black, and white where it mirrors a lamp.
     const shade = new Uint8Array(skin), lamp = new Uint8Array(skin); shade.fill(20, plane, plane * 2); lamp.fill(255, 0, plane);
+    // Obsidian is black, and glows in the gem's colour where an edge catches a lamp. An opal changes its colour as it turns from the light.
+    const unlit = new Uint8Array(skin); unlit.fill(60, 0, plane);
+    const [black, edge] = [unlit, lamp].map(one => [...colourGem(one, gemAppearance("gs-lime", "obsidian")).slice(at, at + 4)]);
+    expect([Math.max(...black!.slice(0, 3)) < 60, edge![1]! > 200, edge![1]! > edge![2]! + 60]).toEqual([true, true, true]);
+    const [lit, turned] = [skin, shade].map(one => { const c = colourGem(one, gemAppearance("gs-lime", "opal")); return c[at]! - c[at + 2]!; });
+    expect(Math.abs(lit! - turned!)).toBeGreaterThan(25);
+    // Candy is a stone of its own in the gem's colour, darker in the shade but never black, and white where it mirrors a lamp.
     const [candy, dark, bright] = [skin, shade, lamp].map(one => [...colourGem(one, gemAppearance("gs-lime", "candy")).slice(at, at + 4)]);
     expect([metal!, marble!, lime].map(stone => stone.slice(at, at + 4).join())).not.toContain(candy!.join());
     expect([candy![1]! > candy![2]! + 60, dark![1]! < candy![1]!, dark![1]! > 60, bright![2]! > candy![2]! + 60, candy![3]]).toEqual([true, true, true, true, 255]);
