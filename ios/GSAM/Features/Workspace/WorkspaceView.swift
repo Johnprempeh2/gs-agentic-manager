@@ -523,7 +523,7 @@ struct WSClientsView: View {
         .gsScrollEdgeFade()
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .refreshable {
+        .gsRefreshable {
             async let recent: Void = contact.load()
             await model.load()
             await recent
@@ -741,7 +741,7 @@ struct WSClientDetailView: View {
         .appLink($openLink, session: session, onSessionEnded: onSessionEnded, push: true)
         .filePreview(item: $openFile)
         .logsContact($log, place: place, people: contacts, taskFrom: $taskFrom)
-        .refreshable { await load() }
+        .gsRefreshable { await load() }
         .task { await load() }
         .toolbar {
             // Only once it is all here: the list's rows leave some of it out.
@@ -1006,7 +1006,7 @@ struct WSProjectsView: View {
                 list
             }
         }
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .overlay {
             WSListOverlay(
                 model: model, noun: "projects", isEmpty: visible.isEmpty && (query.isEmpty || layout == .timeline), isFiltered: !query.isEmpty,
@@ -1180,7 +1180,7 @@ struct WSGoalsView: View {
                 list
             }
         }
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .overlay {
             WSListOverlay(
                 model: model, noun: "goals", isEmpty: visible.isEmpty && (query.isEmpty || layout == .timeline), isFiltered: !query.isEmpty,
@@ -1317,6 +1317,7 @@ struct WSGoalDetailView: View {
     @State private var checkIns: [WSCheckIn]?
     @State private var showsEveryCheckIn = false
     @State private var checkingIn = false
+    @State private var goodMoment: GoodMoment?
     /// Who wrote each check-in, by agent or person id.
     @State private var names: [String: String] = [:]
     @State private var opened: AppLink?
@@ -1414,7 +1415,12 @@ struct WSGoalDetailView: View {
         .sheet(item: $editing) { goal in
             EditGoalSheet(goal: goal, session: session) {
                 editing = nil
-                Task { await load() }
+                Task {
+                    await load()
+                    if goal.status != "achieved", self.goal.status == "achieved" {
+                        goodMoment = GoodMoment(title: "Goal reached", detail: goal.title, companyId: link.company.id)
+                    }
+                }
             }
         }
         // However it closes: the number may be in even when the note was not sent.
@@ -1422,8 +1428,9 @@ struct WSGoalDetailView: View {
             CheckInSheet(goal: goal, session: session) { checkingIn = false }
         }
         .appLink($opened, session: session, onSessionEnded: onSessionEnded)
+        .goodMoment($goodMoment)
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
+        .gsRefreshable { await load() }
         .task { await load() }
     }
 

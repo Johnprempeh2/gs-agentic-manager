@@ -159,7 +159,7 @@ struct CalendarTab: View {
                     Label(model.showsAgentWork ? "GSAM tasks and agents' work could not load." : "Your GSAM tasks could not load.", systemImage: "wifi.exclamationmark")
                         .font(GS.font(.caption))
                         .foregroundStyle(GS.mutedForeground)
-                    Button("Try again") { Task { await model.loadGSAM() } }
+                    TryAgainButton { await model.loadGSAM() }
                         .font(GS.font(.caption, .semibold))
                         .foregroundStyle(GS.primary)
                         .buttonStyle(.gsTap)

@@ -146,7 +146,7 @@ struct TasksView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .gsScrollEdgeFade()
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .overlay { stateOverlay }
     }
 

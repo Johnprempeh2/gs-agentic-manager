@@ -204,4 +204,49 @@ import Testing
         }
         #expect(!message.isEmpty)
     }
+
+    // MARK: In trouble
+
+    /// The run list leaves the reason out, so the newest failed run is read on its own.
+    @Test func anAgentInTroubleSaysWhy() async throws {
+        transport.on("GET /api/companies/c1/heartbeat-runs", json: #"[{"id":"r3","status":"cancelled","createdAt":"2026-12-17T09:00:00.000Z"},{"id":"r2","status":"failed","createdAt":"2026-12-17T08:00:00.000Z","contextSnapshot":{"issueId":"t1"}},{"id":"r1","status":"failed","createdAt":"2026-12-17T07:00:00.000Z"}]"#)
+        transport.on("GET /api/heartbeat-runs/r2", json: #"{"id":"r2","status":"failed","createdAt":"2026-12-17T08:00:00.000Z","errorCode":"provider_quota","error":"You've hit your limit","contextSnapshot":{"issueId":"t1"}}"#)
+        transport.on("GET /api/companies/c1/issues", json: "[]")
+        func problem(_ status: String) async throws -> AgentRun? {
+            let row = try mica(), model = AgentProfileModel(session: session)
+            let agent = Agent(id: "ag2", name: "Mica", title: nil, role: nil, status: status, reportsTo: nil)
+            await model.load(AgentRow(company: row.company, agent: agent, tasks: row.tasks, isLead: false))
+            guard case let .loaded(profile) = model.state else { return nil }
+            return profile.problem
+        }
+        let found = try await problem("error")
+        #expect(found?.id == "r2" && found?.error == "You've hit your limit" && found?.issueId == "t1")
+        #expect(found?.reason?.contains("limit") == true)
+        #expect(try await problem("idle") == nil)
+        func reason(_ status: String, _ code: String?) -> String? { AgentRun(id: "r", status: status, createdAt: .now, errorCode: code).reason }
+        #expect(reason("failed", "claude_auth_required") == reason("failed", "codex_auth_required") && reason("failed", "claude_auth_required") != nil)
+        #expect(reason("timed_out", nil) != nil && reason("failed", nil) == nil && reason("failed", "adapter_failed") == nil)
+    }
+
+    @Test func tryingAgainSaysWhenNothingStarted() async throws {
+        let client = session.client
+        transport.on("POST /api/agents/ag2/wakeup", [
+            .init(status: 202, body: #"{"id":"r4","status":"queued"}"#),
+            .init(status: 202, body: #"{"actionId":"a1","status":"queued"}"#),
+            .init(status: 202, body: #"{"status":"skipped","message":"Another agent has this task now."}"#),
+            .init(status: 202, body: #"{"status":"skipped","message":"Wakeup was skipped."}"#),
+            .init(status: 202, body: #"{"id":"r4","status":"failed"}"#),
+        ])
+        try await client.retryRun("r2", agentId: "ag2")
+        let sent = try #require(transport.sent.last?.httpBody)
+        let fields = try JSONDecoder().decode([String: String].self, from: sent)
+        #expect(fields == ["source": "on_demand", "triggerDetail": "manual", "reason": "retry_failed_run", "failedRunId": "r2"])
+        try await client.retryRun("r2", agentId: "ag2")
+        var said: [String] = []
+        for _ in 0 ..< 3 {
+            do { try await client.retryRun("r2", agentId: "ag2") } catch { said.append(error.localizedDescription) }
+        }
+        #expect(said.count == 3 && said[0] == "Another agent has this task now.")
+        #expect(!said[1].contains("Wakeup") && said[2].contains("already"))
+    }
 }
