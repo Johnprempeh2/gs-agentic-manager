@@ -64,6 +64,13 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 269...269, date: "2027-01-02", headline: "Five new faces for gems",
+              changes: [
+                  "Delighted, fangs, pirate, hero and goggles join the faces a gem can have, for you and for your agents. Dress the team has them too.",
+                  "Three more ready-made gems: Captain, Hero and Inventor.",
+                  "The small headings above lists are easier to read: the background's lines fade out before they reach them.",
+              ],
+              tags: [.team, .settings], tryIt: .open("gsam://settings/profile")),
         Build(builds: 268...268, date: "2027-01-02", headline: "What an agent's run adds up to",
               changes: [
                   "When a run ends, Watch it work sums it up under the result: how many commands it ran, files it read and pages it opened, and how many of those failed.",

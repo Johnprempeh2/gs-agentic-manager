@@ -701,6 +701,80 @@ enum GemArt {
             canvas.setLineWidth(0.8)
             canvas.addPath(drop)
             canvas.drawPath(using: .fillStroke)
+        case .happy:
+            curve(left, y + 1.4, 4.6, -7, 2.5); curve(right, y + 1.4, 4.6, -7, 2.5); laugh(6.2)
+        case .fangs:
+            eye(left, y - 0.5); eye(right, y - 0.5); curve(50, y + 6.4, 6.2, 5, 1.9)
+            for x in [46.8, 53.2] as [CGFloat] {
+                let tooth = CGMutablePath()
+                tooth.addLines(between: [CGPoint(x: x - 1.5, y: y + 8.2), CGPoint(x: x + 1.5, y: y + 8.2), CGPoint(x: x, y: y + 12.6)])
+                tooth.closeSubpath()
+                canvas.setFillColor(UIColor.white.cgColor)
+                canvas.setStrokeColor(ink.cgColor)
+                canvas.setLineWidth(0.9)
+                canvas.addPath(tooth)
+                canvas.drawPath(using: glows ? .fill : .fillStroke)
+            }
+        case .pirate:
+            eye(left, y)
+            line(1.7) { $0.move(to: CGPoint(x: right - 6, y: y - 4.8)); $0.addLine(to: CGPoint(x: left - 5, y: y - 11.6)) }
+            line(1.7) { $0.move(to: CGPoint(x: right + 6, y: y - 4.8)); $0.addLine(to: CGPoint(x: right + 9.5 * width, y: y - 6.6)) }
+            let patch = CGMutablePath()
+            patch.move(to: CGPoint(x: right - 6.6, y: y - 5.2))
+            patch.addQuadCurve(to: CGPoint(x: right + 6.6, y: y - 5.2), control: CGPoint(x: right, y: y - 7.6))
+            patch.addQuadCurve(to: CGPoint(x: right, y: y + 6.6), control: CGPoint(x: right + 6.4, y: y + 5.6))
+            patch.addQuadCurve(to: CGPoint(x: right - 6.6, y: y - 5.2), control: CGPoint(x: right - 6.4, y: y + 5.6))
+            patch.closeSubpath()
+            line(1.6) { $0.addPath(patch) }
+            canvas.setFillColor((glows ? UIColor(white: 0.05, alpha: 1) : self.ink).cgColor)
+            canvas.addPath(patch)
+            canvas.fillPath()
+            line(1.9) { $0.move(to: CGPoint(x: 45.6, y: y + 8.6)); $0.addQuadCurve(to: CGPoint(x: 55, y: y + 7), control: CGPoint(x: 51, y: y + 12)) }
+        case .hero:
+            let mask = CGMutablePath()
+            for side in [-1, 1] as [CGFloat] {
+                /// A point this far from the middle, on this side.
+                func at(_ out: CGFloat, _ down: CGFloat) -> CGPoint { CGPoint(x: 50 + side * out, y: y + down) }
+                mask.move(to: at(0, -3.6))
+                mask.addCurve(to: at(gap + 10.5, -7.4), control1: at(4, -7.4), control2: at(gap + 3, -9))
+                mask.addCurve(to: at(gap - 1, 6.2), control1: at(gap + 9.6, 1), control2: at(gap + 5.5, 6.6))
+                mask.addCurve(to: at(0, 1.8), control1: at(gap - 6, 5.8), control2: at(2.4, 3.2))
+                mask.closeSubpath()
+            }
+            line(1.4) { $0.addPath(mask) }
+            canvas.setFillColor((glows ? UIColor(white: 0.05, alpha: 1) : self.ink).cgColor)
+            canvas.addPath(mask)
+            canvas.fillPath()
+            for x in [left, right] {
+                if glows {
+                    fill(canvas, around(x, y - 0.6, 4.6, 4.4), colour(bright, 0.28))
+                    fill(canvas, around(x, y - 0.6, 3, 3), ink)
+                } else {
+                    fill(canvas, around(x, y - 0.6, 4.3, 4.1), .white)
+                    fill(canvas, around(x + 0.3, y - 0.4, 2.5, 2.9), ink)
+                    fill(canvas, around(x + 1.1, y - 1.7, 0.9, 0.9), .white)
+                }
+            }
+            curve(50, y + 10, 4.2, 3.6, 1.9)
+        case .goggles:
+            let reach = 8 * width
+            for side in [-1, 1] as [CGFloat] {
+                let strap = gap + reach
+                line(3.4) { $0.move(to: CGPoint(x: 50 + side * strap, y: y - 1)); $0.addLine(to: CGPoint(x: 50 + side * (strap + 4.5), y: y - 2.6)) }
+            }
+            for x in [left, right] {
+                fill(canvas, around(x, y, reach, reach), UIColor(red: 0.75, green: 0.92, blue: 1, alpha: glows ? 0.12 : 0.5))
+                eye(x, y + 0.4, 0.84)
+                line(2.7) { $0.addEllipse(in: around(x, y, reach, reach)) }
+                let shine = CGMutablePath()
+                shine.move(to: CGPoint(x: x - 5 * width, y: y - 1))
+                shine.addQuadCurve(to: CGPoint(x: x - 1.4, y: y - 5.2), control: CGPoint(x: x - 4.6 * width, y: y - 4.6))
+                canvas.setStrokeColor(UIColor(white: 1, alpha: 0.85).cgColor)
+                canvas.setLineWidth(1.3)
+                canvas.addPath(shine)
+                canvas.strokePath()
+            }
+            curve(50, y + 10.4, 3.8, 3.2, 1.9)
         case .cat:
             eye(left, y); eye(right, y)
             line(1.9) {

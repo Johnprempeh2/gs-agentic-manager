@@ -212,6 +212,6 @@ import Testing
 
     @Test func earlyBuildsReadAsARange() {
         #expect(UpdateLog.all.last?.label == "Builds 1–8")
-        #expect(UpdateLog.all[0].label == "Build 268")
+        #expect(UpdateLog.all[0].label == "Build 269")
     }
 }

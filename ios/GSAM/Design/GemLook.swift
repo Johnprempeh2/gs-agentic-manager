@@ -39,7 +39,7 @@ struct GemLook: Hashable, Sendable {
     }
 
     enum Face: String, CaseIterable, Sendable {
-        case smile = "face", grin, laughing, wink, cheeky, calm, curious, wow, focused, shy, love, starry, glasses, monocle, shades, visor, moustache, sleepy, cat
+        case smile = "face", grin, laughing, wink, cheeky, calm, curious, wow, focused, shy, love, starry, glasses, monocle, shades, visor, moustache, sleepy, cat, happy, fangs, pirate, hero, goggles
         /// Only ever shown, on an agent that hit a problem; never picked, and no server knows it.
         case worried
         static let picks = allCases.filter { $0 != .worried }
@@ -49,6 +49,7 @@ struct GemLook: Hashable, Sendable {
             case .shades: "Sunglasses"
             case .starry: "Star eyes"
             case .love: "Heart eyes"
+            case .happy: "Delighted"
             default: rawValue.capitalized
             }
         }
@@ -148,13 +149,16 @@ extension GemLook: Identifiable {
     static let readyMade: [(title: String, look: GemLook)] = [
         ("Molten", GemLook(palette: "solar-flare", style: .lava, shape: .crystal, front: .face(.focused))),
         ("Night sky", GemLook(palette: "ultraviolet-tide", style: .galaxy, shape: .round, front: .face(.wow))),
+        ("Captain", GemLook(palette: "deep-tide", shape: .round, front: .face(.pirate), wears: .tophat)),
         ("Black cat", GemLook(palette: "gs-void", style: .obsidian, shape: .cat, front: .face(.cat))),
         ("DJ", GemLook(palette: "violet-ember", style: .opal, shape: .oval, front: .face(.shades), wears: .headphones)),
         ("Royal", GemLook(palette: "cherry-pop", shape: .cushion, front: .face(.wink), wears: .crown)),
+        ("Hero", GemLook(palette: "cherry-pop", style: .candy, shape: .shield, front: .face(.hero))),
         ("Banker", GemLook(palette: "golden-hour", style: .metal, front: .face(.monocle), wears: .tophat)),
         ("Ice cube", GemLook(palette: "arctic-blue", style: .glass, shape: .emerald, front: .face(.cheeky))),
         ("Sweetheart", GemLook(palette: "pink-lemonade", style: .candy, shape: .heart, front: .face(.love))),
         ("Builder", GemLook(palette: "tangerine-cobalt", style: .agate, shape: .hexagon, front: .face(.grin), wears: .hardhat)),
+        ("Inventor", GemLook(palette: "golden-hour", style: .metal, shape: .hexagon, front: .face(.goggles), wears: .headphones)),
         ("Scholar", GemLook(palette: "gs-tide", style: .marble, shape: .shield, front: .face(.glasses), wears: .graduation)),
         ("Cloud nine", GemLook(palette: "bubblegum-sky", style: .opal, shape: .cloud, front: .face(.laughing))),
         ("In bloom", GemLook(palette: "gs-sunrise", style: .candy, shape: .flower, front: .face(.smile))),
@@ -182,7 +186,7 @@ extension GemLook {
     /// Whether its face has open eyes to shut.
     var canBlink: Bool {
         guard case let .face(face) = front else { return false }
-        return ![.laughing, .calm, .shy, .love, .starry, .shades, .visor, .sleepy].contains(face)
+        return ![.laughing, .happy, .calm, .shy, .love, .starry, .shades, .visor, .hero, .sleepy].contains(face)
     }
 
     /// Needs a server that knows the newer shapes and fronts, and things to wear.

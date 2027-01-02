@@ -413,7 +413,7 @@ private struct ProfileSection<Content: View>: View {
         VStack(alignment: .leading, spacing: GS.Space.m) {
             // The shared section header, its note at the end.
             GSAdaptiveStack(horizontal: .firstTextBaseline, spacing: GS.Space.s) {
-                GSSectionHeader(title, symbol: symbol)
+                GSSectionHeader(title, symbol: symbol, onCard: true)
                 if let trailing {
                     Text(trailing)
                         .font(GS.font(.caption, .medium))
