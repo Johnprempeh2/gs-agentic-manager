@@ -6,7 +6,7 @@ import {
   MAX_WINDOW_WEEKS,
   recoveryObservabilityService,
 } from "../services/recovery-observability.js";
-import { assertCompanyAccess, projectViewerUserId } from "./authz.js";
+import { assertCompanyAccess, projectViewerFor } from "./authz.js";
 
 function parsePositiveNumber(
   value: unknown,
@@ -27,7 +27,7 @@ export function dashboardRoutes(db: Db) {
   router.get("/companies/:companyId/dashboard", async (req, res) => {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
-    const summary = await svc.summary(companyId, { projectViewerUserId: projectViewerUserId(req, companyId) });
+    const summary = await svc.summary(companyId, { projectViewer: await projectViewerFor(req, companyId) });
     res.json(summary);
   });
 

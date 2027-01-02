@@ -40,7 +40,7 @@ import { notFound, unprocessable } from "../errors.js";
 import type { StorageService } from "../storage/types.js";
 import { checkLinkStatus, classifyLinkStatus } from "./deliverable-links.js";
 import { linkService } from "./links.js";
-import { projectVisibleTo } from "./project-access.js";
+import { projectVisibleTo, type ProjectViewerInput } from "./project-access.js";
 
 // Deliverables (GRE-388): finished documents John asked for. Each version is
 // an issue_work_products row of type "deliverable"; the key is external_id and
@@ -777,7 +777,7 @@ export function deliverableService(db: Db, storage?: StorageService) {
     list: async (
       companyId: string,
       rawQuery: Partial<DeliverablesQuery> = {},
-      options: { scope?: DeliverableIssueScope; projectViewerUserId?: string | null } = {},
+      options: { scope?: DeliverableIssueScope; projectViewer?: ProjectViewerInput } = {},
     ): Promise<DeliverablesResponse> => {
       const query = deliverablesQuerySchema.parse(rawQuery);
       const prefix = await companyPrefix(companyId);
@@ -789,7 +789,7 @@ export function deliverableService(db: Db, storage?: StorageService) {
         latestVersionOnly,
       ];
       // Restricted projects this person is not on (2 Jan 2027).
-      const projectVisible = projectVisibleTo(projectIdExpression, options.projectViewerUserId);
+      const projectVisible = projectVisibleTo(projectIdExpression, options.projectViewer);
       if (projectVisible) baseConditions.push(projectVisible);
       if (options.scope) {
         // A client's deliverables (GRE-1311): only tasks linked to the client

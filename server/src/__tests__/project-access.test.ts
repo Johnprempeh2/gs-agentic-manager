@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import express from "express";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { agents, companies, companyMemberships, createDb, goals, issues, projectGoals, projects } from "@greatstone/db";
+import { agents, companies, companyMemberships, createDb, goals, heartbeatRuns, issueParticipants, issues, projectGoals, projects } from "@greatstone/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { authorizationService, type AuthorizationActor } from "../services/authorization.js";
 import { issueService } from "../services/issues.js";
@@ -130,7 +130,7 @@ describe("restricted projects", () => {
     await projectAccessService(db).set(f.companyId, f.secretProjectId, { mode: "restricted", userIds: [f.cara], teamIds: [] }, f.owner);
     const svc = issueService(db);
     const titles = async (viewer: string | null, q?: string) =>
-      (await svc.list(f.companyId, { projectViewerUserId: viewer, q })).map((issue) => issue.title).sort();
+      (await svc.list(f.companyId, { projectViewer: viewer, q })).map((issue) => issue.title).sort();
     expect(await titles(f.ben)).toEqual(["Open task"]);
     expect(await titles(f.ben, "secret")).toEqual([]);
     expect(await titles(f.cara)).toEqual(["Open task", "Secret task"]);
@@ -172,8 +172,88 @@ describe("restricted projects", () => {
     expect((await hiddenGoalIdsFor(db, f.companyId, null)).size).toBe(0);
 
     const open = (summary: { tasks: Record<string, number> }) => summary.tasks.open;
-    expect(open(await dashboardService(db).summary(f.companyId, { projectViewerUserId: f.ben }))).toBe(1);
-    expect(open(await dashboardService(db).summary(f.companyId, { projectViewerUserId: null }))).toBe(2);
+    expect(open(await dashboardService(db).summary(f.companyId, { projectViewer: f.ben }))).toBe(1);
+    expect(open(await dashboardService(db).summary(f.companyId, { projectViewer: null }))).toBe(2);
+  });
+
+  describe("agents acting for leadership", () => {
+    // Agent runs usually act for the company's default person (an owner), so
+    // where the run happens decides what it may see.
+    async function agentSetup() {
+      const f = await fixture();
+      await projectAccessService(db).set(f.companyId, f.secretProjectId, { mode: "restricted", userIds: [f.cara], teamIds: [] }, f.owner);
+      const runIn = async (issueId: string | null) => {
+        const runId = randomUUID();
+        await db.insert(heartbeatRuns).values({ id: runId, companyId: f.companyId, agentId: f.agentId, contextSnapshot: issueId ? { issueId } : {} });
+        return runId;
+      };
+      const actor = (runId: string): AuthorizationActor => ({
+        type: "agent", agentId: f.agentId, companyId: f.companyId, runId, source: "agent_jwt",
+        onBehalfOfUserId: f.owner, onBehalfOfMemberships: [{ companyId: f.companyId, membershipRole: "owner", status: "active" }],
+      });
+      return { f, runIn, actor };
+    }
+
+    it("keeps a routine run out of a restricted project it does not work on", async () => {
+      const { f, runIn, actor } = await agentSetup();
+      const routine = await runIn(null);
+      expect((await canRead(actor(routine), f.companyId, f.secretProjectId, f.secretIssueId)).issue).toBe(false);
+      expect((await canRead(actor(routine), f.companyId, f.openProjectId, f.openIssueId)).issue).toBe(true);
+    });
+
+    it("lets an agent in when it leads the project, has a task there, or leadership lists it", async () => {
+      const { f, runIn, actor } = await agentSetup();
+      const routine = await runIn(null);
+      await db.update(issues).set({ assigneeAgentId: f.agentId }).where((await import("drizzle-orm")).eq(issues.id, f.secretIssueId));
+      expect((await canRead(actor(routine), f.companyId, f.secretProjectId, f.secretIssueId)).issue).toBe(true);
+      await db.update(issues).set({ assigneeAgentId: null }).where((await import("drizzle-orm")).eq(issues.id, f.secretIssueId));
+      await projectAccessService(db).set(f.companyId, f.secretProjectId, { mode: "restricted", userIds: [f.cara], teamIds: [], agentIds: [f.agentId] }, f.owner);
+      expect((await canRead(actor(routine), f.companyId, f.secretProjectId, f.secretIssueId)).issue).toBe(true);
+      const access = await projectAccessService(db).get(f.companyId, f.secretProjectId, true);
+      expect(access.entries.map((entry) => [entry.principalType, entry.name])).toEqual([["user", null], ["agent", "Everest"]]);
+    });
+
+    it("in a group chat sees only what every person there can see", async () => {
+      const { f, runIn, actor } = await agentSetup();
+      await projectAccessService(db).set(f.companyId, f.secretProjectId, { mode: "restricted", userIds: [f.cara], teamIds: [], agentIds: [f.agentId] }, f.owner);
+      const groupId = randomUUID();
+      await db.insert(issues).values({ id: groupId, companyId: f.companyId, title: "Team chat", originKind: "team_chat" });
+      await db.insert(issueParticipants).values([
+        { companyId: f.companyId, issueId: groupId, principalType: "user", principalId: f.owner },
+        { companyId: f.companyId, issueId: groupId, principalType: "user", principalId: f.ben },
+        { companyId: f.companyId, issueId: groupId, principalType: "agent", principalId: f.agentId },
+      ]);
+      const inGroup = await runIn(groupId);
+      expect((await canRead(actor(inGroup), f.companyId, f.secretProjectId, f.secretIssueId)).issue).toBe(false);
+      // Once everyone in the chat may see it, so may the agent.
+      await db.delete(issueParticipants).where((await import("drizzle-orm")).eq(issueParticipants.principalId, f.ben));
+      await db.insert(issueParticipants).values({ companyId: f.companyId, issueId: groupId, principalType: "user", principalId: f.cara });
+      expect((await canRead(actor(inGroup), f.companyId, f.secretProjectId, f.secretIssueId)).issue).toBe(true);
+    });
+
+    it("in a person's own chat sees what that person sees", async () => {
+      const { f, runIn, actor } = await agentSetup();
+      const bensChat = randomUUID();
+      const ownersChat = randomUUID();
+      await db.insert(issues).values([
+        { id: bensChat, companyId: f.companyId, title: "Ben and Everest", conversationAgentId: f.agentId, conversationUserId: f.ben, assigneeAgentId: f.agentId, conversationState: "active" },
+        { id: ownersChat, companyId: f.companyId, title: "Owner and Everest", conversationAgentId: f.agentId, conversationUserId: f.owner, assigneeAgentId: f.agentId, conversationState: "active" },
+      ]);
+      expect((await canRead(actor(await runIn(bensChat)), f.companyId, f.secretProjectId, f.secretIssueId)).issue).toBe(false);
+      expect((await canRead(actor(await runIn(ownersChat)), f.companyId, f.secretProjectId, f.secretIssueId)).issue).toBe(true);
+    });
+
+    it("filters lists for a routine run through the request helper", async () => {
+      const { f, runIn } = await agentSetup();
+      const routine = await runIn(null);
+      const req = { actor: { type: "agent", agentId: f.agentId, companyId: f.companyId, runId: routine, source: "agent_jwt",
+        onBehalfOfUserId: f.owner, onBehalfOfMemberships: [{ companyId: f.companyId, membershipRole: "owner", status: "active" }] } } as unknown as express.Request;
+      projectAccessRequestHelper(db)(req, {} as express.Response, () => undefined);
+      const viewer = await req.projectViewer!(f.companyId);
+      expect(viewer).toEqual({ userIds: [], agentId: f.agentId });
+      const titles = (await issueService(db).list(f.companyId, { projectViewer: viewer })).map((issue) => issue.title).sort();
+      expect(titles).toEqual(["Open task"]);
+    });
   });
 
   it("refuses unknown people and teams on the list", async () => {

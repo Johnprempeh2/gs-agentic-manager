@@ -74,6 +74,7 @@ import {
   rejectSteeredIdentity,
 } from "../services/run-identity.js";
 import { createHash, randomUUID } from "node:crypto";
+import type { ProjectViewerInput } from "../services/project-access.js";
 import { Router, type Request, type Response } from "express";
 import multer from "multer";
 import { z } from "zod";
@@ -333,7 +334,7 @@ import {
   hasCompanyAccess,
   hasCompanyBoardRole,
   privateChatViewerUserId,
-  projectViewerUserId,
+  projectViewerFor,
   resolveBoardFormalApprovalAuthority,
 } from "./authz.js";
 import {
@@ -682,7 +683,7 @@ type CompanySearchService = {
   search(
     companyId: string,
     query: CompanySearchQuery,
-    opts?: { chatViewerUserId?: string | null; projectViewerUserId?: string | null },
+    opts?: { chatViewerUserId?: string | null; projectViewer?: ProjectViewerInput },
   ): Promise<CompanySearchResponse>;
 };
 type ActivityIssueRelationSummary = {
@@ -9290,7 +9291,7 @@ export function issueRoutes(
     }
     const result = await getSearchService().search(companyId, query, {
       chatViewerUserId: privateChatViewerUserId(req, companyId),
-      projectViewerUserId: projectViewerUserId(req, companyId),
+      projectViewer: await projectViewerFor(req, companyId),
     });
     res.json(result);
   });
@@ -9588,7 +9589,7 @@ export function issueRoutes(
       work,
       q: req.query.q as string | undefined,
       chatViewerUserId: privateChatViewerUserId(req, companyId),
-      projectViewerUserId: projectViewerUserId(req, companyId),
+      projectViewer: await projectViewerFor(req, companyId),
       limit,
       offset,
       sortField: sortField === "updated" || sortField === "id" ? sortField : undefined,

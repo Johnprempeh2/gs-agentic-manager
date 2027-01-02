@@ -4,7 +4,7 @@ import { agents, approvals, companies, costEvents, heartbeatRuns, issues } from 
 import { notFound } from "../errors.js";
 import { budgetService } from "./budgets.js";
 import { executionIssueCondition } from "./issue-visibility.js";
-import { projectVisibleTo } from "./project-access.js";
+import { projectVisibleTo, type ProjectViewerInput } from "./project-access.js";
 
 const DASHBOARD_RUN_ACTIVITY_DAYS = 14;
 
@@ -27,9 +27,9 @@ function getRecentUtcDateKeys(now: Date, days: number): string[] {
 export function dashboardService(db: Db) {
   const budgets = budgetService(db);
   return {
-    summary: async (companyId: string, opts: { projectViewerUserId?: string | null } = {}) => {
+    summary: async (companyId: string, opts: { projectViewer?: ProjectViewerInput } = {}) => {
       // Task totals leave out restricted projects this person is not on (2 Jan 2027).
-      const projectVisible = projectVisibleTo(issues.projectId, opts.projectViewerUserId);
+      const projectVisible = projectVisibleTo(issues.projectId, opts.projectViewer);
       const company = await db
         .select()
         .from(companies)

@@ -3,7 +3,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ProjectAccess, ProjectAccessMode } from "@greatstone/shared";
 import { Button } from "@/components/ui/button";
 import { accessApi } from "@/api/access";
+import { agentsApi } from "@/api/agents";
 import { memberTeamsApi } from "@/api/memberTeams";
+import { queryKeys } from "@/lib/queryKeys";
 import { projectsApi } from "@/api/projects";
 import { ErrorState } from "./ErrorState";
 
@@ -34,9 +36,17 @@ export function ProjectAccessSettings({ companyId, projectId }: { companyId: str
     retry: false,
   });
 
+  const agents = useQuery({
+    queryKey: queryKeys.agents.list(companyId),
+    queryFn: () => agentsApi.list(companyId),
+    enabled: canManage,
+    retry: false,
+  });
+
   const [mode, setMode] = useState<ProjectAccessMode>("everyone");
   const [userIds, setUserIds] = useState<string[]>([]);
   const [teamIds, setTeamIds] = useState<string[]>([]);
+  const [agentIds, setAgentIds] = useState<string[]>([]);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -44,10 +54,16 @@ export function ProjectAccessSettings({ companyId, projectId }: { companyId: str
     setMode(access.data.mode);
     setUserIds(access.data.entries.filter((entry) => entry.principalType === "user").map((entry) => entry.principalId));
     setTeamIds(access.data.entries.filter((entry) => entry.principalType === "team").map((entry) => entry.principalId));
+    setAgentIds(access.data.entries.filter((entry) => entry.principalType === "agent").map((entry) => entry.principalId));
   }, [access.data]);
 
   const save = useMutation({
-    mutationFn: () => projectsApi.setAccess(projectId, companyId, { mode, userIds: mode === "restricted" ? userIds : [], teamIds: mode === "restricted" ? teamIds : [] }),
+    mutationFn: () => projectsApi.setAccess(projectId, companyId, {
+      mode,
+      userIds: mode === "restricted" ? userIds : [],
+      teamIds: mode === "restricted" ? teamIds : [],
+      agentIds: mode === "restricted" ? agentIds : [],
+    }),
     onSuccess: (saved: ProjectAccess) => {
       queryClient.setQueryData(accessKey, saved);
       void queryClient.invalidateQueries({ queryKey: ["projects"] });
@@ -66,6 +82,7 @@ export function ProjectAccessSettings({ companyId, projectId }: { companyId: str
     || (mode === "restricted" && (
       [...userIds].sort().join(",") !== access.data.entries.filter((e) => e.principalType === "user").map((e) => e.principalId).sort().join(",")
       || [...teamIds].sort().join(",") !== access.data.entries.filter((e) => e.principalType === "team").map((e) => e.principalId).sort().join(",")
+      || [...agentIds].sort().join(",") !== access.data.entries.filter((e) => e.principalType === "agent").map((e) => e.principalId).sort().join(",")
     ))
   ) : false;
 
@@ -76,7 +93,8 @@ export function ProjectAccessSettings({ companyId, projectId }: { companyId: str
       <h2 className="text-sm font-semibold">Who can see this project</h2>
       <p className="text-sm text-muted-foreground">
         Owners and admins always see every project. A restricted project, its tasks and their files are hidden from everyone else
-        who is not on its list, in lists, search and links, and from agents working for them.
+        who is not on its list, in lists, search and links. Agents follow the same rule: in someone's chat they see what that person
+        sees, in a group chat what everyone there can see, and on their own only projects they work on.
       </p>
     </div>
 
@@ -131,6 +149,21 @@ export function ProjectAccessSettings({ companyId, projectId }: { companyId: str
                       onChange={() => setUserIds((current) => toggle(current, person.id))} />
                     <span>{person.label}</span>
                     {person.role === "viewer" ? <span className="text-muted-foreground">Viewer</span> : null}
+                  </label>
+                </li>)}
+              </ul>}
+          </div>
+          <div className="space-y-2">
+            <h3 className="text-sm font-medium">Agents</h3>
+            <p className="text-sm text-muted-foreground">The project lead and agents with tasks here are included already. Add others, such as your chief of staff, so their routines and summaries include this work.</p>
+            {agents.isPending ? <p role="status" className="text-sm text-muted-foreground">Loading agents…</p>
+              : agents.isError ? <ErrorState compact title="Agents did not load" error={agents.error} onRetry={() => void agents.refetch()} retrying={agents.isFetching} />
+              : <ul className="space-y-1">
+                {(agents.data ?? []).filter((agent) => agent.status !== "terminated").map((agent) => <li key={agent.id}>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" className="accent-primary" checked={agentIds.includes(agent.id)} disabled={save.isPending}
+                      onChange={() => setAgentIds((current) => toggle(current, agent.id))} />
+                    <span>{agent.name}</span>
                   </label>
                 </li>)}
               </ul>}

@@ -42,7 +42,7 @@ import type { StorageService } from "../storage/types.js";
 import { prototypeService, type PortalPrototypesPush } from "../services/prototypes.js";
 import { buildService } from "../services/builds.js";
 import type { WebsiteBridgeActor } from "../services/website/data-bridge-client.js";
-import { assertBoard, assertCompanyAccess, getAccessibleResource, getActorInfo, projectViewerUserId, requestCanSeeProject } from "./authz.js";
+import { assertBoard, assertCompanyAccess, getAccessibleResource, getActorInfo, projectViewerFor, requestCanSeeProject } from "./authz.js";
 
 // Deliverables (GRE-388). Agents register a finished document on an issue they
 // may change; board users list, preview and promote existing artifacts.
@@ -229,7 +229,7 @@ export function deliverableRoutes(
 
   /** Drop items in restricted projects this person is not on. */
   async function visibleItems<T extends { project: { id: string } | null }>(req: Request, companyId: string, items: T[]) {
-    if (projectViewerUserId(req, companyId) === null) return items;
+    if ((await projectViewerFor(req, companyId)) === null) return items;
     const keep = await Promise.all(items.map((item) => requestCanSeeProject(req, companyId, item.project?.id)));
     return items.filter((_, index) => keep[index]);
   }
@@ -238,7 +238,7 @@ export function deliverableRoutes(
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
     const result = await svc.list(companyId, deliverablesQuerySchema.parse(req.query), {
-      projectViewerUserId: projectViewerUserId(req, companyId),
+      projectViewer: await projectViewerFor(req, companyId),
     });
     res.json({ ...result, deliverables: result.deliverables.map((item) => withAppUrl(req, item)) });
   });

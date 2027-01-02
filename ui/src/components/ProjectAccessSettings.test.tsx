@@ -11,6 +11,8 @@ import { ProjectAccessSettings } from "./ProjectAccessSettings";
 const projectsApi = vi.hoisted(() => ({ access: vi.fn(), setAccess: vi.fn() }));
 const accessApi = vi.hoisted(() => ({ listMembers: vi.fn() }));
 const memberTeamsApi = vi.hoisted(() => ({ list: vi.fn() }));
+const agentsApi = vi.hoisted(() => ({ list: vi.fn() }));
+vi.mock("@/api/agents", () => ({ agentsApi }));
 vi.mock("@/api/projects", () => ({ projectsApi }));
 vi.mock("@/api/access", () => ({ accessApi }));
 vi.mock("@/api/memberTeams", () => ({ memberTeamsApi }));
@@ -33,6 +35,7 @@ describe("ProjectAccessSettings", () => {
       access: {},
     });
     memberTeamsApi.list.mockResolvedValue([{ id: "team-1", name: "Deal team", memberUserIds: ["ben-1"] }]);
+    agentsApi.list.mockResolvedValue([{ id: "agent-1", name: "Everest", status: "idle" }]);
   });
 
   afterEach(async () => {
@@ -59,7 +62,7 @@ describe("ProjectAccessSettings", () => {
     expect(accessApi.listMembers).not.toHaveBeenCalled();
   });
 
-  it("lets leadership restrict a project to a team and a person, leaving owners and admins out of the list", async () => {
+  it("lets leadership restrict a project to a team, a person and an agent, leaving owners and admins out of the list", async () => {
     projectsApi.access.mockResolvedValue({ projectId: "project-1", mode: "everyone", entries: [], canManage: true });
     projectsApi.setAccess.mockImplementation(async (_id, _company, data) => ({ projectId: "project-1", mode: data.mode, entries: [], canManage: true }));
     await render();
@@ -76,6 +79,6 @@ describe("ProjectAccessSettings", () => {
     const save = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Save who can see this"))!;
     await act(async () => save.click());
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(projectsApi.setAccess).toHaveBeenCalledWith("project-1", "company-1", { mode: "restricted", userIds: ["ben-1"], teamIds: ["team-1"] });
+    expect(projectsApi.setAccess).toHaveBeenCalledWith("project-1", "company-1", { mode: "restricted", userIds: ["ben-1"], teamIds: ["team-1"], agentIds: ["agent-1"] });
   });
 });

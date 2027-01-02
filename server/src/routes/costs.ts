@@ -41,7 +41,6 @@ import {
   isHostingOperator,
   OWNER_OR_ADMIN_REQUIRED_CODE,
   OWNER_OR_ADMIN_REQUIRED_MESSAGE,
-  projectViewerUserId,
 } from "./authz.js";
 import { hiddenProjectIdsFor } from "../services/project-access.js";
 import {
@@ -624,7 +623,7 @@ export function costRoutes(
     const range = parseCostDateRange(req.query);
     const rows = await costs.byProject(companyId, range);
     // Restricted projects this person is not on stay out (2 Jan 2027).
-    const viewer = req.canSeeProject ? projectViewerUserId(req, companyId) : null;
+    const viewer = req.projectViewer ? await req.projectViewer(companyId) : null;
     if (viewer === null) {
       res.json(rows);
       return;

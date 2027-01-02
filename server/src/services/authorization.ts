@@ -31,7 +31,13 @@ import {
 import { logger } from "../middleware/logger.js";
 import { hasExplicitTaskAssignDenial, normalizeAgentPermissions } from "./agent-permissions.js";
 import { grantsForHumanRole, normalizeHumanRole } from "./company-member-roles.js";
-import { bypassesProjectRestrictions, userCanSeeProject } from "./project-access.js";
+import {
+  agentRunProjectViewer,
+  bypassesProjectRestrictions,
+  isRestrictedProject,
+  userCanSeeProject,
+  viewerCanSeeProject,
+} from "./project-access.js";
 
 export type AuthorizationActor =
   {
@@ -1588,25 +1594,35 @@ export function authorizationService(db: Db | DbTransaction) {
     const decision = await decideBaseCore(input);
     if (!decision.allowed) return decision;
     const actor = input.actor;
-    if (actor.type !== "board" || !actor.userId || actor.source === "local_implicit") return decision;
-    if (actor.isInstanceAdmin && !actor.ignoreInstanceAdmin) return decision;
     const resource = input.resource;
     if (resource.type !== "project" && resource.type !== "issue") return decision;
+    const isPerson = actor.type === "board" && Boolean(actor.userId) && actor.source !== "local_implicit"
+      && !(actor.isInstanceAdmin && !actor.ignoreInstanceAdmin);
+    const isAgent = actor.type === "agent" && Boolean(actor.agentId) && actor.companyId === resource.companyId;
+    if (!isPerson && !isAgent) return decision;
     let projectId = resource.projectId ?? null;
     if (resource.type === "issue" && resource.projectId === undefined && resource.issueId) {
       const issue = await loadIssue(resource.issueId);
       projectId = issue && issue.companyId === resource.companyId ? issue.projectId : null;
     }
     if (!projectId) return decision;
-    const membership = activeActorMembership(actor.memberships, resource.companyId)
-      ?? await getActiveMembership(resource.companyId, "user", actor.userId);
-    if (bypassesProjectRestrictions(membership?.membershipRole)) return decision;
-    if (await userCanSeeProject(db, resource.companyId, projectId, actor.userId)) return decision;
-    return deny({
+    const restricted = () => deny({
       action: input.action,
       reason: "deny_project_restricted",
       explanation: "This project is restricted to the people leadership chose.",
     });
+    if (isPerson) {
+      const membership = activeActorMembership(actor.memberships, resource.companyId)
+        ?? await getActiveMembership(resource.companyId, "user", actor.userId!);
+      if (bypassesProjectRestrictions(membership?.membershipRole)) return decision;
+      return await userCanSeeProject(db, resource.companyId, projectId, actor.userId!) ? decision : restricted();
+    }
+    // An agent run follows where it runs: a person's chat, a group chat, or
+    // its own work (see agentRunProjectViewer). The person it acts for is
+    // checked by the responsible-user intersection in decide().
+    if (!(await isRestrictedProject(db, resource.companyId, projectId))) return decision;
+    const viewer = await agentRunProjectViewer(db, { companyId: resource.companyId, agentId: actor.agentId!, runId: actor.runId });
+    return await viewerCanSeeProject(db, resource.companyId, projectId, viewer) ? decision : restricted();
   }
 
   async function decideBaseCore(input: {

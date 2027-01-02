@@ -291,7 +291,7 @@ export function projectRoutes(db: Db) {
     await logActivity(db, {
       companyId: project.companyId, actorType: actor.actorType, actorId: actor.actorId,
       action: "project.access_updated", entityType: "project", entityId: project.id,
-      details: { previousMode: result.previousMode, mode: result.mode, userIds: result.userIds, teamIds: result.teamIds },
+      details: { previousMode: result.previousMode, mode: result.mode, userIds: result.userIds, teamIds: result.teamIds, agentIds: result.agentIds },
     });
     res.json(await projectAccessService(db).get(project.companyId, project.id, true));
   });

@@ -4,7 +4,7 @@ import { forbidden, HttpError, unauthorized } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import { responsibleUserAuthzShadowMode } from "../services/authorization.js";
 import { isCompanyOwnerOrAdminRole } from "../services/company-member-roles.js";
-import { bypassesProjectRestrictions } from "../services/project-access.js";
+import { bypassesProjectRestrictions, type ProjectViewer } from "../services/project-access.js";
 import { getHiddenSettings } from "../services/settings-visibility.js";
 
 export const OWNER_OR_ADMIN_REQUIRED_MESSAGE = "Owner or admin role required";
@@ -350,9 +350,18 @@ export function projectViewerUserId(req: Request, companyId: string): string | n
 /** Whether this request may see a project (null or no project is always visible). */
 export async function requestCanSeeProject(req: Request, companyId: string, projectId: string | null | undefined) {
   if (!projectId || !req.canSeeProject) return true;
-  const viewer = projectViewerUserId(req, companyId);
-  if (viewer === null) return true;
-  return req.canSeeProject(companyId, projectId, viewer);
+  return req.canSeeProject(companyId, projectId);
+}
+
+/**
+ * Who this request sees restricted projects as, for list filters: a person,
+ * or an agent run's view (see `agentRunProjectViewer`). Null means no wall.
+ * Without the request helper (bare unit-test requests) it is the person only.
+ */
+export async function projectViewerFor(req: Request, companyId: string): Promise<ProjectViewer | null> {
+  if (req.projectViewer) return req.projectViewer(companyId);
+  const person = projectViewerUserId(req, companyId);
+  return person ? { userIds: [person], agentId: null } : null;
 }
 
 /** The part of a chat its access rules read: the chat record, or a chat issue mapped onto it. */

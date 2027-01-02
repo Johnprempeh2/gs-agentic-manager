@@ -42,7 +42,7 @@ import {
 import { companyArtifactsService } from "./company-artifacts.js";
 import { companySearchExtractService } from "./company-search-extract.js";
 import { agentChatVisibleTo, visibleIssueCondition, visibleIssueSql } from "./issue-visibility.js";
-import { projectVisibleTo } from "./project-access.js";
+import { projectVisibleTo, type ProjectViewerInput } from "./project-access.js";
 import { parseTaskSearch, taskSearchCtes, taskSearchScore, taskSearchFieldMatch, taskSearchTermMatch } from "./task-search.js";
 
 const SNIPPET_MAX_CHARS = 240;
@@ -688,15 +688,15 @@ export function companySearchService(db: Db) {
     search: async (
       companyId: string,
       query: CompanySearchQuery,
-      opts: { chatViewerUserId?: string | null; projectViewerUserId?: string | null } = {},
+      opts: { chatViewerUserId?: string | null; projectViewer?: ProjectViewerInput } = {},
     ): Promise<CompanySearchResponse> => {
       // Someone else's agent chat never shows up in this viewer's search, and
       // nor does anything in a restricted project they are not on.
       const chatVisible = and(
         agentChatVisibleTo(opts.chatViewerUserId),
-        projectVisibleTo(issues.projectId, opts.projectViewerUserId),
+        projectVisibleTo(issues.projectId, opts.projectViewer),
       );
-      const projectRowVisible = projectVisibleTo(projects.id, opts.projectViewerUserId);
+      const projectRowVisible = projectVisibleTo(projects.id, opts.projectViewer);
       const taskSearch = parseTaskSearch(query.q);
       const normalizedQuery = taskSearch.normalizedQuery;
       const hasSearchText = normalizedQuery.length > 0;
