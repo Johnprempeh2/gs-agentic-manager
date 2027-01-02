@@ -114,7 +114,7 @@ enum SettingsCatalog {
     static let all: [SettingsItem] = [
         // You
         SettingsItem(id: "profile", group: .you, title: "Your profile", symbol: "person.crop.circle",
-                     keywords: ["name", "email", "account", "photo", "picture", "inbox tidy"], hiddenKey: "instance.profile", destination: .page(.profile)),
+                     keywords: ["name", "email", "account", "photo", "picture", "avatar", "icon", "gem", "inbox tidy"], hiddenKey: "instance.profile", destination: .page(.profile)),
         SettingsItem(id: "personalKeys", group: .you, title: "Your keys", symbol: "person.badge.key",
                      subtitle: "Keys agents use when they work for you",
                      keywords: ["secrets", "my secrets", "tokens", "api key", "credentials", "personal", "password"], needs: .write, destination: .page(.personalKeys)),
@@ -190,7 +190,7 @@ enum SettingsCatalog {
         // Connectors
         SettingsItem(id: "connectors", group: .connectors, title: "Connectors", symbol: "app.connected.to.app.below.fill",
                      subtitle: "Apps your agents use",
-                     keywords: ["apps", "connections", "integrations", "oauth", "api key", "gmail", "slack", "notion", "github", "microsoft", "reconnect", "tools"],
+                     keywords: ["apps", "connections", "integrations", "oauth", "api key", "gmail", "slack", "notion", "github", "microsoft", "outlook", "google", "reconnect", "tools"],
                      destination: .page(.connectors)),
         SettingsItem(id: "addConnector", group: .connectors, title: "Add a connector", symbol: "plus.app",
                      keywords: ["connect", "new app", "catalog", "install"], needs: .write, destination: .page(.connectorCatalog)),
@@ -205,7 +205,7 @@ enum SettingsCatalog {
         SettingsItem(id: "costs", group: .budgets, title: "Costs", symbol: "chart.bar.doc.horizontal",
                      keywords: ["usage", "tokens", "by agent", "by model"], destination: .page(.costs)),
         SettingsItem(id: "billing", group: .budgets, title: "Plan and billing", symbol: "creditcard",
-                     keywords: ["invoice", "plan", "subscription", "payment"], destination: .page(.billing)),
+                     keywords: ["invoice", "plan", "subscription", "payment", "upgrade", "cancel", "price", "renew"], destination: .page(.billing)),
 
         // Security
         SettingsItem(id: "security", group: .security, title: "Sign-in and devices", symbol: "lock.shield",

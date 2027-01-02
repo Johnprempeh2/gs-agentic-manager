@@ -96,7 +96,7 @@ struct TeamLiveView: View {
                     ProgressView().tint(GS.foreground)
                 case let .failed(message):
                     GSEmptyState(title: "Could not load the team", symbol: "wifi.exclamationmark", message: message) {
-                        Button("Try again") { Task { await agents.load() } }
+                        TryAgainButton { await agents.load() }
                             .buttonStyle(GSPrimaryButtonStyle())
                     }
                 case .loaded:
@@ -254,9 +254,7 @@ private struct TeamLiveMap: View {
     }
 
     /// Start with the whole team in view.
-    private func fitScale(_ size: CGSize) -> CGFloat {
-        min(1, size.width / max(layout.size.width, 1), size.height / max(layout.size.height, 1))
-    }
+    private func fitScale(_ size: CGSize) -> CGFloat { TeamLive.fit(layout, in: size) }
 
     var body: some View {
         GeometryReader { geo in
@@ -322,8 +320,8 @@ private struct TeamLiveMap: View {
                 transaction.disablesAnimations = first
                 withTransaction(transaction) {
                     viewport = key.size
-                    layout = TeamLive.layout(key.agents, leadId: key.leadId, links: key.links, in: key.size, spacing: key.spacing, margin: 76)
-                    badges = TeamLive.badges(layout, scale: fitScale(key.size))
+                    layout = TeamLive.layout(key.agents, leadId: key.leadId, links: key.links, fitting: key.size, spacing: key.spacing)
+                    badges = TeamLive.badges(layout, on: key.size, spacing: key.spacing)
                 }
                 #if DEBUG
                 if first, !layout.points.isEmpty, let crew = DemoMode.teamCrew,
@@ -516,7 +514,7 @@ private struct TeamLiveStar: View {
                     .lineLimit(1)
                     .opacity(showsName ? 1 : 0)
                 if let task = node.task {
-                    Text(task.task.title)
+                    Text(task.task.listTitle)
                         .font(GS.font(size: TeamLive.taskSize, .medium, relativeTo: .caption2))
                         .foregroundStyle(GS.foreground.opacity(0.85))
                         .lineLimit(1)
@@ -667,9 +665,9 @@ private struct TeamLiveCard: View {
 
     private var nowLine: String {
         if let task = node.task {
-            return "Working on \(task.task.identifier.map { "\($0) " } ?? "")\(task.task.title)"
+            return "Working on \(task.task.listTitle)"
         }
-        if node.activity == .paused { return "Paused. Takes no new work." }
+        if let standstill = node.row.standstill { return standstill }
         let open = node.row.tasks.count
         return open == 0 ? "No open tasks" : "\(open) open task\(open == 1 ? "" : "s"), none started"
     }

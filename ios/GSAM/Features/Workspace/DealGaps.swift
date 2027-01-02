@@ -118,7 +118,7 @@ private struct DealGapForm: View {
                 if let form {
                     if let stage = form.deal.stage?.name { Text(stage).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground) }
                     if let summary = CreateCheck.optional(form.deal.case.summary ?? "") {
-                        Text(summary).font(GS.font(.subheadline)).foregroundStyle(GS.foreground).gsLineLimit(4)
+                        Text(CatchUp.plainText(summary)).font(GS.font(.subheadline)).foregroundStyle(GS.foreground).gsLineLimit(4)
                     }
                 }
             }
@@ -127,12 +127,12 @@ private struct DealGapForm: View {
             case .loading: ProgressView().frame(maxWidth: .infinity, minHeight: 120)
             case let .failed(message):
                 GSEmptyState(title: "Could not open this deal", symbol: "briefcase", message: message) {
-                    Button("Try again") { Task { await load() } }.buttonStyle(GSPrimaryButtonStyle())
+                    TryAgainButton { await load() }.buttonStyle(GSPrimaryButtonStyle())
                 }
             case let .loaded(form): fields(form)
             }
         }
-        .gsBottomBar { buttons }
+        .gsBottomBar { buttons.settles(on: index) }
         .navigationTitle("Details to fill in")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

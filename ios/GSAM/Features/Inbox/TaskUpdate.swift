@@ -17,6 +17,8 @@ struct TaskUpdate: Decodable, Equatable, Identifiable, Sendable {
     /// A deliverable's, document's or question's title, or a file's name.
     var name: String? = nil
     let createdAt: Date
+    /// How often in a row it happened, once `merged` has folded the same news into one line.
+    var times: Int? = nil
 
     /// The chips above the list.
     enum Group: String, CaseIterable, Identifiable, Sendable {
@@ -114,7 +116,7 @@ struct TaskUpdate: Decodable, Equatable, Identifiable, Sendable {
             default: "needs a decision"
             }
         case .deliverable: "delivered \(name ?? "something")"
-        case .document: (action == "issue.document_created" ? "wrote " : "changed ") + (name ?? "a document")
+        case .document: (action == "issue.document_created" ? "wrote " : "changed ") + (name ?? "a document") + (times.map { " \($0) times" } ?? "")
         case .file: "added \(name ?? "a file")"
         }
     }
@@ -126,17 +128,16 @@ struct TaskUpdate: Decodable, Equatable, Identifiable, Sendable {
         return text.isEmpty ? nil : text
     }
 
-    /// The words without their Markdown, also when the server cut them inside a link.
+    /// The words without their Markdown, and without what only a machine needs.
     var readable: TaskUpdate {
         var copy = self
-        copy.words = words.map {
-            CatchUp.plainText($0.replacingOccurrences(of: #"\[([^\]\n]*)(\]\([^)\n]*)?$"#, with: "$1", options: .regularExpression))
-        }
+        copy.words = words.map(CatchUp.gist)
         return copy
     }
 
     /// Newest first. "Finished" and the comment that came with it are one
-    /// piece of news: the change keeps the comment's words.
+    /// piece of news: the change keeps the comment's words. A document saved
+    /// four times in a row, or a question asked again, is one line too.
     static func merged(_ updates: [TaskUpdate]) -> [TaskUpdate] {
         var result: [TaskUpdate] = []
         for update in updates.sorted(by: { $0.createdAt > $1.createdAt }) {
@@ -152,9 +153,18 @@ struct TaskUpdate: Decodable, Equatable, Identifiable, Sendable {
                     continue
                 }
             }
+            if let last = result.last, last.repeats(update) {
+                result[result.count - 1].times = (last.times ?? 1) + 1
+                continue
+            }
             result.append(update)
         }
         return result
+    }
+
+    private func repeats(_ earlier: TaskUpdate) -> Bool {
+        name != nil && name == earlier.name && action == earlier.action && actorId == earlier.actorId && issueId == earlier.issueId
+            && createdAt.timeIntervalSince(earlier.createdAt) < 86_400
     }
 
     private var takesWords: Bool { action == "issue.updated" && words == nil }
@@ -237,7 +247,7 @@ struct UpdateCard: View {
             Avatar(name: update.who, who: update.actorId, imagePath: agents[update.actorId]?.avatarPath, size: small ? 28 : 40)
                 .overlay(alignment: .bottomTrailing) { if !small { badge(update.kind.symbol, update.kind.colour) } }
                 .frame(width: 40)
-            VStack(alignment: .leading, spacing: GS.Space.xs) {
+            VStack(alignment: .leading, spacing: 6) {
                 headline(Text(update.who).font(GS.font(.subheadline, .bold)) + Text(" \(update.did)").font(GS.font(.subheadline)),
                          date: update.createdAt, dot: stack.isUnread && !small)
                 if let said = update.said {
@@ -247,7 +257,7 @@ struct UpdateCard: View {
                         .lineLimit(typeSize.isAccessibilitySize ? 6 : small ? 2 : 3)
                 }
                 // An earlier line names its task only when it is another one.
-                if !small || event.row.id != stack.events.first?.row.id { about(event.row) }
+                if !small || event.row.id != stack.events.first?.row.id { about(event.row).padding(.top, GS.Space.xs) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -269,7 +279,7 @@ struct UpdateCard: View {
                 .overlay(alignment: .bottomTrailing) {
                     if !stack.row.isWorking { badge(TaskItem.statusSymbol(task.status), GS.status(task.status)) }
                 }
-            VStack(alignment: .leading, spacing: GS.Space.xs) {
+            VStack(alignment: .leading, spacing: 6) {
                 headline(Text(label).font(GS.font(.subheadline, .bold)) + Text(stack.row.assigneeName.map { " with \($0)" } ?? "").font(GS.font(.subheadline)),
                          date: task.activityAt, dot: stack.isUnread)
                 about(stack.row)
@@ -300,7 +310,7 @@ struct UpdateCard: View {
     }
 
     private func about(_ row: TaskRow) -> some View {
-        Text([row.task.title, showsCompany ? row.company.name : nil].compactMap { $0 }.joined(separator: " · "))
+        Text([row.task.listTitle, showsCompany ? row.company.name : nil].compactMap { $0 }.joined(separator: " · "))
             .font(GS.font(.caption, .semibold))
             .foregroundStyle(GS.mutedForeground)
             .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)

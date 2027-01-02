@@ -25,7 +25,7 @@ enum Spotlight {
 
     static func agents(_ rows: [AgentRow]) -> [Entry] {
         rows.map { row in
-            let now = row.current.map { "Working on \($0.task.title)" } ?? (row.isPaused ? "Paused" : nil)
+            let now = row.current.map { "Working on \($0.task.listTitle)" } ?? (row.isPaused ? "Paused" : nil)
             return Entry(
                 link: .open(href(row.company, "agents", row.agent.id)),
                 title: row.agent.name,
@@ -52,7 +52,7 @@ enum Spotlight {
             Entry(
                 link: .open(href(company, "projects", project.urlKey ?? project.id)),
                 title: project.name,
-                detail: project.description.map { String($0.prefix(140)) } ?? "Project in \(company.name)",
+                detail: project.description.map { String(CatchUp.plainText($0).prefix(140)) } ?? "Project in \(company.name)",
                 keywords: [company.name]
             )
         }
@@ -69,7 +69,7 @@ enum Spotlight {
             return Entry(
                 link: link,
                 title: row.kind == .agent ? "Chat with \(row.name)" : row.name,
-                detail: row.lastMessagePreview.map { String($0.prefix(140)) },
+                detail: row.lastMessagePreview.map { String(CatchUp.gist($0).prefix(140)) },
                 keywords: [row.name] + (row.kind == .agent ? ["chat", "message"] : []),
                 picture: row.avatarPath ?? Faces.shared.path(row.personId)
             )

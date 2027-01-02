@@ -147,7 +147,7 @@ struct BlockedListView: View {
         .gsTopGlow(height: 420)
         .navigationTitle("Blocked")
         .navigationBarTitleDisplayMode(.large)
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .overlay {
             if !model.loaded {
                 ProgressView()
@@ -199,7 +199,7 @@ struct BlockedListView: View {
         } label: {
             SettingsChevron {
                 VStack(alignment: .leading, spacing: GS.Space.xs) {
-                    Text(issue.title).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
+                    Text(issue.listTitle).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
                     if let step { Text(step).font(GS.font(.subheadline)).foregroundStyle(GS.foreground) }
                     Text([issue.identifier, session.companies.count > 1 ? company.name : nil, words.isEmpty ? nil : words].compactMap(\.self).joined(separator: " · "))
                         .font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)

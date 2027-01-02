@@ -178,7 +178,7 @@ struct DecisionsView: View {
         }
         .modifier(SwipeContainer())
         .gsScrollEdgeFade()
-        .refreshable {
+        .gsRefreshable {
             async let projects: Void = desk.loadProjects(force: true)
             if segment == .decisions {
                 await model.load()
@@ -280,8 +280,9 @@ struct DecisionsView: View {
             #if compiler(>=6.4)
             if #available(iOS 27, *), cards.contains(where: { $0.card.swipeYes != nil }) { TipView(GSTips.SwipeDecision()).gsTip() }
             #endif
-            ForEach(cards) { decision in
-                swipeable(cardView(decision, project: project(decision, lookup)), decision)
+            ForEach(Array(cards.enumerated()), id: \.element.id) { place, decision in
+                // A card moves when one above it is answered or a new one comes in.
+                swipeable(cardView(decision, project: project(decision, lookup)).settles(on: place), decision)
             }
             if cards.isEmpty, deskCards.isEmpty, selection != DeskFilter.all, !model.phoneCards.isEmpty || !model.deskCards.isEmpty {
                 GSEmptyState(title: "Nothing here needs you", symbol: "checkmark.circle",
@@ -317,7 +318,7 @@ struct DecisionsView: View {
                     PutOffRow(row: row, company: session.companies.count > 1 ? row.company.name : nil,
                               isWorking: model.working.contains(row.id),
                               onOpen: { open("/\(row.company.issuePrefix ?? row.company.id)/issues/\(row.task.identifier ?? row.id)") }) {
-                        Task { if await model.bringBack(row) { toast = "\(row.task.title) is back" } }
+                        Task { if await model.bringBack(row) { toast = "\(row.task.listTitle) is back" } }
                     }
                 }
             }
@@ -499,7 +500,7 @@ struct DecisionsView: View {
 }
 
 /// Lets cards in a ScrollView take swipe actions (iOS 27 and later).
-private struct SwipeContainer: ViewModifier {
+struct SwipeContainer: ViewModifier {
     /// Fixed brand shades so white swipe labels stay readable in dark mode too.
     static let emerald = Color(red: 0x1B / 255, green: 0x50 / 255, blue: 0x39 / 255)
     static let slate = Color(red: 0x4F / 255, green: 0x57 / 255, blue: 0x50 / 255)
@@ -581,21 +582,28 @@ struct DecisionCardView: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// The tile: one meta line, the title, one line of what is asked; one tap to open.
+    /// The tile: one meta line, the title, what is asked; one tap to open.
     private var tile: some View {
         Button(action: onToggle) {
-            VStack(alignment: .leading, spacing: GS.Space.xs) {
+            VStack(alignment: .leading, spacing: GS.Space.s) {
                 header
                 Text(card.title)
                     .font(GS.font(size: 16, .semibold, relativeTo: .headline))
                     .foregroundStyle(GS.foreground)
                     .multilineTextAlignment(.leading)
                     .lineLimit(isExpanded || isLarge ? nil : 2)
-                Text(card.decision)
-                    .font(GS.font(size: 14, isExpanded ? .medium : .regular, relativeTo: .subheadline))
-                    .foregroundStyle(isExpanded ? GS.foreground : GS.mutedForeground)
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(isExpanded || isLarge ? nil : 1)
+                if isExpanded {
+                    LongAskText(text: card.decision) { GS.font(size: 14, $0 ? .semibold : .regular, relativeTo: .subheadline) }
+                        .foregroundStyle(GS.foreground)
+                } else {
+                    // The buttons below decide in one tap: show what is asked, not its first words.
+                    Text(LongAsk.short(card.decision))
+                        .font(GS.font(size: 14, relativeTo: .subheadline))
+                        .foregroundStyle(GS.mutedForeground)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(isLarge ? nil : 3)
+                    LongAskHint(text: card.decision)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -669,8 +677,8 @@ struct DecisionCardView: View {
 
     @ViewBuilder
     private var details: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: GS.Space.l) {
+            VStack(alignment: .leading, spacing: 14) {
                 fact("Why", card.why.text)
                 if let waiting = card.waiting { fact("Waiting", waiting.name) }
                 fact("Next", card.nextStep)
@@ -688,7 +696,7 @@ struct DecisionCardView: View {
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(GS.muted))
             }
 
-            DecisionExplainBox(card: card)
+            DecisionExplainBox { ExplainDecision.input(card, wordCap: $0) }
 
             DecisionChoices(card: card)
 
@@ -905,7 +913,7 @@ struct DecisionChoices: View {
         ForEach(Array(card.questions.enumerated()), id: \.offset) { _, question in
             VStack(alignment: .leading, spacing: 6) {
                 // One question is what the card asks already.
-                if question.prompt != card.decision { Text(question.prompt).font(GS.font(.subheadline, .semibold)) }
+                if CatchUp.plainText(question.prompt) != card.decision { Text(RichText.words(question.prompt)).font(GS.font(.subheadline, .semibold)) }
                 ForEach(question.options, id: \.id) { option in
                     Label(option.label, systemImage: option.recommended ? "star.circle.fill" : "circle")
                         .font(GS.font(.subheadline))

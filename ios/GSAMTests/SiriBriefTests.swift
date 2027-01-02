@@ -12,10 +12,10 @@ import Testing
         "requests":[{"method":"POST","path":"/approvals/ap9/approve","body":{},"clientRequestId":true}],"href":null,"input":null}]}]}
     """
 
-    func commands() -> (SiriCommands, FakeTransport) {
+    func commands(others: String = "") -> (SiriCommands, FakeTransport) {
         let transport = FakeTransport()
         transport.on("GET /api/companies/c1/decisions-feed", json: Self.feed)
-        transport.on("GET /api/companies/c1/agents", json: #"[{"id":"ag1","name":"Everest","title":null,"role":null,"status":"running","reportsTo":null}]"#)
+        transport.on("GET /api/companies/c1/agents", json: #"[{"id":"ag1","name":"Everest","title":null,"role":null,"status":"running","reportsTo":null}\#(others)]"#)
         transport.on("GET /api/companies/c1/blocked-work", json: #"{"totalBlocked":2,"oldestWaitingSince":null,"items":[],"truncated":false}"#)
         transport.on("POST /api/approvals/ap9/approve", json: "{}")
         transport.on("POST /api/companies/c1/chats/ag1", json: #"{"id":"chat1"}"#)
@@ -27,7 +27,12 @@ import Testing
 
     @Test func briefSaysTheDayAndTheFirstDecision() async throws {
         let answer = try await commands().0.brief()
-        #expect(answer == "1 decision waits on you, 1 agent is working and 2 tasks are blocked. First up: Release v2 to live. Everest says: Approve. All checks passed.")
+        #expect(answer == "1 decision waits on you, 1 agent is working and 2 tasks are blocked. First up: Release v2 to live. Approve it. Everest says: Approve. All checks passed.")
+    }
+
+    @Test func briefSaysWhoStoppedOnAProblem() async throws {
+        let answer = try await commands(others: #",{"id":"ag3","name":"Ridge","title":null,"role":null,"status":"error","reportsTo":"ag1"}"#).0.brief()
+        #expect(answer.contains("2 tasks are blocked. Ridge stopped on a problem and needs your help. First up: Release v2 to live."))
     }
 
     @Test func approvesTheTopOneTapDecision() async throws {

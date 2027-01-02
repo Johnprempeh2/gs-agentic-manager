@@ -86,6 +86,11 @@ struct AgentQuestionSet: Decodable, Equatable, Sendable, Identifiable {
             var key: String? = nil
             var label: String? = nil
         }
+        /// The saved version of a document that holds the exact change being approved.
+        struct Proof: Decodable, Equatable, Sendable {
+            let key: String
+            let revisionId: String
+        }
 
         var questions: [Question]? = nil
         // request_confirmation, request_checkbox_confirmation, request_item_verdicts
@@ -99,6 +104,7 @@ struct AgentQuestionSet: Decodable, Equatable, Sendable, Identifiable {
         var declineReasonPlaceholder: String? = nil
         var toolAction: ToolAction? = nil
         var target: Target? = nil
+        var proofDocument: Proof? = nil
         var secretProposal: SecretProposal? = nil
         /// Set when it needs John at the computer (a command): never answered here.
         var atDesk: JSONValue? = nil
@@ -235,6 +241,35 @@ enum QuestionExplanation {
         return (numbered(text) ?? paragraphs(text)).map(point)
     }
 
+    /// An explanation written as a page: what there is to read, and what only a developer would.
+    struct Page: Equatable {
+        var reading: [RichText.Block]
+        /// Code, and the long ids of things the text also gives a name.
+        var technical: [RichText.Block]
+
+        /// Its first words, for a page with no sentence of its own to open with.
+        var gist: String {
+            for case let .paragraph(text) in reading { return text }
+            for case let .list(items) in reading { return items.first?.text ?? "" }
+            return "The details are in code."
+        }
+    }
+
+    /// Nil for prose and for "1. … 2. …", which read better as points.
+    static func page(_ text: String?) -> Page? {
+        let text = text ?? ""
+        // "`agent:1a81e8d3-…` (Meter's instructions)" reads as "Meter's instructions".
+        let named = /(`[^`\n]*[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}[^`\n]*`) \(([^)\n]+)\)/
+        let ids = text.matches(of: named).map { RichText.Block.paragraph("\($0.2): \($0.1)") }
+        let blocks = RichText.blocks(text.replacing(named) { $0.2 })
+        func has(_ test: (RichText.Block) -> Bool) -> Bool { blocks.contains(where: test) }
+        let isPage = has { if case .heading = $0 { true } else if case .code = $0 { true } else if case .table = $0 { true } else { false } }
+        let hasBullets = has { if case .list = $0 { true } else { false } } && numbered(text) == nil
+        guard isPage || hasBullets else { return nil }
+        func isCode(_ block: RichText.Block) -> Bool { if case .code = block { true } else { false } }
+        return Page(reading: blocks.filter { !isCode($0) }, technical: blocks.filter(isCode) + ids)
+    }
+
     /// The agent's pick in its own words ("My recommendation: yes"), or nil.
     static func recommendation(_ points: [ExplanationPoint]) -> String? {
         if let labelled = points.first(where: { $0.label?.lowercased().contains("recommend") == true }) {
@@ -309,6 +344,8 @@ enum QuestionExplanation {
     }
 
     private static func point(_ piece: String) -> ExplanationPoint {
+        // "**Cost:** low" has a label too.
+        let piece = piece.replacing(/^\*\*([^*\n:]+)(?::\*\*|\*\*:)\s*/) { "\($0.1): " }
         guard let match = piece.wholeMatch(of: labelPattern),
               let label = match.output[1].substring, let rest = match.output[2].substring,
               label.split(separator: " ").count <= 4
@@ -405,11 +442,9 @@ struct QuestionStepper: View {
         let instruction = (question.options.isEmpty ? "Answer in your own words" : question.isMulti ? "Choose any that apply" : "Choose one")
             + (question.required == true ? " · Required" : "")
         return VStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(question.prompt)
-                    .font(GS.font(.title3, .semibold))
+            VStack(alignment: .leading, spacing: 10) {
+                LongAskText(text: question.prompt) { GS.font($0 ? .title3 : .body, $0 ? .semibold : .regular) }
                     .foregroundStyle(GS.foreground)
-                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityValue(question.required == true ? "Required" : "")
                     .accessibilityFocused($promptFocused)
@@ -432,7 +467,7 @@ struct QuestionStepper: View {
                 }
             }
             ownWords(question)
-            AnswerWhy(points: QuestionExplanation.points(question.helpText), agentName: agentName, open: $whyOpen)
+            AnswerWhy(text: question.helpText, ask: question.prompt, agentName: agentName, open: $whyOpen)
         }
     }
 
@@ -502,7 +537,7 @@ struct QuestionStepper: View {
         let canMoveOn = question.required != true || QuestionRules.answered(question, drafts[question.id])
         let allRequired = questions.allSatisfy { $0.required != true || QuestionRules.answered($0, drafts[$0.id]) }
         let answers = QuestionRules.answers(questions, drafts)
-        return AnswerFooter {
+        return AnswerFooter(step: position) {
             if position > 0 {
                 Button { withAnimation(.snappy) { index -= 1 } } label: { AnswerSecondaryLabel(text: "Back") }
                     .buttonStyle(.plain)
@@ -592,7 +627,7 @@ struct AnswerContextLabel: View {
         let title = task?.title ?? decision.card.title
         let label = HStack(spacing: 6) {
             Image(systemName: "checklist").font(.caption.weight(.semibold)).foregroundStyle(GS.mutedForeground)
-            Text(title).font(GS.font(.footnote, .medium)).foregroundStyle(GS.mutedForeground).lineLimit(1)
+            Text(title).font(GS.font(.footnote, .medium)).foregroundStyle(GS.mutedForeground).multilineTextAlignment(.leading).gsLineLimit(1)
             if task != nil, canOpen {
                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(GS.mutedForeground)
             }
@@ -634,12 +669,12 @@ struct AnswerOptionCard: View {
                     // The Selected trait says it; "circle" would not.
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(title)
+                    Text(RichText.words(title))
                         .font(GS.font(.body, picked ? .semibold : .medium))
                         .foregroundStyle(GS.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                     if let detail, !detail.isEmpty {
-                        Text(detail)
+                        Text(RichText.words(detail))
                             .font(GS.font(.subheadline))
                             .foregroundStyle(GS.mutedForeground)
                             .fixedSize(horizontal: false, vertical: true)
@@ -663,22 +698,31 @@ struct AnswerOptionCard: View {
 }
 
 /// "Why Everest is asking": the agent's explanation, folded past its first point.
+/// One written as a page (headings, bullets, code) is laid out as one, with its code put away (APP-76).
 struct AnswerWhy: View {
-    let points: [ExplanationPoint]
+    let text: String?
+    let ask: String
+    /// The ask in a sentence, to open a page with.
+    var lead: String?
     let agentName: String
     @Binding var open: Bool
 
     var body: some View {
+        let points = QuestionExplanation.points(text)
         if !points.isEmpty {
-            let folds = points.count > 1 || points[0].text.count > 140
-            let shown = open || !folds ? points : Array(points.prefix(1))
+            let page = QuestionExplanation.page(text)
+            let folds = page == nil ? points.count > 1 || points[0].text.count > 140 : (text ?? "").count > 280
             VStack(alignment: .leading, spacing: 14) {
                 Label("Why \(agentName) is asking", systemImage: "lightbulb")
                     .font(GS.font(.footnote, .semibold))
                     .foregroundStyle(GS.mutedForeground)
                     .accessibilityAddTraits(.isHeader)
-                ForEach(Array(shown.enumerated()), id: \.offset) { _, point in
-                    pointRow(point, clipped: folds && !open)
+                if let page {
+                    pageView(page, clipped: folds && !open)
+                } else {
+                    ForEach(Array((open || !folds ? points : Array(points.prefix(1))).enumerated()), id: \.offset) { _, point in
+                        pointRow(point, clipped: folds && !open)
+                    }
                 }
                 if folds {
                     Button(open ? "Less" : "More") { withAnimation(.snappy) { open.toggle() } }
@@ -695,6 +739,29 @@ struct AnswerWhy: View {
         }
     }
 
+    @ViewBuilder
+    private func pageView(_ page: QuestionExplanation.Page, clipped: Bool) -> some View {
+        if clipped || lead != nil {
+            Text(RichText.words(lead ?? page.gist))
+                .font(GS.font(.body))
+                .foregroundStyle(GS.foreground)
+                .gsLineLimit(clipped ? 4 : .max)
+                .fixedSize(horizontal: false, vertical: !clipped)
+        }
+        // A page is long and often technical: three plain sentences, written on the phone.
+        DecisionExplainBox { ExplainDecision.input(ask: ask, why: text ?? "", wordCap: $0) }
+        if !clipped {
+            RichTextView(blocks: page.reading)
+            if !page.technical.isEmpty {
+                DisclosureGroup("Technical details") {
+                    RichTextView(blocks: page.technical).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+                }
+                .font(GS.font(.subheadline, .semibold))
+                .tint(GS.primary)
+            }
+        }
+    }
+
     private func pointRow(_ point: ExplanationPoint, clipped: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             if let label = point.label {
@@ -708,9 +775,10 @@ struct AnswerWhy: View {
                 if let label = point.label {
                     Text(label).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
                 }
-                Text(point.text)
+                Text(RichText.inline(point.text))
                     .font(GS.font(.subheadline))
                     .foregroundStyle(point.label == nil ? GS.foreground : GS.mutedForeground)
+                    .tint(GS.primary)
                     .lineLimit(clipped ? 3 : nil)
                     .fixedSize(horizontal: false, vertical: !clipped)
             }
@@ -721,10 +789,13 @@ struct AnswerWhy: View {
 
 /// The pinned footer row: secondary on the left, the one primary on the right.
 struct AnswerFooter<Content: View>: View {
+    /// Which question this is the footer of: "Next" on one is "Send answers" on the last.
+    var step = 0
     @ViewBuilder let content: Content
 
     var body: some View {
         HStack(spacing: 12) { content }
+            .settles(on: step)
             .padding(.horizontal, 20)
             .padding(.top, 12)
             .padding(.bottom, 8)

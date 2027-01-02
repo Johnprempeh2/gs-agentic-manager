@@ -403,6 +403,8 @@ struct TriageView: View {
                 .accessibilityHint(primary.description)
             }
         }
+        // The same two buttons answer the next card: a double tap must not.
+        .settles(on: current?.id)
         .padding(12)
         .gsGlass(cornerRadius: 28)
         .padding(.horizontal, 16)
@@ -576,8 +578,7 @@ private struct TriageCard: View {
                         .font(GS.font(.subheadline))
                         .foregroundStyle(GS.mutedForeground)
                 }
-                Text(card.decision)
-                    .font(GS.font(size: 18, .medium, relativeTo: .body))
+                LongAskText(text: card.decision) { GS.font(size: $0 ? 18 : 16, $0 ? .semibold : .regular, relativeTo: .body) }
                     .foregroundStyle(GS.foreground)
                 DecisionChoices(card: card)
                 let files = card.previewAttachments

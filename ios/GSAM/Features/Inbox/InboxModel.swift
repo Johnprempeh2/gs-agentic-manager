@@ -125,7 +125,7 @@ final class InboxModel: FreshLoading {
         let answers = await withTaskGroup(of: [TaskUpdate]?.self) { group in
             for company in session.companies {
                 // Any failure falls back to the plain rows; a sign-out shows on the task list.
-                group.addTask { try? await client.taskUpdates(companyId: company.id) }
+                group.addTask { try? await client.taskUpdates(companyId: company.id).map(\.readable) }
             }
             return await group.reduce(into: [[TaskUpdate]?]()) { $0.append($1) }
         }
@@ -133,7 +133,7 @@ final class InboxModel: FreshLoading {
         let found = answers.compactMap { $0 }
         if SavedAnswers.only, found.isEmpty { return }
         if !found.isEmpty {
-            updates = Dictionary(grouping: found.joined().map(\.readable), by: \.issueId)
+            updates = Dictionary(grouping: found.joined(), by: \.issueId)
                 .mapValues { TaskUpdate.merged($0) }
         }
         updatesTried = true

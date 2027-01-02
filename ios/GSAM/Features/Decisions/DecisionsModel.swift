@@ -101,13 +101,11 @@ final class DecisionsModel: FreshLoading {
         defer { working.remove(row.id) }
         do {
             _ = try await session.client.bringBack(taskId: row.id)
-        } catch GSAMError.server(status: 409, _) {
-            // It is back already: its day came, or someone else was quicker.
         } catch GSAMError.signedOut {
             onSessionEnded()
             return false
         } catch {
-            actionError = "\(row.task.title) did not come back. \(error.localizedDescription)"
+            actionError = "\(row.task.listTitle) did not come back. \(error.localizedDescription)"
             return false
         }
         putOff.removeAll { $0.id == row.id }

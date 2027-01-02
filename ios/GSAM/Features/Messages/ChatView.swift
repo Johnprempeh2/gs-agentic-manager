@@ -245,7 +245,7 @@ struct ChatView: View {
                     }
                 }
                 ForEach(Array(model.messages.enumerated()), id: \.element.id) { index, message in
-                    row(index, message)
+                    row(index, message, proxy)
                 }
                 decisionCards(after: model.messages.last?.createdAt ?? .distantPast, before: .distantFuture)
                 // What the server says about the reply replaces the bare dots; with nothing to say, the dots stay.
@@ -262,6 +262,9 @@ struct ChatView: View {
             // server's keeps the count, so it does not animate twice.
             .animation(reduceMotion || !animatesArrivals ? nil : .spring(duration: 0.35, bounce: 0.2), value: model.messages.count)
         }
+        // A new list when none of the last visit's messages are left: the old one could keep its
+        // rows' old places and draw nothing. Not under a header, which would lose what is open in it.
+        .id(header == nil ? model.replacements : 0)
         .defaultScrollAnchor(header == nil ? .bottom : .top)
         // The newest message stays in view as the keyboard rises or the composer grows.
         .defaultScrollAnchor(header == nil ? .bottom : nil, for: .sizeChanges)
@@ -314,7 +317,7 @@ struct ChatView: View {
         if let actions {
             ForEach(actions.cards(after: after, before: before)) { decision in
                 ChatDecisionCardView(decision: decision, model: actions)
-                    .padding(.top, 12)
+                    .padding(.top, 20)
             }
         }
     }
@@ -329,13 +332,13 @@ struct ChatView: View {
             ChatLinkCardView(link: chatLink) { link = chatLink.target }
                 .frame(maxWidth: ChatLayout.bubbleMaxWidth(in: width), alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 4)
+                .padding(.top, 8)
         }
     }
 
     /// One message with its day pill above and its cards under it.
     @ViewBuilder
-    private func row(_ index: Int, _ message: ChatModel.Message) -> some View {
+    private func row(_ index: Int, _ message: ChatModel.Message, _ proxy: ScrollViewProxy) -> some View {
         let previous = index > 0 ? model.messages[index - 1] : nil
         let next = index + 1 < model.messages.count ? model.messages[index + 1] : nil
         decisionCards(after: previous?.createdAt ?? .distantPast, before: message.createdAt)
@@ -348,8 +351,8 @@ struct ChatView: View {
                 .padding(.vertical, 4)
                 .background(Capsule().fill(GS.card))
                 .overlay(Capsule().strokeBorder(GS.border))
-                .padding(.top, index == 0 ? 8 : 16)
-                .padding(.bottom, 8)
+                .padding(.top, index == 0 ? 8 : 24)
+                .padding(.bottom, 12)
                 .accessibilityAddTraits(.isHeader)
         }
         let startsRun = ChatRun.starts(message, after: previous)
@@ -369,6 +372,8 @@ struct ChatView: View {
             onRetry: { Task { await model.retry(message) } },
             onSendNow: { Task { await model.sendNow() } },
             onDelete: { model.deleteQueued(message) },
+            // No anchor: only as far as it takes.
+            onExplain: { id in withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(id) } },
             companyId: model.conversation.company.id,
             menu: message.status == .sent ? social.map { AnyView(ChatSocialMenu(social: $0, messageId: message.id)) } : nil
         )
@@ -552,7 +557,7 @@ struct ChatView: View {
             return model.conversation.isWorking ? "\(lead) is working…" : "Focus session with \(lead)"
         }
         let what: String = switch model.conversation.kind {
-        case .agent: ChatHeader.subtitle(isWorking: model.conversation.isWorking, task: headerTask?.task.title)
+        case .agent: ChatHeader.subtitle(isWorking: model.conversation.isWorking, task: headerTask?.task.title, status: model.conversation.status)
         case .direct: "Direct message"
         case .group: "Group"
         }
@@ -602,6 +607,8 @@ struct ChatView: View {
                 }
                 .scrollIndicators(.hidden)
                 .scrollClipDisabled()
+                // Some of these send and some only fill the box, and they swap when suggestions are ready.
+                .settles(on: [model.messages.last?.id ?? ""] + (smart ?? fixed))
                 .gsTransition(.move(edge: .bottom).combined(with: .opacity))
             }
             if !model.pending.isEmpty, !recorder.isActive {
@@ -680,6 +687,8 @@ struct ChatView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(dictation.isListening ? "Stop dictating" : "Dictate")
+            // It takes the place of Send: a double tap there must not start listening.
+            .settles(on: true)
         }
         if model.canSend {
             Button {
@@ -774,6 +783,8 @@ struct MessageBubble: View {
     let onRetry: () -> Void
     var onSendNow: () -> Void = {}
     var onDelete: () -> Void = {}
+    /// Scrolls to "In short", by its id.
+    var onExplain: (String) -> Void = { _ in }
     /// The chat's company, for reading a voice note's words aloud.
     var companyId: String? = nil
     /// More for the long-press menu (reactions and pin).
@@ -781,12 +792,15 @@ struct MessageBubble: View {
     /// Plays the voice note, when there is one; here so a failure shows under the bubble.
     @State var voice = VoiceNotePlayer()
     @Environment(\.gsamClient) private var client
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var pulses = false
     /// Apple's own sheet, with the person's own Translate settings.
     @State private var translating = false
     /// A reply's full height, so a long one folds (ChatLayout.folds).
     @State private var fullHeight: CGFloat = 0
     @State private var expanded = false
+    /// "In short" is open under the bubble.
+    @State private var explaining = false
     /// One line of a reply at the reading size; grows with Dynamic Type.
     @ScaledMetric(relativeTo: .body) private var lineHeight: CGFloat = 24
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -828,7 +842,18 @@ struct MessageBubble: View {
                 label
             }
             .accessibilityAction(named: "Copy") { copy() }
-            .accessibilityActions { if !message.body.isEmpty { Button("Translate") { translating = true } } }
+            .accessibilityActions {
+                if !message.body.isEmpty { Button("Translate") { translating = true } }
+                if canExplain { Button("In short") { explaining = true } }
+            }
+            if explaining {
+                DecisionExplainBox(subject: .message(message.body, from: message.author),
+                                   input: { ExplainDecision.input(message: message.body, wordCap: $0) },
+                                   onClose: { explaining = false },
+                                   onShown: { Task { try? await Task.sleep(for: .milliseconds(100)); onExplain("\(message.id)#short") } })
+                    .frame(maxWidth: maxWidth, alignment: .leading)
+                    .id("\(message.id)#short")
+            }
             if message.status.isInOutbox {
                 OutboxStatusLabel(status: message.status, onDelete: onDelete)
             } else if let steerNote, !message.status.isFailed {
@@ -886,6 +911,11 @@ struct MessageBubble: View {
         .accessibilityLabel("Couldn't play the voice note")
         .accessibilityHint("Tries again")
         .accessibilityAddTraits(.isButton)
+    }
+
+    /// A long reply can be put in one sentence, on the phone.
+    private var canExplain: Bool {
+        !message.fromMe && message.voiceNote == nil && message.body.count >= 400 && !explaining && CatchUp.summariser != nil
     }
 
     /// The time (and "Seen") inside the bubble, as in WhatsApp; none while
@@ -956,6 +986,7 @@ struct MessageBubble: View {
                 Button("Copy", systemImage: "doc.on.doc", action: copy)
                 ShareLink(item: message.body) { Label("Share", systemImage: "square.and.arrow.up") }
                 if !message.body.isEmpty { Button("Translate", systemImage: "translate") { translating = true } }
+                if canExplain { Button("In short", systemImage: "sparkles") { explaining = true } }
             }
         }
         .translationPresentation(isPresented: $translating, text: translating ? String(Self.render(message.body, issuePrefixes: []).characters) : "")
@@ -980,36 +1011,37 @@ struct MessageBubble: View {
                 // Find scrolls to the words of the current match.
                 .id(highlight?.anchor ?? "\(message.id)#text")
         } else {
-            let folded = folds && !expanded
             RichTextView(blocks: blocks, issuePrefixes: issuePrefixes, trailer: trailer, highlight: highlight)
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
-                .frame(height: folded ? ChatLayout.foldedHeight(lineHeight: lineHeight) : nil, alignment: .top)
-                .clipped()
-                .mask {
-                    LinearGradient(stops: folded ? [.init(color: .black, location: 0.7), .init(color: .clear, location: 1)] : [.init(color: .black, location: 0), .init(color: .black, location: 1)],
-                                   startPoint: .top, endPoint: .bottom)
-                }
+                .folded(folds && !expanded, height: ChatLayout.foldedHeight(lineHeight: lineHeight))
         }
     }
 
-    /// "Read more" (or "Show less") with the time, under a long reply.
+    /// "Read more" (or "Show less"), "In short" and the time, under a long reply.
     /// VoiceOver already reads the whole reply, so the link is for the eye.
     private func foldRow(time footer: String?, timeSpoken: Bool) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Button(expanded ? "Show less" : "Read more") {
-                withAnimation(reduceMotion ? nil : .snappy) { expanded.toggle() }
+        GSAdaptiveStack(horizontal: .firstTextBaseline, spacing: 12) {
+            Group {
+                Button(expanded ? "Show less" : "Read more") {
+                    withAnimation(reduceMotion ? nil : .snappy) { expanded.toggle() }
+                }
+                if canExplain {
+                    Button("In short", systemImage: "sparkles") { explaining = true }
+                }
             }
             .font(GS.font(.subheadline, .semibold))
             .foregroundStyle(GS.primary)
             .buttonStyle(.plain)
+            .lineLimit(1)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
-            .padding(.vertical, -10)
+            .padding(.vertical, typeSize.isAccessibilitySize ? 0 : -10)
             .accessibilityHidden(true)
             Spacer(minLength: 0)
             if let footer { time(footer).accessibilityHidden(!timeSpoken) }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, 12)
         .padding(.trailing, 10)
         .padding(.top, 4)
@@ -1058,10 +1090,10 @@ enum ChatLayout {
         return min((width - sideMargin * 2) * 0.8, 520)
     }
 
-    /// As in WhatsApp: a new speaker gets clear space, one speaker's
-    /// bubbles sit tight. The day pill already spaces a day's first message.
+    /// Every message stands clear of the one before, by more than two paragraphs inside one do,
+    /// and a new speaker by more again. The day pill already spaces a day's first message.
     static func gapAbove(startsRun: Bool, startsDay: Bool) -> CGFloat {
-        startsDay ? 0 : startsRun ? 12 : 3
+        startsDay ? 0 : startsRun ? 22 : 12
     }
 
     /// A reply folds to its first `foldedLines` lines with "Read more" once
@@ -1154,10 +1186,10 @@ extension ChatModel.Message.Status {
 
 /// The agent chat header's line under the name.
 enum ChatHeader {
-    /// "Working on Verify the December invoices", "Working now" or "Idle". One
-    /// line: a title's line breaks become spaces; the view truncates the rest.
-    static func subtitle(isWorking: Bool, task: String?) -> String {
-        guard isWorking else { return "Idle" }
+    /// "Working on Verify the December invoices", "Working now", or how it is ("Paused", "Needs help").
+    /// One line: a title's line breaks become spaces; the view truncates the rest.
+    static func subtitle(isWorking: Bool, task: String?, status: String? = nil) -> String {
+        guard isWorking else { return status ?? "Idle" }
         let title = task?.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
         return title.isEmpty ? "Working now" : "Working on \(title)"
     }

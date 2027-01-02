@@ -78,6 +78,7 @@ struct CalendarEntrySheet: View {
     @State private var client: WSOrganisation?
     @State private var note: String?
     @State private var failure: String?
+    @State private var changing = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
@@ -160,7 +161,7 @@ struct CalendarEntrySheet: View {
 
     private var when: String {
         let day = entry.start.formatted(.dateTime.weekday(.wide).day().month(.wide))
-        if entry.kind == .task { return "Due \(day)" }
+        if entry.kind == .task || entry.kind == .paused { return "\(entry.dayWord) \(day)" }
         if entry.isAllDay { return "\(day), all day" }
         if entry.kind == .routine { return "\(day) at \(entry.start.formatted(date: .omitted, time: .shortened))" }
         return "\(day), \(EntryStyle.time(entry)) (\(Meeting.duration(entry.end.timeIntervalSince(entry.start))))"
@@ -204,7 +205,7 @@ struct CalendarEntrySheet: View {
     @ViewBuilder
     private var gsam: some View {
         if let item = entry.item {
-            detail("What", symbol: entry.symbol, [entry.kindLabel, item.identifier, item.closed ? "Closed" : TaskItem.statusLabel(item.status)].compactMap { $0 }.joined(separator: " · "))
+            detail("What", symbol: entry.symbol, [entry.kindLabel, item.identifier, entry.kind == .paused ? nil : item.closed ? "Closed" : TaskItem.statusLabel(item.status)].compactMap { $0 }.joined(separator: " · "))
             if let agent = item.agentName { detail("Agent", symbol: "cpu", agent) }
             if let goal = item.goalTitle { detail("Goal", symbol: "flag", goal) }
             if entry.kind == .routine, item.runCount > 1 {
@@ -218,6 +219,17 @@ struct CalendarEntrySheet: View {
                     Label("Change routines", systemImage: "slider.horizontal.3").frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(GSPrimaryButtonStyle(shape: .capsule))
+            }
+            if entry.kind == .paused {
+                PausedTaskActions(title: entry.title, isWorking: changing, onDay: { change(.pause(until: $0)) }) { change(.bringBack) }
+            } else if !item.closed, [.task, .goal].contains(entry.kind) {
+                GSAdaptiveStack(spacing: GS.Space.l) {
+                    NewDateMenu(about: entry.title, now: session.client.now(), due: item.date, soon: entry.kind == .task) { change(.due($0)) }
+                    if entry.kind == .task {
+                        WatchAction(label: "Mark as done", symbol: "checkmark.circle", spoken: "Mark \(entry.title) as done") { change(.status("done")) }
+                    }
+                }
+                .disabled(changing)
             }
             if let href = entry.href {
                 Button {
@@ -247,6 +259,20 @@ struct CalendarEntrySheet: View {
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(GS.card))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(GS.border))
         .accessibilityElement(children: .combine)
+    }
+
+    /// The calendar says what changed, and offers Undo.
+    private func change(_ change: CalendarEntry.Change) {
+        Task {
+            changing = true
+            defer { changing = false }
+            do {
+                try await model.change(entry, to: change)
+                dismiss()
+            } catch {
+                failure = error.localizedDescription
+            }
+        }
     }
 
     private func send(_ text: String) async -> Bool {

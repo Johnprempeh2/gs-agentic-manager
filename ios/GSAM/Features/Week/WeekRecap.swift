@@ -167,7 +167,7 @@ enum WeekRecap {
         return tasks.compactMap { task -> WeekStats.Due? in
             guard !["done", "cancelled"].contains(task.status), let text = task.dueDate,
                   let due = day(text, calendar: calendar), due >= week.start, due < week.end else { return nil }
-            return WeekStats.Due(id: task.id, title: task.title, due: due)
+            return WeekStats.Due(id: task.id, title: task.listTitle, due: due)
         }
         .sorted { ($0.due, $0.title) < ($1.due, $1.title) }
     }

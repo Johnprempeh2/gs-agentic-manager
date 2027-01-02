@@ -331,7 +331,7 @@ struct TaskEmailSection: View {
                 .font(GS.font(.subheadline)).foregroundStyle(GS.foreground)
                 .lineLimit(expanded ? nil : 5)
                 .textSelection(.enabled)
-                .padding(.top, 4)
+                .padding(.top, 10)
             if message.text.count > 220 {
                 Button(expanded ? "Show less" : "Show more") { expanded.toggle() }
                     .font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.primary)
@@ -366,7 +366,7 @@ struct TaskEmailSection: View {
 
     private func words(of delivery: TaskEmailThread.Delivery, title: String, symbol: String, color: Color) -> some View {
         Label {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text(title).font(GS.font(.subheadline, .semibold)).foregroundStyle(GS.foreground)
                 if let error = delivery.error { Text(error).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground) }
                 if let text = delivery.request?.text { Text(text).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground).lineLimit(2) }

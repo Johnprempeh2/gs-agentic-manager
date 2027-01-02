@@ -62,6 +62,12 @@ import Testing
 
     // MARK: Layers
 
+    @Test func aLongWordBreaksWithAHyphen() {
+        let british = Locale(identifier: "en_GB"), title = EventBlock.hyphenated("Northwind pricing", locale: british)
+        #expect(title.contains("\u{AD}") && title.replacing("\u{AD}", with: "") == "Northwind pricing")
+        #expect(EventBlock.hyphenated("Team standup", locale: british) == "Team standup" && EventBlock.hyphenated("", locale: british).isEmpty)
+    }
+
     @Test func mergesPhoneEventsAndGSAMItemsAllDayFirst() {
         let gsam = CalendarLayers.entries([
             (company, GSAMCalendarItem(kind: "task", id: "t1", date: "2026-12-18", title: "Invoices", identifier: "GRE-1", status: "todo")),
@@ -289,6 +295,58 @@ import Testing
         #expect(model.entries.filter(\.isGSAM).map(\.title) == ["Mine"])
         await model.loadGSAM()
         #expect(scopes() == ["mine", "all", "mine"])
+    }
+
+    /// What you paused is back on its day, whoever works on it; what someone else paused, only with everyone's work.
+    @Test func pausedTasksAreBackOnTheirDay() async {
+        let task = { (id: String, until: String?, by: String) -> String in
+            let back = until.map { "\"\($0)\"" } ?? "null"
+            return #"{"id":"\#(id)","companyId":"c1","identifier":"GRE-\#(id)","title":"T\#(id)","status":"backlog","assigneeAgentId":"a1","updatedAt":"2026-12-17T09:00:00Z","tabledAt":"2026-12-17T09:00:00Z","tabledUntil":\#(back),"tabledByUserId":"\#(by)"}"#
+        }
+        transport.on("GET /api/companies/c1/calendar", json: Self.items)
+        transport.on("GET /api/companies/c1/tabled-issues",
+                     json: "[\(task("7", "2026-12-19T07:00:00Z", "ME")),\(task("8", "2026-12-19T07:00:00Z", "other")),\(task("9", nil, "ME"))]"
+                         .replacingOccurrences(of: "ME", with: session.account.userId))
+        let model = CalendarModel(source: CalendarTests.FakeSource(access: .granted), session: session,
+                                  defaults: UserDefaults(suiteName: "calendar-paused-\(UUID())")!, calendar: calendar, now: date("2026-12-18", 10))
+        model.refresh()
+        await model.loadGSAM()
+        let back = model.entries(on: date("2026-12-19"))
+        #expect(back.map(\.title) == ["T7"])
+        #expect(back.first?.dayWord == "Back" && back.first?.href == "/GRE/issues/GRE-7")
+        model.setShowsAgentWork(true)
+        // Opened again, it asks again: a task paused meanwhile shows.
+        await model.loadGSAM()
+        #expect(model.entries(on: date("2026-12-19")).map(\.title) == ["T7", "T8"])
+        let asked = transport.sent.count
+        await model.loadGSAM()
+        #expect(transport.sent.count == asked + 2)
+    }
+
+    /// From a card: each change is sent, the days are read again, and Undo puts back what was there.
+    @Test func changesFromACardCanBeUndone() async throws {
+        transport.on("GET /api/companies/c1/calendar", json: Self.items)
+        transport.on("GET /api/companies/c1/tabled-issues", json: "[]")
+        transport.on("PATCH /api/issues/", json: "{}")
+        transport.on("POST /api/issues/", .init(status: 500, body: "{}"))
+        let model = CalendarModel(source: CalendarTests.FakeSource(access: .granted), session: session,
+                                  defaults: UserDefaults(suiteName: "calendar-change-\(UUID())")!, calendar: calendar, now: date("2026-12-18", 10))
+        model.refresh()
+        await model.loadGSAM()
+        let entry = try #require(model.entries.first { $0.kind == .task })
+        func patches() -> [String] { transport.sent.filter { $0.httpMethod == "PATCH" }.map { String(decoding: $0.httpBody ?? Data(), as: UTF8.self) } }
+        let item = try #require(entry.item), asked = transport.sent.count
+        try await model.change(entry, to: .due("2027-01-08"))
+        #expect(patches() == [#"{"dueDate":"2027-01-08"}"#] && transport.sent.count == asked + 3)
+        #expect(model.lastChange?.said.hasSuffix(": \(entry.title)") == true)
+        await model.undoChange()
+        #expect(patches().last == #"{"dueDate":"\#(item.date)"}"# && model.lastChange == nil)
+        try await model.change(entry, to: .status("done"))
+        await model.undoChange()
+        #expect(patches().suffix(2) == [#"{"status":"done"}"#, #"{"status":"\#(item.status)"}"#])
+        // Refused: nothing to undo.
+        await #expect(throws: (any Error).self) { try await model.change(entry, to: .bringBack) }
+        #expect(model.lastChange == nil)
     }
 
     @Test func agentToggleIsSavedOnlyWhenChanged() {

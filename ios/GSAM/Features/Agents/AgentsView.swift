@@ -96,7 +96,7 @@ struct AgentsView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .refreshable {
+        .gsRefreshable {
             session.client.agentsStore.clear()
             await model.load()
         }
@@ -129,13 +129,9 @@ struct AgentsView: View {
                 ForEach(rows) { row in
                     NavigationLink(value: row) {
                         AgentRowView(row: row, showsCompany: session.companies.count > 1)
-                            .alignmentGuide(.listRowSeparatorLeading) { _ in -16 }
                     }
                     .gsHidesDisclosure()
-                    .listRowSeparator(row.id == rows.last?.id ? .hidden : .visible, edges: .bottom)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparatorTint(GS.border)
-                    .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                    .wsCardRow()
                 }
                 if !rows.isEmpty {
                     Button { makesPicture = true } label: {
@@ -210,9 +206,9 @@ struct AgentRowView: View {
 
     private var nowLine: String {
         if let current = row.current {
-            return "\(current.task.identifier.map { "\($0) " } ?? "")\(current.task.title)"
+            return current.task.listTitle
         }
-        if row.isPaused { return "Paused. Takes no new work." }
+        if let standstill = row.standstill { return standstill }
         let open = row.tasks.count
         return open == 0 ? "No open tasks" : "\(open) open task\(open == 1 ? "" : "s"), none started"
     }

@@ -70,6 +70,8 @@ struct DemoMode {
 
     /// The chat screen opens the first conversation once Messages loads.
     nonisolated(unsafe) static var opensFirstChat = false
+    /// `-GSAMStuck YES`: Ridge stopped on a problem, until it is tried again or marked as sorted.
+    nonisolated(unsafe) static var stuck = UserDefaults.standard.bool(forKey: "GSAMStuck")
     /// Messages opens this agent's chat once it loads.
     nonisolated(unsafe) static var opensAgentChat: String?
     /// Messages opens New message, with people as well as agents.
@@ -204,7 +206,7 @@ struct DemoMode {
         Self.chatFind = DemoChatFind.term(screen)
         // The lead starts pinned on every demo launch.
         UserDefaults.standard.removeObject(forKey: ChatPins.leadUnpinnedKey)
-        Self.catchUpDemo = screen == .catchup || screen == .smartReplies || screen == .explain || screen == .inbox
+        Self.catchUpDemo = screen == .catchup || screen == .smartReplies || screen == .chatfind || screen == .explain || screen == .inbox
         Self.explainDemo = screen == .explain
         Self.opensReport = [.feedback, .report, .reportagent, .reportcustomer].contains(screen) ? screen : nil
         Self.opensDeskDeliverables = screen == .deskdeliverables
@@ -283,7 +285,7 @@ struct DemoMode {
         Self.opensLastTourCard = screen == .tourLast
         Self.showsCall = screen == .call
         Self.opensAgentProfile = [.agentProfile, .watch, .watchlive].contains(screen)
-        Self.profileDemo = [.agentProfile, .watch, .watchlive].contains(screen)
+        Self.profileDemo = [.agentProfile, .watch, .watchlive].contains(screen) || Self.stuck
         Self.opensWatch = screen == .watch || screen == .watchlive
         DemoWatch.acpx = screen == .watchlive
         Self.opensWeek = screen == .week
@@ -380,6 +382,7 @@ struct DemoAuthenticator: DeviceAuthenticator {
 
 struct DemoTransport: HTTPTransport {
     let screen: DemoMode.Screen
+    private static let firstAsked = Date.now
     /// Empty answers: the `empty` demo, and a new company's.
     private var blank: Bool { screen == .empty || DemoFirstRun.covers(screen) }
 
@@ -389,6 +392,12 @@ struct DemoTransport: HTTPTransport {
         // `-GSAMSlow 6`: a server that takes that many seconds, to see how screens open.
         let slow = UserDefaults.standard.integer(forKey: "GSAMSlow")
         if slow > 0 { try await Task.sleep(for: .seconds(slow)) }
+        // `-GSAMAway 12`: after that many seconds GSAM starts again, which takes it 40.
+        let away = UserDefaults.standard.double(forKey: "GSAMAway")
+        let first = Self.firstAsked // before the clock is read: `-GSAMAway 0.01` is away from the start
+        if away > 0, (away - 0.02 ..< away + 40).contains(-first.timeIntervalSinceNow) {
+            return (Data("<html>Bad Gateway</html>".utf8), HTTPURLResponse(url: request.url!, statusCode: 502, httpVersion: nil, headerFields: nil)!)
+        }
         // Every page as it is when GSAM cannot be reached; only the account and its company are known.
         if screen == .error, !path.hasSuffix("/cli-auth/me"), !path.hasSuffix("/api/companies") { throw URLError(.cannotConnectToHost) }
         // `-GSAMRefuse timeline`: a server from before that page, to see what a screen says. `-GSAMRefuseStatus 500`: one that fails.
@@ -506,7 +515,17 @@ struct DemoTransport: HTTPTransport {
         } else if screen == .outbox, path.hasSuffix("/comments"), request.httpMethod == "POST" {
             // Tailscale is off for sending: the waiting message stays waiting.
             throw URLError(.cannotConnectToHost)
-        } else if path.hasSuffix("/pause") || path.hasSuffix("/resume") {
+        } else if DemoMode.stuck, path.hasSuffix("/agents") {
+            body = Self.agents.replacingOccurrences(of: #""role":"engineer","status":"idle""#, with: #""role":"engineer","status":"error""#)
+        } else if path.hasSuffix("/wakeup") {
+            DemoMode.stuck = false
+            body = #"{"id":"r10","status":"queued"}"#
+        } else if path.hasSuffix("/heartbeat-runs/r7/events") {
+            body = "[]"
+        } else if path.hasSuffix("/heartbeat-runs/r7") {
+            body = #"{"id":"r7","status":"failed","runtimeMode":"native","createdAt":"\#(DemoExtra.ago(9_260))","startedAt":"\#(DemoExtra.ago(9_240))","finishedAt":"\#(DemoExtra.ago(9_000))","errorCode":"provider_quota","error":"You've hit your limit · resets 9pm (Europe/London)","contextSnapshot":{"issueId":"t1"}}"#
+        } else if path.hasSuffix("/pause") || path.hasSuffix("/resume") || path.hasSuffix("/clear-error") {
+            DemoMode.stuck = false
             let paused = path.hasSuffix("/pause")
             let id = path.split(separator: "/").dropLast().last.map(String.init) ?? ""
             let rows = (try? JSONSerialization.jsonObject(with: Data(Self.agents.utf8)) as? [[String: Any]]) ?? []
@@ -530,7 +549,8 @@ struct DemoTransport: HTTPTransport {
             // Echo a sent comment (a chat reply or a task's Nudge) back as posted.
             let sent = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: String]) ?? [:]
             let comment: [String: Any] = [
-                "id": sent["clientRequestId"] ?? UUID().uuidString, "issueId": path.split(separator: "/").dropLast().last.map(String.init) ?? "",
+                // Its own id, as GSAM gives it: the request's id is the app's.
+                "id": UUID().uuidString, "issueId": path.split(separator: "/").dropLast().last.map(String.init) ?? "",
                 "authorType": "user", "authorAgentId": NSNull(), "authorUserId": "u1",
                 "body": sent["body"] ?? "", "createdAt": Date().formatted(.iso8601),
             ]
@@ -597,12 +617,18 @@ struct DemoTransport: HTTPTransport {
         """
     }
 
+    /// `-GSAMLongAsk YES`: Mica asks in one long block, as agents often do.
+    private static func ask(_ short: String) -> String {
+        guard UserDefaults.standard.bool(forKey: "GSAMLongAsk") else { return short }
+        return "I tried both headers on the board this week. The emerald one is easier to read in daylight, and the logo stands out more. The charcoal one fits the new dark theme better. Four people looked at them on Tuesday. Two liked each one, so that did not settle it. Which header should I ship? The old header stays until you choose. If you are not sure, I can show emerald to half of the visitors for a week and compare. That takes one more day of work."
+    }
+
     /// Mica's open questions as an agent asks them (`ask_user_questions`), first in the deck.
     private static var triageDecisions: String {
         """
         {"count":1,"assignableAgents":[{"id":"ag2","name":"Mica"}],"cards":[
           {"id":"task:i10","kind":"question","task":{"kind":"issue","id":"i10","title":"Pick the new board header","identifier":"GRE-4101","status":"blocked","href":"/GRE/issues/GRE-4101"},
-           "title":"Pick the new board header","decision":"Mica has two questions before shipping the redesign.",
+           "title":"Pick the new board header","decision":"\(ask("Mica has two questions before shipping the redesign."))",
            "why":{"text":"The redesign waits on it.","waitingSince":"\(ago(86_400))"},
            "recommendation":{"by":{"id":"ag2","name":"Mica"},"text":"The emerald header. It reads better in daylight.","actionId":null},
            "questions":[],"reason":"Mica asked a question.","waiting":{"id":"ag2","name":"Mica"},"nextStep":"Mica builds the one you pick.","severity":"high","activityAt":"\(ago(600))",
@@ -618,7 +644,7 @@ struct DemoTransport: HTTPTransport {
 
     private static let questionSet = """
     [{"id":"int10","kind":"ask_user_questions","status":"pending","payload":{"questions":[
-      {"id":"q1","prompt":"Which header should Mica ship?","selectionMode":"single","required":true,"allowOther":false,
+      {"id":"q1","prompt":"\(ask("Which header should Mica ship?"))","selectionMode":"single","required":true,"allowOther":false,
        "options":[{"id":"emerald","label":"Emerald","description":"Mica's pick. Reads better in daylight."},{"id":"charcoal","label":"Charcoal"}]},
       {"id":"q2","prompt":"Anything Mica should change?","selectionMode":"single","options":[]}]}}]
     """
@@ -640,7 +666,7 @@ struct DemoTransport: HTTPTransport {
              {"id":"reassign","label":"Give to another agent","description":"Another agent takes it over.","recommended":false,"disabledReason":null,"type":"request","requests":[{"method":"PATCH","path":"/issues/i9","body":{}}],"href":null,"input":{"field":"assigneeAgentId","type":"agent","label":"Agent","required":true,"options":null}}
            ],"atDesk":null},
           {"id":"task:i10","kind":"question","task":{"kind":"issue","id":"i10","title":"Pick the new board header","identifier":"GRE-4101","status":"blocked","href":"/GRE/issues/GRE-4101"},
-           "title":"Pick the new board header","decision":"Choose which header Mica ships.",
+           "title":"Pick the new board header","decision":"\(ask("Choose which header Mica ships."))",
            "why":{"text":"The redesign waits on it.","waitingSince":"\(ago(86_400))"},
            "recommendation":{"by":{"id":"ag2","name":"Mica"},"text":"The emerald header. It reads better in daylight.","actionId":null},
            "questions":[{"prompt":"Which header?","options":[{"id":"o1","label":"Emerald","description":null,"recommended":true},{"id":"o2","label":"Charcoal","description":null,"recommended":false}]}],
@@ -660,9 +686,9 @@ struct DemoTransport: HTTPTransport {
 
     private static var tasks: String {
         """
-        [{"id":"t1","companyId":"c1","identifier":"GRE-4210","title":"Release v2026.12.2 to live","description":"Ship the December release after GRE-4101.\\n\\nChecks: **412 passed** on staging.","status":"in_review","priority":"high","assigneeAgentId":"ag1","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(1_800))","lastActivityAt":"\(ago(1_800))","isUnreadForMe":true},
+        [{"id":"t1","companyId":"c1","identifier":"GRE-4210","title":"Release v2026.12.2 to live","description":\(DemoTaskHub.about(inList: true)),"status":"in_review","priority":"high","assigneeAgentId":"ag1","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(1_800))","lastActivityAt":"\(ago(1_800))","isUnreadForMe":true},
          {"id":"t2","companyId":"c1","identifier":"GRE-4101","title":"Pick the new board header and build it in the design system","description":"Two options in the doc.","status":"in_progress","priority":"medium","assigneeAgentId":"ag2","assigneeUserId":null,"executionRunId":"run1","updatedAt":"\(ago(600))","lastActivityAt":"\(ago(300))","isUnreadForMe":false},
-         {"id":"t3","companyId":"c1","identifier":"GRE-4150","title":"Move the backups to the new disk","description":null,"status":"blocked","priority":"medium","assigneeAgentId":"ag3","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(86_400))","lastActivityAt":null,"isUnreadForMe":false},
+         {"id":"t3","companyId":"c1","identifier":"GRE-4150","title":"Move the backups to the new disk (GRE-4102 check)","description":null,"status":"blocked","priority":"medium","assigneeAgentId":"ag3","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(86_400))","lastActivityAt":null,"isUnreadForMe":false},
          {"id":"t4","companyId":"c1","identifier":"GRE-4222","title":"Book the venue for Innovation Day","description":null,"status":"todo","priority":"low","assigneeAgentId":null,"assigneeUserId":"u1","executionRunId":null,"updatedAt":"\(ago(172_800))","lastActivityAt":null,"isUnreadForMe":false},
          {"id":"t6","companyId":"c1","identifier":"GRE-4211","title":"Run the release checks on staging","description":null,"status":"in_progress","priority":"high","assigneeAgentId":"ag1","assigneeUserId":null,"executionRunId":"run4","updatedAt":"\(ago(900))","lastActivityAt":"\(ago(240))","isUnreadForMe":false,"parentId":"t1"},
          {"id":"t7","companyId":"c1","identifier":"GRE-4212","title":"Write the release notes","description":null,"status":"todo","priority":"medium","assigneeAgentId":"ag2","assigneeUserId":null,"executionRunId":null,"updatedAt":"\(ago(3_600))","lastActivityAt":null,"isUnreadForMe":false,"parentId":"t1"},
@@ -690,7 +716,7 @@ struct DemoTransport: HTTPTransport {
             task("b6", 4225, "Tidy last month's expense receipts", "in_progress", "low", agent: "ag3", ago: 10_800),
             task("b7", 4210, "Release v2026.12.2 to live", "in_review", "high", agent: "ag1", ago: 1_800),
             task("b8", 4199, "New pricing slide for the Northwind deck", "in_review", "medium", agent: "ag2", ago: 21_600),
-            task("b9", 4150, "Move the backups to the new disk", "blocked", "medium", agent: "ag3", ago: 86_400),
+            task("b9", 4150, "Move the backups to the new disk (GRE-4102 check)", "blocked", "medium", agent: "ag3", ago: 86_400),
             task("b10", 4190, "Send the November cost report", "done", "medium", agent: "ag1", ago: 3_600),
             task("b11", 4188, "Fix the login loop on the client portal", "done", "high", agent: "ag3", ago: 28_800),
             task("b12", 4176, "Write the onboarding guide for new agents", "done", "low", agent: "ag2", ago: 90_000),
@@ -763,7 +789,7 @@ struct DemoTransport: HTTPTransport {
            "waitingSince":"\(ago(172_800))","owner":{"type":"board","agentId":null,"userId":null},"tidyReason":null},
           {"issue":{"id":"b6","identifier":"GRE-4131","title":"Choose the photo for the January newsletter","status":"blocked"},
            "waitingSince":"\(ago(90_000))","owner":{"type":"board","agentId":null,"userId":null},"tidyReason":null},
-          {"issue":{"id":"b2","identifier":"GRE-4150","title":"Move the backups to the new disk","status":"blocked"},
+          {"issue":{"id":"b2","identifier":"GRE-4150","title":"Move the backups to the new disk (GRE-4102 check)","status":"blocked"},
            "waitingSince":"\(ago(86_400))","owner":{"type":"agent","agentId":"ag1","userId":null},"tidyReason":null},
           {"issue":{"id":"b7","identifier":"GRE-4117","title":"Send the November invoices","status":"blocked"},
            "waitingSince":"\(ago(50_000))","owner":{"type":"nobody","agentId":null,"userId":null},"tidyReason":"waiting_on_finished_work"},
