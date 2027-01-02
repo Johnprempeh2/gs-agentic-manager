@@ -96,7 +96,7 @@ struct GemLookTests {
 
     @Test func everyShapeTurns() async throws {
         let shapes = GemLook.Shape.allCases.map { GemLook(palette: "gs-lime", shape: $0, front: .plain) }
-        let styles = [GemLook.Style.metal, .marble, .agate, .glass, .candy, .galaxy].map { GemLook(palette: "gs-lime", style: $0, shape: .cloud, front: .plain) }
+        let styles = [GemLook.Style.metal, .marble, .agate, .glass, .candy, .galaxy, .lava].map { GemLook(palette: "gs-lime", style: $0, shape: .cloud, front: .plain) }
         let drawn = await Self.drawn(shapes + styles) { (GemArt.image($0, side: 512)?.cgImage.map(Self.middle), GemArt.makeTurned($0)) }
         for (look, (still, turned)) in zip(shapes + styles, drawn) {
             let still = try #require(still, "\(look)"), turned = try #require(turned, "\(look)")
@@ -156,11 +156,11 @@ struct GemLookTests {
             #expect(GemArt.image(GemLook(palette: "gs-lime", style: .metal, shape: shape), side: 96)?.size.width == 96, "\(shape)") // it has maps of its own
         }
         for style in GemLook.Style.allCases { #expect(GemArt.image(GemLook(palette: "deep-tide", style: style), side: 96) != nil, "\(style)") }
-        // Each style is its own stone; marble and opal are pale ones, and so is agate in the middle. A galaxy and obsidian are dark.
+        // Each style is its own stone; marble and opal are pale ones, and so is agate in the middle. A galaxy, obsidian and lava are dark.
         let middles = GemLook.Style.allCases.filter { ![.playful, .badge].contains($0) }.compactMap { style in
             GemArt.image(GemLook(palette: "gs-emerald", style: style, front: .plain), side: 512)?.cgImage.map { (style, Self.middle($0)) }
         }
-        #expect(middles.count == 9 && Set(middles.map(\.1)).count == 9, "\(middles)")
+        #expect(middles.count == 10 && Set(middles.map(\.1)).count == 10, "\(middles)")
         for (style, colour) in middles where [.marble, .opal, .agate].contains(style) { #expect(colour.prefix(3).allSatisfy { $0 > 110 }, "\(style) \(colour)") }
         for (style, colour) in middles where style.glows { #expect(colour.prefix(3).allSatisfy { $0 < 110 }, "\(colour)") }
         for face in GemLook.Face.allCases {
