@@ -13,7 +13,8 @@ const map = async (file: string) => inflateRawSync(await readFile(new URL(`../ge
 
 /** The stone in its colours with what it wears, made the picture's own size before the SVG places it: librsvg shrinks less smoothly. */
 async function stone({ appearance, size, scale, muted }: AgentAvatarRequest & { appearance: GemAgentAppearance }) {
-  let picture = sharp(colourGem(await map(`${appearance.gemCut}${isSolidStone(appearance) ? "-solid" : ""}.gem`), appearance, muted), { raw: SIDE });
+  const solid = await map(`${appearance.gemCut}-solid.gem`), cut = isSolidStone(appearance) ? null : await map(`${appearance.gemCut}.gem`);
+  let picture = sharp(colourGem(cut ?? solid, appearance, muted, solid), { raw: SIDE });
   const box = wearBox(appearance);
   if (box) {
     const { wear, shadow } = colourWear(await map(`wear-${agentGemWear(appearance)}.hat`), appearance, muted), px = (part: number) => Math.round((part / 100) * GEM_MAP_SIDE);

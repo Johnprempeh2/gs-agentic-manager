@@ -205,7 +205,7 @@ describe("gem avatars", () => {
     expect(Math.min(...opal!.slice(at, at + 3))).toBeGreaterThan(110);
     expect(new Set([lime, metal!, marble!, opal!].map(stone => stone.slice(at, at + 4).join())).size).toBe(4);
     // Agate has rings, and is pale where the face is. A galaxy is dark, with white stars.
-    const [agate, galaxy] = (["agate", "galaxy"] as const).map(style => colourGem(style === "agate" ? skin : map, gemAppearance("gs-lime", style)));
+    const [agate, galaxy] = (["agate", "galaxy"] as const).map(style => colourGem(skin, gemAppearance("gs-lime", style)));
     const row = Array.from({ length: 200 }, (_, x) => agate![(250 * GEM_MAP_SIDE + x) * 4]!), mean = row.reduce((sum, red) => sum + red, 0) / row.length;
     expect(row.filter((red, x) => x > 0 && (red - mean) * (row[x - 1]! - mean) < 0).length).toBeGreaterThan(5);
     const face = (250 * GEM_MAP_SIDE + 256) * 4;
@@ -228,7 +228,11 @@ describe("gem avatars", () => {
     const [candy, dark, bright] = [skin, shade, lamp].map(one => [...colourGem(one, gemAppearance("gs-lime", "candy")).slice(at, at + 4)]);
     expect([metal!, marble!, lime].map(stone => stone.slice(at, at + 4).join())).not.toContain(candy!.join());
     expect([candy![1]! > candy![2]! + 60, dark![1]! < candy![1]!, dark![1]! > 60, bright![2]! > candy![2]! + 60, candy![3]]).toEqual([true, true, true, true, 255]);
+    // A cut stone is lit by its outside too: darker where it turns away, white where an edge mirrors a lamp.
+    const [facing, away, caught] = [skin, shade, lamp].map(one => [...colourGem(map, gemAppearance("gs-lime"), false, one).slice(at, at + 4)]);
+    expect([away![1]! < facing![1]! - 30, away![1]! > 40, caught![2]! > facing![2]! + 40, facing![3]]).toEqual([true, true, true, 255]);
     expect(() => colourGem(map.subarray(4), gemAppearance("gs-lime"))).toThrow("map size");
+    expect(() => colourGem(map, gemAppearance("gs-lime"), false, skin.subarray(4))).toThrow("map size");
   });
   it("keeps the look when the colour changes and compares looks", () => {
     const gem = gemAppearance("gs-lime", "obsidian", "round");
