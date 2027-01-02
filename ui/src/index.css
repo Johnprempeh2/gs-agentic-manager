@@ -2966,6 +2966,15 @@ span.paperclip-mention-chip[data-mention-kind="external-object"] {
   pointer-events: none;
 }
 
+/* A questionnaire taller than the space above the keyboard scrolls inside the
+   dock, so every option stays reachable while typing. 11.5rem leaves room for the
+   app header and the composer's own header and padding (lib/ios-keyboard.ts). */
+[data-keyboard-open="true"] .tc-composer-dock-bottom .tc-takeover-body {
+  max-height: max(8rem, calc(var(--vv-height) - 11.5rem - var(--sz-safe-top)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 /* GS Studio composer: the same dock, phones only. Wider screens keep the bar
    in the page flow, where an offset would nudge the relative glass card. */
 @media (width < 48rem) {
