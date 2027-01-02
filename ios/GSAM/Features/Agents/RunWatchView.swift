@@ -40,6 +40,8 @@ struct RunWatchView: View {
         .defaultScrollAnchor(.bottom)
         // A short run sits under the header, not at the foot of the screen.
         .defaultScrollAnchor(.top, for: .alignment)
+        // An opened step grows downwards, from where it was tapped.
+        .defaultScrollAnchor(follow.following ? .bottom : .top, for: .sizeChanges)
         .gsScrollEdgeFade()
         .onScrollPhaseChange { _, phase in
             userScrolling = phase == .interacting || phase == .decelerating
@@ -119,7 +121,7 @@ struct RunWatchView: View {
                 .padding(.vertical, 40)
         case let .failed(message):
             GSEmptyState(title: "Could not load the run", symbol: "wifi.exclamationmark", message: message) {
-                Button("Try again") { Task { await model.retry() } }
+                TryAgainButton { await model.retry() }
                     .buttonStyle(GSPrimaryButtonStyle())
             }
             .frame(maxWidth: .infinity)
@@ -133,26 +135,32 @@ struct RunWatchView: View {
                     .padding(.vertical, 24)
             }
             ForEach(model.timeline.items) { item in
-                RunItemView(item: item)
+                RunItemView(item: item) { follow.openedStep() }
                     .gsTransition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
             }
             if let run = model.run {
                 if run.isLive {
-                    WorkingIndicator(text: run.statusMessage ?? run.toolName.map { "Using \($0)" } ?? "Working")
+                    WorkingIndicator(text: run.statusMessage ?? run.toolName.map { ToolWords($0).doing } ?? "Working")
                 } else {
-                    FinishedBanner(run: run.run)
+                    FinishedBanner(run: run.run, agent: row.agent)
+                    StepTallyCard(kinds: StepTally.of(model.timeline.items))
                 }
             }
         }
     }
 
     private var footer: some View {
-        HStack(spacing: 10) {
+        GSAdaptiveStack(spacing: 10) {
             NavigationLink(value: messages.conversation(for: row.agent, in: row.company)) {
-                Label("Message \(row.agent.name)", systemImage: "bubble.left.fill")
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .frame(maxWidth: .infinity)
+                // At the largest text the name does not fit; the page already shows whose it is.
+                ViewThatFits(in: .horizontal) {
+                    Label("Message \(row.agent.name)", systemImage: "bubble.left.fill")
+                    Label("Message", systemImage: "bubble.left.fill")
+                        .accessibilityLabel("Message \(row.agent.name)")
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity)
             }
             .buttonStyle(GSPrimaryButtonStyle())
             .accessibilityHint("Opens your chat with \(row.agent.name)")
@@ -199,13 +207,13 @@ private struct RunWatchHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 14) {
-                Avatar(name: row.agent.name, imagePath: row.agent.avatarPath, size: 60, live: run?.isLive ?? row.agent.isWorking)
+                Avatar(name: row.agent.name, imagePath: row.agent.picture(run?.run.status ?? row.agent.status), size: 60, live: run?.isLive ?? row.agent.isWorking)
                     .shadow(color: GS.primary.opacity(0.25), radius: 16, y: 6)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(row.agent.name)
                         .font(GS.font(.title2, .bold))
                         .foregroundStyle(GS.foreground)
-                    HStack(spacing: 8) {
+                    GSAdaptiveStack(spacing: 8) {
                         statusPill
                         if let started = run?.run.startedAt {
                             TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -269,7 +277,7 @@ private struct RunWatchHeader: View {
         return HStack(spacing: 5) {
             Circle().fill(tint).frame(width: 7, height: 7)
                 .shadow(color: tint, radius: live ? 4 : 0)
-            Text(text)
+            Text(text).lineLimit(1).minimumScaleFactor(0.7)
         }
         .font(GS.font(.caption, .bold))
         .foregroundStyle(live ? GS.live : GS.foreground)
@@ -284,11 +292,12 @@ private struct RunWatchHeader: View {
 
 private struct RunItemView: View {
     let item: RunItem
+    let opened: () -> Void
 
     var body: some View {
         switch item.kind {
         case let .text(text): AssistantTextRow(text: text)
-        case let .tool(tool): ToolRow(tool: tool)
+        case let .tool(tool): ToolRow(tool: tool, opened: opened)
         case let .error(message): ErrorRow(message: message)
         case let .status(text): StatusRow(text: text, at: item.at)
         case let .other(type, message): OtherRow(type: type, message: message)
@@ -330,12 +339,15 @@ private struct AssistantTextRow: View {
 
 private struct ToolRow: View {
     let tool: RunItem.Tool
+    let opened: () -> Void
     @State private var expanded = false
 
     var body: some View {
-        let summary = RunWatch.toolSummary(name: tool.name, input: tool.input)
+        let summary = RunWatch.toolSummary(name: tool.name, input: tool.input), words = ToolWords(tool.name)
+        let title = tool.failed ? "\(words.doing) failed" : tool.done ? words.did : words.doing
         VStack(alignment: .leading, spacing: 10) {
             Button {
+                if !expanded { opened() }
                 withAnimation(.smooth(duration: 0.25)) { expanded.toggle() }
             } label: {
                 HStack(spacing: 10) {
@@ -346,9 +358,10 @@ private struct ToolRow: View {
                         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill((tool.failed ? GS.destructive : GS.primary).opacity(0.12)))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(tool.name)
+                        Text(title)
                             .font(GS.font(.subheadline, .semibold))
                             .foregroundStyle(GS.foreground)
+                            .multilineTextAlignment(.leading)
                         if let summary {
                             Text(summary)
                                 .font(.system(.caption, design: .monospaced))
@@ -368,16 +381,13 @@ private struct ToolRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(tool.name)\(summary.map { ", \($0)" } ?? ""), \(tool.failed ? "failed" : tool.done ? "done" : "running")")
+            .accessibilityLabel("\(title)\(summary.map { ", \($0)" } ?? "")")
             .accessibilityHint(expanded ? "Hides the details" : "Shows the input and output")
             if expanded {
+                // For those who know the tools by their own names.
+                detail("Tool", tool.name)
                 if let input = tool.input { detail("Input", input.string ?? input.compactJSON) }
                 if let output = tool.output, !output.isEmpty { detail("Output", output) }
-                if tool.input == nil, tool.output?.isEmpty ?? true {
-                    Text("No details recorded.")
-                        .font(GS.font(.caption))
-                        .foregroundStyle(GS.mutedForeground)
-                }
             }
         }
         .padding(.horizontal, 12)
@@ -442,7 +452,6 @@ private struct StatusRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Rectangle().fill(GS.border).frame(height: 1)
             Text(text)
                 .font(GS.font(.caption, .semibold))
                 .foregroundStyle(GS.mutedForeground)
@@ -451,9 +460,13 @@ private struct StatusRow: View {
             Text(at, format: .dateTime.hour().minute())
                 .font(GS.font(.caption2))
                 .foregroundStyle(GS.mutedForeground.opacity(0.8))
-            Rectangle().fill(GS.border).frame(height: 1)
+                // Beside a long line it was squeezed to one digit a row.
+                .fixedSize()
         }
-        .padding(.vertical, 4)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(CardGround(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)))
+        .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
     }
 }
@@ -481,7 +494,9 @@ private struct OtherRow: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(CardGround(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)))
         .accessibilityElement(children: .combine)
     }
 }
@@ -507,38 +522,96 @@ private struct WorkingIndicator: View {
             .accessibilityHidden(true)
             Text(text)
                 .font(GS.font(.footnote, .medium))
-                .foregroundStyle(GS.mutedForeground)
-                .lineLimit(1)
+                .foregroundStyle(GS.foreground)
+                .lineLimit(2)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(CardGround(shape: RoundedRectangle(cornerRadius: 18, style: .continuous)))
         .accessibilityElement(children: .combine)
     }
 }
 
-/// "Finished · 4m 12s", with the outcome.
+/// "Finished · 4m 12s", with the outcome, and the agent's face to match.
+/// What a finished run adds up to. One step alone is on the page already.
+private struct StepTallyCard: View {
+    let kinds: [StepTally]
+    @State private var all = false
+    @ScaledMetric(relativeTo: .footnote) private var icon = 20
+    private static let first = 5
+
+    var body: some View {
+        let steps = kinds.reduce(0) { $0 + $1.times }
+        if steps > 1 {
+            // One more row takes no more room than a button for it.
+            let shown = all || kinds.count <= Self.first + 1 ? kinds : Array(kinds.prefix(Self.first))
+            VStack(alignment: .leading, spacing: 12) {
+                Text("What it did · \(steps) steps")
+                    .font(GS.font(.subheadline, .semibold))
+                    .foregroundStyle(GS.foreground)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(shown) { kind in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Image(systemName: kind.symbol)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(GS.primary)
+                            .frame(width: icon)
+                        GSAdaptiveStack(horizontal: .firstTextBaseline, spacing: 4) {
+                            Text(kind.did)
+                                .foregroundStyle(GS.foreground)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            HStack(spacing: 10) {
+                                if kind.failed > 0 { Text("\(kind.failed) failed").foregroundStyle(GS.destructive) }
+                                if kind.times > 1 { Text("\(kind.times)×").foregroundStyle(GS.mutedForeground) }
+                            }
+                        }
+                    }
+                    .font(GS.font(.footnote, .medium))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(kind.did), \(kind.times == 1 ? "once" : "\(kind.times) times")\(kind.failed > 0 ? ", \(kind.failed) failed" : "")")
+                }
+                if shown.count < kinds.count {
+                    Button("Show \(kinds.count - shown.count) more") { withAnimation(.smooth) { all = true } }
+                        .font(GS.font(.footnote, .semibold))
+                        .foregroundStyle(GS.primary)
+                        .buttonStyle(.plain)
+                }
+            }
+            .padding(14)
+            .background(CardGround(shape: RoundedRectangle(cornerRadius: 18, style: .continuous)))
+        }
+    }
+}
+
 private struct FinishedBanner: View {
     let run: AgentRun
+    let agent: Agent
+    @Environment(\.dynamicTypeSize.isAccessibilitySize) private var large
 
     var body: some View {
         let good = run.status == "succeeded"
         let tint = good ? GS.primary : GS.destructive
         HStack(spacing: 12) {
-            Image(systemName: run.outcomeSymbol)
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(good ? GS.primaryForeground : .white)
-                .frame(width: 34, height: 34)
-                .background(Circle().fill(tint))
+            // The page follows the log down, so the face at the top is out of sight by now.
+            Avatar(name: agent.name, imagePath: agent.picture(run.status), size: 48)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: run.outcomeSymbol)
+                        .font(.system(size: 9, weight: .heavy))
+                        .foregroundStyle(good ? GS.primaryForeground : .white)
+                        .frame(width: 20, height: 20)
+                        .background(Circle().fill(tint))
+                }
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(GS.font(.headline, .bold))
                     .foregroundStyle(GS.foreground)
-                if let error = run.error, !good {
-                    Text(error)
+                // Plain words where there are any, as on the agent's page.
+                if let why = run.reason ?? run.error, !good {
+                    Text(why)
                         .font(GS.font(.footnote))
                         .foregroundStyle(GS.mutedForeground)
-                        .lineLimit(3)
+                        .lineLimit(large ? nil : 3)
                 }
             }
             Spacer(minLength: 0)

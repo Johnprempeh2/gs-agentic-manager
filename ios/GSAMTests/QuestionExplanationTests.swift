@@ -42,6 +42,40 @@ import Testing
         #expect(QuestionExplanation.points("The plan we agreed last week with the client: ship it.").first?.label == nil)
     }
 
+    /// Markdown is laid out, not printed (APP-76): code and long ids wait under Technical details.
+    /// What a task's own page explains and lays out.
+    @Test func aTaskIsExplainedFromItsOwnWords() {
+        let table = "## Photos\n\n| Folder | Size |\n|---|---|\n| Events | **40 GB** |\n\n```\nmake tidy\n```\n\nDone when:\n- It is under 10 GB."
+        #expect(ExplainDecision.input(task: "Keep **fewer** photos", text: table) == "Task: Keep fewer photos\nDetails: Photos Folder | Size Events | 40 GB Done when: It is under 10 GB.")
+        #expect(ExplainDecision.Subject.task(table).labels.last == "Done when:")
+        #expect(ExplainDecision.Subject.task("This task closes by itself when the number is back.").labels.count == 3)
+        // The model makes up an end, so a task that names none shows none.
+        let made = DecisionExplanation(asked: "This task is about old photos.", ifYes: "It matters because the folder is slow.", watchOut: "Someone notices.")
+        let lines = ExplainDecision.lines(made, of: .task("The folder is full of photos. Please sort them."))
+        #expect(lines.map(\.label) == ["What it is about:", "Why it matters:"])
+        #expect(lines.map(\.text) == ["Old photos.", "The folder is slow."])
+        #expect(ExplainDecision.lines(DecisionExplanation(asked: "Old photos.", ifYes: "Not said."), of: .task("x")).count == 1)
+    }
+
+    @Test func aPageOfMarkdownKeepsItsCodeApart() throws {
+        let id = "agent:00000000-1111-2222-3333-444444444444:instructions"
+        let page = try #require(QuestionExplanation.page("## Change\n\n**Target:** `\(id)` (the rules), part 2.\n\n```diff\n--- a\n+++ b\n```\n\n- One line\n- No cost"))
+        #expect(page.reading == [.heading(level: 2, text: "Change"), .paragraph("**Target:** the rules, part 2."),
+                                 .list([.init(level: 0, number: nil, text: "One line"), .init(level: 0, number: nil, text: "No cost")])])
+        #expect(page.technical == [.code(language: "diff", text: "--- a\n+++ b"), .paragraph("the rules: `\(id)`")])
+        #expect(page.gist == "**Target:** the rules, part 2.")
+        #expect(QuestionExplanation.page("Two reasons:\n- Quicker\n- Cheaper")?.technical.isEmpty == true)
+        // These still read as points.
+        for text in [nil, "", Self.ticket, "First paragraph.\n\nSecond **one**.", "1. One\n2. Two"] { #expect(QuestionExplanation.page(text) == nil) }
+        #expect(QuestionExplanation.points("1. **Cost:** low. 2. **Recommendation**: yes") == [
+            ExplanationPoint(label: "Cost", text: "Low."), ExplanationPoint(label: "Recommendation", text: "Yes"),
+        ])
+        // Explain reads the words, not the code, and keeps to the model's room.
+        #expect(ExplainDecision.input(ask: "Add the **rule**?", why: "## Change\n\nOne line.\n\n```diff\n+ x\n```\n\nNo cost.") == "Asked: Add the rule?\nWhy: Change One line. No cost.")
+        #expect(ExplainDecision.input(ask: "Add it?", why: "One two three four", wordCap: 6) == "Asked: Add it?\nWhy: One two…")
+        #expect(String(RichText.words("**Ship** `one`, see [the plan](https://example.com)").characters) == "Ship one, see the plan")
+    }
+
     @Test func emptyInputHasNoPoints() {
         #expect(QuestionExplanation.points(nil).isEmpty)
         #expect(QuestionExplanation.points("  \n ").isEmpty)

@@ -12,6 +12,8 @@ struct AgentRow: Equatable, Hashable, Identifiable, Sendable {
     var id: String { agent.id }
     var current: TaskRow? { tasks.first { $0.task.status == "in_progress" } ?? tasks.first { $0.isWorking } }
     var isPaused: Bool { agent.status == "paused" }
+    /// Why it is not taking work, when it is not.
+    var standstill: String? { isPaused ? "Paused. Takes no new work." : agent.status == "error" ? "Stopped on a problem." : nil }
 
     /// Spend this month as a share of budget, when there is a budget.
     var budgetShare: Double? {
@@ -60,6 +62,12 @@ final class AgentsModel: FreshLoading {
     var workingCount: Int {
         guard case let .loaded(rows) = state else { return 0 }
         return rows.filter { $0.agent.isWorking }.count
+    }
+
+    /// Agents that stopped on a problem.
+    var stuck: [AgentRow] {
+        guard case let .loaded(rows) = state else { return [] }
+        return rows.filter { $0.agent.status == "error" }
     }
 
     /// Nil when the team is not loaded.
@@ -135,12 +143,7 @@ final class AgentsModel: FreshLoading {
             let updated = paused
                 ? try await session.client.pauseAgent(id: row.id)
                 : try await session.client.resumeAgent(id: row.id)
-            if case var .loaded(rows) = state, let index = rows.firstIndex(where: { $0.id == row.id }) {
-                var agent = updated
-                if agent.avatarUrl == nil { agent.avatarUrl = row.agent.avatarUrl }
-                rows[index].agent = agent
-                state = .loaded(Self.ordered(rows))
-            }
+            put(updated, for: row)
             return true
         } catch GSAMError.signedOut {
             onSessionEnded()
@@ -149,6 +152,25 @@ final class AgentsModel: FreshLoading {
             actionError = "\(row.agent.name) was not \(paused ? "paused" : "resumed"). \(error.localizedDescription)"
             return false
         }
+    }
+
+    private func put(_ updated: Agent, for row: AgentRow) {
+        guard case var .loaded(rows) = state, let index = rows.firstIndex(where: { $0.id == row.id }) else { return }
+        var agent = updated
+        if agent.avatarUrl == nil { agent.avatarUrl = row.agent.avatarUrl }
+        rows[index].agent = agent
+        state = .loaded(Self.ordered(rows))
+    }
+
+    /// Someone dealt with what stopped it: back to idle, and nothing starts.
+    func clearError(_ row: AgentRow) async throws {
+        do {
+            put(try await session.client.clearAgentError(id: row.id), for: row)
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+            throw GSAMError.signedOut
+        }
+        NotificationRouter.shared.teamChanged += 1
     }
 
     /// Makes an agent the lead; Home's own lists follow, also when this page has another copy of them.
@@ -197,7 +219,7 @@ extension Agent {
         case "running": "Working"
         case "idle", "active": "Idle"
         case "paused": "Paused"
-        case "error": "Error"
+        case "error": "Needs help"
         case "pending_approval": "Waiting for approval"
         default: (status ?? "Unknown").replacingOccurrences(of: "_", with: " ").capitalized
         }

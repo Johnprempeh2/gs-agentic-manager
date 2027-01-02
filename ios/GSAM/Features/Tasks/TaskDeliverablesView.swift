@@ -47,7 +47,7 @@ struct TaskDeliverablesSection: View {
                     Label(problem, systemImage: "exclamationmark.triangle.fill")
                         .font(GS.font(.footnote, .medium))
                         .foregroundStyle(GS.destructive)
-                    Button("Try again") { Task { await model.load() } }
+                    TryAgainButton { await model.load() }
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.primary)
                         .buttonStyle(.gsTap)
@@ -259,9 +259,13 @@ struct TaskDocumentSheet: View {
     let document: TaskDocument
     let issueId: String
     let client: GSAMClient
+    /// The version to show; the newest when nil.
+    var revisionId: String? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var body_: String?
     @State private var failure: String?
+    /// The server answered, but no longer has the version asked for.
+    @State private var isMissing = false
 
     var body: some View {
         NavigationStack {
@@ -274,8 +278,15 @@ struct TaskDocumentSheet: View {
                             RichTextView(blocks: RichText.blocks(text))
                                 .textSelection(.enabled)
                         }
+                    } else if isMissing {
+                        GSEmptyState(title: "The exact change is missing", symbol: "doc.questionmark",
+                                     message: "GSAM no longer has the version this question is about. Before you say yes, ask the agent to send the question again.")
+                            .frame(maxWidth: .infinity)
                     } else if let failure {
-                        GSEmptyState(title: "Could not load it", symbol: "wifi.exclamationmark", message: failure)
+                        GSEmptyState(title: "Could not load it", symbol: "wifi.exclamationmark", message: failure) {
+                            TryAgainButton(load).buttonStyle(.bordered).tint(GS.primary)
+                        }
+                        .frame(maxWidth: .infinity)
                     } else {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
                     }
@@ -291,14 +302,21 @@ struct TaskDocumentSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
-            .task {
-                guard document.body == nil else { return }
-                do {
-                    body_ = try await client.taskDocument(issueId: issueId, key: document.key).body ?? ""
-                } catch {
-                    failure = error.localizedDescription
-                }
+            .task { await load() }
+        }
+    }
+
+    private func load() async {
+        guard document.body == nil else { return }
+        do {
+            if let revisionId {
+                body_ = try await client.taskDocumentText(issueId: issueId, key: document.key, revisionId: revisionId)
+                isMissing = body_ == nil
+            } else {
+                body_ = try await client.taskDocument(issueId: issueId, key: document.key).body ?? ""
             }
+        } catch {
+            failure = error.localizedDescription
         }
     }
 }
