@@ -19,7 +19,7 @@ struct SearchView: View {
     @State private var path = NavigationPath()
     @State private var link: AppLink?
     @State private var showsTeamLive = false
-    @State private var showsNewSession = false
+    @State private var creating: SearchHit.Create?
     @State private var intelligence: IntelligenceModel
     /// What everybody may open, until the server says who this is.
     @State private var settings = SettingsCatalog.visible(access: .none, companyId: nil)
@@ -96,11 +96,17 @@ struct SearchView: View {
             .appLink($link, session: session, onSessionEnded: onSessionEnded, push: true)
         }
         .environment(\.gsamClient, session.client)
-        .sheet(isPresented: $showsNewSession) {
-            NewSessionSheet(session: session, preferredProjectId: PickUpModel.pickUp(sessions).first?.project.id,
-                            onSessionEnded: onSessionEnded) { link in
-                showsNewSession = false
-                open(.session(link))
+        .sheet(item: $creating) { kind in
+            switch kind {
+            case .session:
+                NewSessionSheet(session: session, preferredProjectId: PickUpModel.pickUp(sessions).first?.project.id,
+                                onSessionEnded: onSessionEnded) { link in
+                    creating = nil
+                    open(.session(link))
+                }
+            case .project: NewProjectSheet(session: session) { show(.project(prefix: $0.company.issuePrefix, id: $0.item.id)) }
+            case .goal: NewGoalSheet(session: session) { show(.goal(prefix: $0.company.issuePrefix, id: $0.item.id)) }
+            case .client: NewClientSheet(session: session) { show(.client(prefix: $0.company.issuePrefix, id: $0.item.id)) }
             }
         }
         .fullScreenCover(isPresented: $showsTeamLive) {
@@ -154,7 +160,7 @@ struct SearchView: View {
                     ProgressView().controlSize(.small).accessibilityLabel("Searching")
                 }
                 if !query.isEmpty {
-                    Button { query = "" } label: {
+                    Button { query = ""; focused = true } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(GS.mutedForeground)
                     }
                     .buttonStyle(.plain)
@@ -249,7 +255,7 @@ struct SearchView: View {
                 showsTeamLive = true
             }
             jump("New session", symbol: "bubble.left.and.text.bubble.right", detail: "A goal, worked on with your lead") {
-                showsNewSession = true
+                creating = .session
             }
             jump("Tasks", symbol: "checkmark.circle", detail: "Yours, and updates on them") { open(.deepLink(.tasks)) }
             jump("New task", symbol: "plus.circle", detail: "Hand work to an agent") { open(.deepLink(.newTask)) }
@@ -366,6 +372,12 @@ struct SearchView: View {
         recents = store.items
     }
 
+    /// Something just made: its sheet closes and its page opens.
+    private func show(_ made: AppLink) {
+        creating = nil
+        link = made
+    }
+
     private func open(_ target: SearchHit.Target) {
         if !trimmed.isEmpty { remember() }
         focused = false
@@ -373,6 +385,8 @@ struct SearchView: View {
         case let .screen(link): self.link = link
         case let .chat(conversation): path.append(conversation)
         case let .intelligence(find): path.append(find)
+        case let .create(kind): creating = kind
+        case .teamView: showsTeamLive = true
         case let .session(link):
             // Sessions live in Projects: Search closes and Home opens it there.
             dismiss()

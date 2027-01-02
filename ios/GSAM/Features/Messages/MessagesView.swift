@@ -434,6 +434,7 @@ struct SearchField: View {
             if !text.isEmpty {
                 Button {
                     text = ""
+                    focused.wrappedValue = true
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(GS.mutedForeground)
