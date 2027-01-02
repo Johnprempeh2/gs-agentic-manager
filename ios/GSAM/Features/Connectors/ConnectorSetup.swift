@@ -52,7 +52,7 @@ extension ConnectorCatalog.App {
         switch method.auth {
         case "oauth":
             if method.oauthStrategy != nil {
-                return .unavailable("This sign-in runs through GSAM's cloud service, which asks for your website login partway. The app only opens sign-in pages that come straight back to your own server. Choose another way to connect \(name).")
+                return .unavailable("The app cannot finish this sign-in. It goes through GSAM's website, not straight back to your own server. Choose another way to connect \(name).")
             }
             return method.needsOwnApp ? .ownApp : .signIn
         case "api_key":

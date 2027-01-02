@@ -213,7 +213,7 @@ struct DemoMode {
         Self.chatFind = DemoChatFind.term(screen)
         // The lead starts pinned on every demo launch.
         UserDefaults.standard.removeObject(forKey: ChatPins.leadUnpinnedKey)
-        Self.catchUpDemo = screen == .catchup || screen == .smartReplies || screen == .explain || screen == .inbox
+        Self.catchUpDemo = screen == .catchup || screen == .smartReplies || screen == .chatfind || screen == .explain || screen == .inbox
         Self.explainDemo = screen == .explain
         Self.opensReport = [.feedback, .report, .reportagent, .reportcustomer].contains(screen) ? screen : nil
         Self.opensDeskDeliverables = screen == .deskdeliverables

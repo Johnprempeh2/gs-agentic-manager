@@ -98,4 +98,23 @@ import Testing
         flagged[2].recommended = true
         #expect(QuestionExplanation.recommendedOptionId(Self.question(help: Self.ticket, options: flagged)) == "later")
     }
+
+    /// A long message: one sentence from the phone, then the question in its own words.
+    @Test func aMessageKeepsItsOwnQuestion() {
+        func ask(_ text: String) -> String? { ExplainDecision.question(in: text) }
+        #expect(ask("The form fails.\n\n## Why did it fail?\n\nI suggest option 1. Which one do you want?") == "I suggest option 1. Which one do you want?")
+        #expect(ask("All done. Can you ask Priya whether I may change **it** this week? I will wait.") == "Can you ask Priya whether I may change it this week?")
+        #expect(ask("Please send me the photos before Friday at noon.") == "Please send me the photos before Friday at noon.")
+        #expect(ask("So what happened? It ran. It passed. It went out. Nobody noticed.") == nil)
+        #expect(ask("| Ready? |\n\n```\nok?\n```\n\nAll is well.") == nil)
+        #expect(ask("") == nil)
+
+        let short = DecisionExplanation(asked: "The booking form fails.")
+        let lines = ExplainDecision.lines(short, of: .message("It fails. Should we ship the fix before Monday morning?", from: "Everest"))
+        #expect(lines.map(\.label) == ["In short:", "Everest asks:"])
+        #expect(lines.last?.text == "\u{201C}Should we ship the fix before Monday morning?\u{201D}")
+        #expect(ExplainDecision.lines(short, of: .message("It fails.", from: nil)).count == 1)
+        #expect(ExplainDecision.lines(nil, of: .message("Is it on?", from: nil)).isEmpty)
+        #expect(ExplainDecision.input(message: "**Done.**\n```\nx\n```\nAll four.", wordCap: 3) == "Message: Done. All\u{2026}")
+    }
 }

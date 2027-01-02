@@ -246,7 +246,7 @@ struct ChatView: View {
                     }
                 }
                 ForEach(Array(model.messages.enumerated()), id: \.element.id) { index, message in
-                    row(index, message)
+                    row(index, message, proxy)
                 }
                 decisionCards(after: model.messages.last?.createdAt ?? .distantPast, before: .distantFuture)
                 // What the server says about the reply replaces the bare dots; with nothing to say, the dots stay.
@@ -338,7 +338,7 @@ struct ChatView: View {
 
     /// One message with its day pill above and its cards under it.
     @ViewBuilder
-    private func row(_ index: Int, _ message: ChatModel.Message) -> some View {
+    private func row(_ index: Int, _ message: ChatModel.Message, _ proxy: ScrollViewProxy) -> some View {
         let previous = index > 0 ? model.messages[index - 1] : nil
         let next = index + 1 < model.messages.count ? model.messages[index + 1] : nil
         decisionCards(after: previous?.createdAt ?? .distantPast, before: message.createdAt)
@@ -372,6 +372,8 @@ struct ChatView: View {
             onRetry: { Task { await model.retry(message) } },
             onSendNow: { Task { await model.sendNow() } },
             onDelete: { model.deleteQueued(message) },
+            // No anchor: only as far as it takes.
+            onExplain: { id in withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(id) } },
             companyId: model.conversation.company.id,
             menu: message.status == .sent ? social.map { AnyView(ChatSocialMenu(social: $0, messageId: message.id)) } : nil
         )
@@ -781,6 +783,8 @@ struct MessageBubble: View {
     let onRetry: () -> Void
     var onSendNow: () -> Void = {}
     var onDelete: () -> Void = {}
+    /// Scrolls to "In short", by its id.
+    var onExplain: (String) -> Void = { _ in }
     /// The chat's company, for reading a voice note's words aloud.
     var companyId: String? = nil
     /// More for the long-press menu (reactions and pin).
@@ -788,12 +792,15 @@ struct MessageBubble: View {
     /// Plays the voice note, when there is one; here so a failure shows under the bubble.
     @State var voice = VoiceNotePlayer()
     @Environment(\.gsamClient) private var client
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var pulses = false
     /// Apple's own sheet, with the person's own Translate settings.
     @State private var translating = false
     /// A reply's full height, so a long one folds (ChatLayout.folds).
     @State private var fullHeight: CGFloat = 0
     @State private var expanded = false
+    /// "In short" is open under the bubble.
+    @State private var explaining = false
     /// One line of a reply at the reading size; grows with Dynamic Type.
     @ScaledMetric(relativeTo: .body) private var lineHeight: CGFloat = 24
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -835,7 +842,18 @@ struct MessageBubble: View {
                 label
             }
             .accessibilityAction(named: "Copy") { copy() }
-            .accessibilityActions { if !message.body.isEmpty { Button("Translate") { translating = true } } }
+            .accessibilityActions {
+                if !message.body.isEmpty { Button("Translate") { translating = true } }
+                if canExplain { Button("In short") { explaining = true } }
+            }
+            if explaining {
+                DecisionExplainBox(subject: .message(message.body, from: message.author),
+                                   input: { ExplainDecision.input(message: message.body, wordCap: $0) },
+                                   onClose: { explaining = false },
+                                   onShown: { Task { try? await Task.sleep(for: .milliseconds(100)); onExplain("\(message.id)#short") } })
+                    .frame(maxWidth: maxWidth, alignment: .leading)
+                    .id("\(message.id)#short")
+            }
             if message.status.isInOutbox {
                 OutboxStatusLabel(status: message.status, onDelete: onDelete)
             } else if let steerNote, !message.status.isFailed {
@@ -893,6 +911,11 @@ struct MessageBubble: View {
         .accessibilityLabel("Couldn't play the voice note")
         .accessibilityHint("Tries again")
         .accessibilityAddTraits(.isButton)
+    }
+
+    /// A long reply can be put in one sentence, on the phone.
+    private var canExplain: Bool {
+        !message.fromMe && message.voiceNote == nil && message.body.count >= 400 && !explaining && CatchUp.summariser != nil
     }
 
     /// The time (and "Seen") inside the bubble, as in WhatsApp; none while
@@ -963,6 +986,7 @@ struct MessageBubble: View {
                 Button("Copy", systemImage: "doc.on.doc", action: copy)
                 ShareLink(item: message.body) { Label("Share", systemImage: "square.and.arrow.up") }
                 if !message.body.isEmpty { Button("Translate", systemImage: "translate") { translating = true } }
+                if canExplain { Button("In short", systemImage: "sparkles") { explaining = true } }
             }
         }
         .translationPresentation(isPresented: $translating, text: translating ? String(Self.render(message.body, issuePrefixes: []).characters) : "")
@@ -994,23 +1018,30 @@ struct MessageBubble: View {
         }
     }
 
-    /// "Read more" (or "Show less") with the time, under a long reply.
+    /// "Read more" (or "Show less"), "In short" and the time, under a long reply.
     /// VoiceOver already reads the whole reply, so the link is for the eye.
     private func foldRow(time footer: String?, timeSpoken: Bool) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Button(expanded ? "Show less" : "Read more") {
-                withAnimation(reduceMotion ? nil : .snappy) { expanded.toggle() }
+        GSAdaptiveStack(horizontal: .firstTextBaseline, spacing: 12) {
+            Group {
+                Button(expanded ? "Show less" : "Read more") {
+                    withAnimation(reduceMotion ? nil : .snappy) { expanded.toggle() }
+                }
+                if canExplain {
+                    Button("In short", systemImage: "sparkles") { explaining = true }
+                }
             }
             .font(GS.font(.subheadline, .semibold))
             .foregroundStyle(GS.primary)
             .buttonStyle(.plain)
+            .lineLimit(1)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
-            .padding(.vertical, -10)
+            .padding(.vertical, typeSize.isAccessibilitySize ? 0 : -10)
             .accessibilityHidden(true)
             Spacer(minLength: 0)
             if let footer { time(footer).accessibilityHidden(!timeSpoken) }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, 12)
         .padding(.trailing, 10)
         .padding(.top, 4)

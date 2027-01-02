@@ -64,6 +64,16 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 279...279, date: "2027-01-02", headline: "Long messages, in short",
+              changes: [
+                  "A long reply from an agent has a new button, In short. It gives you the message in one plain sentence.",
+                  "When the agent asks you something, its question stands below that, in its own words.",
+                  "It is written on your device. Nothing is sent anywhere for it.",
+                  "In short is also in the menu when you touch and hold a long message.",
+                  "Settings pages are easier to read: the hardest sentences are now short and plain.",
+                  "With very large text, Find in chat no longer pushes the chat off the screen.",
+              ],
+              tags: [.chat, .settings], tryIt: .messages),
         Build(builds: 278...278, date: "2027-01-02", headline: "See the exact change before you say yes",
               changes: [
                   "When an agent asks to change something and links to the exact change, the question has a button that opens it, above the answers.",
