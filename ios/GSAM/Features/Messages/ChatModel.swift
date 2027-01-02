@@ -39,7 +39,7 @@ final class ChatModel {
         var steer: ChatSteer.Note? = nil
     }
 
-    private(set) var conversation: Conversation
+    var conversation: Conversation
 
     /// Someone joined or the reader muted it. A person who left keeps their name on old messages.
     func membersChanged(_ chat: TeamChatSummary) {

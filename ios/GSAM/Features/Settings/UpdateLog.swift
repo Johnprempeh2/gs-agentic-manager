@@ -64,6 +64,14 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 271...271, date: "2027-01-02", headline: "Pause any task until a day",
+              changes: [
+                  "A task's page has a Pause button: until tomorrow, for a week, until another day, or until you bring it back. No agent works on it until then. Before, only a decision could be put off.",
+                  "On Tasks, swipe right to put a task off until tomorrow morning, with Undo. Press and hold a task, or select several, for a week or until you bring it back.",
+                  "A paused task has Change the day next to Bring back.",
+                  "Not now on a decision can wait until any day too.",
+              ],
+              tags: [.tasks, .decisions], tryIt: .tasks),
         Build(builds: 270...270, date: "2027-01-02", headline: "Compare two names on a ranking",
               changes: [
                   "Open a name in Intelligence, Rankings, and tap Compare with another. Both scores show on one chart, with how far apart they are now and how far apart they were.",

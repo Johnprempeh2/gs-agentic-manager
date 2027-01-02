@@ -58,6 +58,9 @@ struct TaskPickBar: View {
                     ForEach(TaskItem.statusOrder, id: \.self) { status in
                         Button(TaskItem.statusLabel(status), systemImage: TaskItem.statusSymbol(status)) { change(.status(status)) }
                     }
+                    Menu("Pause", systemImage: "pause.circle") {
+                        ForEach(PutOff.allCases) { choice in Button(choice.title) { change(.pause(until: choice.day())) } }
+                    }
                 }
                 menu("Assign", symbol: "person.crop.circle") {
                     Button("Me") { change(.assignee(agent: nil, userId: model.session.account.userId)) }

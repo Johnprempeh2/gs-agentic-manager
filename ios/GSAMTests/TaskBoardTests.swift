@@ -109,6 +109,41 @@ import Testing
         #expect(model.row(id: "1")?.task.status == "todo")
     }
 
+    @Test func pausingTakesATaskOffTheListAndUndoBringsItBack() async throws {
+        transport.on("GET /api/companies/c1/agents", json: TasksTests.agents)
+        transport.on("GET /api/companies/c1/issues", json: "[" + Self.task("1", status: "in_review", at: "2026-12-15T10:00:00.000Z") + "]")
+        transport.on("POST /api/issues/1/table", .init(status: 422, body: #"{"error":"returnAt must be in the future"}"#), .init(body: Self.task("1", status: "backlog", at: "2026-12-15T10:00:00.000Z")))
+        transport.on("PATCH /api/issues/1", json: "{}")
+        let model = TasksModel(session: session, defaults: defaults)
+        await model.load()
+        let row = try #require(model.row(id: "1"))
+
+        #expect(await !model.change(.pause(until: .now), for: [row]))
+        #expect(model.row(id: "1")?.task.status == "in_review")
+        #expect(model.actionError?.hasPrefix("The task was not paused.") == true)
+
+        #expect(await model.change(.pause(until: nil), for: [row]))
+        #expect(model.row(id: "1") == nil)
+        #expect(model.lastMove?.change.label == "Paused")
+
+        await model.undoMove()
+        #expect(model.row(id: "1")?.task.status == "in_review")
+        // The same from the task's own page.
+        var paused = row
+        paused.task.status = "backlog"
+        model.replace(paused)
+        #expect(model.row(id: "1") == nil)
+        model.replace(row)
+        #expect(model.row(id: "1")?.task.status == "in_review")
+        // What is finished or paused already stays as it is.
+        for status in ["done", "cancelled", "backlog"] {
+            var other = row
+            other.task.status = status
+            #expect(await !model.change(.pause(until: nil), for: [other]))
+        }
+        #expect(transport.sent.filter { $0.url?.path().hasSuffix("/table") == true }.count == 2)
+    }
+
     @Test func aFailedMoveSnapsTheCardBack() async throws {
         let model = try await boardModel()
         transport.on("PATCH /api/issues/1", json: #"{"error":"Not allowed"}"#, status: 403)

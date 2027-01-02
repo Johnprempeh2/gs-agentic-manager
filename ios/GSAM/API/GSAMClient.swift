@@ -371,6 +371,11 @@ struct GSAMClient: Sendable {
 
     // MARK: Writes
 
+    /// Pauses a task: no agent works on it until the day given, or until a person brings it back.
+    func putOff(taskId: String, until day: Date?) async throws -> TaskItem {
+        try await send("POST", "/api/issues/\(taskId)/table", body: day.map { ["returnAt": $0.formatted(.iso8601)] } ?? [:])
+    }
+
     /// Puts a paused task back where it was, and wakes its agent.
     func bringBack(taskId: String) async throws -> TaskItem {
         try await send("POST", "/api/issues/\(taskId)/bring-back")
