@@ -482,6 +482,9 @@ struct WAgent: Decodable, Sendable {
     /// The gem at widget size, as the app asks for it.
     var avatarPath: String? {
         guard let avatarUrl, var parts = URLComponents(string: avatarUrl) else { return nil }
+        // As in the app: a paused agent's gem sleeps, a stuck one looks worried, a busy one concentrates. The server draws these.
+        let poses = ["paused": "sleepy", "error": "confused", "running": "working"]
+        if let pose = poses[status ?? ""] { parts.path = parts.path.replacing(".rest.png", with: ".\(pose).png") }
         parts.queryItems = [URLQueryItem(name: "size", value: "96"), URLQueryItem(name: "scale", value: "2")]
         return parts.string
     }
@@ -537,9 +540,10 @@ struct WTask: Decodable, Sendable {
 }
 
 extension WAgent {
-    /// "Working on …", "Working", "Paused" or "Idle".
+    /// "Working on …", "Working", "Paused", "Needs help" or "Idle".
     func statusLine(task: WTask?) -> String {
         if isPaused { return "Paused" }
+        if status == "error" { return "Needs help" }
         if isWorking { return task.map { "Working on \($0.title)" } ?? "Working" }
         return "Idle"
     }
@@ -571,6 +575,18 @@ enum SharedKeychain {
         var result: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
         return result as? Data
+    }
+}
+
+/// Small pictures for the Lock Screen activity, which cannot load any: by agent
+/// id, the lead's under "lead". The app keeps them beside the sign-in and
+/// removes them on sign out.
+enum WorkerFaces {
+    static let service = "com.greatstone.gsam.faces"
+    static let lead = "lead"
+
+    static func read() -> [String: Data] {
+        SharedKeychain.read(service).flatMap { try? JSONDecoder().decode([String: Data].self, from: $0) } ?? [:]
     }
 }
 

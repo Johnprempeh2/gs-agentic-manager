@@ -118,7 +118,7 @@ struct TasksView: View {
                     if let ids = picked {
                         TaskPickRow(isPicked: ids.contains(row.id), label: label) { picked?.formSymmetricDifference([row.id]) }
                     } else {
-                        NavigationLink(value: row) { label }
+                        NavigationLink(value: row) { label.wsCard() }
                             .gsHidesDisclosure()
                             .contextMenu {
                                 AskAboutButton(AskAbout.task(row))
@@ -137,16 +137,14 @@ struct TasksView: View {
                             }
                     }
                 }
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                .wsCardPlace()
             }
             GSNewButton.Room()
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .gsScrollEdgeFade()
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .overlay { stateOverlay }
     }
 
@@ -259,7 +257,7 @@ struct TaskRowView: View {
                         .font(GS.font(size: 15, row.task.isUnreadForMe == true ? .bold : .semibold, relativeTo: .subheadline))
                         .foregroundStyle(GS.foreground)
                         .strikethrough(row.task.status == "cancelled")
-                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
                     if !typeSize.isAccessibilitySize {
                         Spacer(minLength: 0)
                         time.frame(width: timeColumn, alignment: .trailing)

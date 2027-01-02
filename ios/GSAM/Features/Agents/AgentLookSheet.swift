@@ -1,7 +1,7 @@
 import PhotosUI
 import SwiftUI
 
-/// Choose a picture: a gem with its shape, colours and style and what is on its front, or a photo.
+/// Choose a picture: a gem with its shape, colours and style, its front and what it wears, or a photo.
 struct LookSheet: View {
     private let name: String
     private let title: String
@@ -22,11 +22,12 @@ struct LookSheet: View {
     @State private var picked: PhotosPickerItem?
     /// A choice about the gem puts the gem in place of the agent's photo.
     @State private var wantsGem = false
-    @State private var part = Part.shape
+    @State private var part: Part
     @State private var saving = false
     @State private var failure: String?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var tall
 
     /// `start` is a look to begin with that nobody has yet, so it can be kept as it is.
     init(name: String, title: String, picture: String? = nil, start: GemLook? = nil, knowsNewer: Bool, takesPhotos: Bool = false, isPerson: Bool = false,
@@ -41,10 +42,12 @@ struct LookSheet: View {
         photo = picture.flatMap { $0.hasPrefix("/api/assets/") ? $0 : nil }
         first = picture.flatMap(GemLook.init(path:))
         _look = State(initialValue: start ?? GemLook(picture: picture) ?? GemLook(palette: "gs-emerald"))
+        // Nobody wears it yet: start from a whole look.
+        _part = State(initialValue: knowsNewer && first == nil && photo == nil ? .readyMade : .shape)
     }
 
     private enum Part: String, CaseIterable {
-        case shape = "Shape", colour = "Colour", style = "Style", face = "Face", symbol = "Symbol"
+        case readyMade = "Ready-made", shape = "Shape", colour = "Colour", style = "Style", face = "Face", wear = "Wear", symbol = "Symbol"
         static let first: [Part] = [.shape, .colour, .style]
     }
 
@@ -54,7 +57,7 @@ struct LookSheet: View {
     private var shapes: [GemLook.Shape] { knowsNewer ? GemLook.Shape.allCases : GemLook.Shape.first }
 
     var body: some View {
-        CreateSheet(title: title, problem: changed ? nil : "Choose another look first.", failure: failure, saving: saving, unsaved: false, action: "Save") {
+        CreateSheet(title: title, problem: changed ? nil : "Choose another look first.", failure: failure, saving: saving, unsaved: false, action: "Save", scrolls: !hasRoom) {
             await save()
         } fields: {
             VStack(spacing: GS.Space.m) {
@@ -77,11 +80,24 @@ struct LookSheet: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel("\(title): \(summary)")
 
-            Picker("What to change", selection: $part) {
-                ForEach(knowsNewer ? Part.allCases : Part.first, id: \.self) { Text($0.rawValue).tag($0) }
+            WSChips(chips: (knowsNewer ? Part.allCases : Part.first).map { .init(id: $0.rawValue, label: $0.rawValue) },
+                    selection: Binding(get: { part.rawValue }, set: { part = Part(rawValue: $0) ?? part }))
+                .padding(.horizontal, -GS.Space.margin)
+            if hasRoom {
+                ViewThatFits(in: .vertical) {
+                    choices.padding(GS.Space.l)
+                    ScrollViewReader { page in
+                        ScrollView { choices.padding(GS.Space.l) }
+                            .onAppear { show(page) }
+                    }
+                    .id(part)
+                }
+                // No label here: on a scrolling card it hides every choice from VoiceOver.
+                .gsGlass(cornerRadius: GS.Radius.card)
+                .clipShape(.rect(cornerRadius: GS.Radius.card))
+            } else {
+                SettingsSection { choices } header: { EmptyView() } footer: { EmptyView() }
             }
-            .pickerStyle(.segmented)
-            SettingsSection { choices } header: { EmptyView() } footer: { EmptyView() }
         }
         .sensoryFeedback(.selection, trigger: look)
         .onChange(of: picked) { _, item in
@@ -98,6 +114,22 @@ struct LookSheet: View {
         }
         .task {
             if photo != nil, !wantsGem, let under = await gem(), !wantsGem { look = under }
+        }
+    }
+
+    /// The gem stays in view while the choices scroll under it. Very large text needs the whole page for that.
+    private var hasRoom: Bool { !textSize.isAccessibilitySize && tall != .compact }
+
+    /// A long list opens at the choice that is on.
+    private func show(_ page: ScrollViewProxy) {
+        switch part {
+        case .readyMade: page.scrollTo(look, anchor: .center)
+        case .shape: page.scrollTo(look.shape, anchor: .center)
+        case .style: page.scrollTo(look.style, anchor: .center)
+        case .colour: page.scrollTo(look.palette, anchor: .center)
+        case .face: if case .face(let face) = look.front { page.scrollTo(face, anchor: .center) } else { page.scrollTo(look.front, anchor: .center) }
+        case .wear: page.scrollTo(look.wears, anchor: .center)
+        case .symbol: if case .symbol(let symbol) = look.front { page.scrollTo(symbol, anchor: .center) }
         }
     }
 
@@ -143,6 +175,8 @@ struct LookSheet: View {
 
     @ViewBuilder private var choices: some View {
         switch part {
+        case .readyMade:
+            grid { ForEach(GemLook.readyMade, id: \.look) { ready in tile(ready.title, \.self, ready.look) } }
         case .shape:
             grid { ForEach(shapes, id: \.self) { shape in tile(shape.title, \.shape, shape) } }
         case .colour:
@@ -163,9 +197,11 @@ struct LookSheet: View {
             grid { ForEach(knowsNewer ? GemLook.Style.allCases : GemLook.Style.first, id: \.self) { style in tile(style.title, \.style, style) } }
         case .face:
             grid {
-                ForEach(GemLook.Face.allCases, id: \.self) { face in front(.face(face)) }
-                front(.plain)
+                ForEach(GemLook.Face.picks, id: \.self) { face in front(.face(face)) }
+                front(.plain).id(GemLook.Front.plain)
             }
+        case .wear:
+            grid { ForEach([nil] + GemLook.Wear.allCases, id: \.self) { item in tile(item?.title ?? "Nothing", \.wears, item) } }
         case .symbol:
             grid {
                 ForEach(GemLook.symbols, id: \.self) { symbol in front(.symbol(symbol)) }
@@ -246,12 +282,12 @@ extension GSAMClient {
     /// The gem an agent has, also when a photo is in front of it.
     func gem(agentId: String, companyId: String) async throws -> GemLook? {
         struct Agent: Decodable {
-            struct Look: Decodable { let paletteId: String, gemStyle: String?, gemCut: String?, mark: String? }
+            struct Look: Decodable { let paletteId: String, gemStyle: String?, gemCut: String?, mark: String?, wears: String? }
             let id: String
             let appearance: Look?
         }
         let team: [Agent] = try await send("GET", "/api/companies/\(companyId)/agents")
-        return team.first { $0.id == agentId }?.appearance.flatMap { GemLook(path: "/api/agent-avatars/gem-v2/\($0.paletteId)/\($0.gemStyle ?? "").\($0.gemCut ?? "").\($0.mark ?? "face").rest.png") }
+        return team.first { $0.id == agentId }?.appearance.flatMap { GemLook(path: "/api/agent-avatars/gem-v2/\($0.paletteId)/\($0.gemStyle ?? "").\($0.gemCut ?? "").\($0.mark ?? "face")\($0.wears.map { ".\($0)" } ?? "").rest.png") }
     }
 }
 
