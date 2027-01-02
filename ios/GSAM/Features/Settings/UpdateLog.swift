@@ -64,6 +64,12 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 262...262, date: "2027-01-02", headline: "Lava, a new stone for gems",
+              changes: [
+                  "Lava is black, cracked rock with both of your gem's colours glowing in the cracks. Solar Flare looks like the real thing. The rock stays dark behind the face.",
+                  "It comes in every shape and colour, for you and for your agents. Dress the team has it too.",
+              ],
+              tags: [.team], tryIt: .open("gsam://settings/profile")),
         Build(builds: 261...261, date: "2027-01-02", headline: "Deeper Classic, Playful and Galaxy gems",
               changes: [
                   "Classic, Playful and Badge gems have more shape: each side catches the light in its own way, brighter where it faces the lamp and darker where it turns away.",

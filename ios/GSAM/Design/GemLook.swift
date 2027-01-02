@@ -11,14 +11,14 @@ struct GemLook: Hashable, Sendable {
 
     /// "Flat" stays the server's drawing: it is meant to be flat.
     enum Style: String, CaseIterable, Sendable {
-        case refined, playful, candy, glass, metal, marble, opal, agate, galaxy, obsidian, badge
+        case refined, playful, candy, glass, metal, marble, opal, agate, galaxy, obsidian, lava, badge
         var title: String { self == .refined ? "Classic" : rawValue.capitalized }
         /// The ones every GSAM server knows.
         static let first: [Style] = [.refined, .playful, .glass, .obsidian, .badge]
         /// Seen by the light on their surface, not by light broken up inside. Glass too: it shows what is behind it.
-        var isSolid: Bool { [.metal, .marble, .opal, .agate, .obsidian, .glass, .candy, .galaxy].contains(self) }
+        var isSolid: Bool { [.metal, .marble, .opal, .agate, .obsidian, .glass, .candy, .galaxy, .lava].contains(self) }
         /// Dark stones: the face is light.
-        var glows: Bool { self == .obsidian || self == .galaxy }
+        var glows: Bool { [.obsidian, .galaxy, .lava].contains(self) }
     }
 
     enum Shape: String, CaseIterable, Sendable {

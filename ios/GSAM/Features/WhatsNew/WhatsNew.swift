@@ -58,6 +58,8 @@ enum WhatsNew {
     /// The best of each build, in a line; the update log has everything. A test
     /// fails once this falls ten builds behind.
     static let all: [Entry] = [
+        Entry(build: 262, symbol: "flame", title: "Lava, a new stone",
+              detail: "Black rock with your gem's colours glowing in the cracks. Try it with Solar Flare.", link: .link(.open("gsam://settings/profile"))),
         Entry(build: 261, symbol: "sparkles", title: "Deeper Classic and Galaxy gems",
               detail: "Classic gems catch the light on every side, and Galaxy has a night sky inside. Turn one.", link: .link(.open("gsam://settings/profile"))),
         Entry(build: 260, symbol: "party.popper", title: "Hats for the whole team",

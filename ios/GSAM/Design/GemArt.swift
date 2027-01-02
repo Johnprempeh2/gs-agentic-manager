@@ -121,10 +121,12 @@ enum GemArt {
         let step = half ? 2 : 1, side = full / step, plane = full * full
         let white = SIMD3<Float>(repeating: 1), obsidian = look.style == .obsidian
         let bright = luminance(a) >= luminance(b) ? a : b
+        // The other colour, as bright as it gets: most of them are dark.
+        let second = luminance(a) >= luminance(b) ? b : a, ember = saturate(simd_mix(bright, second / max(second.max(), 0.01), SIMD3(repeating: 0.6)), 1.35)
         let shine = obsidian ? simd_min(bright * 0.3 + SIMD3(repeating: 0.7), white) : white
 
         // Everything that depends on one value only is worked out once.
-        let metal = look.style == .metal, glass = look.style == .glass, solid = look.style.isSolid
+        let metal = look.style == .metal, glass = look.style == .glass, solid = look.style.isSolid, polish: Float = metal ? 0 : look.style == .lava ? 0.4 : 0.85
         let low = (0..<256).map { metal ? ease(0.05, 0.60, Float($0) / 255) : ease(0.03, 0.50, Float($0) / 255) }
         let high = (0..<256).map { metal ? ease(0.55, 0.95, Float($0) / 255) : ease(0.50, 1, Float($0) / 255) * 0.72 }
         let blend = (0..<256).map { step -> (deep: SIMD3<Float>, lit: SIMD3<Float>, glow: SIMD3<Float>) in
@@ -140,6 +142,7 @@ enum GemArt {
             }
             // Black, whatever its colours: the brighter one glows in its edges.
             if obsidian { return (saturate(bright * 0.6, 1.25), saturate(bright, 1.15), simd_min(bright * 0.5 + SIMD3(repeating: 0.5), white)) }
+            if look.style == .lava { return (ember, saturate(bright, 1.35), simd_min(bright * 0.4 + SIMD3(repeating: 0.66), white)) }
             if look.style == .marble { return (.zero, saturate(colour * 0.85, 1.25), white) }
             if look.style == .galaxy { return (saturate(bright, 1.2), colour, simd_min(bright * 0.5 + SIMD3(repeating: 0.5), white)) }
             if [.opal, .agate].contains(look.style) { return (.zero, colour, white) }
@@ -160,7 +163,7 @@ enum GemArt {
                     for x in 0..<side {
                         let alpha = value(source, 3, x, y)
                         guard alpha > 0 else { continue }
-                        let light = value(source, 0, x, y), turn = Float(value(source, 1, x, y)) / 255, top = metal ? 0 : Float(value(source, 2, x, y)) / 255 * 0.85
+                        let light = value(source, 0, x, y), turn = Float(value(source, 1, x, y)) / 255, top = Float(value(source, 2, x, y)) / 255 * polish
                         let u = Float(x) / Float(side), v = Float(y) / Float(side)
                         let across = ((u - 0.27) * 0.6 + v - 0.17) / 0.976
                         let mix = blend[Int(min(1, max(0, across * 0.92 + (solid ? 0 : turn - middle) * 0.7 + 0.04)) * 255)]
@@ -180,6 +183,7 @@ enum GemArt {
                         case .agate: colour = agate(mix.lit, face: turn, on, v)
                         case .galaxy: colour = galaxy(mix, mirror: Float(light) / 255, face: turn, across: across, on: on, u, v)
                         case .opal: colour = opal(mix.lit, mirror: Float(light) / 255, face: turn, across: across, turned: turned, on, v)
+                        case .lava: colour = lava(mix, mirror: Float(light) / 255, face: turn, across: across, on, v)
                         case .obsidian: colour = Self.obsidian(mix, mirror: Float(light) / 255, face: turn, across: across)
                         default:
                             colour = mix.deep + (mix.lit - mix.deep) * low[light]
@@ -292,6 +296,44 @@ enum GemArt {
         return stone + (tint.glow - stone) * 0.4 * ease(0.86, 1, mirror)
     }
 
+    /// Black rock, cracked, with the gem's brighter colour glowing in the cracks and the other one on the rock beside them:
+    /// hottest low down, and quiet behind the face.
+    /// The pieces are the cells round points scattered over a grid; a crack is where two cells are as near.
+    private static func lava(_ tint: (deep: SIMD3<Float>, lit: SIMD3<Float>, glow: SIMD3<Float>), mirror: Float, face: Float, across: Float,
+                             _ u: Float, _ v: Float) -> SIMD3<Float> {
+        let x: Float = u + 0.018 * sin(v * 23 + 2 * sin(u * 17)), y: Float = v + 0.018 * sin(u * 19 + 2 * sin(v * 21))
+        let piece = cell(x * 5, y * 5, 4), fine = cell(x * 11.5, y * 11.5, 7), wide: Float = 0.085 * (0.6 + 0.7 * piece.own), middle = middle(u, v)
+        let rough: Float = sin(u * 61 + 3 * sin(v * 47)) * sin(v * 53 + 3 * sin(u * 39))
+        let heat: Float = (0.45 + 0.55 * ease(0.15, 0.85, v)) * (1 - 0.9 * ease(0.1, 0.6, middle))
+        let light: Float = 0.35 + 2.2 * ease(0.05, 0.9, face) + 0.3 * piece.own + 0.12 * rough
+        var stone = SIMD3<Float>(0.125, 0.115, 0.12) * light
+        stone += (tint.deep - stone) * (1 - ease(0, wide * 4, piece.edge)) * 0.5 * heat
+        stone += (tint.lit - stone) * (1 - ease(wide * 0.5, wide, piece.edge)) * (0.18 + 0.82 * heat) * (1 - 0.55 * middle)
+        stone += (tint.glow - stone) * (1 - ease(0, wide * 0.6, piece.edge)) * heat
+        stone += (tint.deep - stone) * (1 - ease(0, 0.1, fine.edge)) * 0.25 * heat
+        stone += (tint.deep - stone) * 0.5 * ease(0.55, 1, across) * (1 - ease(0.1, 0.75, face))
+        return stone + (SIMD3(repeating: 0.82) - stone) * 0.45 * ease(0.6, 1, mirror)
+    }
+
+    /// How much nearer the nearest scattered point is than the next one, and a number between 0 and 1 of its own.
+    private static func cell(_ across: Float, _ down: Float, _ start: Int) -> (edge: Float, own: Float) {
+        let column = Int(across.rounded(.down)), row = Int(down.rounded(.down))
+        var first: Float = 9, second: Float = 9, own: Float = 0
+        for c in column - 1 ... column + 1 {
+            for r in row - 1 ... row + 1 {
+                let n = scatter(c + start, r)
+                let right: Float = across - Float(c) - 0.15 - 0.7 * Float(n) / 1009
+                let below: Float = down - Float(r) - 0.15 - 0.7 * Float(n * 37 % 1009) / 1009
+                let away = hypot(right, below)
+                if away < first { (second, first, own) = (first, away, Float(n) / 1009) } else if away < second { second = away }
+            }
+        }
+        return (second - first, own)
+    }
+
+    /// A number under 1009 for each square of a grid, the same on every phone and server.
+    private static func scatter(_ c: Int, _ r: Int) -> Int { abs(c * c * 131 + c * 977 + r * r * 211 + r * 523 + c * r * 67) % 1009 }
+
     /// Cut through a geode: rings in light and dark of the gem's colours, pale in the middle, where the face is.
     private static func agate(_ own: SIMD3<Float>, face: Float, _ u: Float, _ v: Float) -> SIMD3<Float> {
         let white = SIMD3<Float>(repeating: 1), x = u - 0.5, y = (v - 0.56) * 1.12, turn = atan2(y, x)
@@ -328,8 +370,7 @@ enum GemArt {
 
     /// One star at most in each square of a grid: 1 in its middle, 0 outside it.
     private static func star(_ across: Float, _ down: Float, _ start: Int) -> Float {
-        let column = Int(across.rounded(.down)), row = Int(down.rounded(.down)), c = column + start
-        let n = abs(c * c * 131 + c * 977 + row * row * 211 + row * 523 + c * row * 67) % 1009
+        let column = Int(across.rounded(.down)), row = Int(down.rounded(.down)), n = scatter(column + start, row)
         guard n % 7 < 4 else { return 0 }
         let part = Float(n * 71 % 1009) / 1009, size: Float = 0.07 + 0.2 * part * part * part
         let right: Float = across - Float(column) - 0.12 - 0.76 * Float(n) / 1009
