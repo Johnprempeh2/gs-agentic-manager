@@ -93,24 +93,42 @@ function galaxy(own: Colour, lit: number, lean: number, u: number, v: number): C
   return mix(sky, mix(colour, [1, 1, 1], 0.5), ease(0.6, 1, lit) * 0.35);
 }
 
-/** No light goes through these: they have a map of their own, `<shape>-solid.gem`. */
-export const isSolidStone = (appearance: GemAgentAppearance) => ["metal", "marble", "agate"].includes(appearance.gemStyle);
+/**
+ * Clear glass over whatever is behind it: its colour, and how much it hides. From the back: its tint, its dark edges, the light
+ * it gathers at the far side, a soft light behind the face so that eyes show on a dark page, and the room it mirrors.
+ */
+function glass(tint: { deep: Colour; lit: Colour; glow: Colour }, mirror: number, face: number, gloss: number, across: number, middle: number): { colour: Colour; hides: number } {
+  let hides = 0.62 - 0.24 * ease(0.35, 1, across), seen = each(k => tint.lit[k] * hides);
+  const over = (colour: Colour, share: number) => { seen = each(k => colour[k] * share + seen[k] * (1 - share)); hides = share + hides * (1 - share); };
+  over(tint.deep, 0.34 * (1 - ease(0.1, 0.55, mirror)));
+  over(tint.glow, 0.4 * ease(0.45, 1, across) * ease(0.2, 0.6, face));
+  over(tint.glow, 0.46 * middle);
+  over([1, 1, 1], 0.7 * ease(0.55, 0.98, mirror));
+  over([1, 1, 1], gloss);
+  return { colour: each(k => seen[k] / hides), hides };
+}
+
+/**
+ * Seen by the light on their surface, not by light broken up inside: they have a map of their own, `<shape>-solid.gem`.
+ * Glass too: it shows what is behind it.
+ */
+export const isSolidStone = (appearance: GemAgentAppearance) => ["metal", "marble", "agate", "glass"].includes(appearance.gemStyle);
 /**
  * The stone alone, as 512 x 512 RGBA. `map` has four planes: light through the stone, which way it leans, shine, and shape.
- * For a solid stone they are what metal mirrors, the light on its surface, gloss, and shape.
+ * For a solid stone they are what metal and glass mirror, the light on its surface, gloss, and shape.
  */
 export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted = false): Uint8Array {
   const plane = GEM_MAP_SIDE * GEM_MAP_SIDE;
   if (map.length !== plane * 4) throw new Error("Unexpected gem map size");
   const named = colours(appearance, muted), bright = parse(named.bright), obsidian = appearance.gemStyle === "obsidian";
   let a = parse(named.a), b = parse(named.b);
-  if (appearance.gemStyle === "glass") { a = each(k => a[k] + (1 - a[k]) * 0.35); b = each(k => b[k] + (1 - b[k]) * 0.2); }
   if (obsidian) { a = [0.27, 0.27, 0.27]; b = [0.11, 0.11, 0.11]; }
   const shine: Colour = obsidian ? bright : [1, 1, 1];
-  const metal = appearance.gemStyle === "metal", solid = isSolidStone(appearance);
+  const metal = appearance.gemStyle === "metal", clear = appearance.gemStyle === "glass", solid = isSolidStone(appearance);
   const blend = Array.from({ length: 256 }, (_, step) => {
     const c = each(k => a[k] + (b[k] - a[k]) * (step / 255));
     if (metal) return { own: c, deep: saturate(each(k => c[k] * 0.16), 1.2), lit: saturate(each(k => c[k] * 0.86), 1.08), glow: each(k => Math.min(1, c[k] * 0.34 + 0.68)) };
+    if (clear) return { own: c, deep: saturate(each(k => c[k] * 0.3), 1.3), lit: saturate(each(k => clamp(c[k] * 1.15)), 1.45), glow: mix([1, 1, 1], saturate(c, 1.25), 0.8) };
     return { own: c, deep: saturate(each(k => c[k] * 0.26), 1.35), lit: saturate(c, 1.12), glow: each(k => Math.min(1, c[k] * 0.35 + (obsidian ? bright[k] * 0.4 : 0.68))) };
   });
   const low = Array.from({ length: 256 }, (_, v) => metal ? ease(0.05, 0.6, v / 255) : ease(0.03, 0.5, v / 255));
@@ -124,6 +142,12 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
     if (!alpha) continue;
     const x = (i % GEM_MAP_SIDE) / GEM_MAP_SIDE, y = Math.floor(i / GEM_MAP_SIDE) / GEM_MAP_SIDE, top = metal ? 0 : (map[2 * plane + i]! / 255) * 0.85;
     const across = ((x - 0.27) * 0.6 + y - 0.17) / 0.976, lean = map[plane + i]! / 255, lit = map[i]! / 255, tint = blend[Math.floor(clamp(across * 0.92 + (solid ? 0 : lean - middle) * 0.7 + 0.04) * 255)]!;
+    if (clear) {
+      const seen = glass(tint, lit, lean, map[2 * plane + i]! / 255, across, middleOf(x, y));
+      for (const k of [0, 1, 2] as const) out[i * 4 + k] = Math.round(clamp(seen.colour[k]) * 255);
+      out[i * 4 + 3] = Math.round(alpha * seen.hides);
+      continue;
+    }
     const other = appearance.gemStyle === "marble" ? marble(tint.own, lean, x, y)
       : appearance.gemStyle === "opal" ? opal(tint.own, lit, lean, across)
       : appearance.gemStyle === "agate" ? agate(tint.own, lean, x, y)
