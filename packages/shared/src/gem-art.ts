@@ -390,6 +390,27 @@ function front(appearance: GemAgentAppearance, pose: CharacterState, small: bool
     sleepy: () => curve(left, y, 4.2, 2.2, 2.3) + curve(right, y, 4.2, 2.2, 2.3) + dot(50, y + 8.4, 2.1, 1.6, ink),
     cat: () => eye(left, y) + eye(right, y) + line(`M44.6 ${f(y + 6.6)} Q47.4 ${f(y + 11)} 50 ${f(y + 6.6)} Q52.6 ${f(y + 11)} 55.4 ${f(y + 6.6)}`, 1.9)
       + [-1, 1].flatMap(side => ([[4.6, -0.8], [7.6, 0.8]] as const).map(([rise, slope]) => line(`M${f(50 + side * (gap + 5))} ${f(y + rise)} L${f(50 + side * (gap + 10.5))} ${f(y + rise + slope)}`, 1.2))).join(""),
+    happy: () => curve(left, y + 1.4, 4.6, -7, 2.5) + curve(right, y + 1.4, 4.6, -7, 2.5) + laugh(6.2),
+    fangs: () => eye(left, y - 0.5) + eye(right, y - 0.5) + curve(50, y + 6.4, 6.2, 5, 1.9)
+      + [-1, 1].map(side => `<path d="M${f(50 + side * 3.2 - 1.5)} ${f(y + 8.2)} h3 L${f(50 + side * 3.2)} ${f(y + 12.6)}Z" fill="#ffffff" stroke="${glows ? "none" : ink}" stroke-width="0.9" stroke-linejoin="round"/>`).join(""),
+    pirate: () => {
+      const d = `M${f(right - 6.6)} ${f(y - 5.2)} Q${f(right)} ${f(y - 7.6)} ${f(right + 6.6)} ${f(y - 5.2)} Q${f(right + 6.4)} ${f(y + 5.6)} ${f(right)} ${f(y + 6.6)} Q${f(right - 6.4)} ${f(y + 5.6)} ${f(right - 6.6)} ${f(y - 5.2)}Z`;
+      return eye(left, y) + line(`M${f(right - 6)} ${f(y - 4.8)} L${f(left - 5)} ${f(y - 11.6)}`, 1.7) + line(`M${f(right + 6)} ${f(y - 4.8)} L${f(right + 9.5 * width)} ${f(y - 6.6)}`, 1.7)
+        + `${line(d, 1.6)}<path d="${d}" fill="${glows ? "#0d0d0d" : INK}"/>` + line(`M45.6 ${f(y + 8.6)} Q51 ${f(y + 12)} 55 ${f(y + 7)}`, 1.9);
+    },
+    hero: () => {
+      const half = (s: number) => `C${f(50 + s * 4)} ${f(y - 7.4)} ${f(50 + s * (gap + 3))} ${f(y - 9)} ${f(50 + s * (gap + 10.5))} ${f(y - 7.4)} C${f(50 + s * (gap + 9.6))} ${f(y + 1)} ${f(50 + s * (gap + 5.5))} ${f(y + 6.6)} ${f(50 + s * (gap - 1))} ${f(y + 6.2)} C${f(50 + s * (gap - 6))} ${f(y + 5.8)} ${f(50 + s * 2.4)} ${f(y + 3.2)} 50 ${f(y + 1.8)}`;
+      const d = [-1, 1].map(s => `M50 ${f(y - 3.6)} ${half(s)}Z`).join(" ");
+      return `${line(d, 1.4)}<path d="${d}" fill="${glows ? "#0d0d0d" : INK}"/>` + [left, right].map(x => glows
+        ? dot(x, y - 0.6, 4.6, 4.4, bright, 0.28) + dot(x, y - 0.6, 3, 3, bright)
+        : dot(x, y - 0.6, 4.3, 4.1, "#ffffff") + dot(x + 0.3, y - 0.4, 2.5, 2.9, INK) + dot(x + 1.1, y - 1.7, 0.9, 0.9, "#ffffff")).join("") + curve(50, y + 10, 4.2, 3.6, 1.9);
+    },
+    goggles: () => {
+      const r = 8 * width, ring = (x: number) => `M${f(x - r)} ${f(y)} a${f(r)} ${f(r)} 0 1 1 ${f(2 * r)} 0 a${f(r)} ${f(r)} 0 1 1 ${f(-2 * r)} 0Z`;
+      return [-1, 1].map(s => line(`M${f(50 + s * (gap + r))} ${f(y - 1)} L${f(50 + s * (gap + r + 4.5))} ${f(y - 2.6)}`, 3.4)).join("")
+        + [left, right].map(x => dot(x, y, r, r, "#bfeaff", glows ? 0.12 : 0.5) + eye(x, y + 0.4, 0.84) + line(ring(x), 2.7)
+          + `<path d="M${f(x - 5 * width)} ${f(y - 1)} Q${f(x - 4.6 * width)} ${f(y - 4.6)} ${f(x - 1.4)} ${f(y - 5.2)}" fill="none" stroke="#ffffff" stroke-opacity="0.85" stroke-width="1.3" stroke-linecap="round"/>`).join("") + curve(50, y + 10.4, 3.8, 3.2, 1.9);
+    },
     thinking: () => eye(left, y - 1, 1, 0.9, -0.6) + eye(right, y - 1, 1, 0.9, -0.6) + line(`M48 ${f(y + 9)} H53`, 1.9),
     working: () => line(`M${f(left - 4)} ${f(y)} H${f(left + 4)}`, 2.8) + line(`M${f(right - 4)} ${f(y)} H${f(right + 4)}`, 2.8) + line(`M47 ${f(y + 9)} H53`, 1.9),
     success: () => curve(left, y + 1.2, 4.2, -5.4, 2.3) + curve(right, y + 1.2, 4.2, -5.4, 2.3) + smile(4.5),

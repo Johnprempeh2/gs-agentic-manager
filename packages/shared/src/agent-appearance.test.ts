@@ -187,6 +187,10 @@ describe("gem avatars", () => {
     const front = (mark: typeof AGENT_GEM_FACES[number], pose: typeof CHARACTER_STATES[number]) => renderGemFrontSvg(gemLook("gs-lime", "refined", "round", mark), 48, pose, false).replace(/<\/g><\/g>.*|<\/g>(?!.*<\/g>).*/, "");
     expect(front("face", "working")).not.toBe(front("face", "rest"));
     expect(front("glasses", "working")).toBe(front("glasses", "rest"));
+    // Each face is its own drawing, on a dark stone too.
+    for (const style of ["refined", "obsidian"] as const) {
+      expect(new Set(AGENT_GEM_FACES.map(mark => renderGemFrontSvg(gemLook("gs-lime", style, "round", mark), 48, "rest", false))).size).toBe(AGENT_GEM_FACES.length);
+    }
     // But any face sleeps, and any face shows trouble; a symbol has no face to change.
     expect(front("glasses", "confused")).toBe(front("face", "confused"));
     expect(front("glasses", "confused")).not.toBe(front("glasses", "rest"));
