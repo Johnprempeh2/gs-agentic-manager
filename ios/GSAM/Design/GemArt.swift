@@ -132,6 +132,11 @@ enum GemArt {
                 return (saturate(colour * 0.16, 1.2), saturate(colour * 0.86, 1.08), simd_min(colour * 0.34 + SIMD3(repeating: 0.68), white))
             }
             if glass { return (saturate(colour * 0.30, 1.3), saturate(simd_min(colour * 1.15, white), 1.45), saturate(colour, 1.25) * 0.80 + SIMD3(repeating: 0.20)) }
+            if look.style == .candy {
+                // Nearer to the brighter of its two colours: a sweet is never dark.
+                let sweet = simd_min(saturate(simd_mix(colour, bright, SIMD3(repeating: 0.35)), 1.15) + SIMD3(repeating: 0.04), white)
+                return (saturate(sweet * 0.52, 1.35), sweet, simd_min(sweet * 0.6 + SIMD3(repeating: 0.45), white))
+            }
             if look.style == .marble { return (.zero, saturate(colour * 0.85, 1.25), white) }
             if [.opal, .agate, .galaxy].contains(look.style) { return (.zero, colour, white) }
             return (saturate(colour * 0.26, 1.35), saturate(colour, 1.12), simd_min(colour * 0.35 + (obsidian ? bright * 0.4 : SIMD3(repeating: 0.68)), white))
@@ -166,6 +171,7 @@ enum GemArt {
                         }
                         var colour: SIMD3<Float>
                         switch look.style {
+                        case .candy: colour = candy(mix, mirror: Float(light) / 255, face: turn, across: across)
                         case .marble: colour = marble(mix.lit, face: turn, on, v)
                         case .agate: colour = agate(mix.lit, face: turn, on, v)
                         case .galaxy: colour = galaxy(mix.lit, light: Float(light) / 255, lean: turn - middle, on, v)
@@ -215,6 +221,14 @@ enum GemArt {
         over(white, 0.70 * ease(0.55, 0.98, mirror))
         over(white, gloss)
         return seen
+    }
+
+    /// A boiled sweet: smooth colour with shadows as strong as itself, light coming through at the far side, and lamps in its polish.
+    private static func candy(_ tint: (deep: SIMD3<Float>, lit: SIMD3<Float>, glow: SIMD3<Float>), mirror: Float, face: Float, across: Float) -> SIMD3<Float> {
+        let light: Float = ease(0.05, 0.75, face), through: Float = 0.35 * ease(0.5, 1, across) * (1 - 0.4 * light)
+        var colour = tint.deep + (tint.lit - tint.deep) * light
+        colour += (tint.glow - colour) * through
+        return colour + (SIMD3(repeating: 1) - colour) * 0.55 * ease(0.62, 1, mirror)
     }
 
     /// A solid stone in the light: its shadows are a little cool.
