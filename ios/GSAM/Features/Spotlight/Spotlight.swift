@@ -69,7 +69,7 @@ enum Spotlight {
             return Entry(
                 link: link,
                 title: row.kind == .agent ? "Chat with \(row.name)" : row.name,
-                detail: row.lastMessagePreview.map { String(CatchUp.plainText($0).prefix(140)) },
+                detail: row.lastMessagePreview.map { String(CatchUp.gist($0).prefix(140)) },
                 keywords: [row.name] + (row.kind == .agent ? ["chat", "message"] : []),
                 picture: row.avatarPath ?? Faces.shared.path(row.personId)
             )
