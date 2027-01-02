@@ -268,8 +268,12 @@ final class BriefingPlayer: NSObject {
     @ObservationIgnored private var artwork: UIImage?
     @ObservationIgnored private var job: Task<Void, Never>?
 
-    /// The iPhone voice's loudness. The tests turn it down: they came out of the Mac's speakers.
-    static var voiceVolume: Float = 1
+    /// How loud it reads. Silent in the demo and the tests: they came out of the Mac's speakers.
+    #if DEBUG
+    static var voiceVolume: Float = DemoMode.fromLaunchArguments() == nil ? 1 : 0
+    #else
+    static let voiceVolume: Float = 1
+    #endif
 
     /// The iPhone voice's pace, for its clock (it has no duration).
     static let charactersPerSecond = 14.0
@@ -477,6 +481,7 @@ final class BriefingPlayer: NSObject {
             player.delegate = self
             player.enableRate = true
             player.rate = Float(speed)
+            player.volume = Self.voiceVolume
             self.player = player
             onDevice = false
             phase = player.play() ? .playing : .failed("Could not play your briefing.")

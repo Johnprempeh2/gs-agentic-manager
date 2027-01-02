@@ -64,6 +64,13 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 263...263, date: "2027-01-02", headline: "Listen to one story, or the ones you saved",
+              changes: [
+                  "Every story in Intelligence has a Listen button. It reads the whole story: what happened, what to do and what it means for you.",
+                  "Go to the next story while you listen and it reads that one.",
+                  "Saved has a Listen button too. It reads your saved stories one after another.",
+              ],
+              tags: [.voice], tryIt: .intelligence),
         Build(builds: 262...262, date: "2027-01-02", headline: "Lava, a new stone for gems",
               changes: [
                   "Lava is black, cracked rock with both of your gem's colours glowing in the cracks. Solar Flare looks like the real thing. The rock stays dark behind the face.",
