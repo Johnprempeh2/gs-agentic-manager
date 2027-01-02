@@ -917,6 +917,18 @@ function createWorker(cfg) {
     }
   };
 
+  /**
+   * Fast-forwards the dev checkout to origin/main. It runs the release scripts,
+   * and release.sh refuses them when they are not the ones on origin/main. Only
+   * the checkout moves: the request keeps its commit and tag.
+   */
+  const pullReleaseRepo = async (item) => {
+    const branch = git(cfg, "symbolic-ref", "--short", "HEAD");
+    if (branch !== "main") throw new Stop("failed", `the release repo ${cfg.repo} is on ${branch ?? "a detached HEAD"}, not main`);
+    const pull = await run(cfg, "git", ["pull", "--ff-only", "--quiet", "origin", "main"], { log: item.log });
+    if (pull.code !== 0) throw new Stop("failed", `the release repo cannot fast-forward main: ${lastLine(pull.out)}`);
+  };
+
   const drainAndRelease = async (item, tag, releaseArgs) => {
     const freeLock = await takeReleaseLock(item);
     let result = null;
@@ -934,12 +946,15 @@ function createWorker(cfg) {
   /** New runs stay held from here to the end of the release, also between checks (GRE-2274). */
   const drainAndReleaseLocked = async (item, tag, releaseArgs) => {
     checkCancel(item);
+    // A release script may have merged during the preview (GRE-10677: rq-82bf81); a checkout that cannot follow fails here, before runs are held.
+    await pullReleaseRepo(item);
     const ttlMs = cfg.drainGraceMs + cfg.drainStopMs + STOP_CONFIRM_MS + 30 * 60_000;
     const held = await liveApi(cfg, "POST", "/api/instance/task-drain", { ttlMs }).catch((e) => ({ ok: false, status: 0, text: e.message }));
     if (!held.ok) throw new Stop("failed", `could not pause new agent runs on ${cfg.liveUrl} (${held.status} ${held.text.slice(0, 200)}); nothing was released`);
     try {
       await drainRuns(item, tag);
       checkCancel(item);
+      await pullReleaseRepo(item); // and again for a merge during the drain
       step(item, "releasing", `Releasing ${tag}: new agent runs paused`);
       return await run(cfg, "bash", [join(cfg.scripts, "greatstone-release.sh"), ...releaseArgs, tag], { log: item.log, extraEnv: { GSAM_RELEASE_LOCK_INHERITED: "1" } });
     } finally {
@@ -960,11 +975,7 @@ function createWorker(cfg) {
     logLine(item.log, `request ${item.id}: ${item.ref}${item.title ? ` "${item.title}"` : ""} by ${item.requestedBy ?? "unknown"}`);
     let cutTag = null;
     try {
-      // The dev checkout runs the release scripts; release.sh refuses them when they are older than origin/main.
-      const branch = git(cfg, "symbolic-ref", "--short", "HEAD");
-      if (branch !== "main") throw new Stop("failed", `the release repo ${cfg.repo} is on ${branch ?? "a detached HEAD"}, not main`);
-      const pull = await run(cfg, "git", ["pull", "--ff-only", "--quiet", "origin", "main"], { log: item.log });
-      if (pull.code !== 0) throw new Stop("failed", `the release repo cannot fast-forward main: ${lastLine(pull.out)}`);
+      await pullReleaseRepo(item);
       await run(cfg, "git", ["fetch", "--quiet", "--tags", "origin"], { log: item.log });
 
       let commit;

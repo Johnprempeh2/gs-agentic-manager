@@ -753,7 +753,11 @@ tests, the database backup before the switch, and the rollback command.
    `origin/main` at that moment. Requests for main that wait next to each other
    become one release of the newest main (the newest request's title names
    it); the others show "Released with another". A request whose commit live
-   already runs ends as "Nothing to release".
+   already runs ends as "Nothing to release". The worker pulls again, with the
+   same checks, just before step 5 and just before step 6, so a release script
+   merged during the preview or the drain does not fail the release (GRE-10677).
+   The commit and tag to release do not change. A checkout that cannot
+   fast-forward before step 5 ends the request with no run paused.
 2. **Gate (tests on GitHub):** `greatstone-github-gate.mjs` on the commit
    (step 3). Green: on at once. Still running: it waits, at most 50 minutes.
    Red: the request ends with the failing jobs, except when only test jobs
