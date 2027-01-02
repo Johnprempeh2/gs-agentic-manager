@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, inArray, isNotNull, lt, ne, or, isNull, sql } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
 import { agents, clientAcceptanceLinks, companies, heartbeatRuns, issues, pipelineCaseEvents, pipelineCases, pipelines, pushNotificationLog, pushNotifiedDecisions, pushSubscriptions } from "@greatstone/db";
-import { agentAvatarUrl, agentPhoto, agentPictureUrl, resolveAgentAppearance } from "@greatstone/shared";
+import { agentAvatarUrl, agentPhoto, agentPictureUrl, resolveAgentAppearance, teamChatSnippet } from "@greatstone/shared";
 import type { CharacterState, DecisionCard, DecisionsFeed, NeedsMeTask, NotificationPreferences, RecentNotification } from "@greatstone/shared";
 import { logger } from "../middleware/logger.js";
 import { needsMeService } from "./needs-me.js";
@@ -291,7 +291,10 @@ export function decisionPushMessage(fresh: DecisionCard[], count: number, prefix
     return { title: "GSAM lost the internet", body: first.reason, url, tag: first.id, badge: count };
   }
   if (fresh.length === 1) {
-    return { title: "A decision needs you", body: name, url, tag: first.id, badge: count, cardId: first.id };
+    // The alert can carry an Approve button: it says what is asked, not only which task it is about.
+    const ask = teamChatSnippet((first.decision ?? "").replaceAll(first.title, () => name), 240);
+    const words = ask && ask !== name ? { title: name, body: ask } : { title: "A decision needs you", body: name };
+    return { ...words, url, tag: first.id, badge: count, cardId: first.id };
   }
   return {
     title: `${fresh.length} decisions need you`,
