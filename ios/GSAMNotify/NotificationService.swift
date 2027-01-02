@@ -2,7 +2,7 @@ import UIKit
 import UserNotifications
 
 /// Shows a chat message like iMessage: the writer's face and name, grouped by
-/// chat, with the group's name under it. A decision push for a review card loses its one-tap
+/// chat, with the group's name under it. An alert about an agent shows its picture. A decision push for a review card loses its one-tap
 /// Approve (Review opens the app). Anything else, or any failure, is delivered as sent.
 final class NotificationService: UNNotificationServiceExtension, @unchecked Sendable {
     private let lock = NSLock()
@@ -23,7 +23,7 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
             }
             return
         }
-        guard let sender = AgentMessageSender(userInfo: content.userInfo, category: content.categoryIdentifier) else {
+        guard let sender = AgentMessageSender(userInfo: content.userInfo, category: content.categoryIdentifier, title: content.title) else {
             return finish(content)
         }
         work = Task { [weak self] in

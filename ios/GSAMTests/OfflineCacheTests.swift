@@ -31,9 +31,64 @@ import Testing
         await #expect(throws: expected) { try await client.attention(companyId: "c1") }
     }
 
+    /// While GSAM starts again after an update the pages stay, and the banner says why.
+    @Test(arguments: [502, 503, 504]) func aServerThatIsAwayIsLikeNoSignal(status: Int) async throws {
+        transport.on("GET /api/companies/c1/attention", .init(body: Fixtures.attention), .init(status: status, body: "<html>"))
+        transport.on("GET /api/companies/c1/agents", .init(status: status, body: "<html>"))
+
+        let before = try await client.attention(companyId: "c1")
+        #expect(try await client.attention(companyId: "c1") == before)
+
+        let error = await #expect(throws: GSAMError.self) { try await client.agents(companyId: "c1") }
+        #expect(error?.localizedDescription.hasPrefix("GSAM is not answering.") == true)
+    }
+
+    @Test func anErrorInsideTheServerIsShown() async throws {
+        transport.on("GET /api/companies/c1/attention", .init(body: Fixtures.attention), .init(status: 500, body: "{}"))
+        _ = try await client.attention(companyId: "c1")
+        await #expect(throws: GSAMError.server(status: 500, message: nil)) { try await client.attention(companyId: "c1") }
+    }
+
+    @Test(arguments: ["/api/cases/d1", "/api/cases/d1/events", "/api/goals/g1", "/api/projects/pr1/tree", "/api/companies/c1/email/tasks/t1", "/api/issues/t1", "/api/issues/t1/documents", "/api/companies/c1/organisations/o1/history",
+                      "/api/companies/c1/search/recent-client-activity", "/api/companies/c1/weekly-report"])
+    func aPageOpenedFromAListIsKeptToo(path: String) {
+        #expect(ResponseCache.caches(method: "GET", path: path))
+        #expect(!ResponseCache.caches(method: "GET", path: path, query: ["q": "fern"]))
+    }
+
+    @Test(arguments: ["/api/issues/t1/live-runs", "/api/issues/t1/queued-comments", "/api/companies/c1/heartbeat-runs", "/api/companies/c1/secrets", "/api/agents/a1/instructions-bundle"])
+    func whatIsAskedEveryFewSecondsOrPrivateIsNot(path: String) {
+        #expect(!ResponseCache.caches(method: "GET", path: path))
+    }
+
     @Test func nothingSavedStillSaysCannotReach() async {
         transport.on("GET /api/companies/c1/attention", Self.offline)
         await #expect(throws: GSAMError.cannotReach) { try await client.attention(companyId: "c1") }
+    }
+
+    /// The open pages load again once GSAM was away and answers, and only then.
+    @Test func pagesLoadAgainOnceGSAMIsBack() async throws {
+        let status = OfflineStatus()
+        let answers = FakeTransport()
+        answers.on("GET /api/health", .init(status: 502), Self.offline, .init())
+        @Sendable func asks() async -> Bool {
+            guard let (_, response) = try? await answers.send(URLRequest(url: Fixtures.baseURL.appending(path: "api/health"))) else { return false }
+            return (response as? HTTPURLResponse)?.statusCode == 200
+        }
+        status.servedSaved(from: .now)
+        status.noAnswer(every: .milliseconds(5), answers: asks)
+        status.noAnswer(every: .milliseconds(5), answers: asks) // one watch, however many pages failed
+        for _ in 0 ..< 400 where status.returns == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(status.returns == 1)
+        #expect(status.updatedAt == nil)
+        #expect(answers.sent.count == 3)
+
+        // It answers at once: one page failed, GSAM was not away.
+        status.noAnswer(every: .milliseconds(5), answers: asks)
+        for _ in 0 ..< 400 where answers.sent.count == 3 { try await Task.sleep(for: .milliseconds(5)) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(answers.sent.count == 4)
+        #expect(status.returns == 1)
     }
 
     @Test func signInAndChatPollsAreNotSaved() async throws {
@@ -124,6 +179,7 @@ import Testing
         await load.value
         #expect(model.messages.map(\.body) == ["m1", "m2", "Hello"])
         #expect(!model.isLoading)
+        #expect(model.replacements == 0)
 
         // No signal: the saved messages, not an error page.
         let away = FakeTransport()
@@ -132,6 +188,14 @@ import Testing
         await offline.loadLatest()
         #expect(offline.messages.map(\.id) == ["m1", "m2"])
         #expect(offline.loadError == nil)
+
+        // None of the last visit's are left: the list starts afresh, or it could draw nothing.
+        let busy = FakeTransport()
+        busy.on("GET /api/issues/chat1/comments", json: "[\(said("m9", 9)),\(said("m8", 8))]")
+        let later = chat(busy)
+        await later.loadLatest()
+        #expect(later.messages.map(\.id) == ["m8", "m9"])
+        #expect(later.replacements == 1)
     }
 
     /// With nothing saved, a read from the saved copies asks nobody and changes nothing.

@@ -95,6 +95,55 @@ struct GSAdaptiveStack<Content: View>: View {
     }
 }
 
+/// Its content at its own height, up to a limit.
+struct GSMaxHeight: Layout {
+    let limit: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: limit)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+/// Chips in a row that go on to the next line when they do not fit, each kept whole.
+struct GSWrap: Layout {
+    var spacing: CGFloat = 8
+    var lineSpacing: CGFloat = 0
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        place(subviews, width: proposal.width ?? .infinity).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, frame) in zip(subviews, place(subviews, width: bounds.width).frames) {
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func place(_ subviews: Subviews, width: CGFloat) -> (frames: [CGRect], size: CGSize) {
+        Self.frames(subviews.map { view in
+            let whole = view.sizeThatFits(.unspecified)
+            // Wider than the page, at the largest text: its words wrap instead.
+            return whole.width <= width ? whole : view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        }, width: width, spacing: spacing, lineSpacing: lineSpacing)
+    }
+
+    static func frames(_ sizes: [CGSize], width: CGFloat, spacing: CGFloat = 8, lineSpacing: CGFloat = 0) -> (frames: [CGRect], size: CGSize) {
+        var frames: [CGRect] = [], x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, widest: CGFloat = 0
+        for size in sizes {
+            if x > 0, x + size.width > width { x = 0; y += line + lineSpacing; line = 0 }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            widest = max(widest, x + size.width)
+            x += size.width + spacing
+            line = max(line, size.height)
+        }
+        return (frames, CGSize(width: widest, height: y + line))
+    }
+}
+
 private struct GSLineLimit: ViewModifier {
     let lines: Int
     @Environment(\.dynamicTypeSize) private var typeSize

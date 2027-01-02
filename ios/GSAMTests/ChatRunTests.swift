@@ -67,10 +67,10 @@ import Testing
         #expect(ChatLayout.bubbleMaxWidth(in: 0) == .infinity)
     }
 
-    @Test func aNewSenderGetsSpaceButARunStaysTight() {
-        // WhatsApp spacing (APP-16): 10–12pt between senders, 2–4pt in a run.
-        #expect(ChatLayout.gapAbove(startsRun: true, startsDay: false) == 12)
-        #expect(ChatLayout.gapAbove(startsRun: false, startsDay: false) == 3)
+    @Test func everyMessageStandsClearAndANewSenderMoreSo() {
+        // More than the 10pt between two paragraphs of one message, or a run reads as one clump.
+        #expect(ChatLayout.gapAbove(startsRun: true, startsDay: false) == 22)
+        #expect(ChatLayout.gapAbove(startsRun: false, startsDay: false) == 12)
         // The day pill already gives the first message of a day its space.
         #expect(ChatLayout.gapAbove(startsRun: true, startsDay: true) == 0)
     }

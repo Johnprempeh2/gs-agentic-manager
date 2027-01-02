@@ -89,7 +89,7 @@ struct ProjectsListView: View {
             .wsHeaderRow()
 
             if case .loading = model.state {
-                ForEach(0 ..< 4, id: \.self) { _ in ProjectRowView.skeleton.wsRow() }
+                ForEach(0 ..< 4, id: \.self) { _ in ProjectRowView.skeleton.wsCardRow() }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Loading projects")
             }
@@ -116,7 +116,7 @@ struct ProjectsListView: View {
                 GSNewButton("New project") { showsNewProject = true }
             }
         }
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .task { await model.load() }
         // A link opens a project over this list, which then never leaves the screen.
         .onReceive(NotificationCenter.default.publisher(for: .gsamProjectEdited)) { _ in Task { await model.load() } }
@@ -174,7 +174,7 @@ struct ProjectsListView: View {
                 }
                 AskAboutButton(AskAbout.project(card.link))
             }
-            .wsRow()
+            .wsCardRow()
             .gsTransition(.opacity.combined(with: .move(edge: .top)))
         }
     }

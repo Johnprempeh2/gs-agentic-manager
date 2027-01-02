@@ -313,7 +313,7 @@ struct PipelineAccessView: View {
                             }
                         }
                     } footer: {
-                        Text("View sees a pipeline. Work cases also works its cases. Administer also changes its stages and moves.")
+                        Text("\u{201C}View\u{201D} only looks. \u{201C}Work cases\u{201D} can also update the cards. \u{201C}Administer\u{201D} can also change the stages.")
                     }
                 }
             }

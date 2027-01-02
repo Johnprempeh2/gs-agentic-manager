@@ -86,10 +86,12 @@ struct GoalWatchTests {
     /// Something late counts on from today, something still to come from the date it has.
     @Test func aNewDateIsNeverEarlierThanTheOldOne() throws {
         let now = try #require(TaskEditSheet.date("2027-01-01"))
-        #expect(NewDateMenu.choices(now: now, due: "2026-12-20").map(\.day) == ["2027-01-08", "2027-01-15", "2027-01-31"])
-        let ahead = NewDateMenu.choices(now: now, due: "2027-01-12")
+        #expect(WSDay.near(now: now, due: "2026-12-20").map(\.day) == ["2027-01-08", "2027-01-15", "2027-01-31"])
+        let ahead = WSDay.near(now: now, due: "2027-01-12")
         #expect(ahead.map(\.day) == ["2027-01-19", "2027-01-26", "2027-02-11"])
         #expect(ahead.first?.label == "A week later")
+        // A task can be due today or tomorrow, but not on the day it has already.
+        #expect(WSDay.near(now: now, due: "2027-01-02", soon: true).map(\.day) == ["2027-01-01", "2027-01-09", "2027-01-16", "2027-02-01"])
     }
 
     @Test func aLateGoalIsAchievedOrGetsANewDate() async throws {
@@ -105,11 +107,12 @@ struct GoalWatchTests {
         let row = try #require(rows().first)
         #expect(row.isReached)
 
-        await model.markAchieved(row.goal)
+        await model.markAchieved(row.goal, of: row.company)
+        #expect(model.goodMoment?.detail == "Renew")
         #expect(rows().isEmpty)
         #expect(model.lastChange == .init(id: "g", said: "Achieved: Renew", undo: ["status": .string("active")]))
         await model.undo()
-        #expect(rows().count == 1 && model.lastChange == nil)
+        #expect(rows().count == 1 && model.lastChange == nil && model.goodMoment == nil)
 
         await model.move(row.goal, to: "2099-01-10")
         #expect(rows().isEmpty)

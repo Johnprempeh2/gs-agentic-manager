@@ -369,7 +369,7 @@ private struct EnvironmentForm: View {
         } header: {
             Text("SSH")
         } footer: {
-            Text("The folder is a full path on that machine. Without a key, the server uses its own. A pasted key is kept as a secret. Leave \u{201C}known hosts\u{201D} on, unless you accept that another machine could pose as this one.")
+            Text("Give the folder's full address on that computer. Leave the key empty to use the server's own. A key you paste is kept secret. Keep \u{201C}known hosts\u{201D} on: it stops another computer from posing as this one.")
         }
     }
 

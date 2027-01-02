@@ -385,6 +385,7 @@ struct LookAroundView: View {
             }
             if !typeSize.isAccessibilitySize { quiet("Open the whole app", onOpen) }
         }
+        .settles(on: step)
         .padding(.horizontal, GS.Space.margin)
         .padding(.vertical, GS.Space.s)
         // As wide as the page on an iPad, not the screen.

@@ -19,6 +19,37 @@ import FoundationModels
 
     // MARK: Input
 
+    /// A line in a list is for a person: no code, long ids, commit numbers, machine times or folders. All made up.
+    @Test func aLineInAListLeavesOutWhatOnlyAMachineNeeds() throws {
+        let id = "8f14e45f-ceea-467f-a1d6-0b9f3c2e7d15"
+        let time = try Date("2026-12-30T21:14:06Z", strategy: .iso8601).formatted(.dateTime.day().month(.abbreviated).hour().minute().year())
+            .replacingOccurrences(of: "\u{202F}", with: " ") // what stands before "PM" with US settings
+        let cases = [
+            ("Sam said yes (card \(id), 2026-12-30T21:14:06Z). The rule:\n\n```diff\n+ Be kind.\n```\n\nIt starts today.", "Sam said yes. The rule. It starts today."),
+            ("Sam said yes.\n\n```diff\n+ Be kind to ev", "Sam said yes."),
+            ("Updated the notes (`agent:\(id):instructions`), as agreed.", "Updated the notes, as agreed."),
+            ("Sam still has to answer [the card](/GRE/issues/GRE-1#interaction-\(id)).", "Sam still has to answer the card."),
+            ("Done (interaction 3b19adf5). Next: the deck.", "Done. Next: the deck."),
+            ("Merged [#12](https://example.com/a/pull/12) as `7adde894d7`. Nothing else to do.", "Merged #12. Nothing else to do."),
+            ("**Ready:** #12 at `59e92790a0`. A small change.", "Ready: #12. A small change."),
+            ("The file is /Users/sam/work/notes/PLAN.md now.", "The file is PLAN.md now."),
+            ("See `app/Features/Desk/DeskView.swift` first.", "See DeskView.swift first."),
+            ("It ran at 2026-12-30T21:14:06.315Z.", "It ran at \(time)."),
+            ("Read https://www.example.com/a/b?c=1 first.", "Read example.com first."),
+            // What a person wrote stays.
+            ("Ship and/or hold by 01/02/2027, 24/7. Call 0201234567 (Ada) about D:\\Work\\2027.", "Ship and/or hold by 01/02/2027, 24/7. Call 0201234567 (Ada) about D:\\Work\\2027."),
+            ("The façade added 1234567 views (up 12%).", "The façade added 1234567 views (up 12%)."),
+            ("- **Ada:** the deck\n- **Ben:** the notes", "Ada: the deck Ben: the notes"),
+        ]
+        for (text, line) in cases { #expect(CatchUp.gist(text) == line) }
+        // Nothing but code: better the code than an empty line.
+        #expect(CatchUp.gist("```\nmake build\n```") == "make build")
+        // A huge message takes no longer than its start does.
+        let start = ContinuousClock.now
+        for piece in ["-", "a", "a/", "[", "(", "```", " ", "0a"] { _ = CatchUp.gist(String(repeating: piece, count: 200_000)) }
+        #expect(ContinuousClock.now - start < .seconds(5))
+    }
+
     @Test func stripsMarkdown() {
         let text = CatchUp.plainText("""
         ## Plan

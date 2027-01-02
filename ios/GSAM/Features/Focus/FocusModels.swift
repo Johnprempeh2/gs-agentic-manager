@@ -28,7 +28,7 @@ struct FocusSession: Equatable, Identifiable, Sendable {
 
     /// "You: …" for John's own last word, the reply as it is otherwise.
     var preview: String? {
-        guard let text = lastMessage.map({ LockText.oneLine(CatchUp.plainText($0)) }), !text.isEmpty else { return nil }
+        guard let text = lastMessage.map({ LockText.oneLine(CatchUp.gist($0)) }), !text.isEmpty else { return nil }
         return lastMessageFromMe ? "You: \(text)" : text
     }
 }

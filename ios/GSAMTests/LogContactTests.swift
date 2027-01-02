@@ -48,7 +48,7 @@ import Testing
         transport.on("POST /api/companies/c1/organisations/o1/timeline", .init(status: 404, body: #"{"error":"API route not found"}"#),
                      .init(status: 404, body: #"{"error":"Organisation not found"}"#))
         let client = TaskThreadsTests.session(transport).client
-        for expected in ["Your GSAM can keep calls, meetings and notes after its next update.", "GSAM said: Organisation not found"] {
+        for expected in ["Your GSAM can keep calls, meetings and notes after its next update.", "This client was not found. It may have been deleted, or your login cannot see it."] {
             do {
                 try await client.logContact(ContactLog(), companyId: "c1", clientId: "o1", dealId: nil)
                 Issue.record("It was refused")
