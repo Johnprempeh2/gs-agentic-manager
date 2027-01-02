@@ -339,29 +339,35 @@ struct WatchAction: View {
     }
 }
 
-/// A new date for something late or close: three near ones, or any day from tomorrow.
-struct NewDateMenu: View {
+/// A new date for something late or close: near ones, or any other day.
+struct NewDateMenu<Face: View>: View {
     let about: String
     let now: Date
     /// The date it has now. While that is still to come, the near ones count on from it.
     var due: String?
+    /// Offers today and tomorrow too: a task can be that close, a goal or a deal is not.
+    var soon = false
+    /// Takes the date away, where it may have none.
+    var clear: (() -> Void)?
     let move: (_ day: String) -> Void
+    @ViewBuilder let face: Face
     @State private var choosing = false
     @State private var day = Date.now
     @State private var picked: String?
 
     var body: some View {
         Menu {
-            let choices = Self.choices(now: now, due: due)
+            let choices = WSDay.near(now: now, due: due, soon: soon)
             ForEach(choices, id: \.day) { choice in
                 Button { move(choice.day) } label: {
                     Text(choice.label)
                     Text(WSDay.label(choice.day) ?? choice.day)
                 }
             }
-            Button("Another day") { (day, choosing) = (TaskEditSheet.date(choices[0].day) ?? now, true) }
+            Button("Another day") { (day, choosing) = (TaskEditSheet.date(due.flatMap { $0 > choices[0].day ? $0 : nil } ?? choices[0].day) ?? now, true) }
+            if let clear { Button("No due date", systemImage: "calendar.badge.minus", role: .destructive, action: clear) }
         } label: {
-            WatchAction.Face(label: "New date", symbol: "calendar")
+            face
         }
         .accessibilityLabel("Give \(about) a new date")
         // Saved once it has closed: a refusal could not show over it.
@@ -373,18 +379,16 @@ struct NewDateMenu: View {
                 (picked, choosing) = (TaskEditSheet.day(day), false)
             } fields: {
                 SettingsSection {
-                    DatePicker("New date", selection: $day, in: (Calendar.current.date(byAdding: .day, value: 1, to: now) ?? now)..., displayedComponents: .date).datePickerStyle(.graphical)
+                    DatePicker("New date", selection: $day, in: (Calendar.current.date(byAdding: .day, value: soon ? 0 : 1, to: now) ?? now)..., displayedComponents: .date).datePickerStyle(.graphical)
                 } header: { Text(about) }
             }
         }
     }
+}
 
-    static func choices(now: Date, due: String?) -> [(label: String, day: String)] {
-        let ahead = due.flatMap(WSDay.date).flatMap { $0 > now ? $0 : nil }
-        let labels = ahead == nil ? ["In a week", "In two weeks", "In 30 days"] : ["A week later", "Two weeks later", "30 days later"]
-        return zip(labels, [7, 14, 30]).map { label, days in
-            (label, TaskEditSheet.day(Calendar.current.date(byAdding: .day, value: days, to: ahead ?? now) ?? now))
-        }
+extension NewDateMenu where Face == WatchAction.Face {
+    init(about: String, now: Date, due: String? = nil, soon: Bool = false, move: @escaping (_ day: String) -> Void) {
+        self.init(about: about, now: now, due: due, soon: soon, clear: nil, move: move) { WatchAction.Face(label: "New date", symbol: "calendar") }
     }
 }
 

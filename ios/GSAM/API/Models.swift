@@ -407,10 +407,11 @@ extension DecisionCard {
     var withoutTaskNumbers: DecisionCard {
         var card = self
         card.title = title.namingTask(number: task?.identifier, title: task?.title)
-        card.decision = decision.namingTask(number: task?.identifier, title: task?.title)
-        card.why.text = (why.holdsUp ?? []).reduce(why.text.namingTask(number: task?.identifier, title: task?.title)) {
+        // Agents write Markdown; a card is a sentence or two.
+        card.decision = CatchUp.plainText(decision.namingTask(number: task?.identifier, title: task?.title))
+        card.why.text = CatchUp.plainText((why.holdsUp ?? []).reduce(why.text.namingTask(number: task?.identifier, title: task?.title)) {
             $0.namingTask(number: $1.identifier, title: $1.title)
-        }
+        })
         return card
     }
 }

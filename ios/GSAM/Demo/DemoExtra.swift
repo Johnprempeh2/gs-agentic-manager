@@ -164,7 +164,7 @@ enum DemoExtra {
             return #"""
             {"companyId":"c1","generatedAt":"\#(ago(0))","since":"\#(ago(86_400))",
              "needsYou":{"count":2,"items":[]},
-             "dueToday":{"count":2,"items":[{"id":"i22","identifier":"GRE-4222","title":"Book the venue for Innovation Day","dueDate":"2000-01-01"},{"id":"i30","identifier":"GRE-4230","title":"Send the December invoice to Northwind","dueDate":null}]},
+             "dueToday":{"count":4,"items":[{"id":"i22","identifier":"GRE-4222","title":"Book the venue for Innovation Day","dueDate":"\#(YourDayModel.isoDay(Date().addingTimeInterval(-3 * 86_400)))"},{"id":"i30","identifier":"GRE-4230","title":"Send the December invoice to Northwind","dueDate":null}]},
              "finished":{"count":5,"items":[{"id":"i09","identifier":"GRE-4209","title":"Draft the Innovation Day deck","dueDate":null},{"id":"i07","identifier":"GRE-4207","title":"Reconcile November spend","dueDate":null}]},
              "stuck":{"count":1,"items":[]},
              "deals":{"won":1,"lost":0,"items":[{"id":"c12","pipelineId":"p1","title":"Meridian agent rollout, phase 1","outcome":"won"}]},

@@ -195,6 +195,7 @@ struct TasksView: View {
                         .gsHidesDisclosure()
                         .contextMenu {
                             AskAboutButton(AskAbout.task(row))
+                            dateItems(row)
                             pauseItems(row)
                             Button("Select", systemImage: "checkmark.circle") { picked = [row.id] }
                         }
@@ -224,6 +225,21 @@ struct TasksView: View {
             .gsScrollEdgeFade()
             .gsRefreshable { await model.load() }
             .overlay { stateOverlay }
+    }
+
+    @ViewBuilder
+    private func dateItems(_ row: TaskRow) -> some View {
+        if !["done", "cancelled"].contains(row.task.status) {
+            Menu(row.task.dueDate == nil ? "Due date" : "New due date", systemImage: "calendar.badge.clock") {
+                ForEach(WSDay.near(now: session.client.now(), due: row.task.dueDate, soon: true), id: \.day) { choice in
+                    Button { change(row, .due(choice.day)) } label: {
+                        Text(choice.label)
+                        Text(WSDay.label(choice.day) ?? choice.day)
+                    }
+                }
+                if row.task.dueDate != nil { Button("No due date", systemImage: "calendar.badge.minus", role: .destructive) { change(row, .due(nil)) } }
+            }
+        }
     }
 
     @ViewBuilder
@@ -260,6 +276,7 @@ struct TasksView: View {
             let symbol = switch move.change {
             case .pause: "pause.circle.fill"
             case .bringBack: "play.circle.fill"
+            case .due: "calendar"
             default: status.map(TaskItem.statusSymbol) ?? "checkmark.circle.fill"
             }
             GSUndoBar(symbol: symbol, tint: status.map(GS.status) ?? GS.primary,
@@ -298,7 +315,7 @@ struct TasksView: View {
             }
         case .loaded:
             if model.visible.isEmpty, model.search.isEmpty {
-                GSEmptyState(title: emptyTitle, symbol: model.filter == .paused ? "pause.circle" : "checklist", message: emptyMessage)
+                GSEmptyState(title: emptyTitle, symbol: model.filter == .paused ? "pause.circle" : model.filter == .due ? "calendar" : "checklist", message: emptyMessage)
             }
         }
     }
@@ -307,6 +324,7 @@ struct TasksView: View {
         switch model.filter {
         case .active: "Nothing in progress"
         case .mine: "Nothing on your plate"
+        case .due: "Nothing has a due date"
         case .blocked: "Nothing is blocked"
         case .paused: "Nothing is paused"
         case .done: "Nothing done yet"
@@ -317,6 +335,7 @@ struct TasksView: View {
         switch model.filter {
         case .active: "Tap New task to give an agent something to do."
         case .mine: "Tasks assigned to you show here."
+        case .due: "Hold a task and choose Due date. What is late comes first here."
         case .blocked: "Tasks waiting on someone show here."
         case .paused: "Swipe right on a task to put it off until tomorrow. It waits here until it comes back."
         case .done: "Finished tasks show here."
@@ -370,6 +389,7 @@ struct TaskRowView: View {
                 }
                 details
                     .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                DueLine(task: row.task)
                 if let subtasks {
                     // Inline glyph: a Label's icon column leaves a wide gap here.
                     Text("\(Image(systemName: "arrow.turn.down.right")) \(subtasks)")
@@ -413,6 +433,23 @@ struct TaskRowView: View {
             .foregroundStyle(GS.mutedForeground)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
+    }
+}
+
+/// When a task is due, in red once that day has passed; nothing for one with no date.
+struct DueLine: View {
+    let task: TaskItem
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if let due = task.dueWords() {
+            // Inline glyph: a Label's icon column leaves a wide gap here.
+            Text("\(Image(systemName: due.isLate ? "exclamationmark.circle.fill" : "calendar")) \(due.text)")
+                .font(GS.font(size: 12, due.isLate ? .semibold : .regular, relativeTo: .caption))
+                .foregroundStyle(due.isLate ? GS.status("blocked") : GS.mutedForeground)
+                .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                .accessibilityLabel(due.text)
+        }
     }
 }
 
@@ -506,6 +543,11 @@ struct TaskDetailView: View {
                             change(to: current.assigned(agent: agent, userId: userId)) {
                                 await model.assign(current, agent: agent, userId: userId)
                             }
+                        },
+                        onDue: { day in
+                            var edited = current
+                            edited.task.dueDate = day
+                            change(to: edited) { await model.setDue(day, for: current) }
                         },
                         onNudge: { Task { await sendNudge(current) } },
                         onPause: TaskChange.canPause(current) ? { day in Task { await pause(current, until: day) } } : nil,
@@ -681,6 +723,7 @@ struct TaskCard: View {
     let onStatus: (String) -> Void
     var onPriority: (String) -> Void = { _ in }
     var onAssign: (Agent?, String?) -> Void = { _, _ in }
+    var onDue: (String?) -> Void = { _ in }
     var onNudge: () -> Void = {}
     /// Nil where there is nothing to pause.
     var onPause: ((Date?) -> Void)?
@@ -736,14 +779,24 @@ struct TaskCard: View {
                     Spacer(minLength: 0)
                 }
 
-                GSAdaptiveStack(spacing: 8) {
+                GSWrap(lineSpacing: typeSize.isAccessibilitySize ? GS.Space.s : 0) {
+                    if !["done", "cancelled"].contains(row.task.status) {
+                        let due = row.task.dueWords()
+                        NewDateMenu(about: row.task.title, now: .now, due: row.task.dueDate, soon: true, clear: due == nil ? nil : { onDue(nil) }, move: { onDue($0) }) {
+                            chip(due == nil ? "Due date" : row.task.dueDate.flatMap(WSDay.label).map { "\(due?.isLate == true ? "Was due" : "Due") \($0)" } ?? "Due date",
+                                 due?.isLate == true ? "exclamationmark.circle.fill" : "calendar", tint: due?.isLate == true ? GS.status("blocked") : GS.foreground)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(due.map { "\($0.text). Change" } ?? "Give the task a due date")
+                        .accessibilityInputLabels(["Due date"])
+                    }
                     if let onPause {
                         PutOffMenu(choose: onPause) { chip("Pause", "pause.circle") }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Pause the task")
                             .accessibilityInputLabels(["Pause"])
                     }
-                    if let deliverablesCount {
+                    if let deliverablesCount, deliverablesCount > 0 {
                         Button(action: onDeliverables) { chip("Deliverables · \(deliverablesCount)", "shippingbox") }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Deliverables, \(deliverablesCount)")
@@ -813,10 +866,10 @@ struct TaskCard: View {
         .padding(.top, GS.Space.s)
     }
 
-    private func chip(_ title: String, _ symbol: String) -> some View {
+    private func chip(_ title: String, _ symbol: String, tint: Color = GS.foreground) -> some View {
         Label(title, systemImage: symbol)
             .font(GS.font(size: 12, .semibold, relativeTo: .caption))
-            .foregroundStyle(GS.foreground)
+            .foregroundStyle(tint)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .background(Capsule().fill(GS.muted))

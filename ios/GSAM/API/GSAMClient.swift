@@ -420,7 +420,7 @@ struct GSAMClient: Sendable {
 
     /// One page of a company's tasks, most recently updated first (the
     /// website's Tasks list, compact rows).
-    func tasks(companyId: String, statuses: [String], mine: Bool = false, limit: Int = 100) async throws -> [TaskItem] {
+    func tasks(companyId: String, statuses: [String], mine: Bool = false, due: Bool = false, limit: Int = 100) async throws -> [TaskItem] {
         var query = [
             "view": "compact",
             "status": statuses.joined(separator: ","),
@@ -429,7 +429,12 @@ struct GSAMClient: Sendable {
             "limit": String(limit),
         ]
         if mine { query["assigneeUserId"] = "me" }
-        let tasks: [TaskItem] = try await send("GET", "/api/companies/\(companyId)/issues", query: query)
+        // Any date at all: the list has no order by date, so the phone sorts them.
+        // As many as it gives: what is long late is also long untouched, and would be cut off first.
+        if due { (query["dueBefore"], query["limit"]) = ("9999-12-31", "1000") }
+        var tasks: [TaskItem] = try await send("GET", "/api/companies/\(companyId)/issues", query: query)
+        // A server that does not know the filter sends every task.
+        if due { tasks.removeAll { $0.dueDate == nil } }
         taskTitles.keep(tasks)
         return tasks
     }

@@ -796,7 +796,7 @@ actor SampleServer: HTTPTransport {
         let today = Self.day(now()), start = Self.stamp(Calendar.current.startOfDay(for: now()).addingTimeInterval(-43_200))
         func part(_ rows: [Row]) -> Row { ["count": rows.count, "items": rows.prefix(3).map { ["id": $0["id"] ?? "", "identifier": $0["identifier"] ?? "", "title": $0["title"] ?? "", "dueDate": $0["dueDate"] ?? NSNull()] }] }
         return ["companyId": "harbour", "generatedAt": Self.stamp(now()), "since": start, "needsYou": ["count": waiting.count, "items": []] as Row,
-                "dueToday": part(open.filter { $0["dueDate"] as? String == today }), "finished": part(tasks.filter { ($0["completedAt"] as? String ?? "") >= start }),
+                "dueToday": part(open.filter { ($0["dueDate"] as? String).map { $0 <= today } == true }), "finished": part(tasks.filter { ($0["completedAt"] as? String ?? "") >= start }),
                 "stuck": part(open.filter { $0["status"] as? String == "blocked" }), "deals": ["won": 0, "lost": 0, "items": []] as Row, "dealNextSteps": ["count": 0, "items": []] as Row]
     }
 

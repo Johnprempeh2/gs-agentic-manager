@@ -64,6 +64,17 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 276...276, date: "2027-01-02", headline: "Easier questions, and what is late",
+              changes: [
+                  "When an agent explains why it is asking, its headings, bullets and bold words are laid out properly, not shown as symbols.",
+                  "It starts with one plain sentence. Code and long ids wait under Technical details.",
+                  "On a phone with Apple Intelligence, Explain puts a long reason into three short lines. It is written on the phone.",
+                  "Tasks say when they are due, in red once the day has passed: in lists, on the board and on a task's own page.",
+                  "The new Due filter in Tasks lists everything with a date, the latest first.",
+                  "Hold a task to give it a new due date, or do it for several at once with Select tasks and Due. Undo puts it back.",
+                  "Your day on Today says what day a late task was due, and opens the Due list when there is more.",
+              ],
+              tags: [.decisions, .tasks, .today], tryIt: .tasks),
         Build(builds: 275...275, date: "2027-01-02", headline: "Move tasks from your calendar",
               changes: [
                   "Tap a task on the calendar to give it a new date or mark it as done. A goal can get a new date there too.",

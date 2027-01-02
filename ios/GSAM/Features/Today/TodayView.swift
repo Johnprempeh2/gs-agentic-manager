@@ -484,7 +484,10 @@ struct TodayView: View {
     private var yourDay: some View {
         if let day, day.loaded, !day.lines.isEmpty {
             section("Your day", trailing: day.doneCount > 0 ? "\(day.doneCount) done" : nil, action: nil)
-            YourDayCard(model: day) { href in openLink(href) }
+            YourDayCard(model: day, onOpen: { openLink($0) }) {
+                tasks.filter = .due
+                openTasks(.tasks)
+            }
         }
     }
 

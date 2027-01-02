@@ -224,7 +224,7 @@ struct CalendarEntrySheet: View {
                 PausedTaskActions(title: entry.title, isWorking: changing, onDay: { change(.pause(until: $0)) }) { change(.bringBack) }
             } else if !item.closed, [.task, .goal].contains(entry.kind) {
                 GSAdaptiveStack(spacing: GS.Space.l) {
-                    NewDateMenu(about: entry.title, now: session.client.now(), due: item.date) { change(.due($0)) }
+                    NewDateMenu(about: entry.title, now: session.client.now(), due: item.date, soon: entry.kind == .task) { change(.due($0)) }
                     if entry.kind == .task {
                         WatchAction(label: "Mark as done", symbol: "checkmark.circle", spoken: "Mark \(entry.title) as done") { change(.status("done")) }
                     }

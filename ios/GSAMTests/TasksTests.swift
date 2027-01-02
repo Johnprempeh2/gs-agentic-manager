@@ -77,6 +77,54 @@ import Testing
         #expect(transport.sent.contains { $0.url?.path() == "/api/companies/c1/issues" && $0.url?.query()?.contains("assigneeUserId=me") == true })
     }
 
+    /// The latest first, whoever asked for it. A new date moves it, no date takes it off, and Undo puts both back.
+    @Test func dueListsWhatIsLateFirstAndMovesIt() async throws {
+        func due(_ id: String, _ day: String?) -> String {
+            Self.task(id, "Task \(id)", at: "2026-12-1\(id)T10:00:00.000Z").replacingOccurrences(of: "\"description\":null", with: "\"description\":null,\"dueDate\":\(day.map { "\"\($0)\"" } ?? "null")")
+        }
+        transport.on("/agents", json: Self.agents)
+        transport.on("/tabled-issues", json: "[]")
+        transport.on("PATCH /api/issues/", json: "{}")
+        transport.on("/issues", json: "[" + [due("1", "2027-01-09"), due("2", nil), due("3", "2026-12-30")].joined(separator: ",") + "]")
+        let model = TasksModel(session: session, defaults: .fresh)
+        model.filter = .due
+        await model.load()
+        // An older server ignores the filter and sends what has no date as well.
+        #expect(transport.sent.contains { $0.url?.query()?.contains("dueBefore=9999-12-31") == true })
+        #expect(model.visible.map(\.id) == ["3", "1"])
+        let late = try #require(model.row(id: "3"))
+        await model.change(.due("2027-01-15"), for: [late])
+        #expect(model.visible.map(\.id) == ["1", "3"] && model.lastMove?.change.label.hasPrefix("Now due 15 Jan") == true)
+        await model.undoMove()
+        #expect(model.visible.map(\.id) == ["3", "1"] && model.row(id: "3")?.task.dueDate == "2026-12-30")
+        await model.change(.due(nil), for: [late])
+        #expect(model.visible.map(\.id) == ["1"])
+        await model.undoMove()
+        #expect(model.visible.map(\.id) == ["3", "1"])
+        let sent = transport.sent.filter { $0.httpMethod == "PATCH" }.map { String(decoding: $0.httpBody ?? Data(), as: UTF8.self) }
+        #expect(sent == [#"{"dueDate":"2027-01-15"}"#, #"{"dueDate":"2026-12-30"}"#, #"{"dueDate":null}"#, #"{"dueDate":"2026-12-30"}"#])
+    }
+
+    @Test func aTaskSaysWhenItIsDueUntilItIsOver() throws {
+        let now = try #require(TaskEditSheet.date("2027-01-02")).addingTimeInterval(20 * 3600)
+        var task = try GSAMClient.decoder.decode(TaskItem.self, from: Data(Self.task("1", "One", at: "2026-12-14T10:00:00.000Z").utf8))
+        #expect(task.dueWords(now: now) == nil)
+        task.dueDate = "2027-01-02"
+        #expect(task.dueWords(now: now)?.isLate == false)
+        task.dueDate = "2027-01-01"
+        #expect(task.dueWords(now: now)?.isLate == true && task.dueWords(now: now)?.text.hasPrefix("Was due") == true)
+        task.status = "done"
+        #expect(task.dueWords(now: now) == nil)
+    }
+
+    @Test func chipsThatDoNotFitGoOnToTheNextLine() {
+        let chip = CGSize(width: 100, height: 44)
+        let two = GSWrap.frames([chip, chip, chip], width: 250)
+        #expect(two.frames.map(\.origin) == [CGPoint(x: 0, y: 0), CGPoint(x: 108, y: 0), CGPoint(x: 0, y: 44)])
+        #expect(two.size == CGSize(width: 208, height: 88))
+        #expect(GSWrap.frames([chip, chip], width: 208).size.height == 44)
+    }
+
     @Test func aFailedStatusChangePutsTheOldStatusBack() async throws {
         transport.on("GET /api/companies/c1/agents", json: Self.agents)
         transport.on("GET /api/companies/c1/issues", json: "[" + Self.task("1", "A", at: "2026-12-15T10:00:00.000Z") + "]")

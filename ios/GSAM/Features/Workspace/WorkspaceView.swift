@@ -332,6 +332,16 @@ enum WSDay {
         date(text).flatMap { calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: $0)).day }
     }
 
+    /// Near dates to move something to. While its own is still to come they count on from it;
+    /// `soon` offers today and tomorrow too.
+    static func near(now: Date, due: String?, soon: Bool = false) -> [(label: String, day: String)] {
+        func day(_ days: Int, from date: Date) -> String { TaskEditSheet.day(Calendar.current.date(byAdding: .day, value: days, to: date) ?? date) }
+        let ahead = due.flatMap(date).flatMap { $0 > now ? $0 : nil }
+        let labels = ahead == nil ? ["In a week", "In two weeks", "In 30 days"] : ["A week later", "Two weeks later", "30 days later"]
+        let first = soon ? [("Today", day(0, from: now)), ("Tomorrow", day(1, from: now))].filter { $0.1 != due } : []
+        return first + zip(labels, [7, 14, 30]).map { ($0, day($1, from: ahead ?? now)) }
+    }
+
     /// "Was due 18 Dec, 12 days ago", "Due 8 Jan, in 9 days".
     static func due(_ text: String, late: Bool, now: Date, calendar: Calendar) -> String {
         let away = RelativeDateTimeFormatter()

@@ -18,7 +18,12 @@ enum ExplainDecision {
     static let instructions = """
     You explain a decision an AI agent is asking its manager to make. You only explain: \
     never decide, recommend an action of your own, or say anything was done. \
-    Write each answer as one short plain sentence, using only what the card says.     For "watch out", name a concrete risk or a thing to check before saying yes, such as     something that cannot be undone, a cost, a deadline, or a missing detail. Do not repeat     the reason for the decision. If the card shows no risk, say "Nothing stands out on this card."
+    The manager is not technical and is in a hurry: write as you would say it aloud to them. \
+    Write each answer as one short sentence in everyday words, using only what the card says. \
+    Leave out task numbers, file names, code, status names and abbreviations, and say what they mean instead. \
+    For "watch out", name a concrete risk or a thing to check before saying yes, such as \
+    something that cannot be undone, a cost, or a missing detail. Do not repeat \
+    the reason for the decision. If the card shows no risk, say "Nothing stands out on this card."
     """
 
     /// The card as the model reads it: what, why, the agent's advice, questions and choices.
@@ -46,6 +51,13 @@ enum ExplainDecision {
             kept.append(row)
         }
         return kept.joined(separator: "\n")
+    }
+
+    /// One ask and the agent's reasons, without their code.
+    static func input(ask: String, why: String, wordCap: Int = CatchUp.maxWords) -> String {
+        let asked = "Asked: \(CatchUp.truncate(CatchUp.plainText(ask), words: wordsPerField))"
+        let prose = why.replacingOccurrences(of: #"```[\s\S]*?(```|$)"#, with: "", options: .regularExpression)
+        return asked + "\nWhy: " + CatchUp.truncate(CatchUp.plainText(prose), words: wordCap - CatchUp.wordCount(asked) - 1)
     }
 
     /// Trimmed and kept short; nil when there is nothing to show.
@@ -80,7 +92,8 @@ enum ExplainDecision {
 
 /// The Explain button, then the glass box filling in, inside an open card.
 struct DecisionExplainBox: View {
-    let card: DecisionCard
+    /// What the model reads, for the words it has room for.
+    let input: (_ wordCap: Int) -> String
     @State private var explain = CatchUpModel<DecisionExplanation>()
     @State private var summariser = CatchUp.summariser
     @State private var runs = 0
@@ -95,7 +108,7 @@ struct DecisionExplainBox: View {
                     if runs == 0, DemoMode.explainDemo { runs = 1; return }
                     #endif
                     guard runs > 0, let summariser else { return }
-                    await explain.run(summariser.explain(ExplainDecision.input(card, wordCap: summariser.wordCap)))
+                    await explain.run(summariser.explain(input(summariser.wordCap)))
                 }
         }
     }
@@ -125,7 +138,7 @@ struct DecisionExplainBox: View {
             if lines.isEmpty {
                 HStack(spacing: 8) {
                     ProgressView()
-                    Text("Reading the card…").font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
+                    Text("Reading it…").font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
                 }
             }
             ForEach(lines, id: \.label) { line in
@@ -136,7 +149,7 @@ struct DecisionExplainBox: View {
                     .contentTransition(reduceMotion ? .identity : .opacity)
             }
             HStack {
-                Label(done ? "Explained on your \(UIDevice.current.model)" : "Explaining on your \(UIDevice.current.model)…", systemImage: "sparkles")
+                Label(done ? "Explained on your \(UIDevice.current.model). It can get a detail wrong." : "Explaining on your \(UIDevice.current.model)…", systemImage: "sparkles")
                     .font(GS.font(.caption2))
                     .foregroundStyle(GS.mutedForeground)
                 Spacer(minLength: 0)
@@ -165,11 +178,11 @@ struct DecisionExplainBox: View {
 @available(iOS 26, *)
 @Generable
 struct GeneratedExplanation {
-    @Guide(description: "What the reader is being asked to decide, in plain words. One short sentence.")
+    @Guide(description: "What the reader is being asked to decide. One short sentence in everyday words.")
     var asked: String
-    @Guide(description: "What happens if the reader says yes. One short sentence.")
+    @Guide(description: "What changes in practice if the reader says yes: what someone would notice, not how it is carried out. One short sentence in everyday words.")
     var ifYes: String
-    @Guide(description: "A concrete risk or a thing to check before saying yes (cannot be undone, cost, deadline, missing detail). Not the reason for the decision. One short sentence.")
+    @Guide(description: "A concrete risk or a thing to check before saying yes (cannot be undone, cost, missing detail). Not the reason for the decision. One short sentence in everyday words.")
     var watchOut: String
 }
 
