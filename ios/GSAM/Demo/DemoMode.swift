@@ -70,6 +70,8 @@ struct DemoMode {
 
     /// The chat screen opens the first conversation once Messages loads.
     nonisolated(unsafe) static var opensFirstChat = false
+    /// `-GSAMStuck YES`: Ridge stopped on a problem, until it is tried again or marked as sorted.
+    nonisolated(unsafe) static var stuck = UserDefaults.standard.bool(forKey: "GSAMStuck")
     /// Messages opens this agent's chat once it loads.
     nonisolated(unsafe) static var opensAgentChat: String?
     /// Messages opens New message, with people as well as agents.
@@ -283,7 +285,7 @@ struct DemoMode {
         Self.opensLastTourCard = screen == .tourLast
         Self.showsCall = screen == .call
         Self.opensAgentProfile = [.agentProfile, .watch, .watchlive].contains(screen)
-        Self.profileDemo = [.agentProfile, .watch, .watchlive].contains(screen)
+        Self.profileDemo = [.agentProfile, .watch, .watchlive].contains(screen) || Self.stuck
         Self.opensWatch = screen == .watch || screen == .watchlive
         DemoWatch.acpx = screen == .watchlive
         Self.opensWeek = screen == .week
@@ -380,6 +382,7 @@ struct DemoAuthenticator: DeviceAuthenticator {
 
 struct DemoTransport: HTTPTransport {
     let screen: DemoMode.Screen
+    private static let firstAsked = Date.now
     /// Empty answers: the `empty` demo, and a new company's.
     private var blank: Bool { screen == .empty || DemoFirstRun.covers(screen) }
 
@@ -389,6 +392,12 @@ struct DemoTransport: HTTPTransport {
         // `-GSAMSlow 6`: a server that takes that many seconds, to see how screens open.
         let slow = UserDefaults.standard.integer(forKey: "GSAMSlow")
         if slow > 0 { try await Task.sleep(for: .seconds(slow)) }
+        // `-GSAMAway 12`: after that many seconds GSAM starts again, which takes it 40.
+        let away = UserDefaults.standard.double(forKey: "GSAMAway")
+        let first = Self.firstAsked // before the clock is read: `-GSAMAway 0.01` is away from the start
+        if away > 0, (away - 0.02 ..< away + 40).contains(-first.timeIntervalSinceNow) {
+            return (Data("<html>Bad Gateway</html>".utf8), HTTPURLResponse(url: request.url!, statusCode: 502, httpVersion: nil, headerFields: nil)!)
+        }
         // Every page as it is when GSAM cannot be reached; only the account and its company are known.
         if screen == .error, !path.hasSuffix("/cli-auth/me"), !path.hasSuffix("/api/companies") { throw URLError(.cannotConnectToHost) }
         // `-GSAMRefuse timeline`: a server from before that page, to see what a screen says. `-GSAMRefuseStatus 500`: one that fails.
@@ -506,7 +515,17 @@ struct DemoTransport: HTTPTransport {
         } else if screen == .outbox, path.hasSuffix("/comments"), request.httpMethod == "POST" {
             // Tailscale is off for sending: the waiting message stays waiting.
             throw URLError(.cannotConnectToHost)
-        } else if path.hasSuffix("/pause") || path.hasSuffix("/resume") {
+        } else if DemoMode.stuck, path.hasSuffix("/agents") {
+            body = Self.agents.replacingOccurrences(of: #""role":"engineer","status":"idle""#, with: #""role":"engineer","status":"error""#)
+        } else if path.hasSuffix("/wakeup") {
+            DemoMode.stuck = false
+            body = #"{"id":"r10","status":"queued"}"#
+        } else if path.hasSuffix("/heartbeat-runs/r7/events") {
+            body = "[]"
+        } else if path.hasSuffix("/heartbeat-runs/r7") {
+            body = #"{"id":"r7","status":"failed","runtimeMode":"native","createdAt":"\#(DemoExtra.ago(9_260))","startedAt":"\#(DemoExtra.ago(9_240))","finishedAt":"\#(DemoExtra.ago(9_000))","errorCode":"provider_quota","error":"You've hit your limit · resets 9pm (Europe/London)","contextSnapshot":{"issueId":"t1"}}"#
+        } else if path.hasSuffix("/pause") || path.hasSuffix("/resume") || path.hasSuffix("/clear-error") {
+            DemoMode.stuck = false
             let paused = path.hasSuffix("/pause")
             let id = path.split(separator: "/").dropLast().last.map(String.init) ?? ""
             let rows = (try? JSONSerialization.jsonObject(with: Data(Self.agents.utf8)) as? [[String: Any]]) ?? []
@@ -530,7 +549,8 @@ struct DemoTransport: HTTPTransport {
             // Echo a sent comment (a chat reply or a task's Nudge) back as posted.
             let sent = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: String]) ?? [:]
             let comment: [String: Any] = [
-                "id": sent["clientRequestId"] ?? UUID().uuidString, "issueId": path.split(separator: "/").dropLast().last.map(String.init) ?? "",
+                // Its own id, as GSAM gives it: the request's id is the app's.
+                "id": UUID().uuidString, "issueId": path.split(separator: "/").dropLast().last.map(String.init) ?? "",
                 "authorType": "user", "authorAgentId": NSNull(), "authorUserId": "u1",
                 "body": sent["body"] ?? "", "createdAt": Date().formatted(.iso8601),
             ]

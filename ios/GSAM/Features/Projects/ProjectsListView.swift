@@ -116,7 +116,7 @@ struct ProjectsListView: View {
                 GSNewButton("New project") { showsNewProject = true }
             }
         }
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .task { await model.load() }
         // A link opens a project over this list, which then never leaves the screen.
         .onReceive(NotificationCenter.default.publisher(for: .gsamProjectEdited)) { _ in Task { await model.load() } }

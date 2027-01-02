@@ -15,8 +15,8 @@ enum DemoAlert {
         content.body = alert["body"] ?? ""
         content.categoryIdentifier = aps["category"] as? String ?? ""
         content.userInfo = push
-        let shown = await AgentMessageSender(userInfo: push, category: content.categoryIdentifier)?.shown(content)
-        print("GSAMAlert", shown == nil ? "as sent" : "as a message")
+        let shown = await AgentMessageSender(userInfo: push, category: content.categoryIdentifier, title: content.title)?.shown(content)
+        print("GSAMAlert", shown == nil ? "as sent" : "with a picture")
         try? await UNUserNotificationCenter.current().add(UNNotificationRequest(
             identifier: UUID().uuidString, content: shown ?? content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: 6, repeats: false)
         ))

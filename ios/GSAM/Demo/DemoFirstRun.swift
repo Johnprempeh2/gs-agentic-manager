@@ -15,7 +15,7 @@ enum DemoFirstRun {
     static func response(screen: DemoMode.Screen, path: String, method: String, query: String, sent: Data? = nil) -> Data? {
         if path == "/api/agents/nw1", method == "PATCH", let sent, let fields = try? JSONSerialization.jsonObject(with: sent) as? [String: Any], let look = fields["appearance"] as? [String: Any] {
             func part(_ key: String) -> String { look[key] as? String ?? "" }
-            atlas = "gem-v2/\(part("paletteId"))/\(part("gemStyle")).\(part("gemCut")).\(part("mark").isEmpty ? "face" : part("mark")).rest.png"
+            atlas = "gem-v2/\(part("paletteId"))/\(part("gemStyle")).\(part("gemCut")).\(part("mark").isEmpty ? "face" : part("mark"))\(part("wears").isEmpty ? "" : ".\(part("wears"))").rest.png"
         }
         if query.contains("descendantOf") { return Data((approved ? work : "[]").utf8) }
         return body(done: screen == .newcompanydone || UserDefaults.standard.string(forKey: "GSAMBlank") == "lead", path: path, method: method).map { Data($0.utf8) }

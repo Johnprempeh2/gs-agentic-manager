@@ -127,7 +127,7 @@ private struct DealGapForm: View {
             case .loading: ProgressView().frame(maxWidth: .infinity, minHeight: 120)
             case let .failed(message):
                 GSEmptyState(title: "Could not open this deal", symbol: "briefcase", message: message) {
-                    Button("Try again") { Task { await load() } }.buttonStyle(GSPrimaryButtonStyle())
+                    TryAgainButton { await load() }.buttonStyle(GSPrimaryButtonStyle())
                 }
             case let .loaded(form): fields(form)
             }
