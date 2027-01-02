@@ -31,7 +31,7 @@ final class ResponseCache: Sendable {
         if ["/api/pipelines/", "/api/cases/", "/api/goals/", "/api/projects/"].contains(where: { path.hasPrefix($0) }) { return true }
         guard path.hasPrefix("/api/companies/") else { return false }
         let suffixes = ["/attention", "/blocked-work", "/morning-summary", "/decisions-feed", "/approvals", "/issues", "/agents", "/chats", "/team-chats", "/projects",
-                        "/resource-memberships/me", "/pipelines", "/goals", "/deliverables", "/organisations", "/calendar", "/activity/mine", "/weekly-report", "/year-report"]
+                        "/resource-memberships/me", "/pipelines", "/goals", "/deliverables", "/organisations", "/calendar", "/tabled-issues", "/activity/mine", "/weekly-report", "/year-report"]
         // "/search/": the sales pages, such as closing deals. A search for words has a `q`.
         return ["/intelligence/", "/organisations/", "/search/", "/email/tasks/"].contains { path.contains($0) } || suffixes.contains { path.hasSuffix($0) }
     }

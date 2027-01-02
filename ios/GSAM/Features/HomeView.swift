@@ -231,7 +231,7 @@ struct HomeView: View {
                 DecisionsView(model: decisions, session: session, tasks: tasks)
             }
         case .calendar:
-            CalendarTab(session: session, agents: agents)
+            CalendarTab(session: session, agents: agents, isCovered: link != nil)
         case .projects:
             ProjectsHome(segment: $projectsSegment, tasksSection: $tasksSection, tasksToken: tasksToken,
                          tasks: tasks, inbox: inbox, session: session, onSessionEnded: { store.sessionEnded() })

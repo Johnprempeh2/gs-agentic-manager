@@ -58,6 +58,8 @@ enum WhatsNew {
     /// The best of each build, in a line; the update log has everything. A test
     /// fails once this falls ten builds behind.
     static let all: [Entry] = [
+        Entry(build: 273, symbol: "calendar.badge.clock", title: "Paused tasks on your calendar",
+              detail: "A task you paused shows on the day it comes back. Tap it to open the task.", link: .link(.calendar)),
         Entry(build: 272, symbol: "pause.rectangle", title: "See what is paused",
               detail: "Tasks has a Paused filter: when each one comes back. Swipe right to bring it back now.", link: .link(.tasks)),
         Entry(build: 271, symbol: "pause.circle", title: "Pause any task until a day",
