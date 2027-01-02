@@ -32,6 +32,8 @@ import { isNeverStoreFile, redact } from "./redact.mjs";
 const HOME = os.homedir();
 const MAX_ENTRIES_PER_CALL = 25; // MEMORY_SYNC_MAX_ENTRIES on the server
 const MEMORY_FILE_MAX_CHARS = 18_000;
+export const HANDOFF_FILE_MAX_CHARS = 60_000; // HANDOFF_FILE_MAX_CHARS on the server
+const HANDOFF_REFUSED_RETRY_MS = 24 * 60 * 60 * 1000;
 const IDLE_MS = 10 * 60 * 1000;
 
 export const DEFAULT_CONFIG = {
@@ -144,7 +146,7 @@ function listFiles(root, match, depth = 6) {
   return out;
 }
 
-function notify(message) {
+function showNotification(message) {
   if (process.platform !== "darwin") return;
   try {
     execFileSync("osascript", ["-e", `display notification ${JSON.stringify(message)} with title "GS shared memory"`], { stdio: "ignore" });
@@ -264,7 +266,9 @@ async function post(config, token, route, body) {
     signal: AbortSignal.timeout(180_000),
   });
   const text = await response.text();
-  if (!response.ok) throw new Error(`GSAM answered ${response.status} on ${route}: ${text.slice(0, 300)}`);
+  if (!response.ok) {
+    throw Object.assign(new Error(`GSAM answered ${response.status} on ${route}: ${text.slice(0, 300)}`), { status: response.status, answer: text });
+  }
   return text ? JSON.parse(text) : null;
 }
 
@@ -275,14 +279,37 @@ function writeTextAtomic(file, text) {
 }
 
 /**
+ * Why a handoff call failed, for the log and the state file. GSAM's answer is
+ * never copied, because it could quote the note: only the status and the names
+ * of the patterns or checks that refused it are kept.
+ */
+function handoffErrorReason(error, route) {
+  if (!error.status) return error instanceof SyntaxError ? "GSAM's answer was not JSON" : String(error.message ?? error).slice(0, 300);
+  let answer = null;
+  try {
+    answer = JSON.parse(error.answer);
+  } catch {
+    // No JSON body (a proxy page, say): the status is enough.
+  }
+  const details = answer?.details;
+  const names = (Array.isArray(details) ? details.map((issue) => issue?.code) : [answer?.matchedTypes ?? details?.matchedTypes].flat())
+    .filter((name) => typeof name === "string" && /^[a-z][a-z0-9_]{0,39}$/.test(name));
+  return `GSAM answered ${error.status} on ${route}${names.length > 0 ? ` (${[...new Set(names)].join(", ")})` : ""}`;
+}
+
+/**
  * Mirrors the handoff both ways. NOW.md changed since the last run: it is
  * sent back (redacted) with the revision this Mac last wrote, and GSAM merges
  * it per section. Otherwise GSAM's current handoff is read. Either way the
  * answer is written to NOW.md, unless the file changed while the call was out
  * (a tool is editing it; the next run sends that edit). GSAM unreachable:
  * NOW.md is left as it is, for both tools to use, and the edit waits.
+ *
+ * GSAM refused the file itself (400 or 422): the same text is not sent again
+ * until it changes or a day has passed. Text over the limit is not sent at
+ * all. NOW.md is left as it is in both cases.
  */
-export async function syncHandoff({ config, token, state, send, dryRun = false, log = () => {} }) {
+export async function syncHandoff({ config, token, state, send, dryRun = false, now = Date.now(), log = () => {}, notify = () => {} }) {
   const file = path.join(config.memoryDir, HANDOFF_FILE);
   state.handoff ??= { revision: 0, hash: null };
   let text = null;
@@ -296,12 +323,32 @@ export async function syncHandoff({ config, token, state, send, dryRun = false, 
   const localChanged = text !== null && text.trim() !== "" && sha256(text) !== state.handoff.hash;
   if (dryRun) return { localChanged, offline: false, written: false, conflicts: 0 };
   if (!token) return { localChanged, offline: true, written: false, conflicts: 0, error: "no token" };
+  const clean = localChanged ? redact(text) : null;
+  const redacted = clean?.found ?? [];
+  const sentHash = clean && sha256(clean.text);
+  const hold = (reason) => {
+    state.handoff.pendingSince ??= new Date(mtimeMs).toISOString();
+    state.handoff.lastError = reason;
+    log(`handoff: NOW.md was not sent and stays as it is (${reason})`);
+    return { localChanged, offline: false, refused: true, written: false, conflicts: 0, error: reason };
+  };
+  if (clean && clean.text.length > HANDOFF_FILE_MAX_CHARS) {
+    const today = utcDay(new Date(now));
+    // Kept outside state.handoff, which starts afresh after every good sync.
+    if (state.handoffTooLongNotified !== today) {
+      state.handoffTooLongNotified = today;
+      notify(`NOW.md is too long to sync: ${clean.text.length} characters, the limit is ${HANDOFF_FILE_MAX_CHARS}. Shorten it.`);
+    }
+    return hold(`NOW.md is too long: ${clean.text.length} characters, the limit is ${HANDOFF_FILE_MAX_CHARS}`);
+  }
+  const refusal = state.handoff.refused;
+  if (clean && refusal?.hash === sentHash) {
+    const age = now - Date.parse(refusal.at);
+    if (age >= 0 && age < HANDOFF_REFUSED_RETRY_MS) return hold(refusal.reason);
+  }
   let remote;
-  let redacted = [];
   try {
-    if (localChanged) {
-      const clean = redact(text);
-      redacted = clean.found;
+    if (clean) {
       remote = await send(config, token, "/handoff/file", {
         text: clean.text,
         fileChangedAt: new Date(mtimeMs).toISOString(),
@@ -312,9 +359,13 @@ export async function syncHandoff({ config, token, state, send, dryRun = false, 
     }
   } catch (error) {
     state.handoff.pendingSince ??= localChanged ? new Date(mtimeMs).toISOString() : null;
-    state.handoff.lastError = String(error.message ?? error).slice(0, 300);
-    // A 4xx is GSAM refusing the file (say, a value that looks like a secret); anything else is GSAM or the PC down.
-    const refused = /answered 4\d\d/.test(state.handoff.lastError);
+    state.handoff.lastError = handoffErrorReason(error, clean ? "/handoff/file" : "/handoff");
+    // A 4xx is GSAM answering no; anything else is GSAM or the PC down.
+    const refused = error.status >= 400 && error.status < 500;
+    // Only these two are about the file itself (say, a value that looks like a secret). The rest can pass on the next run.
+    if (clean && (error.status === 400 || error.status === 422)) {
+      state.handoff.refused = { hash: sentHash, at: new Date(now).toISOString(), reason: state.handoff.lastError };
+    }
     log(`handoff: ${refused ? "GSAM did not take NOW.md" : "GSAM not reachable"}, NOW.md stays as it is (${state.handoff.lastError})`);
     return { localChanged, offline: !refused, refused, written: false, conflicts: 0, error: state.handoff.lastError };
   }
@@ -333,7 +384,7 @@ export async function syncHandoff({ config, token, state, send, dryRun = false, 
   }
   if (!stillSame) {
     log("handoff: NOW.md changed during the sync; it is sent on the next run");
-    state.handoff.revision = remote.revision;
+    state.handoff = { revision: remote.revision, hash: state.handoff.hash, syncedAt: state.handoff.syncedAt };
     return { localChanged, offline: false, written: false, conflicts, redacted };
   }
   const written = remote.markdown !== text;
@@ -342,7 +393,7 @@ export async function syncHandoff({ config, token, state, send, dryRun = false, 
   return { localChanged, offline: false, written, conflicts, redacted, revision: remote.revision };
 }
 
-export async function run({ dryRun = false, env = process.env, now = Date.now(), send = post, log = console.log } = {}) {
+export async function run({ dryRun = false, env = process.env, now = Date.now(), send = post, log = console.log, notify = showNotification } = {}) {
   const config = loadConfig(env);
   const dir = configDir(env);
   const problem = tailnetUrlProblem(config.gsamUrl);
@@ -370,7 +421,7 @@ export async function run({ dryRun = false, env = process.env, now = Date.now(),
     let budget = Math.max(0, Math.min(config.maxEntriesPerRun, config.dailyCap - state.daily[today]));
 
     // The handoff first: it is the one thing the other tool needs next session.
-    const handoff = await syncHandoff({ config, token: tokens.claude_code ?? tokens.codex, state, send, dryRun, log });
+    const handoff = await syncHandoff({ config, token: tokens.claude_code ?? tokens.codex, state, send, dryRun, now, log, notify });
     summary.handoff = { offline: handoff.offline, sentBack: handoff.localChanged && !handoff.offline && !handoff.refused, written: handoff.written, conflicts: handoff.conflicts };
     countRedactions(handoff.redacted ?? []);
     save();
@@ -483,7 +534,7 @@ async function main(argv) {
     await run({ dryRun: rest.includes("--dry-run") });
   } else if (command === "status") {
     const state = readJson(path.join(configDir(), "state.json"), {});
-    console.log(JSON.stringify({ lastRun: state.lastRun ?? null, today: state.daily ?? {}, sessionFiles: Object.keys(state.files ?? {}).length, memoryFiles: Object.keys(state.memory ?? {}).length }, null, 2));
+    console.log(JSON.stringify({ lastRun: state.lastRun ?? null, today: state.daily ?? {}, sessionFiles: Object.keys(state.files ?? {}).length, memoryFiles: Object.keys(state.memory ?? {}).length, handoff: { syncedAt: state.handoff?.syncedAt ?? null, waitingSince: state.handoff?.pendingSince ?? null, problem: state.handoff?.lastError ?? null } }, null, 2));
   } else if (command === "check") {
     const problem = tailnetUrlProblem(config.gsamUrl);
     console.log(`gsamUrl ${config.gsamUrl}: ${problem ? `FAIL ${problem}` : "PASS tailnet only"}`);
