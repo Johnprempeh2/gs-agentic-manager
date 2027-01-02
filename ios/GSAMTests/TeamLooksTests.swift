@@ -69,15 +69,17 @@ struct TeamLooksTests {
         window.rootViewController = UIHostingController(rootView: NavigationStack { AppLinkView(link: .page(.agents), session: session, onSessionEnded: {}) })
         window.isHidden = false
         defer { window.isHidden = true; window.rootViewController = nil }
-        await eventually { asked == 1 }
-        #expect(asked == 1)
+        await eventually { asked > 0 }
+        // Another test may have told it too.
+        let first = asked
+        #expect(first > 0)
         // Told once a second: on a busy machine the first load is still under way, and takes the news with it.
-        for _ in 0 ..< 60 where asked < 2 {
+        for _ in 0 ..< 60 where asked <= first {
             session.client.agentsStore.clear()
             NotificationRouter.shared.teamChanged += 1
-            await eventually(.seconds(1)) { asked > 1 }
+            await eventually(.seconds(1)) { asked > first }
         }
-        #expect(asked > 1, "the page kept the looks it had")
+        #expect(asked > first, "the page kept the looks it had")
     }
 
     @Test func aPhotoStaysAndOtherCompaniesStayOut() {

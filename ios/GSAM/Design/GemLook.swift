@@ -16,7 +16,7 @@ struct GemLook: Hashable, Sendable {
         /// The ones every GSAM server knows.
         static let first: [Style] = [.refined, .playful, .glass, .obsidian, .badge]
         /// Seen by the light on their surface, not by light broken up inside. Glass too: it shows what is behind it.
-        var isSolid: Bool { [.metal, .marble, .opal, .agate, .obsidian, .glass, .candy].contains(self) }
+        var isSolid: Bool { [.metal, .marble, .opal, .agate, .obsidian, .glass, .candy, .galaxy].contains(self) }
         /// Dark stones: the face is light.
         var glows: Bool { self == .obsidian || self == .galaxy }
     }
