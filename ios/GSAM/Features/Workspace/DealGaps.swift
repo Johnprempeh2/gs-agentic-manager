@@ -132,7 +132,7 @@ private struct DealGapForm: View {
             case let .loaded(form): fields(form)
             }
         }
-        .gsBottomBar { buttons }
+        .gsBottomBar { buttons.settles(on: index) }
         .navigationTitle("Details to fill in")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
