@@ -700,6 +700,7 @@ struct SettingsSection<Content: View, Header: View, Footer: View>: View {
                         .font(GS.font(.footnote, .semibold))
                         .foregroundStyle(GS.mutedForeground)
                         .textCase(nil)
+                        .gsOffLines()
                         .padding(.horizontal, GS.Space.l)
                         .accessibilityAddTraits(.isHeader)
                     VStack(spacing: 0) {
@@ -720,6 +721,7 @@ struct SettingsSection<Content: View, Header: View, Footer: View>: View {
                     footer
                         .font(GS.font(.caption))
                         .foregroundStyle(GS.mutedForeground)
+                        .gsOffLines()
                         .padding(.horizontal, GS.Space.l)
                 }
             }

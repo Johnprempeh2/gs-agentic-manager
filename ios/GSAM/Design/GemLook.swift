@@ -11,12 +11,12 @@ struct GemLook: Hashable, Sendable {
 
     /// "Flat" stays the server's drawing: it is meant to be flat.
     enum Style: String, CaseIterable, Sendable {
-        case refined, playful, candy, glass, metal, marble, opal, agate, galaxy, obsidian, lava, badge
+        case refined, playful, candy, glass, metal, marble, opal, agate, galaxy, obsidian, lava, fizz, badge
         var title: String { self == .refined ? "Classic" : rawValue.capitalized }
         /// The ones every GSAM server knows.
         static let first: [Style] = [.refined, .playful, .glass, .obsidian, .badge]
         /// Seen by the light on their surface, not by light broken up inside. Glass too: it shows what is behind it.
-        var isSolid: Bool { [.metal, .marble, .opal, .agate, .obsidian, .glass, .candy, .galaxy, .lava].contains(self) }
+        var isSolid: Bool { [.metal, .marble, .opal, .agate, .obsidian, .glass, .candy, .galaxy, .lava, .fizz].contains(self) }
         /// Dark stones: the face is light.
         var glows: Bool { [.obsidian, .galaxy, .lava].contains(self) }
     }
@@ -159,7 +159,7 @@ extension GemLook: Identifiable {
         ("Cloud nine", GemLook(palette: "bubblegum-sky", style: .opal, shape: .cloud, front: .face(.laughing))),
         ("In bloom", GemLook(palette: "gs-sunrise", style: .candy, shape: .flower, front: .face(.smile))),
         ("Summit", GemLook(palette: "gs-emerald", shape: .mountain, front: .face(.calm), wears: .beanie)),
-        ("Party star", GemLook(palette: "orchid-peach", style: .playful, shape: .star, front: .face(.starry), wears: .party)),
+        ("Party star", GemLook(palette: "orchid-peach", style: .fizz, shape: .star, front: .face(.starry), wears: .party)),
         ("Raindrop", GemLook(palette: "deep-tide", style: .glass, shape: .pear, front: .face(.curious))),
         ("Smooth", GemLook(palette: "gs-paper", style: .marble, shape: .pebble, front: .face(.shy))),
         ("Cairn", GemLook(palette: "gs-lime", shape: .stack, front: .face(.smile))),
