@@ -404,7 +404,9 @@ Merging does not change the live app. A version goes live in these steps.
      main is such a commit, so it needs no second run.
 
    While Fork CI still runs on the commit, it waits (at most
-   `GSAM_GITHUB_GATE_WAIT_SECONDS`, 50 minutes). A red job refuses the release
+   `GSAM_GITHUB_GATE_WAIT_SECONDS`, 50 minutes). A network error while it waits
+   is asked again at the next poll; 5 in a row, or one at the end of the wait,
+   count as "GitHub cannot be asked" (GRE-10651). A red job refuses the release
    and names the failing jobs; fix it on `main` (root cause: fix the code, or
    the test if it asserts stale behaviour; never skip or delete a test to go
    green). A test that fails only sometimes is a flake: fix its timing, and
@@ -763,9 +765,9 @@ tests, the database backup before the switch, and the rollback command.
    on the flaky-test register as a comment on GRE-483
    (`GSAM_RELEASE_QUEUE_FLAKY_ISSUE`), and the request log and `rerun` on the
    request name the rerun and its run id. Never more than one rerun per
-   request. GitHub out of reach, or a
-   request made with `--pc-gate`: the PC gate runs instead (and the release
-   uses `--pc-gate`). With nothing queued the worker runs no tests; it only
+   request. GitHub out of reach (step 3): the request fails and nothing is
+   released. A request made with `--pc-gate`: the PC gate runs instead (and the
+   release uses `--pc-gate`). With nothing queued the worker runs no tests; it only
    records what GitHub says about `origin/main` for the Releases page.
 3. **Candidate:** `greatstone-candidate.mjs` cuts the next `rc-*` tag on that
    commit with the title (proposed from the changes when none was given).

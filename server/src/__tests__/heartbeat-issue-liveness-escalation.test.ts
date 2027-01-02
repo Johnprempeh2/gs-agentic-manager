@@ -225,6 +225,7 @@ describeEmbeddedPostgres("heartbeat resolved dependency wake reconciliation", ()
   async function seedResolvedDependencyBackstopFixture(opts: {
     workspaceState?: "none" | "not_finalized" | "finalized";
     assignee?: "agent" | null;
+    dependentStatus?: "blocked" | "in_review" | "todo";
   } = {}) {
     const workspaceState = opts.workspaceState ?? "none";
     const companyId = randomUUID();
@@ -294,7 +295,7 @@ describeEmbeddedPostgres("heartbeat resolved dependency wake reconciliation", ()
         companyId,
         projectId: workspaceState === "none" ? null : projectId,
         title: "Synthetic blocked dependent",
-        status: "blocked",
+        status: opts.dependentStatus ?? "blocked",
         priority: "medium",
         assigneeAgentId: opts.assignee === null ? null : agentId,
         issueNumber: 1,
@@ -801,6 +802,122 @@ describeEmbeddedPostgres("heartbeat resolved dependency wake reconciliation", ()
         blockerIssueIds: [blockerIssueId],
       }),
     });
+  });
+
+  // GRE-10643: GRE-10629 was `in_review` when its only blocker closed mid-run.
+  // The route-time wake waits for workspace finalize, and the finalize pass
+  // looked only at `blocked` tasks, so nothing woke the reviewer for 1 h 51 min.
+  it("wakes an in_review dependent once when its last blocker's workspace finalizes", async () => {
+    const { companyId, agentId, blockedIssueId, blockerIssueId, executionWorkspaceId } =
+      await seedResolvedDependencyBackstopFixture({
+        workspaceState: "not_finalized",
+        dependentStatus: "in_review",
+      });
+    const heartbeat = heartbeatService(db);
+    const finalizePass = () => heartbeat.reconcileResolvedDependencyWakes({
+      companyId,
+      blockerIssueId,
+      source: "workspace.finalize",
+    });
+
+    expect(await issueService(db).listWakeableBlockedDependents(blockerIssueId)).toEqual([]);
+    expect(await finalizePass()).toMatchObject({ healed: 0, notReadySkipped: 1 });
+
+    await db.insert(workspaceOperations).values({
+      companyId,
+      executionWorkspaceId,
+      issueId: blockerIssueId,
+      phase: "workspace_finalize",
+      status: "succeeded",
+      startedAt: new Date(),
+    });
+    expect(await finalizePass()).toMatchObject({ healed: 1, issueIds: [blockedIssueId] });
+
+    const wakes = () => db
+      .select({ agentId: agentWakeupRequests.agentId, reason: agentWakeupRequests.reason })
+      .from(agentWakeupRequests)
+      .where(eq(agentWakeupRequests.companyId, companyId));
+    expect(await wakes()).toEqual([{ agentId, reason: "issue_blockers_resolved" }]);
+    const [dependent] = await db
+      .select({ status: issues.status })
+      .from(issues)
+      .where(eq(issues.id, blockedIssueId));
+    expect(dependent?.status).not.toBe("todo");
+
+    await heartbeat.drainActiveRunExecutions();
+    expect(await finalizePass()).toMatchObject({ healed: 0, existingWakeSkipped: 1 });
+    expect((await wakes()).filter((wake) => wake.reason === "issue_blockers_resolved")).toHaveLength(1);
+  });
+
+  it("parks the finalize wake behind an in_review dependent's live run instead of losing it", async () => {
+    const { companyId, agentId, blockedIssueId, blockerIssueId } =
+      await seedResolvedDependencyBackstopFixture({
+        workspaceState: "finalized",
+        dependentStatus: "in_review",
+      });
+    const liveRunId = randomUUID();
+    await db.insert(heartbeatRuns).values({
+      id: liveRunId,
+      companyId,
+      agentId,
+      invocationSource: "automation",
+      status: "running",
+      startedAt: new Date(),
+      contextSnapshot: { issueId: blockedIssueId },
+    });
+    await db.update(issues).set({ executionRunId: liveRunId }).where(eq(issues.id, blockedIssueId));
+    // Without a live process the run counts as a zombie and the wake runs at once.
+    runningProcesses.set(liveRunId, {
+      child: {} as import("node:child_process").ChildProcess,
+      graceSec: 1,
+      processGroupId: null,
+    });
+
+    const result = await heartbeatService(db).reconcileResolvedDependencyWakes({
+      companyId,
+      blockerIssueId,
+      source: "workspace.finalize",
+    });
+
+    expect(result.livePathSkipped).toBe(0);
+    const parked = await db
+      .select({ status: agentWakeupRequests.status, idempotencyKey: agentWakeupRequests.idempotencyKey })
+      .from(agentWakeupRequests)
+      .where(eq(agentWakeupRequests.agentId, agentId));
+    expect(parked).toEqual([{
+      status: "deferred_issue_execution",
+      idempotencyKey: buildIssueBlockersResolvedWakeStateKey({
+        dependentIssueId: blockedIssueId,
+        blockerIssueIds: [blockerIssueId],
+      }),
+    }]);
+    runningProcesses.delete(liveRunId);
+    await db.update(heartbeatRuns).set({ status: "succeeded", finishedAt: new Date() }).where(eq(heartbeatRuns.id, liveRunId));
+  });
+
+  it("does not wake a dependent again at finalize when the close already woke it out of blocked", async () => {
+    const { companyId, agentId, blockedIssueId, blockerIssueId } =
+      await seedResolvedDependencyBackstopFixture({ workspaceState: "finalized", dependentStatus: "todo" });
+    // The close-time wake carries the blocked cycle; the return to todo clears it.
+    await db.insert(agentWakeupRequests).values({
+      companyId,
+      agentId,
+      source: "automation",
+      reason: "issue_blockers_resolved",
+      status: "completed",
+      payload: { issueId: blockedIssueId, resolvedBlockerIssueId: blockerIssueId, blockerIssueIds: [blockerIssueId] },
+      idempotencyKey: buildIssueBlockersResolvedWakeStateKey({
+        dependentIssueId: blockedIssueId,
+        blockerIssueIds: [blockerIssueId],
+        blockedTransitionAt: new Date(Date.now() - 60_000),
+      }),
+    });
+
+    expect(await heartbeatService(db).reconcileResolvedDependencyWakes({
+      companyId,
+      blockerIssueId,
+      source: "workspace.finalize",
+    })).toMatchObject({ healed: 0, existingWakeSkipped: 1 });
   });
 
   it("does not duplicate an existing dependency wake keyed to any resolved blocker", async () => {

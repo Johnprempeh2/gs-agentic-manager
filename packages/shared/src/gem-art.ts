@@ -75,6 +75,39 @@ function obsidian(tint: { deep: Colour; lit: Colour; glow: Colour }, mirror: num
   return mix(mix(stone, tint.lit, 0.9 * ease(0.52, 0.95, mirror)), tint.glow, 0.4 * ease(0.86, 1, mirror));
 }
 
+/**
+ * Black rock, cracked, with the gem's brighter colour glowing in the cracks and the other one on the rock beside them:
+ * hottest low down, and quiet behind the face.
+ * The pieces are the cells round points scattered over a grid; a crack is where two cells are as near.
+ */
+function lava(bright: Colour, ember: Colour, mirror: number, face: number, across: number, u: number, v: number): Colour {
+  const x = u + 0.018 * Math.sin(v * 23 + 2 * Math.sin(u * 17)), y = v + 0.018 * Math.sin(u * 19 + 2 * Math.sin(v * 21));
+  const piece = cellAt(x * 5, y * 5, 4), fine = cellAt(x * 11.5, y * 11.5, 7), wide = 0.085 * (0.6 + 0.7 * piece.own), middle = middleOf(u, v);
+  const rough = Math.sin(u * 61 + 3 * Math.sin(v * 47)) * Math.sin(v * 53 + 3 * Math.sin(u * 39));
+  const heat = (0.45 + 0.55 * ease(0.15, 0.85, v)) * (1 - 0.9 * ease(0.1, 0.6, middle)), hot = saturate(bright, 1.35);
+  const rock: Colour = [0.125, 0.115, 0.12], light = 0.35 + 2.2 * ease(0.05, 0.9, face) + 0.3 * piece.own + 0.12 * rough;
+  let stone = mix(each(k => rock[k] * light), ember, (1 - ease(0, wide * 4, piece.edge)) * 0.5 * heat);
+  stone = mix(stone, hot, (1 - ease(wide * 0.5, wide, piece.edge)) * (0.18 + 0.82 * heat) * (1 - 0.55 * middle));
+  stone = mix(stone, each(k => Math.min(1, bright[k] * 0.4 + 0.66)), (1 - ease(0, wide * 0.6, piece.edge)) * heat);
+  stone = mix(stone, ember, (1 - ease(0, 0.1, fine.edge)) * 0.25 * heat);
+  stone = mix(stone, ember, 0.5 * ease(0.55, 1, across) * (1 - ease(0.1, 0.75, face)));
+  return mix(stone, [0.82, 0.82, 0.82], 0.45 * ease(0.6, 1, mirror));
+}
+
+/** How much nearer the nearest scattered point is than the next one, and a number between 0 and 1 of its own. */
+function cellAt(across: number, down: number, start: number): { edge: number; own: number } {
+  const column = Math.floor(across), row = Math.floor(down);
+  let first = 9, second = 9, own = 0;
+  for (let c = column - 1; c <= column + 1; c++) for (let r = row - 1; r <= row + 1; r++) {
+    const n = scatter(c + start, r), away = Math.hypot(across - c - 0.15 - 0.7 * (n / 1009), down - r - 0.15 - 0.7 * (((n * 37) % 1009) / 1009));
+    if (away < first) { second = first; first = away; own = n / 1009; } else if (away < second) second = away;
+  }
+  return { edge: second - first, own };
+}
+
+/** A number under 1009 for each square of a grid, the same on every phone and server. */
+const scatter = (c: number, r: number) => Math.abs(c * c * 131 + c * 977 + r * r * 211 + r * 523 + c * r * 67) % 1009;
+
 /** Cut through a geode: rings in light and dark of the gem's colours, pale in the middle, where the face is. */
 function agate(own: Colour, face: number, u: number, v: number): Colour {
   const x = u - 0.5, y = (v - 0.56) * 1.12, turn = Math.atan2(y, x);
@@ -106,11 +139,38 @@ function galaxy(tint: { own: Colour; bright: Colour }, mirror: number, face: num
 
 /** One star at most in each square of a grid: 1 in its middle, 0 outside it. */
 function starAt(across: number, down: number, start: number): number {
-  const column = Math.floor(across), row = Math.floor(down), c = column + start;
-  const n = (c * c * 131 + c * 977 + row * row * 211 + row * 523 + c * row * 67) % 1009;
+  const column = Math.floor(across), row = Math.floor(down), n = scatter(column + start, row);
   if (n % 7 >= 4) return 0;
   const size = 0.07 + 0.2 * ((((n * 71) % 1009) / 1009) ** 3);
   return 1 - ease(size * 0.4, size, Math.hypot(across - column - 0.12 - 0.76 * (n / 1009), down - row - 0.12 - 0.76 * (((n * 37) % 1009) / 1009)));
+}
+
+/** A fizzy drink set hard: deep where the light goes in, bright where it comes out, and full of bubbles, but for a few near the face. */
+function fizz(tint: { deep: Colour; lit: Colour; glow: Colour }, mirror: number, face: number, across: number, u: number, v: number): Colour {
+  const middle = middleOf(u, v), clear = 1 - 0.95 * middle, light = ease(0, 0.7, face), seen = clear * ease(0.2, 0.5, face);
+  let stone = mix(tint.deep, tint.lit, light);
+  stone = mix(stone, tint.glow, 0.9 * ease(0.35, 1, across) * (0.45 + 0.55 * light));
+  stone = mix(stone, tint.deep, 0.42 * (1 - ease(0.05, 0.55, across)) * (1 - 0.6 * middle));
+  stone = mix(stone, tint.glow, 0.22 * ease(0.1, 1, Math.sin(v * 9 - u * 6 + 1.6 * Math.sin(u * 9))) * clear * light);
+  // Small ones at the back, big ones in front.
+  for (const [grid, start] of [[14, 5], [9, 11], [6, 2]] as const) {
+    const bubble = bubbleAt(u * grid, v * grid, start);
+    stone = mix(mix(mix(stone, tint.deep, bubble.rim * seen), tint.glow, bubble.low * seen), [1, 1, 1], bubble.lamp * seen);
+  }
+  return mix(stone, [1, 1, 1], 0.6 * ease(0.6, 1, mirror));
+}
+
+/** One bubble at most in each square of a grid: its dark rim, the light it gathers low down, and the lamp in it. */
+function bubbleAt(across: number, down: number, start: number): { rim: number; low: number; lamp: number } {
+  const column = Math.floor(across), row = Math.floor(down), n = scatter(column + start, row);
+  if (n % 7 >= 4) return { rim: 0, low: 0, lamp: 0 };
+  const size = 0.09 + 0.2 * ((((n * 71) % 1009) / 1009) ** 2);
+  const x = (across - column - 0.3 - 0.4 * (n / 1009)) / size, y = (down - row - 0.3 - 0.4 * (((n * 37) % 1009) / 1009)) / size, out = Math.hypot(x, y);
+  return {
+    rim: 0.55 * ease(0.55, 0.95, out) * (1 - ease(0.95, 1.03, out)),
+    low: 0.45 * (1 - ease(0.2, 0.8, Math.hypot(x - 0.25, y - 0.4))),
+    lamp: 0.75 * (1 - ease(0.25, 0.9, Math.hypot(x + 0.3, y + 0.35))),
+  };
 }
 
 /**
@@ -142,7 +202,7 @@ function glass(tint: { deep: Colour; lit: Colour; glow: Colour }, mirror: number
  * Seen by the light on their surface, not by light broken up inside: they have a map of their own, `<shape>-solid.gem`.
  * Glass too: it shows what is behind it.
  */
-export const isSolidStone = (appearance: GemAgentAppearance) => ["metal", "marble", "opal", "agate", "obsidian", "glass", "candy", "galaxy"].includes(appearance.gemStyle);
+export const isSolidStone = (appearance: GemAgentAppearance) => ["metal", "marble", "opal", "agate", "obsidian", "glass", "candy", "galaxy", "lava", "fizz"].includes(appearance.gemStyle);
 /**
  * The stone alone, as 512 x 512 RGBA. `map` has four planes: light through the stone, which way it leans, shine, and shape.
  * For a solid stone they are what metal and glass mirror, the light on its surface, gloss, and shape. A cut stone is lit by
@@ -153,6 +213,8 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
   if (map.length !== plane * 4 || (outside && outside.length !== plane * 4)) throw new Error("Unexpected gem map size");
   const named = colours(appearance, muted), a = parse(named.a), b = parse(named.b), bright = parse(named.bright), black = appearance.gemStyle === "obsidian";
   const shine: Colour = black ? each(k => Math.min(1, bright[k] * 0.3 + 0.7)) : [1, 1, 1];
+  // The other colour, as bright as it gets: most of them are dark.
+  const second = named.bright === named.a ? b : a, ember = saturate(mix(bright, each(k => second[k] / Math.max(...second, 0.01)), 0.6), 1.35);
   const metal = appearance.gemStyle === "metal", clear = appearance.gemStyle === "glass", solid = isSolidStone(appearance);
   const blend = Array.from({ length: 256 }, (_, step) => {
     const c = each(k => a[k] + (b[k] - a[k]) * (step / 255));
@@ -161,6 +223,10 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
       // Nearer to the brighter of its two colours: a sweet is never dark.
       const strong = saturate(mix(c, bright, 0.35), 1.15), sweet = each(k => Math.min(1, strong[k] + 0.04));
       return { own: c, deep: saturate(each(k => sweet[k] * 0.52), 1.35), lit: sweet, glow: each(k => Math.min(1, sweet[k] * 0.6 + 0.45)) };
+    }
+    if (appearance.gemStyle === "fizz") {
+      const drink = saturate(c, 1.3), through = saturate(bright, 1.5);
+      return { own: c, deep: saturate(each(k => drink[k] * 0.3), 1.5), lit: drink, glow: each(k => Math.min(1, through[k] * 0.82 + 0.2)) };
     }
     // Black, whatever its colours: the brighter one glows in its edges.
     if (black) return { own: c, deep: saturate(each(k => bright[k] * 0.6), 1.25), lit: saturate(bright, 1.15), glow: each(k => Math.min(1, bright[k] * 0.5 + 0.5)) };
@@ -176,7 +242,7 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
   for (let i = 0; i < plane; i++) {
     const alpha = map[3 * plane + i]!;
     if (!alpha) continue;
-    const x = (i % GEM_MAP_SIDE) / GEM_MAP_SIDE, y = Math.floor(i / GEM_MAP_SIDE) / GEM_MAP_SIDE, top = metal ? 0 : (map[2 * plane + i]! / 255) * 0.85;
+    const x = (i % GEM_MAP_SIDE) / GEM_MAP_SIDE, y = Math.floor(i / GEM_MAP_SIDE) / GEM_MAP_SIDE, top = metal ? 0 : (map[2 * plane + i]! / 255) * (appearance.gemStyle === "lava" ? 0.4 : 0.85);
     const across = ((x - 0.27) * 0.6 + y - 0.17) / 0.976, lean = map[plane + i]! / 255, lit = map[i]! / 255, tint = blend[Math.floor(clamp(across * 0.92 + (solid ? 0 : lean - middle) * 0.7 + 0.04) * 255)]!;
     if (clear) {
       const seen = glass(tint, lit, lean, map[2 * plane + i]! / 255, across, middleOf(x, y));
@@ -188,6 +254,8 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
       : appearance.gemStyle === "candy" ? candy(tint, lit, lean, across)
       : appearance.gemStyle === "opal" ? opal(tint.own, lit, lean, across, x, y)
       : appearance.gemStyle === "obsidian" ? obsidian(tint, lit, lean, across)
+      : appearance.gemStyle === "fizz" ? fizz(tint, lit, lean, across, x, y)
+      : appearance.gemStyle === "lava" ? lava(bright, ember, lit, lean, across, x, y)
       : appearance.gemStyle === "agate" ? agate(tint.own, lean, x, y)
       : appearance.gemStyle === "galaxy" ? galaxy({ own: tint.own, bright }, lit, lean, across, x, y) : null;
     let stone = other ?? mix(mix(tint.deep, tint.lit, low[map[i]!]!), tint.glow, high[map[i]!]!);
@@ -322,6 +390,27 @@ function front(appearance: GemAgentAppearance, pose: CharacterState, small: bool
     sleepy: () => curve(left, y, 4.2, 2.2, 2.3) + curve(right, y, 4.2, 2.2, 2.3) + dot(50, y + 8.4, 2.1, 1.6, ink),
     cat: () => eye(left, y) + eye(right, y) + line(`M44.6 ${f(y + 6.6)} Q47.4 ${f(y + 11)} 50 ${f(y + 6.6)} Q52.6 ${f(y + 11)} 55.4 ${f(y + 6.6)}`, 1.9)
       + [-1, 1].flatMap(side => ([[4.6, -0.8], [7.6, 0.8]] as const).map(([rise, slope]) => line(`M${f(50 + side * (gap + 5))} ${f(y + rise)} L${f(50 + side * (gap + 10.5))} ${f(y + rise + slope)}`, 1.2))).join(""),
+    happy: () => curve(left, y + 1.4, 4.6, -7, 2.5) + curve(right, y + 1.4, 4.6, -7, 2.5) + laugh(6.2),
+    fangs: () => eye(left, y - 0.5) + eye(right, y - 0.5) + curve(50, y + 6.4, 6.2, 5, 1.9)
+      + [-1, 1].map(side => `<path d="M${f(50 + side * 3.2 - 1.5)} ${f(y + 8.2)} h3 L${f(50 + side * 3.2)} ${f(y + 12.6)}Z" fill="#ffffff" stroke="${glows ? "none" : ink}" stroke-width="0.9" stroke-linejoin="round"/>`).join(""),
+    pirate: () => {
+      const d = `M${f(right - 6.6)} ${f(y - 5.2)} Q${f(right)} ${f(y - 7.6)} ${f(right + 6.6)} ${f(y - 5.2)} Q${f(right + 6.4)} ${f(y + 5.6)} ${f(right)} ${f(y + 6.6)} Q${f(right - 6.4)} ${f(y + 5.6)} ${f(right - 6.6)} ${f(y - 5.2)}Z`;
+      return eye(left, y) + line(`M${f(right - 6)} ${f(y - 4.8)} L${f(left - 5)} ${f(y - 11.6)}`, 1.7) + line(`M${f(right + 6)} ${f(y - 4.8)} L${f(right + 9.5 * width)} ${f(y - 6.6)}`, 1.7)
+        + `${line(d, 1.6)}<path d="${d}" fill="${glows ? "#0d0d0d" : INK}"/>` + line(`M45.6 ${f(y + 8.6)} Q51 ${f(y + 12)} 55 ${f(y + 7)}`, 1.9);
+    },
+    hero: () => {
+      const half = (s: number) => `C${f(50 + s * 4)} ${f(y - 7.4)} ${f(50 + s * (gap + 3))} ${f(y - 9)} ${f(50 + s * (gap + 10.5))} ${f(y - 7.4)} C${f(50 + s * (gap + 9.6))} ${f(y + 1)} ${f(50 + s * (gap + 5.5))} ${f(y + 6.6)} ${f(50 + s * (gap - 1))} ${f(y + 6.2)} C${f(50 + s * (gap - 6))} ${f(y + 5.8)} ${f(50 + s * 2.4)} ${f(y + 3.2)} 50 ${f(y + 1.8)}`;
+      const d = [-1, 1].map(s => `M50 ${f(y - 3.6)} ${half(s)}Z`).join(" ");
+      return `${line(d, 1.4)}<path d="${d}" fill="${glows ? "#0d0d0d" : INK}"/>` + [left, right].map(x => glows
+        ? dot(x, y - 0.6, 4.6, 4.4, bright, 0.28) + dot(x, y - 0.6, 3, 3, bright)
+        : dot(x, y - 0.6, 4.3, 4.1, "#ffffff") + dot(x + 0.3, y - 0.4, 2.5, 2.9, INK) + dot(x + 1.1, y - 1.7, 0.9, 0.9, "#ffffff")).join("") + curve(50, y + 10, 4.2, 3.6, 1.9);
+    },
+    goggles: () => {
+      const r = 8 * width, ring = (x: number) => `M${f(x - r)} ${f(y)} a${f(r)} ${f(r)} 0 1 1 ${f(2 * r)} 0 a${f(r)} ${f(r)} 0 1 1 ${f(-2 * r)} 0Z`;
+      return [-1, 1].map(s => line(`M${f(50 + s * (gap + r))} ${f(y - 1)} L${f(50 + s * (gap + r + 4.5))} ${f(y - 2.6)}`, 3.4)).join("")
+        + [left, right].map(x => dot(x, y, r, r, "#bfeaff", glows ? 0.12 : 0.5) + eye(x, y + 0.4, 0.84) + line(ring(x), 2.7)
+          + `<path d="M${f(x - 5 * width)} ${f(y - 1)} Q${f(x - 4.6 * width)} ${f(y - 4.6)} ${f(x - 1.4)} ${f(y - 5.2)}" fill="none" stroke="#ffffff" stroke-opacity="0.85" stroke-width="1.3" stroke-linecap="round"/>`).join("") + curve(50, y + 10.4, 3.8, 3.2, 1.9);
+    },
     thinking: () => eye(left, y - 1, 1, 0.9, -0.6) + eye(right, y - 1, 1, 0.9, -0.6) + line(`M48 ${f(y + 9)} H53`, 1.9),
     working: () => line(`M${f(left - 4)} ${f(y)} H${f(left + 4)}`, 2.8) + line(`M${f(right - 4)} ${f(y)} H${f(right + 4)}`, 2.8) + line(`M47 ${f(y + 9)} H53`, 1.9),
     success: () => curve(left, y + 1.2, 4.2, -5.4, 2.3) + curve(right, y + 1.2, 4.2, -5.4, 2.3) + smile(4.5),

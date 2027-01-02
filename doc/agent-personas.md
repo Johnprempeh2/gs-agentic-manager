@@ -27,11 +27,13 @@ colours. Two versions are stored:
   (`AGENT_GEM_FACES`), no face (`none`) or an agent icon as a symbol. Any look
   that gem-v1 can express stays gem-v1, so older instances can read it.
 
-`gemStyle` is one of `AGENT_GEM_STYLES`. `metal`, `marble`, `opal`, `agate` and
-`galaxy` change the stone itself (`gem-art.ts`), in the palette's colours; an
-older instance refuses them. No light goes through metal, marble and
-agate, so each shape has a second map for them (`<shape>-solid.gem`): what metal
-mirrors, the light on the stone's surface, and its gloss.
+`gemStyle` is one of `AGENT_GEM_STYLES`. `candy`, `metal`, `marble`, `opal`,
+`agate`, `galaxy`, `lava` and `fizz` came later, and an older instance refuses them.
+Each 3D style has its own stone in `gem-art.ts`, in the palette's colours. A shape has two
+maps: `<shape>.gem` is the light broken up inside a cut stone, and
+`<shape>-solid.gem` what a polished one mirrors, the light on its surface, and its
+gloss. The cut stones (`refined`, `playful` and `badge`) use both, the others
+only the second (`isSolidStone`).
 
 `gem-v2` may also have `wears`, one of `AGENT_GEM_WEAR`: a hat, a cap, a crown or
 headphones. The stone is then a little smaller, and `SEATS` in `gem-art.ts` says
