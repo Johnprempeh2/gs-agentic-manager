@@ -120,6 +120,13 @@ import Testing
         #expect(RunWatch.toolSummary(name: "Grep", input: .object(["pattern": .string("TODO")])) == "TODO")
         #expect(RunWatch.toolSummary(name: "Tool", input: nil) == nil)
         #expect(RunWatch.symbol(for: "Bash") == "terminal")
+        // In plain words, whatever each agent's own tools are called.
+        for (name, did) in [("Bash", "Ran a command"), ("command_execution", "Ran a command"), ("MultiEdit", "Edited a file"), ("read_file", "Read a file"),
+                            ("WebFetch", "Read a web page"), ("mcp__gmail__search_threads", "Searched threads in Gmail"), ("mcp__google-calendar__create_event", "Created event in Google Calendar"),
+                            ("mcp__82d601c8-750f__send_mail", "Sent mail"), ("paperclipListIssues", "Listed issues"), ("Frobnicate", "Used frobnicate"), ("", "Used a tool")] {
+            #expect(ToolWords(name).did == did)
+        }
+        #expect(ToolWords("Bash").doing == "Running a command" && ToolWords("mcp__gsam__get_goal").doing == "Reading goal")
         #expect(RunWatch.symbol(for: "WebFetch") == "globe")
         #expect(RunWatch.symbol(for: "MultiEdit") == "pencil")
         #expect(RunWatch.truncated(String(repeating: "a", count: 2_010), limit: 2_000).hasSuffix("… 10 more characters"))
@@ -139,6 +146,20 @@ import Testing
     }
 
     // MARK: Auto-scroll
+
+    @Test func anOpenedStepStaysInView() {
+        var follow = FollowState()
+        follow.openedStep()
+        // It starts to grow from the bottom of the page.
+        follow.scrolled(distanceFromBottom: 20, byUser: false)
+        let scrolls = follow.received(1)
+        #expect(!follow.following && !scrolls && follow.unseen == 1)
+        follow.scrolled(distanceFromBottom: 200, byUser: false)
+        #expect(!follow.following)
+        // Closed again, the newest step is back in sight.
+        follow.scrolled(distanceFromBottom: 0, byUser: false)
+        #expect(follow.following && follow.unseen == 0)
+    }
 
     @Test func scrollingUpPausesFollowingUntilJumpOrBackAtTheBottom() {
         var follow = FollowState()

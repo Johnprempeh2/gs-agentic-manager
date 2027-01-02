@@ -40,6 +40,8 @@ struct RunWatchView: View {
         .defaultScrollAnchor(.bottom)
         // A short run sits under the header, not at the foot of the screen.
         .defaultScrollAnchor(.top, for: .alignment)
+        // An opened step grows downwards, from where it was tapped.
+        .defaultScrollAnchor(follow.following ? .bottom : .top, for: .sizeChanges)
         .gsScrollEdgeFade()
         .onScrollPhaseChange { _, phase in
             userScrolling = phase == .interacting || phase == .decelerating
@@ -133,12 +135,12 @@ struct RunWatchView: View {
                     .padding(.vertical, 24)
             }
             ForEach(model.timeline.items) { item in
-                RunItemView(item: item)
+                RunItemView(item: item) { follow.openedStep() }
                     .gsTransition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
             }
             if let run = model.run {
                 if run.isLive {
-                    WorkingIndicator(text: run.statusMessage ?? run.toolName.map { "Using \($0)" } ?? "Working")
+                    WorkingIndicator(text: run.statusMessage ?? run.toolName.map { ToolWords($0).doing } ?? "Working")
                 } else {
                     FinishedBanner(run: run.run, agent: row.agent)
                 }
@@ -147,7 +149,7 @@ struct RunWatchView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 10) {
+        GSAdaptiveStack(spacing: 10) {
             NavigationLink(value: messages.conversation(for: row.agent, in: row.company)) {
                 // At the largest text the name does not fit; the page already shows whose it is.
                 ViewThatFits(in: .horizontal) {
@@ -289,11 +291,12 @@ private struct RunWatchHeader: View {
 
 private struct RunItemView: View {
     let item: RunItem
+    let opened: () -> Void
 
     var body: some View {
         switch item.kind {
         case let .text(text): AssistantTextRow(text: text)
-        case let .tool(tool): ToolRow(tool: tool)
+        case let .tool(tool): ToolRow(tool: tool, opened: opened)
         case let .error(message): ErrorRow(message: message)
         case let .status(text): StatusRow(text: text, at: item.at)
         case let .other(type, message): OtherRow(type: type, message: message)
@@ -335,12 +338,15 @@ private struct AssistantTextRow: View {
 
 private struct ToolRow: View {
     let tool: RunItem.Tool
+    let opened: () -> Void
     @State private var expanded = false
 
     var body: some View {
-        let summary = RunWatch.toolSummary(name: tool.name, input: tool.input)
+        let summary = RunWatch.toolSummary(name: tool.name, input: tool.input), words = ToolWords(tool.name)
+        let title = tool.failed ? "\(words.doing) failed" : tool.done ? words.did : words.doing
         VStack(alignment: .leading, spacing: 10) {
             Button {
+                if !expanded { opened() }
                 withAnimation(.smooth(duration: 0.25)) { expanded.toggle() }
             } label: {
                 HStack(spacing: 10) {
@@ -351,9 +357,10 @@ private struct ToolRow: View {
                         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill((tool.failed ? GS.destructive : GS.primary).opacity(0.12)))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(tool.name)
+                        Text(title)
                             .font(GS.font(.subheadline, .semibold))
                             .foregroundStyle(GS.foreground)
+                            .multilineTextAlignment(.leading)
                         if let summary {
                             Text(summary)
                                 .font(.system(.caption, design: .monospaced))
@@ -373,16 +380,13 @@ private struct ToolRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(tool.name)\(summary.map { ", \($0)" } ?? ""), \(tool.failed ? "failed" : tool.done ? "done" : "running")")
+            .accessibilityLabel("\(title)\(summary.map { ", \($0)" } ?? "")")
             .accessibilityHint(expanded ? "Hides the details" : "Shows the input and output")
             if expanded {
+                // For those who know the tools by their own names.
+                detail("Tool", tool.name)
                 if let input = tool.input { detail("Input", input.string ?? input.compactJSON) }
                 if let output = tool.output, !output.isEmpty { detail("Output", output) }
-                if tool.input == nil, tool.output?.isEmpty ?? true {
-                    Text("No details recorded.")
-                        .font(GS.font(.caption))
-                        .foregroundStyle(GS.mutedForeground)
-                }
             }
         }
         .padding(.horizontal, 12)
@@ -447,7 +451,6 @@ private struct StatusRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Rectangle().fill(GS.border).frame(height: 1)
             Text(text)
                 .font(GS.font(.caption, .semibold))
                 .foregroundStyle(GS.mutedForeground)
@@ -458,9 +461,11 @@ private struct StatusRow: View {
                 .foregroundStyle(GS.mutedForeground.opacity(0.8))
                 // Beside a long line it was squeezed to one digit a row.
                 .fixedSize()
-            Rectangle().fill(GS.border).frame(height: 1)
         }
-        .padding(.vertical, 4)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(CardGround(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)))
+        .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
     }
 }
@@ -488,7 +493,9 @@ private struct OtherRow: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(CardGround(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)))
         .accessibilityElement(children: .combine)
     }
 }
@@ -514,11 +521,12 @@ private struct WorkingIndicator: View {
             .accessibilityHidden(true)
             Text(text)
                 .font(GS.font(.footnote, .medium))
-                .foregroundStyle(GS.mutedForeground)
-                .lineLimit(1)
+                .foregroundStyle(GS.foreground)
+                .lineLimit(2)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(CardGround(shape: RoundedRectangle(cornerRadius: 18, style: .continuous)))
         .accessibilityElement(children: .combine)
     }
 }

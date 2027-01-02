@@ -64,6 +64,14 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 266...266, date: "2027-01-02", headline: "An agent's steps in plain words",
+              changes: [
+                  "Watch it work says \"Ran a command\" or \"Searched threads in Gmail\" instead of a tool's technical name. Open a step to see that name.",
+                  "The line under your message in a chat does the same while an agent works on its reply.",
+                  "A step you open there stays where it is while new ones come in. Jump to latest takes you back.",
+                  "The small notes on that page sit on cards, clear of the background's lines.",
+              ],
+              tags: [.team, .chat], tryIt: .open("gsam://page/agents")),
         Build(builds: 265...265, date: "2027-01-02", headline: "Ready-made gems, and a clearer calendar",
               changes: [
                   "Eighteen ready-made gems, such as Molten, Black cat, Banker and Night sky. Swipe through them on your profile, tap one and save it, or change it first.",
