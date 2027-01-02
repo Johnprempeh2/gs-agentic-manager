@@ -64,6 +64,15 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 277...277, date: "2027-01-02", headline: "Tasks that are easy to read",
+              changes: [
+                  "A task's page shows its description with headings, tables, bullets and code laid out properly, not as symbols.",
+                  "A long description is all there. Opened from a list, it used to stop part of the way through.",
+                  "On a phone with Apple Intelligence, Explain says what a long task is about and why it matters, in everyday words. It is written on the phone.",
+                  "Deals, goals, check-ins, calls and notes, and what an agent says about its work read the same way.",
+                  "Cards, lists and search show an agent's words without the symbols.",
+              ],
+              tags: [.tasks, .workspace, .fixes], tryIt: .tasks),
         Build(builds: 276...276, date: "2027-01-02", headline: "Easier questions, and what is late",
               changes: [
                   "When an agent explains why it is asking, its headings, bullets and bold words are laid out properly, not shown as symbols.",

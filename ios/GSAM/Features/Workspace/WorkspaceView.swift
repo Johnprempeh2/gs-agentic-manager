@@ -1406,7 +1406,7 @@ struct WSGoalDetailView: View {
 
                 if let description = goal.description?.trimmingCharacters(in: .whitespacesAndNewlines), !description.isEmpty {
                     WSCard(title: "About") {
-                        Text(description).font(GS.font(.subheadline)).foregroundStyle(GS.foreground)
+                        FoldingText(text: description)
                     }
                 }
 
@@ -1553,7 +1553,7 @@ private struct CheckInRow: View {
                 Spacer(minLength: 0)
                 Text(when).font(GS.font(.caption)).foregroundStyle(GS.mutedForeground)
             }
-            Text(MessageBubble.render(checkIn.body)).font(GS.font(.subheadline)).foregroundStyle(GS.foreground)
+            RichTextView(blocks: RichText.blocks(checkIn.body))
             ForEach(checkIn.blockers ?? [], id: \.self) { blocker in
                 Label(blocker, systemImage: "hand.raised.fill")
                     .labelStyle(CompactLabelStyle())

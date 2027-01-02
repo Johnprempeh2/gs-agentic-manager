@@ -58,6 +58,8 @@ enum WhatsNew {
     /// The best of each build, in a line; the update log has everything. A test
     /// fails once this falls ten builds behind.
     static let all: [Entry] = [
+        Entry(build: 277, symbol: "doc.plaintext", title: "Tasks that are easy to read",
+              detail: "A task's whole description, laid out properly. Explain puts a long one in everyday words.", link: .link(.tasks)),
         Entry(build: 276, symbol: "text.alignleft", title: "Questions that are easy to read",
               detail: "An agent's reasons are laid out properly, with code kept under Technical details.", link: .link(.decisions)),
         Entry(build: 276, symbol: "calendar.badge.clock", title: "See what is late",

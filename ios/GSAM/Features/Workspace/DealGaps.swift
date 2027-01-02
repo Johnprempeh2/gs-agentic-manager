@@ -118,7 +118,7 @@ private struct DealGapForm: View {
                 if let form {
                     if let stage = form.deal.stage?.name { Text(stage).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground) }
                     if let summary = CreateCheck.optional(form.deal.case.summary ?? "") {
-                        Text(summary).font(GS.font(.subheadline)).foregroundStyle(GS.foreground).gsLineLimit(4)
+                        Text(CatchUp.plainText(summary)).font(GS.font(.subheadline)).foregroundStyle(GS.foreground).gsLineLimit(4)
                     }
                 }
             }
