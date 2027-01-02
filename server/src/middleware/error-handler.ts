@@ -46,6 +46,29 @@ function readZodIssues(err: unknown): unknown[] | null {
   return Array.isArray(issues) ? issues : null;
 }
 
+const MAX_LOGGED_ZOD_ISSUES = 20;
+const FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
+
+/**
+ * Why a request failed validation, for the log line: path and code only. An
+ * issue's message can quote the input, and a record's key is input too, so a
+ * path segment that is not a plain field name is masked (GRE-10669).
+ */
+function loggableZodIssues(issues: unknown[]) {
+  return issues.slice(0, MAX_LOGGED_ZOD_ISSUES).map((issue) => {
+    const { path, code } = (issue ?? {}) as { path?: unknown; code?: unknown };
+    const segments = Array.isArray(path) ? path : [];
+    return {
+      path: segments
+        .map((segment) =>
+          typeof segment === "number" || FIELD_NAME.test(String(segment)) ? String(segment) : "[key]",
+        )
+        .join("."),
+      code: typeof code === "string" ? code : "unknown",
+    };
+  });
+}
+
 function attachErrorContext(
   req: Request,
   res: Response,
@@ -279,6 +302,7 @@ export function errorHandler(
 
   const zodIssues = readZodIssues(err);
   if (zodIssues) {
+    (res as any).__validationIssues = loggableZodIssues(zodIssues);
     res.status(400).json({
       error: "Validation error",
       details: sanitizeSecretSensitiveResponse(req, zodIssues),
