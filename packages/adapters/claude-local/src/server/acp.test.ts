@@ -63,7 +63,14 @@ function createLocalSandboxRunner() {
 }
 
 type FakeRuntimeOptions = Record<string, unknown>;
-type FakeRuntimeEvent = { type: string; text?: string; stream?: string; tag?: string };
+type FakeRuntimeEvent = {
+  type: string;
+  text?: string;
+  stream?: string;
+  tag?: string;
+  messageId?: string;
+  toolCallId?: string;
+};
 type FakeRuntimeHandle = {
   sessionKey: string;
   backend: string;
@@ -1470,5 +1477,62 @@ describe("createClaudeAcpCompactionLoopGuard", () => {
     expect(guard.observeEvent({ type: "text_delta", text: "Compacting...", stream: "output", tag: "agent_message_chunk" })).toMatchObject({
       code: "context_window_exhausted",
     });
+  });
+});
+
+describe("claude_local ACP run summary around a compaction", () => {
+  const banner = (text: string): FakeRuntimeEvent =>
+    ({ type: "text_delta", text, stream: "output", tag: "agent_message_chunk" });
+  const agentText = (text: string): FakeRuntimeEvent => ({ ...banner(text), messageId: "m1" });
+  const toolCall: FakeRuntimeEvent = { type: "tool_call", text: "Bash", toolCallId: "t1", tag: "tool_call" };
+  // One compaction as the run log of a real run shows it, keepalive included.
+  const compaction = [banner("Compacting..."), banner("Compacting..."), banner("\n\nCompacting completed.")];
+
+  async function runEvents(events: FakeRuntimeEvent[]) {
+    const root = await makeTempRoot("paperclip-claude-acp-compaction-summary-");
+    const logs: string[] = [];
+    const execute = createClaudeAcpExecutor({
+      createRuntime: (options: FakeRuntimeOptions) => new FakeRuntime(options, events) as never,
+    });
+    const result = await execute(buildContext(root, {
+      onLog: async (_stream, chunk) => { logs.push(chunk); },
+    }));
+    const loggedText = logs
+      .flatMap((chunk) => chunk.split("\n"))
+      .filter((line) => line.includes('"acpx.text_delta"'))
+      .map((line) => (JSON.parse(line) as { text: string }).text);
+    return { result, loggedText };
+  }
+
+  it("uses the last real text when the last segment is status text only, and still logs the status", async () => {
+    const { result, loggedText } = await runEvents([agentText("Fix pushed."), toolCall, ...compaction]);
+    expect(result.exitCode).toBe(0);
+    expect(result.summary).toBe("Fix pushed.");
+    expect(loggedText).toEqual(["Fix pushed.", "Compacting...", "Compacting...", "\n\nCompacting completed."]);
+  });
+
+  it("drops status text joined to a real sentence", async () => {
+    const after = await runEvents([toolCall, ...compaction, agentText("The night shift is finished.")]);
+    expect(after.result.summary).toBe("The night shift is finished.");
+
+    const around = await runEvents([agentText("Checks pass."), ...compaction, agentText("The night shift is finished.")]);
+    expect(around.result.summary).toBe("Checks pass.\n\nThe night shift is finished.");
+  });
+
+  it("drops a failed compaction that the run recovered from", async () => {
+    const { result } = await runEvents([
+      banner("Compacting..."),
+      banner("\n\nCompacting failed: API Error: 529 Overloaded"),
+      agentText("Done."),
+    ]);
+    expect(result.summary).toBe("Done.");
+  });
+
+  it("keeps the agent's own text about compacting", async () => {
+    const tagged = await runEvents([agentText("Compacting..."), agentText(" is the status text I removed.")]);
+    expect(tagged.result.summary).toBe("Compacting... is the status text I removed.");
+
+    const untagged = await runEvents([banner("Compacting the table saved 2 GB.")]);
+    expect(untagged.result.summary).toBe("Compacting the table saved 2 GB.");
   });
 });

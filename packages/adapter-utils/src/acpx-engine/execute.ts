@@ -403,6 +403,8 @@ export interface AcpxCompactionLoopTrip {
 export interface AcpxCompactionLoopGuard {
   observeEvent: (event: AcpRuntimeEvent) => AcpxCompactionLoopTrip | null;
   isExhaustedFailureMessage?: (message: string | null | undefined) => boolean;
+  /** True for a provider compaction banner, which is logged but is not the agent's own text. */
+  isCompactionStatus?: (event: AcpRuntimeEvent) => boolean;
 }
 
 const ACPX_CONTEXT_WINDOW_EXHAUSTED_ERROR_CODE = "context_window_exhausted" as const;
@@ -5125,7 +5127,11 @@ export function createAcpxEngineExecutor(deps: AcpxEngineExecutorOptions = {}) {
                 });
               }
             }
-            if (event.type === "text_delta" && event.stream !== "thought") {
+            if (compactionGuard?.isCompactionStatus?.(event)) {
+              // Keep the banner out of the summary, but do not glue the text
+              // before the compaction to the text after it.
+              if (currentOutputChunk.length > 0 && currentOutputChunk.at(-1) !== "\n\n") currentOutputChunk.push("\n\n");
+            } else if (event.type === "text_delta" && event.stream !== "thought") {
               currentOutputChunk.push(event.text);
             } else if (event.type === "tool_call" && event.tag !== "tool_call_update") {
               // ACP makes tool-call status optional. The normalized event tag is
