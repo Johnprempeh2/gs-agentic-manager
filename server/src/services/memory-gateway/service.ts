@@ -50,20 +50,23 @@ import {
 import { badRequest, conflict, forbidden, notFound } from "../../errors.js";
 import { logger } from "../../middleware/logger.js";
 import {
+  answerWithin,
   directRetainSlots,
   MemoryEngineUnavailableError,
   unconfiguredMemoryEngine,
   MEMORY_ENGINE_RECALL_TIMEOUT_MS,
+  MEMORY_ENGINE_RETAIN_TIMEOUT_MS,
   MEMORY_ENGINE_TIMEOUT_MS,
   withEngineTimeout,
   type EngineCallSlots,
   type MemoryEngine,
   type MemoryEngineDocument,
   type MemoryEngineHit,
+  type MemoryEngineRetainResult,
 } from "./engine.js";
 import { detectContributionFlags } from "./contribution-flags.js";
-import { classifyEngineError, nextAttemptAt } from "./ingest-outbox.js";
-import { enqueueMemoryIngest, settleDirectMemoryIngest } from "./ingest-outbox-db.js";
+import { classifyEngineError, nextAttemptAt, type MemoryIngestEntry } from "./ingest-outbox.js";
+import { enqueueMemoryIngest, releaseMemoryIngest, settleDirectMemoryIngest } from "./ingest-outbox-db.js";
 import { flagPossibleConflicts, insertReviewEvent, openConflictLinks, type MemoryReviewActor } from "./review-store.js";
 import {
   detectSensitiveContent,
@@ -334,7 +337,7 @@ export function memoryGatewayService(
   async function logOperation(
     caller: MemoryReviewActor,
     operation: string,
-    outcome: "ok" | "denied" | "unavailable",
+    outcome: "ok" | "queued" | "denied" | "unavailable",
     extra: { scopeIds?: string[]; recordId?: string | null; detail?: Record<string, unknown> } = {},
   ) {
     await db.insert(memoryOperations).values({
@@ -719,6 +722,48 @@ export function memoryGatewayService(
       .then((rows) => rows[0] ?? null);
   }
 
+  /**
+   * Waits for the gateway's own retain to end, up to the retain limit and not
+   * the caller's, and records the result once. Never rejects: if the result cannot be
+   * stored, the entry stays queued and the drain sends it again.
+   */
+  async function settleDirectRetain(
+    call: Promise<MemoryEngineRetainResult | void>,
+    recordId: string,
+    entry: MemoryIngestEntry,
+  ): Promise<"ok" | "queued" | "unavailable"> {
+    try {
+      let result: MemoryEngineRetainResult | void;
+      try {
+        result = await withEngineTimeout(call, MEMORY_ENGINE_RETAIN_TIMEOUT_MS);
+      } catch (error) {
+        const now = new Date();
+        const classified = classifyEngineError(error, now);
+        logger.warn(
+          { err: error, recordId, kind: classified.kind },
+          "memory engine retain failed; record kept as pending and queued for retry",
+        );
+        await settleDirectMemoryIngest(db, entry.id, {
+          now,
+          outcome: "deferred",
+          // A rejection is retried once by the drain, which parks it for a named owner.
+          nextAttemptAt:
+            classified.kind === "rejected"
+              ? now
+              : nextAttemptAt({ now, attempts: entry.attempts + 1, classified }),
+          kind: classified.kind,
+          error: classified.message,
+        });
+        return "unavailable";
+      }
+      await settleDirectMemoryIngest(db, entry.id, { now: new Date(), outcome: "synced", usage: result?.usage ?? null });
+      return "ok";
+    } catch (error) {
+      logger.warn({ err: error, recordId }, "memory retain result was not stored; the queue sends the record again");
+      return "queued";
+    }
+  }
+
   async function contribute(caller: MemoryCaller, input: ContributeMemory): Promise<MemoryContributeResult> {
     const settings = await assertEnabled(caller.companyId);
     await ensureDefaultScopes(caller);
@@ -815,8 +860,9 @@ export function memoryGatewayService(
         recordId: inserted.id,
         op: "retain",
         payload: doc as unknown as Record<string, unknown>,
-        // Keep the drain off the entry while the call below is in flight.
-        notBefore: new Date(Date.now() + engineTimeoutMs + DIRECT_RETAIN_GRACE_MS),
+        // Keep the drain, and the engine delete of a record deleted meanwhile,
+        // off the entry for as long as the call below can run.
+        notBefore: new Date(Date.now() + MEMORY_ENGINE_RETAIN_TIMEOUT_MS + DIRECT_RETAIN_GRACE_MS),
       });
       const now = inserted.createdAt;
       await insertReviewEvent(tx, caller, inserted, { action: "contribute", toStatus: "unreviewed", now });
@@ -825,55 +871,29 @@ export function memoryGatewayService(
       return { row: inserted, document: doc, entry: queued, possibleConflicts: conflicts };
     });
 
-    // One direct call so the caller hears "ok" when the engine is up. On any
-    // failure the entry stays queued and the drain retries it; a plan limit
-    // or an outage never fails the record. When the direct slots are full the
-    // engine is busy, not down: the entry stays queued for the serial drain
-    // and recall keeps its headroom (GRE-984).
-    let engineAvailable = true;
-    let synced = row;
+    // One direct call so the caller hears "ok" when the engine is up. The
+    // engine extracts facts first and often needs longer than the caller waits
+    // (GRE-10712): the save is then `queued`, and the call finishes and settles
+    // in the background. On a failure the entry stays queued and the drain
+    // retries it; a plan limit or an outage never fails the record. When the
+    // direct slots are full the engine is busy, not down: the entry stays
+    // queued for the serial drain and recall keeps its headroom (GRE-984).
     const direct = retainSlots.tryRun(() => engine.retain(document));
-    if (direct) {
-      try {
-        const result = await callEngine(() => direct);
-        const now = new Date();
-        await settleDirectMemoryIngest(db, entry.id, { now, outcome: "synced", usage: result?.usage ?? null });
-        [synced] = await db
-          .update(memoryRecords)
-          .set({ syncState: "synced", syncedAt: now, syncError: null, updatedAt: now })
-          .where(eq(memoryRecords.id, row.id))
-          .returning();
-      } catch (error) {
-        engineAvailable = false;
-        const now = new Date();
-        const classified = classifyEngineError(error, now);
-        logger.warn(
-          { err: error, recordId: row.id, kind: classified.kind },
-          "memory engine retain failed; record kept as pending and queued for retry",
-        );
-        await settleDirectMemoryIngest(db, entry.id, {
-          now,
-          outcome: "deferred",
-          // A rejection is retried once by the drain, which parks it for a named owner.
-          nextAttemptAt:
-            classified.kind === "rejected"
-              ? now
-              : nextAttemptAt({ now, attempts: entry.attempts + 1, classified }),
-          kind: classified.kind,
-          error: classified.message,
-        });
-        [synced] = await db
-          .update(memoryRecords)
-          .set({ syncError: `${classified.kind}: ${classified.message}`.slice(0, 500), updatedAt: now })
-          .where(eq(memoryRecords.id, row.id))
-          .returning();
-      }
+    const delivery = direct ? settleDirectRetain(direct, row.id, entry) : null;
+    const outcome = delivery ? await answerWithin(delivery, engineTimeoutMs, "queued" as const) : "ok";
+    if (!delivery) {
+      await releaseMemoryIngest(db, entry.id, new Date(Date.now() + engineTimeoutMs + DIRECT_RETAIN_GRACE_MS));
     }
+    const synced =
+      delivery && outcome !== "queued"
+        ? await db.select().from(memoryRecords).where(eq(memoryRecords.id, row.id)).then((rows) => rows[0] ?? row)
+        : row;
+    const engineAvailable = outcome !== "unavailable";
 
     // Marks for the reviewer only; nothing here changes the record's status.
     const flags: MemoryContributionFlag[] = detectContributionFlags([input.title, input.content].filter(Boolean).join("\n"));
     if (possibleConflicts.length > 0) flags.push("possible_conflict");
-    await logOperation(caller, "contribute", engineAvailable ? "ok" : "unavailable", {
+    await logOperation(caller, "contribute", outcome, {
       scopeIds: [scope.id],
       recordId: row.id,
       detail: {
@@ -884,10 +904,21 @@ export function memoryGatewayService(
         ...(direct ? {} : { queued: "engine_busy" }),
       },
     });
+    // The save is already logged as `queued`, so a failure after that gets its
+    // own row: an engine that hangs must not look like a slow one.
+    if (delivery && outcome === "queued") {
+      void delivery
+        .then(async (late) => {
+          if (late === "unavailable") {
+            await logOperation(caller, "ingest_late_failure", "unavailable", { scopeIds: [scope.id], recordId: row.id });
+          }
+        })
+        .catch((error) => logger.warn({ err: error, recordId: row.id }, "memory late retain failure was not logged"));
+    }
     return {
       record: toRecord(synced, scope),
       engineAvailable,
-      message: engineAvailable ? null : MEMORY_CONTRIBUTION_DEFERRED_MESSAGE,
+      message: outcome === "ok" ? null : MEMORY_CONTRIBUTION_DEFERRED_MESSAGE,
       possibleConflicts,
       conflictNote: possibleConflicts.length > 0 ? MEMORY_CONFLICT_NOTE : null,
       flags,

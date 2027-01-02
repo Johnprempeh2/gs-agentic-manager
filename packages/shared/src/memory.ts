@@ -230,7 +230,7 @@ export type MemoryRecallResult =
 
 export type MemoryContributeResult = {
   record: MemoryRecord;
-  /** False when the engine was down; the record is kept as `pending`. */
+  /** False when the engine call failed. The record is kept as `pending` then, and also while a slow engine still works on it. */
   engineAvailable: boolean;
   message: string | null;
   /** Approved records this one may contradict. Fallible; see `conflictNote`. */
