@@ -123,10 +123,7 @@ struct ReviewView: View {
                     .textCase(.uppercase)
                     .tracking(0.8)
                     .foregroundStyle(GS.mutedForeground)
-                Text(text)
-                    .font(GS.font(.subheadline))
-                    .foregroundStyle(GS.foreground)
-                    .textSelection(.enabled)
+                FoldingText(text: text)
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)

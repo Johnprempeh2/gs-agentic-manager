@@ -97,7 +97,7 @@ struct ShareLookView: View {
             } header: {
                 Text("Scan with their device")
             } footer: {
-                Text("They need GSAM on it, then point its Camera app at the code. GSAM puts on your theme and background, and they can go back with one tap.")
+                Text("Their device needs GSAM. They point its Camera app at the code, and GSAM shows your theme and background. One tap puts their own back.")
             }
             SettingsSection {
                 ShareLink(item: link, preview: SharePreview("My GSAM theme", image: Image(uiImage: ServerLink.code(for: link) ?? UIImage()))) { Label("Send the link", systemImage: "square.and.arrow.up") }

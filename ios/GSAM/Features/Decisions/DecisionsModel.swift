@@ -101,8 +101,6 @@ final class DecisionsModel: FreshLoading {
         defer { working.remove(row.id) }
         do {
             _ = try await session.client.bringBack(taskId: row.id)
-        } catch GSAMError.server(status: 409, _) {
-            // It is back already: its day came, or someone else was quicker.
         } catch GSAMError.signedOut {
             onSessionEnded()
             return false

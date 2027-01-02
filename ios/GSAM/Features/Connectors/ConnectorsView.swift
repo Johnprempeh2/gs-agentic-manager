@@ -52,7 +52,7 @@ struct ConnectorsView: View {
         }
         .searchable(text: $model.query, prompt: "Search connectors")
         .settingsPage("Connectors")
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .navigationDestination(isPresented: $showsAccess) {
             if let client = context.client, let companyId = context.companyId { AgentAccessView(client: client, companyId: companyId) }
         }

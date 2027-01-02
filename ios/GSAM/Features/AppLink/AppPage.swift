@@ -63,7 +63,7 @@ enum AppPage: String, CaseIterable, Hashable, Sendable {
         case .goals: ["okr", "objectives"]
         case .goalWatch: ["overdue", "at risk", "kpi", "check in"]
         case .deliverables: ["documents", "files"]
-        case .agents: ["team", "staff", "org chart"]
+        case .agents: ["team", "staff", "org chart", "icons", "gems"]
         case .quickStarts: ["templates", "ideas", "examples"]
         }
     }
