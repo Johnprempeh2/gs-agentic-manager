@@ -44,7 +44,7 @@ import {
   startRuntimeServicesForWorkspaceControl,
   stopRuntimeServicesForExecutionWorkspace,
 } from "../services/workspace-runtime.js";
-import { assertBoard, assertCompanyAccess, getAccessibleResource, getActorInfo } from "./authz.js";
+import { assertBoard, assertCompanyAccess, getAccessibleResource, getActorInfo, projectViewerUserId } from "./authz.js";
 import { logger } from "../middleware/logger.js";
 import {
   assertNoAgentHostWorkspaceCommandMutation,
@@ -129,6 +129,7 @@ export function executionWorkspaceRoutes(db: Db, opts: { pluginWorkerManager?: P
       issueId: req.query.issueId as string | undefined,
       status: req.query.status as string | undefined,
       reuseEligible: req.query.reuseEligible === "true",
+      projectViewerUserId: projectViewerUserId(req, companyId),
     };
     const workspaces = req.query.summary === "true"
       ? await svc.listSummaries(companyId, filters)
@@ -150,7 +151,7 @@ export function executionWorkspaceRoutes(db: Db, opts: { pluginWorkerManager?: P
       return;
     }
 
-    const overview = await svc.listOverview(companyId, parsed.data);
+    const overview = await svc.listOverview(companyId, parsed.data, projectViewerUserId(req, companyId));
     res.json(overview);
   });
 

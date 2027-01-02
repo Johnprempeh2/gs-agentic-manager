@@ -4,6 +4,7 @@ import {
   type Db,
   authUsers,
   companyMemberships,
+  decisionTargetIssues,
   issues,
   memberTeamMembers,
   memberTeams,
@@ -132,6 +133,28 @@ export async function filterActivityForProjectViewer<T extends { entityType: str
     }
     return true;
   });
+}
+
+/**
+ * Drop decisions that act on a task in a restricted project this person is
+ * not on. A decision with no task target passes through.
+ */
+export async function filterDecisionsForProjectViewer<T extends { id: string }>(
+  db: Pick<Db, "select">,
+  companyId: string,
+  viewerUserId: string | null,
+  rows: T[],
+): Promise<T[]> {
+  if (rows.length === 0) return rows;
+  const hidden = await hiddenProjectIdsFor(db, companyId, viewerUserId);
+  if (hidden.size === 0) return rows;
+  const targets = await db
+    .select({ decisionId: decisionTargetIssues.decisionId, projectId: issues.projectId })
+    .from(decisionTargetIssues)
+    .innerJoin(issues, and(eq(issues.companyId, companyId), eq(issues.id, decisionTargetIssues.issueId)))
+    .where(and(eq(decisionTargetIssues.companyId, companyId), inArray(decisionTargetIssues.decisionId, rows.map((row) => row.id))));
+  const blocked = new Set(targets.filter((target) => target.projectId && hidden.has(target.projectId)).map((target) => target.decisionId));
+  return blocked.size === 0 ? rows : rows.filter((row) => !blocked.has(row.id));
 }
 
 export function projectAccessService(db: Db) {

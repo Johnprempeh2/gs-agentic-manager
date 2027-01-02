@@ -37,6 +37,17 @@ project. Projects stay open to everyone by default.
 - Task lists and task search (`GET /companies/:id/issues`) and company search
   (tasks, comments, documents on tasks, projects).
 - Company activity feed (`GET /companies/:id/activity`).
+- Blocked task list and its count (`GET /companies/:id/issues?attention=blocked`,
+  `GET /companies/:id/issues/count?attention=blocked`).
+- Live events: each signed-in person's socket drops events that name a hidden
+  project, a task in one, or an agent run on such a task
+  (`server/src/realtime/live-event-project-filter.ts`). Hidden projects are
+  re-read at most every 10 seconds, and an event that can't be checked is not
+  sent.
+- Decisions list (`GET /companies/:id/decisions`) drops decisions that act on a
+  task in a hidden project.
+- Work folder lists (`GET /companies/:id/execution-workspaces` and
+  `/workspace-overview`), totals included.
 - Memory already had hard walls (`restricted_project` and `client` scopes need
   a named grant); nothing changed there.
 

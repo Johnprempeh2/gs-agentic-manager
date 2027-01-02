@@ -9799,6 +9799,7 @@ export function issueRoutes(
 
     const blockedCountFilters = {
       attention: "blocked",
+      projectViewerUserId: projectViewerUserId(req, companyId),
       status: statusQuery(req),
       assigneeAgentId: req.query.assigneeAgentId as string | undefined,
       participantAgentId: uuidQuery(req, "participantAgentId"),

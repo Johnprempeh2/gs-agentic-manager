@@ -12,7 +12,8 @@ import {
 } from "@greatstone/shared";
 import { validate } from "../middleware/validate.js";
 import { decisionService, type DecisionServiceOptions } from "../services/decisions.js";
-import { assertBoard, assertBoardOrAgent, assertCompanyAccess, getAccessibleResource, getActorInfo } from "./authz.js";
+import { assertBoard, assertBoardOrAgent, assertCompanyAccess, getAccessibleResource, getActorInfo, projectViewerUserId } from "./authz.js";
+import { filterDecisionsForProjectViewer } from "../services/project-access.js";
 import { attentionService } from "../services/attention.js";
 import { authorizationDeniedDetails, authorizationService } from "../services/authorization.js";
 import { canReadDecisionSource } from "../services/decision-queues.js";
@@ -149,7 +150,9 @@ export function decisionRoutes(db: Db, options: DecisionServiceOptions) {
     const companyId = req.params.companyId as string; assertBoard(req); assertCompanyAccess(req, companyId);
     const query = z.object({ status: z.enum(["open", "decided", "expired", "cancelled"]).optional(), bundleId: z.string().guid().optional(), targetIssueId: z.string().guid().optional(), originAgentId: z.string().guid().optional(), limit: z.coerce.number().int().positive().max(100).optional() }).safeParse(req.query);
     if (!query.success) { res.status(400).json({ error: "Invalid decision filters", details: query.error.flatten() }); return; }
-    res.json(await svc.list(companyId, query.data));
+    const listed = await svc.list(companyId, query.data);
+    // Restricted projects (2 Jan 2027): hide decisions on tasks this person cannot see.
+    res.json(req.canSeeProject ? await filterDecisionsForProjectViewer(db, companyId, projectViewerUserId(req, companyId), listed) : listed);
   });
   /**
    * Gardener telemetry contract:
