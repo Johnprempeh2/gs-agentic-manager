@@ -1,5 +1,5 @@
 {
-  "id": "338ea788-b15a-41fb-95f6-c555748a5511",
+  "id": "75ced43b-a023-4479-ba21-799721082e90",
   "prevId": "de0ef8cf-124d-4de5-858a-f44ce445a78c",
   "version": "7",
   "dialect": "postgresql",
@@ -57705,145 +57705,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.project_access_grants": {
-      "name": "project_access_grants",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "company_id": {
-          "name": "company_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "project_id": {
-          "name": "project_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "principal_type": {
-          "name": "principal_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "principal_id": {
-          "name": "principal_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_by_user_id": {
-          "name": "created_by_user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "project_access_grants_project_principal_uq": {
-          "name": "project_access_grants_project_principal_uq",
-          "columns": [
-            {
-              "expression": "project_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "principal_type",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "principal_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "project_access_grants_company_principal_idx": {
-          "name": "project_access_grants_company_principal_idx",
-          "columns": [
-            {
-              "expression": "company_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "principal_type",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "principal_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "project_access_grants_company_id_companies_id_fk": {
-          "name": "project_access_grants_company_id_companies_id_fk",
-          "tableFrom": "project_access_grants",
-          "tableTo": "companies",
-          "columnsFrom": [
-            "company_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "project_access_grants_project_id_projects_id_fk": {
-          "name": "project_access_grants_project_id_projects_id_fk",
-          "tableFrom": "project_access_grants",
-          "tableTo": "projects",
-          "columnsFrom": [
-            "project_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.project_goals": {
       "name": "project_goals",
       "schema": "",
@@ -58479,13 +58340,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'backlog'"
-        },
-        "access_mode": {
-          "name": "access_mode",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'everyone'"
         },
         "lead_agent_id": {
           "name": "lead_agent_id",
@@ -64749,6 +64603,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "tool_access_audit_gateway_token_idx": {
+          "name": "tool_access_audit_gateway_token_idx",
+          "columns": [
+            {
+              "expression": "gateway_token_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -65840,6 +65709,21 @@
             },
             {
               "expression": "gateway_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "tool_call_events_gateway_token_idx": {
+          "name": "tool_call_events_gateway_token_idx",
+          "columns": [
+            {
+              "expression": "gateway_token_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -67298,6 +67182,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "tool_gateway_sessions_gateway_token_idx": {
+          "name": "tool_gateway_sessions_gateway_token_idx",
+          "columns": [
+            {
+              "expression": "gateway_token_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -67772,6 +67671,21 @@
           "method": "btree",
           "with": {}
         },
+        "tool_invocations_gateway_token_idx": {
+          "name": "tool_invocations_gateway_token_idx",
+          "columns": [
+            {
+              "expression": "gateway_token_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "tool_invocations_company_idempotency_uq": {
           "name": "tool_invocations_company_idempotency_uq",
           "columns": [
@@ -68076,6 +67990,27 @@
             }
           ],
           "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "tool_mcp_gateway_tokens_expiry_idx": {
+          "name": "tool_mcp_gateway_tokens_expiry_idx",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}

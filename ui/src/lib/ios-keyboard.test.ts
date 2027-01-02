@@ -5,6 +5,7 @@ import { startVisualViewportSync } from "./ios-keyboard";
 class FakeViewport extends EventTarget {
   offsetTop = 0;
   height = 800;
+  scale = 1;
 }
 
 describe("startVisualViewportSync", () => {
@@ -68,5 +69,76 @@ describe("startVisualViewportSync", () => {
     viewport.dispatchEvent(new Event("resize"));
     vi.advanceTimersByTime(300);
     expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  describe("question answers", () => {
+    let page: HTMLElement;
+    let field: HTMLTextAreaElement;
+    const root = document.documentElement;
+
+    const resizeTo = (height: number) => {
+      viewport.height = height;
+      viewport.dispatchEvent(new Event("resize"));
+    };
+
+    beforeEach(() => {
+      Object.defineProperty(root, "clientHeight", { value: 800, configurable: true });
+      page = document.createElement("div");
+      page.className = "tc-question-page";
+      field = document.createElement("textarea");
+      field.scrollIntoView = vi.fn();
+      page.append(field);
+      document.body.append(page);
+    });
+
+    afterEach(() => {
+      page.remove();
+      Reflect.deleteProperty(root, "clientHeight");
+    });
+
+    it("reveals the field when the keyboard opens, then lets the reader scroll", () => {
+      field.focus();
+      expect(field.scrollIntoView).not.toHaveBeenCalled();
+      resizeTo(420);
+      expect(root.dataset.keyboardOpen).toBe("true");
+      expect(root.style.getPropertyValue("--vv-height")).toBe("420px");
+      expect(field.scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(field.scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+
+      page.dispatchEvent(new Event("scroll"));
+      viewport.dispatchEvent(new Event("scroll"));
+      expect(field.scrollIntoView).toHaveBeenCalledTimes(1);
+
+      field.blur();
+      field.focus();
+      expect(field.scrollIntoView).toHaveBeenCalledTimes(2);
+
+      resizeTo(800);
+      expect(root.dataset.keyboardOpen).toBeUndefined();
+      expect(root.style.getPropertyValue("--vv-height")).toBe("");
+      expect(field.scrollIntoView).toHaveBeenCalledTimes(2);
+    });
+
+    it("ignores other fields, browser bars, pinch zoom, and a stopped sync", () => {
+      page.className = "";
+      field.focus();
+      resizeTo(420);
+      expect(field.scrollIntoView).not.toHaveBeenCalled();
+
+      page.className = "tc-question-page";
+      resizeTo(720);
+      expect(root.dataset.keyboardOpen).toBeUndefined();
+      viewport.scale = 2;
+      resizeTo(400);
+      expect(root.dataset.keyboardOpen).toBeUndefined();
+
+      viewport.scale = 1;
+      resizeTo(420);
+      expect(field.scrollIntoView).toHaveBeenCalledTimes(1);
+      stop();
+      expect(root.dataset.keyboardOpen).toBeUndefined();
+      resizeTo(380);
+      expect(field.scrollIntoView).toHaveBeenCalledTimes(1);
+    });
   });
 });

@@ -29,7 +29,7 @@ import {
   getEmbeddedPostgresTestSupport,
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
-import { toolAccessPolicyService } from "../services/tool-access-policy.js";
+import { createToolAccessDecisionCache, toolAccessPolicyService } from "../services/tool-access-policy.js";
 import { toolAccessService } from "../services/tool-access.js";
 import { createToolGatewayService, ToolGatewayHttpError } from "../services/tool-gateway.js";
 
@@ -1987,6 +1987,31 @@ describeEmbeddedPostgres("tool access policy service", () => {
         allowed: false,
         reasonCode: "deny_connection_not_installed",
       });
+    });
+
+    // A listing shares one decision cache, so a cached decision must apply the
+    // same low-trust rules as a direct one (upstream cad26c6bfb, #14864).
+    it("applies low-trust rules to cached decisions", async () => {
+      const { company, agent, connection } = await companyWideTool();
+      await bindAllowProfile(company.id, "company", company.id);
+      const lowTrustRun = await createRun(db, company.id, agent.id, { executionPolicy: lowTrustPolicy() });
+      const standardRun = await createRun(db, company.id, agent.id, {});
+      const service = toolAccessPolicyService(db);
+      const cache = createToolAccessDecisionCache();
+      const decideCached = (heartbeatRunId: string) => service.decide({
+        companyId: company.id,
+        actor: { actorType: "agent", actorId: agent.id, agentId: agent.id },
+        runContext: { heartbeatRunId },
+        request: { connectionId: connection.id, toolName: "send_email" },
+      }, { cache });
+
+      for (let pass = 0; pass < 2; pass += 1) {
+        await expect(decideCached(standardRun.id)).resolves.toMatchObject({ allowed: true, reasonCode: "allow_profile" });
+        await expect(decideCached(lowTrustRun.id)).resolves.toMatchObject({
+          allowed: false,
+          reasonCode: "deny_connection_not_installed",
+        });
+      }
     });
 
     it("hides company-wide installs and bindings from a low_trust_review agent's effective profiles", async () => {
