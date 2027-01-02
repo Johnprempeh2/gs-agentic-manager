@@ -57,6 +57,8 @@ final class ChatModel {
     private(set) var isLoading = true
     /// The last page was full, so there may be older messages (Find in chat loads them).
     private(set) var mayHaveOlder = false
+    /// How often the last visit's messages all made way for other ones.
+    private(set) var replacements = 0
     private(set) var loadError: String?
     var draft = "" {
         didSet { noteTyping() }
@@ -178,7 +180,10 @@ final class ChatModel {
             let comments = try await session.client.comments(issueId: issueId, limit: Self.pageSize)
             // What is written meanwhile stays, below the newest.
             let writing = messages.filter { message in message.status != .sent && !comments.contains { $0.id == message.id } }
-            messages = comments.reversed().compactMap(message(from:)) + writing
+            let newest = comments.reversed().compactMap(message(from:)) + writing
+            let before = messages.filter { $0.status == .sent }.map(\.id)
+            if !before.isEmpty, Set(before).isDisjoint(with: comments.map(\.id)) { replacements += 1 }
+            messages = newest
             mayHaveOlder = comments.count >= Self.pageSize
             loadError = nil
             isLoading = false

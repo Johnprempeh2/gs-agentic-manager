@@ -179,6 +179,15 @@ import Testing
         await load.value
         #expect(model.messages.map(\.body) == ["m1", "m2", "Hello"])
         #expect(!model.isLoading)
+        #expect(model.replacements == 0)
+
+        // None of the last visit's are left: the list starts afresh, or it could draw nothing.
+        let busy = FakeTransport()
+        busy.on("GET /api/issues/chat1/comments", json: "[\(said("m9", 9)),\(said("m8", 8))]")
+        let later = chat(busy)
+        await later.loadLatest()
+        #expect(later.messages.map(\.id) == ["m8", "m9"])
+        #expect(later.replacements == 1)
 
         // No signal: the saved messages, not an error page.
         let away = FakeTransport()

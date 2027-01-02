@@ -711,6 +711,7 @@ struct AgendaList: View {
                 }
             }
             .padding(.horizontal, GS.Space.margin)
+            .padding(.top, GS.Space.m)
             .padding(.bottom, GS.Space.xl)
         }
         .scrollIndicators(.hidden)

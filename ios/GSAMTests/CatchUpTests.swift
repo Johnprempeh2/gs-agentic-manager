@@ -23,6 +23,7 @@ import FoundationModels
     @Test func aLineInAListLeavesOutWhatOnlyAMachineNeeds() throws {
         let id = "8f14e45f-ceea-467f-a1d6-0b9f3c2e7d15"
         let time = try Date("2026-12-30T21:14:06Z", strategy: .iso8601).formatted(.dateTime.day().month(.abbreviated).hour().minute().year())
+            .replacingOccurrences(of: "\u{202F}", with: " ") // what stands before "PM" with US settings
         let cases = [
             ("Sam said yes (card \(id), 2026-12-30T21:14:06Z). The rule:\n\n```diff\n+ Be kind.\n```\n\nIt starts today.", "Sam said yes. The rule. It starts today."),
             ("Sam said yes.\n\n```diff\n+ Be kind to ev", "Sam said yes."),
