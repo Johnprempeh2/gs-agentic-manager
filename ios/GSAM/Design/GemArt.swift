@@ -144,6 +144,10 @@ enum GemArt {
                 let drink = saturate(colour, 1.3)
                 return (saturate(drink * 0.3, 1.5), drink, simd_min(saturate(bright, 1.5) * 0.82 + SIMD3(repeating: 0.2), white))
             }
+            if look.style == .tiger {
+                let silk = saturate(colour, 1.3)
+                return (saturate(silk * 0.2, 1.5), silk, simd_min(saturate(bright, 1.25) * 0.55 + SIMD3(repeating: 0.5), white))
+            }
             // Black, whatever its colours: the brighter one glows in its edges.
             if obsidian { return (saturate(bright * 0.6, 1.25), saturate(bright, 1.15), simd_min(bright * 0.5 + SIMD3(repeating: 0.5), white)) }
             if look.style == .lava { return (ember, saturate(bright, 1.35), simd_min(bright * 0.4 + SIMD3(repeating: 0.66), white)) }
@@ -188,6 +192,7 @@ enum GemArt {
                         case .galaxy: colour = galaxy(mix, mirror: Float(light) / 255, face: turn, across: across, on: on, u, v)
                         case .opal: colour = opal(mix.lit, mirror: Float(light) / 255, face: turn, across: across, turned: turned, on, v)
                         case .lava: colour = lava(mix, mirror: Float(light) / 255, face: turn, across: across, on, v)
+                        case .tiger: colour = tiger(mix, mirror: Float(light) / 255, face: turn, turned: turned, on, v)
                         case .fizz: colour = fizz(mix, mirror: Float(light) / 255, face: turn, across: across, on, v)
                         case .obsidian: colour = Self.obsidian(mix, mirror: Float(light) / 255, face: turn, across: across)
                         default:
@@ -318,6 +323,22 @@ enum GemArt {
         stone += (tint.deep - stone) * (1 - ease(0, 0.1, fine.edge)) * 0.25 * heat
         stone += (tint.deep - stone) * 0.5 * ease(0.55, 1, across) * (1 - ease(0.1, 0.75, face))
         return stone + (SIMD3(repeating: 0.82) - stone) * 0.45 * ease(0.6, 1, mirror)
+    }
+
+    /// Tiger's eye: dark and silky stripes, each of many fine threads, and one band of light across them that slides over as the stone
+    /// turns. The stripes are fainter behind the face.
+    private static func tiger(_ tint: (deep: SIMD3<Float>, lit: SIMD3<Float>, glow: SIMD3<Float>), mirror: Float, face: Float, turned: Float,
+                              _ u: Float, _ v: Float) -> SIMD3<Float> {
+        let down: Float = u * 0.35 + v * 0.94 + 0.035 * sin(u * 7 + 1) + 0.02 * sin(u * 15 + v * 5)
+        let stripe: Float = ease(0.15, 0.85, 0.5 + 0.5 * sin(down * 31.4 + 1.4 * sin(down * 9)))
+        let silk: Float = stripe + (0.5 - stripe) * 0.7 * middle(u, v), light: Float = ease(0.05, 0.85, face)
+        let fine: Float = 0.5 + 0.5 * sin(down * 190 + 6 * sin(u * 4)), thread: Float = 0.5 + 0.5 * sin(down * 97 + 3 * sin(u * 6))
+        let away: Float = (u * 0.94 - v * 0.35 - 0.1 - 0.9 * turned + 0.05 * sin(down * 22)) / 0.15
+        let shown: Float = silk * (0.45 + 0.55 * light) * (0.72 + 0.28 * fine)
+        let band: Float = (0.1 + 0.9 * exp(-away * away)) * (0.2 + 0.8 * silk) * (0.5 + 0.5 * thread)
+        var stone = tint.deep + (tint.lit - tint.deep) * shown
+        stone += (tint.glow - stone) * 0.9 * band * (0.3 + 0.7 * light)
+        return stone + (SIMD3(repeating: 1) - stone) * 0.6 * ease(0.6, 1, mirror)
     }
 
     /// How much nearer the nearest scattered point is than the next one, and a number between 0 and 1 of its own.

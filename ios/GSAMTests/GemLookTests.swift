@@ -106,7 +106,7 @@ struct GemLookTests {
 
     @Test func everyShapeTurns() async throws {
         let shapes = GemLook.Shape.allCases.map { GemLook(palette: "gs-lime", shape: $0, front: .plain) }
-        let styles = [GemLook.Style.metal, .marble, .agate, .glass, .candy, .galaxy, .lava, .fizz].map { GemLook(palette: "gs-lime", style: $0, shape: .cloud, front: .plain) }
+        let styles = [GemLook.Style.metal, .marble, .agate, .glass, .candy, .galaxy, .lava, .tiger, .fizz].map { GemLook(palette: "gs-lime", style: $0, shape: .cloud, front: .plain) }
         let drawn = await Self.drawn(shapes + styles) { (GemArt.image($0, side: 512)?.cgImage.map(Self.middle), GemArt.makeTurned($0)) }
         for (look, (still, turned)) in zip(shapes + styles, drawn) {
             let still = try #require(still, "\(look)"), turned = try #require(turned, "\(look)")
@@ -170,7 +170,7 @@ struct GemLookTests {
         let middles = GemLook.Style.allCases.filter { ![.playful, .badge].contains($0) }.compactMap { style in
             GemArt.image(GemLook(palette: "gs-emerald", style: style, front: .plain), side: 512)?.cgImage.map { (style, Self.middle($0)) }
         }
-        #expect(middles.count == 11 && Set(middles.map(\.1)).count == 11, "\(middles)")
+        #expect(middles.count == 12 && Set(middles.map(\.1)).count == 12, "\(middles)")
         for (style, colour) in middles where [.marble, .opal, .agate].contains(style) { #expect(colour.prefix(3).allSatisfy { $0 > 110 }, "\(style) \(colour)") }
         for (style, colour) in middles where style.glows { #expect(colour.prefix(3).allSatisfy { $0 < 110 }, "\(colour)") }
         for face in GemLook.Face.allCases {
