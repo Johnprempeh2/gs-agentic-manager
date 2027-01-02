@@ -1705,6 +1705,39 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
     expect(wakeup.mock.calls).toHaveLength(2);
   });
 
+  // Delivers one text as scripts/whatsapp-web-relay.mjs does: a 503 (ingress
+  // passed its deadline) is sent again with the same id until it is accepted.
+  // The timed-out attempt can still be running then, so this also waits until
+  // the text is processed and its wake is settled.
+  async function relayWhatsAppText(
+    service: ReturnType<typeof chatChannelService>,
+    endpointId: string,
+    receive: (id: string, text: string) => Promise<Response>,
+    id: string,
+    text: string,
+  ) {
+    const giveUpAt = Date.now() + 10_000;
+    let response = await receive(id, text);
+    while (response.status === 503 && Date.now() < giveUpAt) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      response = await receive(id, text);
+    }
+    expect(response.status).toBe(204);
+    await vi.waitFor(async () => {
+      const deliveries = await db.select({ id: chatDeliveries.id, state: chatDeliveries.state }).from(chatDeliveries)
+        .where(and(eq(chatDeliveries.endpointId, endpointId), sql`${chatDeliveries.normalizedEvent}->'message'->>'providerMessageId' = ${id}`));
+      expect(deliveries).toEqual([{ id: expect.any(String), state: "processed" }]);
+      const openWakes = await db.select({ id: chatActions.id }).from(chatActions).where(and(
+        eq(chatActions.deliveryId, deliveries[0]!.id),
+        eq(chatActions.kind, "inbound_wakeup"),
+        inArray(chatActions.status, ["issued", "processing"]),
+      ));
+      // The app's sweep retries a wake that met the endpoint lock.
+      if (openWakes.length > 0) await service.processPendingDeliveries(1, deliveries[0]!.id);
+      expect(openWakes).toEqual([]);
+    }, { timeout: 10_000, interval: 50 });
+  }
+
   it("continues the owner's Messages chat over WhatsApp in both directions", async () => {
     const fixture = await seedCompany();
     const key = "3".repeat(64);
@@ -1762,7 +1795,7 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
       },
     ));
 
-    expect((await receive("WA_IN_1", "Hello from WhatsApp")).status).toBe(204);
+    await relayWhatsAppText(service, endpoint.id, receive, "WA_IN_1", "Hello from WhatsApp");
     const [conversation] = await db.select().from(chatConversations).where(eq(chatConversations.endpointId, endpoint.id));
     expect(conversation?.issueId).toBe(chat.id);
     const [bound] = await db.select({ locked: whatsappWebIssueBinding(fixture.companyId, chat.id) }).from(issues).where(eq(issues.id, chat.id));
@@ -1780,7 +1813,7 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
     const texts = outbound.mock.calls.map(([, options]) => JSON.parse(String(options?.body)).text);
     expect(texts).toEqual(["You, in GSAM: Typed in the app", "Morning update from Everest"]);
 
-    expect((await receive("WA_IN_2", "Second from WhatsApp")).status).toBe(204);
+    await relayWhatsAppText(service, endpoint.id, receive, "WA_IN_2", "Second from WhatsApp");
     expect(await db.select().from(chatConversations).where(eq(chatConversations.endpointId, endpoint.id))).toHaveLength(1);
     await service.processPendingPublications();
     expect(outbound).toHaveBeenCalledTimes(2);
@@ -1807,9 +1840,9 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
       `Can I publish the pricing page?\n\nThe plan:\n1. Check prices (me)\n2. Publish (me, today)\n\nApproval needed: Publish the pricing page. Reply APPROVE ${code} to approve or REJECT ${code} to reject.`,
     );
     const wakesBefore = wakeup.mock.calls.length;
-    expect((await receive("WA_IN_3", "APPROVE ZZZZZZ")).status).toBe(204);
+    await relayWhatsAppText(service, endpoint.id, receive, "WA_IN_3", "APPROVE ZZZZZZ");
     expect(decideApprovalAsPerson).not.toHaveBeenCalled();
-    expect((await receive("WA_IN_4", `approve ${code.toLowerCase()}`)).status).toBe(204);
+    await relayWhatsAppText(service, endpoint.id, receive, "WA_IN_4", `approve ${code.toLowerCase()}`);
     expect(decideApprovalAsPerson).toHaveBeenCalledExactlyOnceWith({
       userId: "owner-user", approvalId: approval!.id, decision: "approve",
     });
@@ -1892,7 +1925,7 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
       createdByUserId: "owner-user",
     } as never);
     await db.update(chatConversations).set({ issueId: older.id }).where(eq(chatConversations.endpointId, endpoint.id));
-    expect((await receive("WA_IN_5", "Back on the main chat")).status).toBe(204);
+    await relayWhatsAppText(service, endpoint.id, receive, "WA_IN_5", "Back on the main chat");
     const generations = await db.select().from(chatConversations)
       .where(eq(chatConversations.endpointId, endpoint.id)).orderBy(asc(chatConversations.sessionGeneration));
     expect(generations.map((row) => ({ issueId: row.issueId, state: row.state }))).toEqual([
@@ -1902,6 +1935,62 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
     const [latest] = await db.select({ body: issueComments.body }).from(issueComments)
       .where(eq(issueComments.issueId, chat.id)).orderBy(desc(issueComments.createdAt)).limit(1);
     expect(latest?.body).toBe("Back on the main chat");
+  });
+
+  it.each([
+    { mode: "inside the webhook", bot: "447700900457", deferWebhookProcessing: false },
+    { mode: "after the webhook, as the app does", bot: "447700900458", deferWebhookProcessing: true },
+  ])("saves a WhatsApp text once when a held endpoint lock makes ingress answer 503 (processed $mode)", async ({ bot, deferWebhookProcessing }) => {
+    const fixture = await seedCompany();
+    const key = "5".repeat(64);
+    const sender = "447700900123";
+    const ingress = "https://gsam.example-tail.ts.net:3100";
+    const configPath = path.join(secretsTmpDir, "whatsapp-resend-test.json");
+    writeFileSync(configPath, JSON.stringify({
+      companyId: fixture.companyId, agentId: fixture.assignedAgentId,
+      ownerUserId: "owner-user", sender, bot, ingressOrigin: ingress, relayOrigin: "https://pc.example-tail.ts.net:8444",
+      ingressKey: key, replyKey: "6".repeat(64),
+    }), { mode: 0o600 });
+    vi.stubEnv("GSAM_WHATSAPP_WEB_CONFIG_FILE", configPath);
+    onTestFinished(() => vi.unstubAllEnvs());
+    await db.update(agents).set({
+      name: "Everest", adapterType: "paperclip_runner", adapterConfig: { provider: "acpx", acpxPermissionMode: "approve-all" },
+    }).where(eq(agents.id, fixture.assignedAgentId));
+    const wakeup = vi.fn(async () => ({ accepted: true }));
+    const service = chatChannelService(db, {
+      fetch: vi.fn<typeof fetch>(async () => Response.json({ messageId: "WA_OUT" })),
+      runtime: createChatSdkRuntime(), heartbeat: { wakeup: receiptBackedWakeup(wakeup) },
+      deferWebhookProcessing,
+    });
+    fixtureServices.add(service);
+    const endpoint = await service.create(fixture.companyId, {
+      provider: "whatsapp-web", assignedAgentId: fixture.assignedAgentId,
+    }, "owner-user");
+    await service.configure(endpoint.id, { action: "configure" }, "owner-user");
+    const receive = (id: string, text: string) => service.handleWebhook(endpoint.publicId, "whatsapp-web", new Request(
+      `${ingress}/api/private-chat/whatsapp-web/${endpoint.publicId}`, {
+        method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+        body: JSON.stringify({ id, sender, bot, kind: "direct", text }),
+      },
+    ));
+    await relayWhatsAppText(service, endpoint.id, receive, "WA_LOCK_1", "Before the lock");
+
+    await db.transaction(async (tx) => {
+      await tx.select({ id: chatEndpoints.id }).from(chatEndpoints).where(eq(chatEndpoints.id, endpoint.id)).for("update");
+      const held = await receive("WA_LOCK_2", "Sent while the row was locked");
+      expect(held.status).toBe(503);
+      expect(held.headers.get("retry-after")).toBe("1");
+      expect(await held.text()).toContain("in time");
+    });
+    await relayWhatsAppText(service, endpoint.id, receive, "WA_LOCK_2", "Sent while the row was locked");
+    // A late repeat of an accepted text changes nothing either.
+    await relayWhatsAppText(service, endpoint.id, receive, "WA_LOCK_2", "Sent while the row was locked");
+
+    const bodies = await db.select({ body: issueComments.body }).from(issueComments)
+      .innerJoin(chatConversations, eq(chatConversations.issueId, issueComments.issueId))
+      .where(eq(chatConversations.endpointId, endpoint.id)).orderBy(asc(issueComments.createdAt));
+    expect(bodies.map((row) => row.body)).toEqual(["Before the lock", "Sent while the row was locked"]);
+    expect(wakeup).toHaveBeenCalledTimes(2);
   });
 
   async function configuredSlackEndpoint(
