@@ -552,7 +552,7 @@ struct ChatView: View {
             return model.conversation.isWorking ? "\(lead) is working…" : "Focus session with \(lead)"
         }
         let what: String = switch model.conversation.kind {
-        case .agent: ChatHeader.subtitle(isWorking: model.conversation.isWorking, task: headerTask?.task.title)
+        case .agent: ChatHeader.subtitle(isWorking: model.conversation.isWorking, task: headerTask?.task.title, status: model.conversation.status)
         case .direct: "Direct message"
         case .group: "Group"
         }
@@ -602,6 +602,8 @@ struct ChatView: View {
                 }
                 .scrollIndicators(.hidden)
                 .scrollClipDisabled()
+                // Some of these send and some only fill the box, and they swap when suggestions are ready.
+                .settles(on: [model.messages.last?.id ?? ""] + (smart ?? fixed))
                 .gsTransition(.move(edge: .bottom).combined(with: .opacity))
             }
             if !model.pending.isEmpty, !recorder.isActive {
@@ -680,6 +682,8 @@ struct ChatView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(dictation.isListening ? "Stop dictating" : "Dictate")
+            // It takes the place of Send: a double tap there must not start listening.
+            .settles(on: true)
         }
         if model.canSend {
             Button {
@@ -980,16 +984,10 @@ struct MessageBubble: View {
                 // Find scrolls to the words of the current match.
                 .id(highlight?.anchor ?? "\(message.id)#text")
         } else {
-            let folded = folds && !expanded
             RichTextView(blocks: blocks, issuePrefixes: issuePrefixes, trailer: trailer, highlight: highlight)
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
-                .frame(height: folded ? ChatLayout.foldedHeight(lineHeight: lineHeight) : nil, alignment: .top)
-                .clipped()
-                .mask {
-                    LinearGradient(stops: folded ? [.init(color: .black, location: 0.7), .init(color: .clear, location: 1)] : [.init(color: .black, location: 0), .init(color: .black, location: 1)],
-                                   startPoint: .top, endPoint: .bottom)
-                }
+                .folded(folds && !expanded, height: ChatLayout.foldedHeight(lineHeight: lineHeight))
         }
     }
 
@@ -1154,10 +1152,10 @@ extension ChatModel.Message.Status {
 
 /// The agent chat header's line under the name.
 enum ChatHeader {
-    /// "Working on Verify the December invoices", "Working now" or "Idle". One
-    /// line: a title's line breaks become spaces; the view truncates the rest.
-    static func subtitle(isWorking: Bool, task: String?) -> String {
-        guard isWorking else { return "Idle" }
+    /// "Working on Verify the December invoices", "Working now", or how it is ("Paused", "Needs help").
+    /// One line: a title's line breaks become spaces; the view truncates the rest.
+    static func subtitle(isWorking: Bool, task: String?, status: String? = nil) -> String {
+        guard isWorking else { return status ?? "Idle" }
         let title = task?.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
         return title.isEmpty ? "Working now" : "Working on \(title)"
     }

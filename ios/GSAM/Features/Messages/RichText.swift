@@ -159,6 +159,13 @@ enum RichText {
         )) ?? AttributedString(text)
     }
 
+    /// The same with nothing to tap, for a question or a choice that is itself a button.
+    static func words(_ text: String) -> AttributedString {
+        var words = inline(text)
+        words.link = nil
+        return words
+    }
+
     /// Bare "https://…" (or "gsam://…") becomes a Markdown autolink; links already written
     /// as [text](url) or <url>, and code spans, stay as they are.
     static func autolink(_ text: String) -> String {
@@ -203,8 +210,13 @@ struct RichTextView: View {
 
     /// A heading belongs to what follows it, so it stands off what came before.
     private func gap(above index: Int) -> CGFloat {
-        if index > 0, case .heading = blocks[index] { return 10 }
-        return 0
+        guard index > 0 else { return 0 }
+        switch blocks[index] {
+        case .heading: return 10
+        // A line that is all bold, which agents write as a heading.
+        case let .paragraph(text) where text.wholeMatch(of: /\*\*[^*\n]+\*\*:?/) != nil: return 10
+        default: return 0
+        }
     }
 
     private func headingFont(_ level: Int) -> Font {
@@ -266,6 +278,52 @@ struct RichTextView: View {
             .tint(GS.primary)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+extension View {
+    /// The start of a long text over a fade, or all of it.
+    func folded(_ folds: Bool, height: CGFloat) -> some View {
+        frame(height: folds ? height : nil, alignment: .top)
+            .clipped()
+            .mask {
+                LinearGradient(stops: folds ? [.init(color: .black, location: 0.7), .init(color: .clear, location: 1)] : [.init(color: .black, location: 0), .init(color: .black, location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+    }
+}
+
+/// What an agent wrote on a page of the app, laid out; a long one shows its start.
+struct FoldingText: View {
+    let text: String
+    var issuePrefixes: Set<String> = []
+    var lines: CGFloat = 8
+    @State private var expanded = false
+    @State private var fullHeight: CGFloat = 0
+    @ScaledMetric(relativeTo: .body) private var lineHeight: CGFloat = 24
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        // Never for the sake of a line or two.
+        let folds = fullHeight > lineHeight * (lines + 2)
+        VStack(alignment: .leading, spacing: 6) {
+            RichTextView(blocks: RichText.blocks(text), issuePrefixes: issuePrefixes)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                .folded(folds && !expanded, height: lineHeight * lines)
+                // Folded, the rest lies unseen behind what follows: VoiceOver reads it all in one go, not mixed with that.
+                .contentShape(.accessibility, Rectangle())
+                .accessibilityElement(children: folds && !expanded ? .ignore : .contain)
+                .accessibilityLabel(folds && !expanded ? CatchUp.plainText(text) : "")
+                .accessibilityAddTraits(folds && !expanded ? .isStaticText : [])
+            if folds {
+                Button(expanded ? "Show less" : "Show more") { withAnimation(reduceMotion ? nil : .snappy) { expanded.toggle() } }
+                    .font(GS.font(.subheadline, .semibold))
+                    .foregroundStyle(GS.primary)
+                    .buttonStyle(.gsTap)
+            }
+        }
     }
 }
 

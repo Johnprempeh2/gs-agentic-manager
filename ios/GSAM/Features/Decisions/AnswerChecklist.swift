@@ -121,6 +121,9 @@ extension AgentQuestionSet {
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .first { !$0.isEmpty }
     }
+
+    /// The agent's own summary, when neither the question nor the reasons say it already.
+    var whyLead: String? { summary.flatMap { [whyText, headline, ""].contains($0.trimmed) ? nil : $0 } }
 }
 
 /// Suggested tasks keep their tree: a child needs its parent (as the server checks).
@@ -358,7 +361,7 @@ struct QuestionAnswerSheet: View {
             ProgressView("Loading what to answer…").frame(maxWidth: .infinity, maxHeight: .infinity)
         case let .failed(message):
             GSEmptyState(title: "Could not load the questions", symbol: "wifi.exclamationmark", message: message) {
-                Button("Try again") { Task { await model.load() } }.buttonStyle(GSPrimaryButtonStyle())
+                TryAgainButton { await model.load() }.buttonStyle(GSPrimaryButtonStyle())
             }
         case let .loaded(items) where items.isEmpty:
             GSEmptyState(title: "Already answered", symbol: "checkmark.circle", message: "This question is answered or closed.")
@@ -471,7 +474,7 @@ struct AnswerPage<Content: View, Footer: View>: View {
             VStack(alignment: .leading, spacing: 20) {
                 AnswerContextLabel(decision: context.decision, canOpen: context.canOpenTask, link: context.$link)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(context.item.headline)
+                    Text(RichText.words(context.item.headline))
                         .font(GS.font(.title3, .semibold))
                         .foregroundStyle(GS.foreground)
                         .fixedSize(horizontal: false, vertical: true)
@@ -483,7 +486,7 @@ struct AnswerPage<Content: View, Footer: View>: View {
                     howTo
                 }
                 content
-                AnswerWhy(points: QuestionExplanation.points(context.item.whyText),
+                AnswerWhy(text: context.item.whyText, ask: context.item.headline, lead: context.item.whyLead,
                           agentName: context.decision.card.waiting?.name ?? "the agent", open: $whyOpen)
             }
             .padding(.horizontal, 20)
@@ -718,7 +721,7 @@ private struct SuggestedTasksPage: View {
             VStack(spacing: 10) {
                 ForEach(tasks) { task in
                     let on = chosen.contains(task.clientKey)
-                    AnswerOptionCard(title: task.title, detail: task.description.map { String($0.prefix(220)) },
+                    AnswerOptionCard(title: task.title, detail: task.description.map { String(CatchUp.plainText($0).prefix(220)) },
                                      symbol: on ? "checkmark.square.fill" : "square", picked: on, hint: "Ticked tasks are created") {
                         picked = SuggestedTaskRules.toggled(task.clientKey, in: tasks, selected: chosen)
                     }
@@ -761,9 +764,9 @@ private struct VerdictsPage: View {
             VStack(spacing: 10) {
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: 10) {
-                        Text(item.label).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
+                        Text(RichText.words(item.label)).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
                         if let description = item.description, !description.isEmpty {
-                            Text(description).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
+                            Text(RichText.words(description)).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
                         }
                         if let preview = item.previewMarkdown, !preview.trimmed.isEmpty {
                             DisclosureGroup("Read it first") {
@@ -953,7 +956,7 @@ private struct StepsPage: View {
         let typed = secretValue.trimmed
         VStack(alignment: .leading, spacing: 8) {
             Label(secret.secretName, systemImage: "key").font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
-            Text(secret.description).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
+            Text(RichText.words(secret.description)).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
             if let whoCan {
                 Text("Only someone who manages this company's secrets can save it" + (whoCan.isEmpty ? "." : ": \(whoCan.joined(separator: ", ")).")).font(GS.font(.subheadline))
             } else {

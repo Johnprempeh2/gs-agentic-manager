@@ -98,7 +98,7 @@ struct WSDealDetailView: View {
                 content(deal)
             } else if let missing {
                 GSEmptyState(title: "Could not open this deal", symbol: "briefcase", message: missing) {
-                    Button("Try again") { Task { await find() } }.buttonStyle(GSPrimaryButtonStyle())
+                    TryAgainButton { await find() }.buttonStyle(GSPrimaryButtonStyle())
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -144,7 +144,8 @@ struct WSDealDetailView: View {
         .makesTask(from: $taskFrom, place: place, openLink: $openLink)
         .logsContact($log, place: place, people: atClient, taskFrom: $taskFrom)
         .task(id: client?.item.id) { await loadClientPeople() }
-        .refreshable { await model.load(); await loadEvents(); await loadPeople(); await loadClientPeople(); await loadStory() }
+        .gsRefreshable { await model.load(); await loadEvents(); await loadPeople(); await loadClientPeople(); await loadStory() }
+        .goodMoment(Binding(get: { model.goodMoment }, set: { model.goodMoment = $0 }))
     }
 
     private func content(_ deal: WSCaseRow) -> some View {
@@ -170,9 +171,7 @@ struct WSDealDetailView: View {
                         .foregroundStyle(deal.isStale() ? GS.status("todo") : GS.mutedForeground)
                     }
                     if let summary = deal.case.summary, !summary.isEmpty {
-                        Text(summary)
-                            .font(GS.font(.body))
-                            .foregroundStyle(GS.foreground)
+                        FoldingText(text: summary)
                     }
                     if deal.case.pendingSuggestion != nil {
                         Label("An agent suggested a change that waits on you", systemImage: "sparkles")

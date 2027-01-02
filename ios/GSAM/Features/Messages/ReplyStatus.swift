@@ -22,7 +22,7 @@ enum ReplyStatus: Equatable, Sendable {
     /// A running run wins over a queued one; no run is `unknown`.
     static func from(_ runs: [WatchedRun]) -> ReplyStatus {
         if let running = runs.first(where: { $0.run.status == "running" }) {
-            let step = running.statusMessage ?? running.toolName.map { "Using \($0)" }
+            let step = running.statusMessage ?? running.toolName.map { ToolWords($0).doing }
             guard let step = step.map(RunWatch.firstLine)?.trimmingCharacters(in: .whitespaces), !step.isEmpty else { return .starting }
             return .working(step)
         }
