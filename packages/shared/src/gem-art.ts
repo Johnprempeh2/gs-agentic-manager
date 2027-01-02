@@ -140,7 +140,10 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
 /** Where the front's middle is, and how wide it may be. */
 const PLACES: Partial<Record<AgentGemShape, [y: number, width: number]>> = {
   brilliant: [50, 1], heart: [52, 1], oval: [54, 0.9], pear: [59, 0.95], trillion: [60, 1], crystal: [61, 0.85], pebble: [53, 1], stack: [55, 0.95],
+  cat: [58, 1], flower: [53, 1], mountain: [67, 0.85], cloud: [60, 1],
 };
+/** Where a clear stone sparkles, when its corner is in the usual place: still inside a round frame. */
+const SPARKS: Partial<Record<AgentGemShape, readonly [x: number, y: number]>> = { brilliant: [76, 20], cat: [86, 25], shield: [80, 78] };
 const INK = "#1b1622", ROSE = "#ff6b85", LOVE = "#ff3b5f";
 const f = (n: number) => String(Math.round(n * 100) / 100);
 
@@ -234,7 +237,7 @@ const parts = (appearance: GemAgentAppearance, size: AgentAvatarSize, pose: Char
 export function renderGem3dSvg(appearance: GemAgentAppearance, size: AgentAvatarSize, scale: 1 | 2, pose: CharacterState, muted: boolean, stone: string): string {
   const { bright, small, mood, badge, face, extras } = parts(appearance, size, pose, muted), px = size * scale;
   const picture = `<image x="0" y="0" width="100" height="100" href="${stone}"/>`;
-  const twinkle = !badge && !small && GEM_STYLE_SPECS[appearance.gemStyle].twinkle && mood !== "sleepy" ? star(appearance.gemCut === "brilliant" ? 76 : 80, 20, 5.5, "#ffffff", "rgba(0,0,0,0.18)") : "";
+  const twinkle = !badge && !small && GEM_STYLE_SPECS[appearance.gemStyle].twinkle && mood !== "sleepy" ? star(...(SPARKS[appearance.gemCut] ?? [80, 20] as const), 5.5, "#ffffff", "rgba(0,0,0,0.18)") : "";
   const body = badge
     ? `<circle cx="50" cy="50" r="48" fill="#2a2a2a"/><circle cx="50" cy="50" r="45.5" fill="none" stroke="${bright}" stroke-width="2.2" stroke-opacity="0.75"/><g transform="${SHRINK}">${picture}${face}</g>`
     : `<ellipse cx="50" cy="94" rx="27" ry="4.2" fill="url(#shadow)"/>${picture}${face}`;
