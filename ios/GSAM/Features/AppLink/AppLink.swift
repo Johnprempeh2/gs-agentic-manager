@@ -194,7 +194,7 @@ struct AppLinkView: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             case let .failed(message):
                 GSEmptyState(title: "Could not open this", symbol: "exclamationmark.magnifyingglass", message: message) {
-                    Button("Try again") { Task { await load() } }.buttonStyle(GSPrimaryButtonStyle())
+                    TryAgainButton { await load() }.buttonStyle(GSPrimaryButtonStyle())
                 }
             case let .loaded(screen):
                 switch screen {
@@ -213,6 +213,8 @@ struct AppLinkView: View {
         .background(GS.background)
         // Once: this runs again when a page above closes, and loading again would send the page back to its top.
         .task { if state == .loading { await load() } }
+        // This page has its own copy of the team, so Home's does not bring it a new look.
+        .onChange(of: NotificationRouter.shared.teamChanged) { Task { await agents.load() } }
         // What these pages link to: a project's tasks and map, an agent's manager and reports, a goal's sub-goals.
         .projectRoutes(session: session, tasks: tasks, onSessionEnded: onSessionEnded)
         .navigationDestination(for: AgentRow.self) { row in
@@ -315,20 +317,24 @@ private struct AppLinkSheet: View {
     }
 
     var body: some View {
-        GSStack {
-            AppLinkView(link: link, session: session, onSessionEnded: onSessionEnded)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-                }
-                .navigationDestination(for: TaskRow.self) { row in
-                    TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
-                }
-                .navigationDestination(for: Conversation.self) { conversation in
-                    ChatView(
-                        model: ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded),
-                        showsCompany: session.companies.count > 1
-                    )
-                }
+        // A sheet covers the banner at the top of the app: saved numbers must not pass for new ones.
+        VStack(spacing: 0) {
+            OfflineBanner()
+            GSStack {
+                AppLinkView(link: link, session: session, onSessionEnded: onSessionEnded)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                    }
+                    .navigationDestination(for: TaskRow.self) { row in
+                        TaskDetailView(row: row, model: tasks, session: session, onSessionEnded: onSessionEnded)
+                    }
+                    .navigationDestination(for: Conversation.self) { conversation in
+                        ChatView(
+                            model: ChatModel(conversation: conversation, session: session, onSessionEnded: onSessionEnded),
+                            showsCompany: session.companies.count > 1
+                        )
+                    }
+            }
         }
         .askAboutHost(session: session, onSessionEnded: onSessionEnded)
         .environment(\.gsamClient, session.client)

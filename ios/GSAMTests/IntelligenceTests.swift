@@ -208,6 +208,21 @@ import WidgetKit
         #expect(capped.hasSuffix("That is all."))
     }
 
+    @Test func aStoryAndTheSavedOnesAreReadAloud() {
+        let long = String(repeating: "word ", count: 500)
+        var story = IntelStory(IntelReport.News(headline: "GPT-6 is here", verdict: "It is fast", points: ["See https://example.com/x now", "Twice as quick"], action: "Try it", take: long, lens: "Less waiting", rumoured: true), index: 0)
+        // Each part whole: an analysis that is too long for it goes, with what comes after it.
+        let opening = "Not confirmed. GPT-6 is here. It is fast. See now. Twice as quick. Do this. Try it."
+        let meaning = " What it means for us. Less waiting."
+        #expect(IntelligenceModel.script(story) == opening + " " + long.trimmingCharacters(in: .whitespaces) + "." + meaning)
+        story.analysis = long + long
+        #expect(IntelligenceModel.script(story) == opening)
+        story.analysis = nil
+        #expect(IntelligenceModel.script(story) == opening + meaning)
+        let other = IntelStory(IntelReport.News(headline: "Second"), index: 1)
+        #expect(IntelligenceModel.script(saved: [story, other]) == "Your saved stories. Not confirmed. GPT-6 is here. It is fast. Second. That is all.")
+    }
+
     @Test func aStoryLeadsToTheNext() {
         let list = ["A", "B", "C"].enumerated().map { IntelStory(IntelReport.News(headline: $0.element), index: $0.offset) }
         #expect(IntelStory.next(after: list[0], in: list)?.story == list[1])

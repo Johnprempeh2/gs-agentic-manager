@@ -74,6 +74,11 @@ import Testing
         guard case let .signedIn(fresh) = store.state else { Issue.record("Expected signed in, got \(store.state)"); return }
         #expect(fresh.companies.map(\.id) == ["c9"])
         #expect(fresh.homeID != saved.homeID)
+        // A new logo is no reason to: Home would close the page it was added on.
+        var branded = fresh.companies
+        branded[0].logoUrl = "/api/assets/a1/content"
+        let withLogo = Session(client: fresh.client, account: fresh.account, companies: branded)
+        #expect(withLogo != fresh && withLogo.homeID == fresh.homeID)
         #expect(!store.isOfflineSession)
     }
 

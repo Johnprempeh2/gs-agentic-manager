@@ -47,7 +47,7 @@ struct TaskDeliverablesSection: View {
                     Label(problem, systemImage: "exclamationmark.triangle.fill")
                         .font(GS.font(.footnote, .medium))
                         .foregroundStyle(GS.destructive)
-                    Button("Try again") { Task { await model.load() } }
+                    TryAgainButton { await model.load() }
                         .font(GS.font(.subheadline, .semibold))
                         .foregroundStyle(GS.primary)
                         .buttonStyle(.gsTap)
