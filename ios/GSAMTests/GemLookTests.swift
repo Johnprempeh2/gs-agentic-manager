@@ -98,10 +98,19 @@ struct GemLookTests {
             #expect(zip(a, b).allSatisfy { abs(Int($0) - Int($1)) < 14 }, "\(shape) \(a) \(b)")
             #expect(Bundle.main.url(forResource: "\(shape)-solid-turn", withExtension: "heic") != nil, "\(shape)")
         }
-        for style in [GemLook.Style.metal, .marble, .agate] {
+        for style in [GemLook.Style.metal, .marble, .agate, .glass] {
             let look = GemLook(palette: "gs-lime", style: style, shape: .cloud, front: .plain)
             let still = try #require(GemArt.image(look, side: 512)?.cgImage), turned = try #require(GemArt.makeTurned(look))
             #expect(zip(Self.middle(still), Self.middle(turned.stones[8])).allSatisfy { abs(Int($0) - Int($1)) < 14 }, "\(style)")
+        }
+    }
+
+    /// Glass shows what is behind it, and hides more of it behind the face, so that the eyes are easy to see. No other stone does.
+    @Test func onlyGlassShowsWhatIsBehindIt() throws {
+        for style in GemLook.Style.allCases where style != .badge {
+            let stone = try #require(GemArt.image(GemLook(palette: "gs-tide", style: style, shape: .round, front: .plain), side: 512)?.cgImage)
+            let hides = Self.middle(stone)[3]
+            #expect(style == .glass ? (150..<235).contains(hides) : hides > 250, "\(style) \(hides)")
         }
     }
 

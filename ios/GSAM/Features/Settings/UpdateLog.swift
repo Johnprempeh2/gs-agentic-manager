@@ -64,6 +64,13 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 254...254, date: "2027-01-02", headline: "Glass gems you can see through",
+              changes: [
+                  "A glass gem is clear glass now. You see the page through it, its edges catch the light, and it mirrors the room as you turn it. Before, it looked almost the same as the classic stone.",
+                  "It is a little less clear behind the face, so the eyes are easy to see on a dark page too.",
+                  "All 18 shapes have it. Open an agent, tap its picture, then Style.",
+              ],
+              tags: [.team], tryIt: .open("gsam://settings/profile")),
         Build(builds: 253...253, date: "2027-01-02", headline: "Pages come back by themselves",
               changes: [
                   "When GSAM was away, such as during an update, the page you have open loads again by itself a few seconds after GSAM is back. Before, a page that failed waited for you to press Try again.",

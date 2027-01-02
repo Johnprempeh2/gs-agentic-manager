@@ -7,7 +7,7 @@ enum GemArt {
 
     /// Four planes: light through the stone, which way it leans, the shine on top, and the shape.
     private static func planes(_ look: GemLook) -> [UInt8]? { planes(map(look), "gem", count: 4) }
-    /// No light goes through a solid stone: it has a map of its own, of what metal mirrors, the light on its surface, gloss, and shape.
+    /// A solid stone has a map of its own: what metal and glass mirror, the light on its surface, gloss, and shape.
     static func map(_ look: GemLook) -> String { look.shape.rawValue + (look.style.isSolid ? "-solid" : "") }
 
     static func planes(_ name: String, _ kind: String, count: Int) -> [UInt8]? {
@@ -119,12 +119,11 @@ enum GemArt {
         var (a, b) = (a, b)
         let white = SIMD3<Float>(repeating: 1), obsidian = look.style == .obsidian
         let bright = luminance(a) >= luminance(b) ? a : b
-        if look.style == .glass { a += (white - a) * 0.35; b += (white - b) * 0.2 }
         if obsidian { a = SIMD3(repeating: 0.27); b = SIMD3(repeating: 0.11) }
         let shine = obsidian ? bright : white
 
         // Everything that depends on one value only is worked out once.
-        let metal = look.style == .metal, solid = look.style.isSolid
+        let metal = look.style == .metal, glass = look.style == .glass, solid = look.style.isSolid
         let low = (0..<256).map { metal ? ease(0.05, 0.60, Float($0) / 255) : ease(0.03, 0.50, Float($0) / 255) }
         let high = (0..<256).map { metal ? ease(0.55, 0.95, Float($0) / 255) : ease(0.50, 1, Float($0) / 255) * 0.72 }
         let blend = (0..<256).map { step -> (deep: SIMD3<Float>, lit: SIMD3<Float>, glow: SIMD3<Float>) in
@@ -132,6 +131,7 @@ enum GemArt {
             if metal {
                 return (saturate(colour * 0.16, 1.2), saturate(colour * 0.86, 1.08), simd_min(colour * 0.34 + SIMD3(repeating: 0.68), white))
             }
+            if glass { return (saturate(colour * 0.30, 1.3), saturate(simd_min(colour * 1.15, white), 1.45), saturate(colour, 1.25) * 0.80 + SIMD3(repeating: 0.20)) }
             if look.style == .marble { return (.zero, saturate(colour * 0.85, 1.25), white) }
             if [.opal, .agate, .galaxy].contains(look.style) { return (.zero, colour, white) }
             return (saturate(colour * 0.26, 1.35), saturate(colour, 1.12), simd_min(colour * 0.35 + (obsidian ? bright * 0.4 : SIMD3(repeating: 0.68)), white))
@@ -155,9 +155,16 @@ enum GemArt {
                         let u = Float(x) / Float(side), v = Float(y) / Float(side)
                         let across = ((u - 0.27) * 0.6 + v - 0.17) / 0.976
                         let mix = blend[Int(min(1, max(0, across * 0.92 + (solid ? 0 : turn - middle) * 0.7 + 0.04)) * 255)]
-                        var colour: SIMD3<Float>
                         // Where on the stone this is, while it turns.
                         let on = 0.5 + (u - 0.5 - slide) / narrow
+                        let i = (y * side + x) * 4
+                        if glass {
+                            let gloss = Float(value(2, x, y)) / 255
+                            let seen = Self.glass(mix, mirror: Float(light) / 255, face: turn, gloss: gloss, across: across, middle: Self.middle(on, v)) * Float(alpha)
+                            for part in 0..<4 { out[i + part] = UInt8(min(255, max(0, seen[part]))) }
+                            continue
+                        }
+                        var colour: SIMD3<Float>
                         switch look.style {
                         case .marble: colour = marble(mix.lit, face: turn, on, v)
                         case .agate: colour = agate(mix.lit, face: turn, on, v)
@@ -168,7 +175,7 @@ enum GemArt {
                             colour += (mix.glow - colour) * high[light]
                         }
                         colour += (shine - colour) * top
-                        let i = (y * side + x) * 4, strength = Float(alpha)
+                        let strength = Float(alpha)
                         out[i] = UInt8(min(1, max(0, colour.x)) * strength)
                         out[i + 1] = UInt8(min(1, max(0, colour.y)) * strength)
                         out[i + 2] = UInt8(min(1, max(0, colour.z)) * strength)
@@ -194,6 +201,21 @@ enum GemArt {
         (0.80, -0.60, 0.02, 0.055, 0.030, 1.0, 0.9), (0.70, -0.71, -0.27, 0.045, 0.016, 2.3, 0.6),
         (0.86, -0.50, 0.33, 0.050, 0.020, 4.1, 0.7), (0.30, 0.95, 0.86, 0.050, 0.011, 5.2, 0.4),
     ]
+
+    /// Clear glass over whatever is behind it, as a colour and how much it hides. From the back: its tint, its dark edges,
+    /// the light it gathers at the far side, a soft light behind the face so that eyes show on a dark page, and the room it mirrors.
+    private static func glass(_ tint: (deep: SIMD3<Float>, lit: SIMD3<Float>, glow: SIMD3<Float>), mirror: Float, face: Float, gloss: Float,
+                              across: Float, middle: Float) -> SIMD4<Float> {
+        let white = SIMD3<Float>(repeating: 1)
+        var seen = SIMD4<Float>(tint.lit, 1) * (0.62 - 0.24 * ease(0.35, 1, across))
+        func over(_ colour: SIMD3<Float>, _ share: Float) { seen = SIMD4(colour, 1) * share + seen * (1 - share) }
+        over(tint.deep, 0.34 * (1 - ease(0.10, 0.55, mirror)))
+        over(tint.glow, 0.40 * ease(0.45, 1, across) * ease(0.2, 0.6, face))
+        over(tint.glow, 0.46 * middle)
+        over(white, 0.70 * ease(0.55, 0.98, mirror))
+        over(white, gloss)
+        return seen
+    }
 
     /// A solid stone in the light: its shadows are a little cool.
     private static func shaded(_ stone: SIMD3<Float>, _ face: Float) -> SIMD3<Float> {

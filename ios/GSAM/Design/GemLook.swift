@@ -15,8 +15,8 @@ struct GemLook: Hashable, Sendable {
         var title: String { self == .refined ? "Classic" : rawValue.capitalized }
         /// The ones every GSAM server knows.
         static let first: [Style] = [.refined, .playful, .glass, .obsidian, .badge]
-        /// No light goes through these.
-        var isSolid: Bool { self == .metal || self == .marble || self == .agate }
+        /// Seen by the light on their surface, not by light broken up inside. Glass too: it shows what is behind it.
+        var isSolid: Bool { [.metal, .marble, .agate, .glass].contains(self) }
         /// Dark stones: the face is light.
         var glows: Bool { self == .obsidian || self == .galaxy }
     }
