@@ -26,7 +26,7 @@ struct TasksView: View {
                 if section == .updates, let inbox {
                     InboxList(model: inbox, session: session) { path.append($0) }
                 } else if model.layout == .board {
-                    TaskBoardView(model: model, showsCompany: session.companies.count > 1, search: $searchFocused, onMove: move)
+                    TaskBoardView(model: model, showsCompany: session.companies.count > 1, search: $searchFocused, onMove: { change($0, .status($1)) })
                 } else {
                     content
                 }
@@ -118,17 +118,29 @@ struct TasksView: View {
                     if let ids = picked {
                         TaskPickRow(isPicked: ids.contains(row.id), label: label) { picked?.formSymmetricDifference([row.id]) }
                     } else {
-                        NavigationLink(value: row) { label }
+                        NavigationLink(value: row) { label.wsCard() }
                             .gsHidesDisclosure()
                             .contextMenu {
                                 AskAboutButton(AskAbout.task(row))
+                                if TaskChange.canPause(row) {
+                                    Menu("Pause", systemImage: "pause.circle") {
+                                        ForEach(PutOff.allCases) { choice in Button(choice.title) { change(row, .pause(until: choice.day())) } }
+                                    }
+                                }
                                 Button("Select", systemImage: "checkmark.circle") { picked = [row.id] }
+                            }
+                            // The other way: not today. It comes back in the morning.
+                            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                if TaskChange.canPause(row) {
+                                    Button("Tomorrow", systemImage: "pause.fill") { change(row, .pause(until: PutOff.tomorrow.day())) }
+                                        .tint(SwipeContainer.slate)
+                                }
                             }
                             // One thumb: swipe left to finish a task without opening it.
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                 if row.task.status != "done" {
                                     Button {
-                                        move(row, to: "done")
+                                        change(row, .status("done"))
                                     } label: {
                                         Label("Done", systemImage: "checkmark")
                                     }
@@ -137,23 +149,21 @@ struct TasksView: View {
                             }
                     }
                 }
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                .wsCardPlace()
             }
             GSNewButton.Room()
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .gsScrollEdgeFade()
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .overlay { stateOverlay }
     }
 
-    /// Changes a task's status from a swipe or the board, with Undo.
-    private func move(_ row: TaskRow, to status: String) {
+    /// Changes a task from a swipe, its menu or the board, with Undo.
+    private func change(_ row: TaskRow, _ change: TaskChange) {
         statusChanges += 1
-        Task { await model.change(.status(status), for: [row]) }
+        Task { await model.change(change, for: [row]) }
     }
 
     /// The last change, with Undo: a swipe to Done, a card moved on the board or tasks changed together.
@@ -161,7 +171,8 @@ struct TasksView: View {
     private var undoBar: some View {
         if let move = model.lastMove {
             let status: String? = if case let .status(status) = move.change, status != "done" { status } else { nil }
-            GSUndoBar(symbol: status.map(TaskItem.statusSymbol) ?? "checkmark.circle.fill", tint: status.map(GS.status) ?? GS.primary,
+            let paused = if case .pause = move.change { true } else { false }
+            GSUndoBar(symbol: paused ? "pause.circle.fill" : status.map(TaskItem.statusSymbol) ?? "checkmark.circle.fill", tint: status.map(GS.status) ?? GS.primary,
                       text: "\(move.change.label): \(move.rows.count == 1 ? move.rows[0].task.title : "\(move.rows.count) tasks")") { Task { await model.undoMove() } }
         }
     }
@@ -259,7 +270,7 @@ struct TaskRowView: View {
                         .font(GS.font(size: 15, row.task.isUnreadForMe == true ? .bold : .semibold, relativeTo: .subheadline))
                         .foregroundStyle(GS.foreground)
                         .strikethrough(row.task.status == "cancelled")
-                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
                     if !typeSize.isAccessibilitySize {
                         Spacer(minLength: 0)
                         time.frame(width: timeColumn, alignment: .trailing)
@@ -353,6 +364,8 @@ struct TaskDetailView: View {
     /// The task as the server has it while it is paused (Not now, or moved to Backlog).
     @State private var paused: TaskItem?
     @State private var bringingBack = false
+    /// Goes up when the task is paused here, to bring its card into view.
+    @State private var pauses = 0
     /// Why a change did not go through. Shown here: the page opens from many places.
     @State private var failure: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -378,7 +391,8 @@ struct TaskDetailView: View {
                 showsCompany: session.companies.count > 1,
                 header: AnyView(VStack(spacing: GS.Space.section) {
                     if let paused {
-                        PausedTaskCard(task: paused, isWorking: bringingBack) { Task { await bringBack(current) } }
+                        PausedTaskCard(task: paused, isWorking: bringingBack, onDay: { day in Task { await pause(current, until: day) } }) { Task { await bringBack(current) } }
+                            .id(PausedTaskCard.anchor)
                     }
                     TaskCard(
                         row: current,
@@ -402,6 +416,7 @@ struct TaskDetailView: View {
                             }
                         },
                         onNudge: { Task { await sendNudge(current) } },
+                        onPause: TaskChange.canPause(current) ? { day in Task { await pause(current, until: day) } } : nil,
                         onDeliverables: {
                             withAnimation(reduceMotion ? nil : .snappy) {
                                 proxy.scrollTo(TaskDeliverablesSection.anchor, anchor: .top)
@@ -415,6 +430,7 @@ struct TaskDetailView: View {
                 composerPrompt: "Comment",
                 barTitle: current.task.identifier
             )
+            .onChange(of: pauses) { withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(PausedTaskCard.anchor, anchor: .top) } }
         }
         .pageLink(current.task.title, "issues/\(current.task.identifier ?? current.task.id)", company: current.company)
         .toolbar {
@@ -440,6 +456,8 @@ struct TaskDetailView: View {
         }
         .sensoryFeedback(.success, trigger: changes)
         .sensoryFeedback(.error, trigger: nudgeFailures)
+        // The bar says "being worked on" from the chat's side.
+        .onChange(of: current.isWorking) { chat.conversation.isWorking = current.isWorking }
         .task { await model.loadAgents(for: row.company) }
         .task(id: current.task.status) { await loadPause(current) }
         // A new email or answer arrives as a comment too.
@@ -485,6 +503,24 @@ struct TaskDetailView: View {
         guard row.task.status == "backlog" else { paused = nil; return }
         guard let task = try? await session.client.task(id: row.id), !Task.isCancelled else { return }
         paused = task.tabledAt == nil ? nil : task
+    }
+
+    /// Pauses the task, or moves the day it comes back.
+    private func pause(_ row: TaskRow, until day: Date?) async {
+        do {
+            let task = try await session.client.putOff(taskId: row.id, until: day)
+            var edited = row
+            (edited.task.status, edited.task.executionRunId) = (task.status, nil)
+            local = edited
+            model.replace(edited)
+            paused = task
+            changes += 1
+            pauses += 1
+        } catch GSAMError.signedOut {
+            onSessionEnded()
+        } catch {
+            failure = (paused == nil ? "The task was not paused. " : "The day did not change. ") + error.localizedDescription
+        }
     }
 
     private func bringBack(_ row: TaskRow) async {
@@ -557,6 +593,8 @@ struct TaskCard: View {
     var onPriority: (String) -> Void = { _ in }
     var onAssign: (Agent?, String?) -> Void = { _, _ in }
     var onNudge: () -> Void = {}
+    /// Nil where there is nothing to pause.
+    var onPause: ((Date?) -> Void)?
     var onDeliverables: () -> Void = {}
     @State private var expanded = false
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -609,20 +647,19 @@ struct TaskCard: View {
                     Spacer(minLength: 0)
                 }
 
-                if let deliverablesCount {
-                    Button(action: onDeliverables) {
-                        Label("Deliverables · \(deliverablesCount)", systemImage: "shippingbox")
-                            .font(GS.font(size: 12, .semibold, relativeTo: .caption))
-                            .foregroundStyle(GS.foreground)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Capsule().fill(GS.muted))
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+                GSAdaptiveStack(spacing: 8) {
+                    if let onPause {
+                        PutOffMenu(choose: onPause) { chip("Pause", "pause.circle") }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Pause the task")
+                            .accessibilityInputLabels(["Pause"])
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Deliverables, \(deliverablesCount)")
-                    .accessibilityHint("Jumps to the task's deliverables")
+                    if let deliverablesCount {
+                        Button(action: onDeliverables) { chip("Deliverables · \(deliverablesCount)", "shippingbox") }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Deliverables, \(deliverablesCount)")
+                            .accessibilityHint("Jumps to the task's deliverables")
+                    }
                 }
 
                 GSAdaptiveStack(spacing: 8) {
@@ -685,6 +722,17 @@ struct TaskCard: View {
         .background(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).fill(GS.card))
         .overlay(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous).strokeBorder(GS.border))
         .padding(.top, GS.Space.s)
+    }
+
+    private func chip(_ title: String, _ symbol: String) -> some View {
+        Label(title, systemImage: symbol)
+            .font(GS.font(size: 12, .semibold, relativeTo: .caption))
+            .foregroundStyle(GS.foreground)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(GS.muted))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
     }
 
     private var chevron: some View {

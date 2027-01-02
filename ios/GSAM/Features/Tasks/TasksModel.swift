@@ -29,6 +29,11 @@ enum TaskChange: Equatable, Sendable {
     case priority(String)
     /// One holder: an agent, a person or nobody, so the other side is cleared.
     case assignee(agent: Agent?, userId: String?)
+    /// Until that day, or until a person brings it back. The task waits in Backlog.
+    case pause(until: Date?)
+
+    /// Finished work has nothing to pause, and Backlog is paused already.
+    static func canPause(_ row: TaskRow) -> Bool { !["done", "cancelled", "backlog"].contains(row.task.status) }
 
     func applied(to row: TaskRow) -> TaskRow {
         var row = row
@@ -36,6 +41,7 @@ enum TaskChange: Equatable, Sendable {
         case let .status(status): row.task.status = status
         case let .priority(priority): row.task.priority = priority
         case let .assignee(agent, userId): row = row.assigned(agent: agent, userId: userId)
+        case .pause: if Self.canPause(row) { (row.task.status, row.task.executionRunId) = ("backlog", nil) }
         }
         return row
     }
@@ -43,7 +49,7 @@ enum TaskChange: Equatable, Sendable {
     /// The change of the same kind that puts back what `row` has.
     func reversed(by row: TaskRow) -> TaskChange {
         switch self {
-        case .status: .status(row.task.status)
+        case .status, .pause: .status(row.task.status)
         case .priority: .priority(row.task.priority ?? "medium")
         case .assignee: .assignee(agent: row.agent, userId: row.task.assigneeUserId)
         }
@@ -57,6 +63,7 @@ enum TaskChange: Equatable, Sendable {
             "assigneeAgentId": agent.map { .string($0.id) } ?? .null,
             "assigneeUserId": userId.map { .string($0) } ?? .null,
         ]
+        case .pause: [:] // Has a request of its own.
         }
     }
 
@@ -65,6 +72,7 @@ enum TaskChange: Equatable, Sendable {
         case .status: "Could not change the status."
         case .priority: "Could not change the priority."
         case .assignee: "Could not change who has it."
+        case .pause: "The task was not paused."
         }
     }
 
@@ -74,6 +82,7 @@ enum TaskChange: Equatable, Sendable {
         case let .status(status): TaskItem.statusLabel(status)
         case let .priority(priority): "\(priority.capitalized) priority"
         case let .assignee(agent, userId): agent.map { "Given to \($0.name)" } ?? (userId == nil ? "Given to nobody" : "Given to you")
+        case let .pause(day): PutOff.done(until: day)
         }
     }
 }
@@ -290,15 +299,20 @@ final class TasksModel: FreshLoading {
             var status = change.applied(to: row).task.status
             do {
                 if stops { throw CancellationError() }
-                try await session.client.updateTask(id: row.id, fields: change.fields)
+                if case let .pause(day) = change {
+                    _ = try await session.client.putOff(taskId: row.id, until: day)
+                } else {
+                    try await session.client.updateTask(id: row.id, fields: change.fields)
+                }
                 changed.append(row)
             } catch {
                 update(row.id) { $0 = change.reversed(by: row).applied(to: $0) }
+                if case .pause = change { update(row.id) { $0.task.executionRunId = row.task.executionRunId } }
                 status = row.task.status
                 // With no sign-in or no connection, the rest would fail as well.
                 switch error {
                 case GSAMError.signedOut: stops = true; onSessionEnded()
-                case GSAMError.cannotReach: stops = true; reason = error.localizedDescription
+                case let error as GSAMError where error.isNoAnswer: stops = true; reason = error.localizedDescription
                 case is CancellationError: break
                 default: reason = error.localizedDescription
                 }
@@ -384,7 +398,12 @@ final class TasksModel: FreshLoading {
 
     /// Puts a task edited elsewhere (the Edit sheet) into the list.
     func replace(_ row: TaskRow) {
-        update(row.id) { $0 = row }
+        guard case var .loaded(rows) = state else { return }
+        let wasHere = rows.contains { $0.id == row.id }
+        rows.removeAll { $0.id == row.id }
+        // Paused from Active it leaves the list, and brought back it returns.
+        if shownStatuses.contains(row.task.status), wasHere || filter != .mine { rows.append(row) }
+        state = .loaded(rows.sorted { $0.task.activityAt > $1.task.activityAt })
     }
 
     func row(id: String) -> TaskRow? {

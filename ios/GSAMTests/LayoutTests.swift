@@ -228,6 +228,37 @@ import Testing
         }
     }
 
+    /// A button that now does something else takes no tap for a moment, so a double tap cannot answer twice.
+    @Test @MainActor func aChangedButtonWaitsForItsTap() async throws {
+        final class Target: UIView {}
+        struct Button: UIViewRepresentable {
+            func makeUIView(context: Context) -> Target { Target() }
+            func updateUIView(_ view: Target, context: Context) {}
+        }
+        struct Screen: View {
+            let decision: String
+            var body: some View { Button().frame(width: 200, height: 200).settles(on: decision) }
+        }
+        let host = UIHostingController(rootView: Screen(decision: "first"))
+        let window = UIWindow(windowScene: try await PerfHarnessTests().windowScene())
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        var takesTap: Bool { window.hitTest(CGPoint(x: window.bounds.midX, y: window.safeAreaLayoutGuide.layoutFrame.midY), with: nil) is Target }
+
+        await eventually { takesTap }
+        #expect(takesTap)
+        host.rootView = Screen(decision: "second")
+        await eventually { !takesTap }
+        #expect(!takesTap, "the second decision took a tap at once")
+        await eventually { takesTap }
+        #expect(takesTap, "the second decision never took a tap")
+        // Drawn again with nothing changed, it stays ready.
+        host.rootView = Screen(decision: "second")
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(takesTap)
+    }
+
     /// A big title shrinks for a long word, and only as far as it must.
     @Test @MainActor func aLongWordFitsTheLine() {
         #expect(GSBigTitle.fitting("Your week at Acme", size: 44, width: 350) == 44)
