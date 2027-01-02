@@ -1210,6 +1210,7 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
         | "webhookPublicBaseUrl"
         | "nativeBotIdentityClaimBarrier"
         | "confirmationResolutionPersistBarrier"
+        | "confirmationActionTokenReadBarrier"
         | "conversationLeaseRenewalIntervalMs"
         | "questionFormOpenAuthorizationBarrier"
         | "questionActionTokenReadBarrier"
@@ -41060,6 +41061,326 @@ describeEmbeddedPostgres("chat channel control-plane integration", () => {
           ),
         ),
     ).toHaveLength(0);
+  });
+
+  async function linkedTelegramConfirmation(
+    overrides: Parameters<typeof createService>[2] = {},
+  ) {
+    const fixture = await seedCompany();
+    const { callbacks, endpoint, service } = await configuredTelegramEndpoint(
+      fixture,
+      overrides,
+    );
+    const ownExternalId = "771234569";
+    const otherExternalId = "771234570";
+    const dm = makeThread({
+      channelId: ownExternalId,
+      id: `telegram:${ownExternalId}`,
+      isDM: true,
+      name: "Telegram double-tap DM",
+    });
+    await deliverMessage({
+      callbacks,
+      endpointId: endpoint.id,
+      provider: "telegram",
+      thread: dm.thread,
+      message: makeMessage({
+        id: `${ownExternalId}:1`,
+        text: "Prepare a confirmation",
+        userId: ownExternalId,
+      }),
+      trigger: "direct_message",
+    });
+    await qualifySetupRoundTrip(service, endpoint.id, ownExternalId);
+    await service.test(endpoint.id, "owner-user");
+    const [conversation] = await service.listConversations(endpoint.id);
+    const ownPrincipal = await db
+      .select()
+      .from(chatExternalPrincipals)
+      .where(
+        and(
+          eq(chatExternalPrincipals.companyId, fixture.companyId),
+          eq(chatExternalPrincipals.externalId, ownExternalId),
+        ),
+      )
+      .then((rows) => rows[0]);
+    if (!conversation || !ownPrincipal)
+      throw new Error("Expected a Telegram conversation and principal");
+    const [otherPrincipal] = await db
+      .insert(chatExternalPrincipals)
+      .values({
+        companyId: fixture.companyId,
+        provider: "telegram",
+        providerAccountId: ownPrincipal.providerAccountId,
+        externalId: otherExternalId,
+      })
+      .returning();
+    // Both people are linked operators, so only the token decides who is refused.
+    for (const principalId of [ownPrincipal.id, otherPrincipal!.id]) {
+      const userId = `telegram-double-tap-${randomUUID()}`;
+      const now = new Date();
+      await db.insert(authUsers).values({
+        id: userId,
+        name: "Telegram Double Tap",
+        email: `${userId}@example.com`,
+        emailVerified: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await db.insert(companyMemberships).values({
+        companyId: fixture.companyId,
+        principalType: "user",
+        principalId: userId,
+        status: "active",
+        membershipRole: "operator",
+      });
+      await db.insert(chatIdentityLinks).values({
+        companyId: fixture.companyId,
+        endpointId: endpoint.id,
+        principalId,
+        paperclipUserId: userId,
+        status: "linked",
+        confirmedAt: now,
+      });
+    }
+
+    const interaction = await issueThreadInteractionService(db).create(
+      { id: conversation.issueId, companyId: fixture.companyId },
+      {
+        kind: "request_confirmation",
+        continuationPolicy: "wake_assignee",
+        payload: { version: 1, prompt: "Proceed after a double tap?" },
+      },
+      { agentId: fixture.assignedAgentId },
+    );
+    await service.processPendingPublications(1_000);
+    const publication = await db
+      .select()
+      .from(chatPublications)
+      .where(
+        eq(
+          chatPublications.idempotencyKey,
+          `interaction:${interaction.id}:${endpoint.id}`,
+        ),
+      )
+      .then((rows) => rows[0]);
+    const tokens = await db
+      .select()
+      .from(chatActions)
+      .where(
+        and(
+          eq(chatActions.endpointId, endpoint.id),
+          eq(chatActions.kind, "confirmation_response"),
+        ),
+      );
+    const token = (decision: "accept" | "reject") => {
+      const found = tokens.find((row) => row.payload.decision === decision);
+      if (!found) throw new Error(`Expected a Telegram ${decision} token`);
+      return found;
+    };
+    const messageId = publication?.providerMessageId;
+    if (!messageId) throw new Error("Telegram confirmation was not delivered");
+
+    const tap = (
+      externalUserId: string,
+      decision: "accept" | "reject",
+    ): Promise<void> => {
+      const actionId = token(decision).providerActionId;
+      return Promise.resolve(
+        callbacks.onAction!({
+          endpointId: endpoint.id,
+          provider: "telegram" as const,
+          event: {
+            actionId,
+            adapter: {} as never,
+            messageId,
+            openModal: async () => undefined,
+            raw: {
+              id: `callback-${randomUUID()}`,
+              data: telegramChatSdkCallbackData(actionId),
+              from: { id: Number(externalUserId), first_name: "Telegram User" },
+            },
+            thread: dm.thread,
+            threadId: dm.thread.id,
+            user: {
+              userId: externalUserId,
+              userName: "telegram-user",
+              fullName: "Telegram User",
+              isBot: false,
+              isMe: false,
+              isSystem: false,
+            },
+            value: undefined,
+          },
+        }),
+      );
+    };
+    // Names who was refused since the last call, then clears the record: a
+    // repeated denial of one tap would otherwise collapse into the first row.
+    const takeDenials = async () => {
+      const rows = await db
+        .delete(chatDeliveries)
+        .where(
+          and(
+            eq(chatDeliveries.endpointId, endpoint.id),
+            eq(chatDeliveries.eventKind, "action"),
+            eq(chatDeliveries.state, "filtered"),
+          ),
+        )
+        .returning({ principalId: chatDeliveries.principalId });
+      return rows
+        .map((row) => (row.principalId === ownPrincipal.id ? "own" : "other"))
+        .sort();
+    };
+    return {
+      acceptToken: token("accept"),
+      interaction,
+      otherExternalId,
+      ownExternalId,
+      service,
+      takeDenials,
+      tap,
+    };
+  }
+
+  // Every tap is held at one exact point, so the overlap never depends on
+  // runner speed. The held taps have all read the confirmation as pending.
+  it.each([
+    { held: "before", winner: "processing" },
+    { held: "before", winner: "processed" },
+    { held: "after", winner: "processing" },
+    { held: "after", winner: "processed" },
+  ] as const)("acknowledges a Telegram confirmation double tap held $held its token read while the winning tap is $winner", async ({ held, winner }) => {
+    let holdTaps = true;
+    let heldTaps = 0;
+    let signalTapsHeld!: () => void;
+    const tapsHeld = new Promise<void>((resolve) => {
+      signalTapsHeld = resolve;
+    });
+    let releaseTaps!: () => void;
+    const tapsReleased = new Promise<void>((resolve) => {
+      releaseTaps = resolve;
+    });
+    let signalCommitted!: () => void;
+    const winnerCommitted = new Promise<void>((resolve) => {
+      signalCommitted = resolve;
+    });
+    let releaseWinner!: () => void;
+    const winnerReleased = new Promise<void>((resolve) => {
+      releaseWinner = resolve;
+    });
+    const fixture = await linkedTelegramConfirmation({
+      confirmationActionTokenReadBarrier: async (side) => {
+        if (!holdTaps || side !== held) return;
+        if (++heldTaps === 3) signalTapsHeld();
+        await tapsReleased;
+      },
+      confirmationResolutionPersistBarrier: async () => {
+        signalCommitted();
+        if (winner === "processing") await winnerReleased;
+      },
+    });
+    const { interaction, otherExternalId, ownExternalId, takeDenials, tap } =
+      fixture;
+    const tokenStatus = () =>
+      db
+        .select({ status: chatActions.status })
+        .from(chatActions)
+        .where(eq(chatActions.id, fixture.acceptToken.id))
+        .then((rows) => rows[0]?.status);
+
+    try {
+      const overlapping = Promise.all([
+        tap(ownExternalId, "accept"),
+        tap(ownExternalId, "reject"),
+        tap(otherExternalId, "accept"),
+      ]);
+      await tapsHeld;
+      holdTaps = false;
+      const winning = tap(ownExternalId, "accept");
+      await (winner === "processing" ? winnerCommitted : winning);
+      await expect(tokenStatus()).resolves.toBe(winner);
+
+      // These taps arrive after the commit and read a resolved confirmation.
+      await tap(ownExternalId, "accept");
+      await expect(takeDenials()).resolves.toEqual([]);
+      await tap(ownExternalId, "reject");
+      await expect(takeDenials()).resolves.toEqual(["own"]);
+      await tap(otherExternalId, "accept");
+      await expect(takeDenials()).resolves.toEqual(["other"]);
+      await expect(tokenStatus()).resolves.toBe(winner);
+
+      // One "own" denial is the other button; the same button is accepted.
+      releaseTaps();
+      await overlapping;
+      await expect(takeDenials()).resolves.toEqual(["other", "own"]);
+
+      releaseWinner();
+      await winning;
+      await expect(takeDenials()).resolves.toEqual([]);
+    } finally {
+      releaseTaps();
+      releaseWinner();
+    }
+
+    await expect(tokenStatus()).resolves.toBe("processed");
+    await expect(
+      db
+        .select({ status: issueThreadInteractions.status })
+        .from(issueThreadInteractions)
+        .where(eq(issueThreadInteractions.id, interaction.id)),
+    ).resolves.toEqual([{ status: "accepted" }]);
+    await expect(
+      db
+        .select({ action: activityLog.action })
+        .from(activityLog)
+        .where(
+          and(
+            eq(
+              sql<string>`${activityLog.details}->>'interactionId'`,
+              interaction.id,
+            ),
+            eq(sql<string>`${activityLog.details}->>'source'`, "external_chat"),
+          ),
+        ),
+    ).resolves.toEqual([{ action: "issue.thread_interaction_accepted" }]);
+    await expect(
+      db
+        .select({ id: chatActions.id })
+        .from(chatActions)
+        .where(
+          eq(
+            chatActions.providerActionId,
+            `interaction_wakeup:${interaction.id}`,
+          ),
+        ),
+    ).resolves.toHaveLength(1);
+    await fixture.service.shutdown();
+  });
+
+  it("refuses both taps on an expired Telegram confirmation token", async () => {
+    const { acceptToken, interaction, ownExternalId, service, takeDenials, tap } =
+      await linkedTelegramConfirmation();
+    await db
+      .update(chatActions)
+      .set({
+        payload: {
+          ...acceptToken.payload,
+          expiresAt: new Date(Date.now() - 1_000).toISOString(),
+        },
+      })
+      .where(eq(chatActions.id, acceptToken.id));
+    await tap(ownExternalId, "accept");
+    await expect(takeDenials()).resolves.toEqual(["own"]);
+    await tap(ownExternalId, "accept");
+    await expect(takeDenials()).resolves.toEqual(["own"]);
+    await expect(
+      db
+        .select({ status: issueThreadInteractions.status })
+        .from(issueThreadInteractions)
+        .where(eq(issueThreadInteractions.id, interaction.id)),
+    ).resolves.toEqual([{ status: "pending" }]);
+    await service.shutdown();
   });
 
   it("publishes complex question sets as non-executable GS Agentic Manager fallbacks", async () => {

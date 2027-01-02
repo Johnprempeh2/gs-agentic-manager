@@ -1587,6 +1587,10 @@ export interface ChatChannelServiceOptions {
   nativeBotIdentityClaimBarrier?: () => Promise<void>;
   /** Testable crash boundary after interaction commit and before chat settlement. */
   confirmationResolutionPersistBarrier?: () => Promise<void>;
+  /** Testable boundaries on each side of the confirmation-token read. */
+  confirmationActionTokenReadBarrier?: (
+    side: "before" | "after",
+  ) => Promise<void>;
   /** Testable boundary between the pending-question and answer-token reads. */
   questionActionTokenReadBarrier?: () => Promise<void>;
   /** Testable boundary after a question callback claim and before resolution. */
@@ -21453,7 +21457,9 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
       return deny(safelyKnown);
     }
     // A repeat click by the same person on the answer that already resolved
-    // this interaction is a success, not a stale action.
+    // this interaction is a success, not a stale action. A confirmation token
+    // stays `processing` from the commit of its decision until settlement; its
+    // result is written in that same commit, so it is as final as `processed`.
     const acknowledgeCompletedReplay = async (
       resolved: typeof interaction,
     ): Promise<boolean> => {
@@ -21467,7 +21473,13 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
             eq(chatActions.conversationId, conversation.id),
             eq(chatActions.providerActionId, event.event.actionId),
             eq(chatActions.principalId, principal.principal.id),
-            eq(chatActions.status, "processed"),
+            or(
+              eq(chatActions.status, "processed"),
+              and(
+                eq(chatActions.kind, "confirmation_response"),
+                eq(chatActions.status, "processing"),
+              ),
+            ),
           ),
         )
         .then((rows) => rows[0] ?? null);
@@ -21497,6 +21509,16 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
       }
       return false;
     };
+    // A concurrent duplicate can commit after the pending read above. Judge
+    // this click against the committed answer, as if it had arrived later.
+    const acknowledgeConcurrentReplay = async (): Promise<boolean> => {
+      const current = await loadInteraction();
+      return (
+        current !== undefined &&
+        current.status !== "pending" &&
+        (await acknowledgeCompletedReplay(current))
+      );
+    };
     if (interaction.status !== "pending") {
       if (!correction && (await acknowledgeCompletedReplay(interaction)))
         return;
@@ -21509,6 +21531,7 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
       ) {
         return deny(safelyKnown);
       }
+      await options.confirmationActionTokenReadBarrier?.("before");
       const action = await db
         .select()
         .from(chatActions)
@@ -21522,7 +21545,11 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
           ),
         )
         .then((rows) => rows[0] ?? null);
-      if (!action || action.status !== "issued") return deny(safelyKnown);
+      await options.confirmationActionTokenReadBarrier?.("after");
+      if (!action || action.status !== "issued") {
+        if (await acknowledgeConcurrentReplay()) return;
+        return deny(safelyKnown);
+      }
       const tokenPayload = action.payload;
       const tokenExpiresAt =
         typeof tokenPayload.expiresAt === "string"
@@ -21689,18 +21716,7 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
           .then((rows) => rows[0]?.status ?? null);
         if (currentStatus !== null && currentStatus !== "pending") {
           await settleTerminalConfirmationAction(action.id);
-          const completedAction = await db
-            .select({ status: chatActions.status, result: chatActions.result })
-            .from(chatActions)
-            .where(eq(chatActions.id, action.id))
-            .then((rows) => rows[0] ?? null);
-          if (
-            completedAction?.status === "processed" &&
-            completedAction.result?.code ===
-              "confirmation_resolution_committed_by_provider"
-          ) {
-            return;
-          }
+          if (await acknowledgeConcurrentReplay()) return;
           return deny(safelyKnown);
         }
         throw error;
@@ -21904,15 +21920,7 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
       )
       .then((rows) => rows[0] ?? null);
     if (!action || action.status !== "issued") {
-      // A concurrent duplicate can commit after the pending read above. Judge
-      // this click against the committed answer, as if it had arrived later.
-      const current = await loadInteraction();
-      if (
-        current &&
-        current.status !== "pending" &&
-        (await acknowledgeCompletedReplay(current))
-      )
-        return;
+      if (await acknowledgeConcurrentReplay()) return;
       return deny(safelyKnown);
     }
     const tokenPayload = action.payload;
