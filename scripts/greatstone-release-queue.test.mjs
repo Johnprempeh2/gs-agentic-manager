@@ -78,10 +78,14 @@ if (a.includes("--print")) {
 echo "preview $*" >>"$CALLS"
 echo "$1 item=\${GSAM_RELEASE_QUEUE_ITEM:-} run=\${GSAM_RUN_ID:-}" >>"$CALLS.preview-env"
 [ "$1" != switch-tests ] || [ -z "\${SWITCH_FAIL:-}" ] || { echo "preview: switch test failed"; exit 1; }
+[ "$1" != switch-tests ] || [ -z "\${ON_SWITCH_TESTS:-}" ] || bash -c "$ON_SWITCH_TESTS" || exit 1
 `,
   "greatstone-release.sh": `#!/usr/bin/env bash
 owner="$(sed -n 's/^pid=//p' "$GSAM_ROOT/locks/release.lock/owner" 2>/dev/null)"
 echo "release $* draining=$(curl -s "$GSAM_LIVE_URL/api/instance/task-drain" | sed 's/.*"draining":\\([a-z]*\\).*/\\1/') lock=$([ "$owner" = "$PPID" ] && echo parent || echo "\${owner:-none}") inherited=\${GSAM_RELEASE_LOCK_INHERITED:-0}" >>"$CALLS"
+# As the real script: it refuses release scripts that are not the ones on origin/main.
+git -C "$GSAM_RELEASE_REPO" fetch --quiet origin main
+stale="$(. "$(dirname "$0")/greatstone-common.sh" && release_scripts_current "$GSAM_RELEASE_REPO")" || { echo "release: $stale"; exit 1; }
 if [ -n "\${RELEASE_FAIL:-}" ]; then echo "release: the live app did not report it"; exit 1; fi
 echo "Tagged \${@: -1} as live-2026-10-18.9: title"
 echo "Roll back with: scripts/greatstone-release.sh live-2026-10-18.8"
@@ -705,6 +709,64 @@ test("a failed switch test stops the request before any run is held, and the cut
   assert.match(item.reason, /switch tests failed/);
   assert.deepEqual(box.fake.events, []);
   assert.equal(git(box.dev, "tag", "--list", item.tag), "");
+});
+
+// GRE-10677 (2 Jan, rq-82bf81): #1904 changed a release script during the
+// preview, and the release was refused at its last step, with runs already held.
+const GATE_SCRIPT = "scripts/greatstone-github-gate.mjs";
+const pushGateScript = (box) => `cd '${join(box.root, "other")}' && mkdir -p scripts && echo '// during the preview' >${GATE_SCRIPT} && git add ${GATE_SCRIPT} && git commit --quiet -m 'gate change' && git push --quiet origin HEAD:main`;
+const assertReleasedAt = (box, commit) => {
+  const item = box.state().items[0];
+  assert.equal(item.status, "released", item.reason);
+  assert.equal(item.commit, commit);
+  assert.equal(git(box.dev, "rev-parse", `${item.tag}^{commit}`), commit, "the tag stays on the commit that passed");
+  assert.ok(box.callLines().some((c) => c.startsWith(`release ${item.tag} `)), box.callLines().join("\n"));
+  const main = git(box.dev, "ls-remote", "origin", "refs/heads/main").split("\t")[0];
+  assert.notEqual(main, commit, "main moved during the request");
+  assert.equal(git(box.dev, "rev-parse", "HEAD"), main, "the release repo followed main");
+};
+
+test("a release script merged during the preview: the release goes on with the same tag and commit (GRE-10677)", async (t) => {
+  const box = await sandbox(t);
+  const head = box.merge("change");
+  enqueue(box, "main", "Change");
+  const { code, out } = await box.worker({ ON_SWITCH_TESTS: pushGateScript(box) }).done;
+  assert.equal(code, 0, out);
+  assertReleasedAt(box, head);
+});
+
+test("a release script merged while running runs finish: the release goes on with the same tag and commit (GRE-10677)", async (t) => {
+  let merged = false;
+  const box = await sandbox(t, {
+    liveRuns: (fake) => {
+      if (!fake.draining || merged) return [];
+      merged = true;
+      box.merge("gate change", { [GATE_SCRIPT]: "// during the drain\n" });
+      return [];
+    },
+  });
+  const head = box.merge("change");
+  enqueue(box, "main", "Change");
+  const { code, out } = await box.worker().done;
+  assert.equal(code, 0, out);
+  assert.ok(merged);
+  assertReleasedAt(box, head);
+});
+
+test("a release repo that cannot fast-forward after the preview fails the request before any run is held (GRE-10677)", async (t) => {
+  const box = await sandbox(t);
+  box.merge("change");
+  enqueue(box, "main", "Change");
+  const localCommit = `git -C '${box.dev}' commit --quiet --allow-empty -m local`;
+  assert.equal((await box.worker({ ON_SWITCH_TESTS: `${localCommit} && ${pushGateScript(box)}` }).done).code, 0);
+  const item = box.state().items[0];
+  assert.equal(item.status, "failed");
+  assert.match(item.reason, /the release repo cannot fast-forward main/);
+  assert.deepEqual(box.fake.events, [], "no run was held");
+  const calls = box.callLines();
+  assert.ok(calls.includes("preview switch-tests"), calls.join("\n"));
+  assert.ok(!calls.some((c) => c.startsWith("release ")), calls.join("\n"));
+  assert.equal(calls.at(-1), "preview stop", "the preview is stopped");
 });
 
 test("enqueue refuses a ref it cannot release and a placeholder title", async (t) => {
