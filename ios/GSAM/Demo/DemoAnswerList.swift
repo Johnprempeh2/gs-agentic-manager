@@ -10,6 +10,7 @@ enum DemoAnswerList {
         switch (method, path) {
         case ("GET", "/api/companies/c1/decisions-feed"): Data(feed.utf8)
         case ("GET", "/api/issues/i520/interactions"): Data(interactions.utf8)
+        case ("GET", "/api/issues/i520/documents/exact-change/revisions"): Data(revisions.utf8)
         case ("POST", _) where path.hasPrefix("/api/issues/i520/interactions/"): Data("{}".utf8)
         default: nil
         }
@@ -19,12 +20,12 @@ enum DemoAnswerList {
 
     private static var feed: String {
         let at = DemoExtra.ago(1_800)
-        let items = [("int-page", "request_confirmation"), ("int-confirm", "request_confirmation"), ("int-tasks", "suggest_tasks"), ("int-verdicts", "request_item_verdicts"), ("int-draft", "request_draft_review"), ("int-steps", "request_steps")]
+        let items = [("int-proof", "request_confirmation"), ("int-page", "request_confirmation"), ("int-confirm", "request_confirmation"), ("int-tasks", "suggest_tasks"), ("int-verdicts", "request_item_verdicts"), ("int-draft", "request_draft_review"), ("int-steps", "request_steps")]
             .map { String(format: item, $0.0, $0.0, $0.1, at) }.joined(separator: ",")
         return """
         {"count":1,"assignableAgents":[{"id":"ag1","name":"Everest"}],"cards":[
           {"id":"task:i520","kind":"question","task":{"kind":"issue","id":"i520","title":"Launch the client portal","identifier":"GRE-520","status":"in_progress","href":"/GRE/issues/GRE-520"},
-           "title":"Launch the client portal","decision":"Everest needs **six** answers before the portal goes live.",
+           "title":"Launch the client portal","decision":"Everest needs **seven** answers before the portal goes live.",
            "why":{"text":"The launch waits on it.","waitingSince":"\(at)"},"recommendation":null,"questions":[],
            "reason":"Everest asked you.","waiting":{"id":"ag1","name":"Everest"},"nextStep":"Everest launches the portal.","severity":"medium","activityAt":"\(at)",
            "actions":[
@@ -70,9 +71,25 @@ enum DemoAnswerList {
         return String(decoding: (try? JSONEncoder().encode(text)) ?? Data("null".utf8), as: UTF8.self)
     }
 
+    /// The card names version 1; version 2 was saved after. `-GSAMProof missing` leaves version 1 out.
+    private static var revisions: String {
+        func text(_ change: String) -> String {
+            let page = "## Meter's instructions\n\nOne rule is replaced, in \"How you read the data\".\n\n```diff\n--- a/AGENTS.md\n+++ b/AGENTS.md\n@@ -12,4 +12,5 @@ How you read the data\n \(change)\n```\n\nNothing else changes."
+            return String(decoding: (try? JSONEncoder().encode(page)) ?? Data("null".utf8), as: UTF8.self)
+        }
+        let named = text("State how many sites are in the sample.\n-If a site looks new, name it in the report.\n+Before adding up the month, compare the sample with the live site list.\n+Name every site that is on only one of the two lists, and say since when.\n Round costs to whole pounds.")
+        let later = text("This is a later version. It must never show here.")
+        let first = #"{"id":"00000000-0000-4000-8000-000000000001","key":"exact-change","revisionNumber":1,"body":\#(named)}"#
+        let second = #"{"id":"00000000-0000-4000-8000-000000000002","key":"exact-change","revisionNumber":2,"body":\#(later)}"#
+        return UserDefaults.standard.string(forKey: "GSAMProof") == "missing" ? "[\(second)]" : "[\(second),\(first)]"
+    }
+
     private static var interactions: String {
         """
-        [{"id":"int-page","kind":"request_confirmation","status":"pending","summary":"Check the list of client sites every morning, before the costs are added up.","payload":{"version":1,
+        [{"id":"int-proof","kind":"request_confirmation","status":"pending","summary":"Meter missed two new sites in December, so the month looked cheaper than it was.","payload":{"version":1,
+          "prompt":"Should Meter check the list of live sites before it adds up the month?","acceptLabel":"Yes, change it","rejectLabel":"Leave it as it is",
+          "allowDeclineReason":true,"proofDocument":{"key":"exact-change","revisionId":"00000000-0000-4000-8000-000000000001"}}},
+         {"id":"int-page","kind":"request_confirmation","status":"pending","summary":"Check the list of client sites every morning, before the costs are added up.","payload":{"version":1,
           "prompt":"Add one rule to Meter's instructions? Meter would check the **live** site list before it works out the cost so far this month.","acceptLabel":"Add the rule","rejectLabel":"Leave it",
           "allowDeclineReason":true,"detailsMarkdown":\(page)}},
          {"id":"int-confirm","kind":"request_confirmation","status":"pending","payload":{"version":1,

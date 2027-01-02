@@ -262,7 +262,7 @@ struct RichTextView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         case let .code(language, text):
-            CodeBlockView(language: language, code: text)
+            CodeBlockView(language: language, code: text, change: CodeChange(language: language, text))
         case let .table(header, rows):
             TableBlockView(header: header, rows: rows, cell: inline)
         case .rule:
@@ -327,16 +327,107 @@ struct FoldingText: View {
     }
 }
 
-/// Monospaced on a quiet card, scrolling sideways, with Copy.
+/// A change written as a diff, as lines added and removed.
+struct CodeChange: Equatable {
+    enum Kind: String { case added = "Added", removed = "Removed", same = "", note = " " }
+    struct Line: Equatable {
+        let kind: Kind
+        let text: String
+    }
+
+    var lines: [Line] = []
+    /// A document in words rather than code, so its lines may be set as words.
+    var isProse = true
+
+    /// Nil for anything not marked as a diff.
+    init?(language: String?, _ text: String) {
+        guard ["diff", "patch"].contains(language?.lowercased()) else { return nil }
+        func path(_ line: Substring) -> String {
+            let name = line.dropFirst(4).split(separator: "\t").first.map(String.init) ?? ""
+            return name.hasPrefix("a/") || name.hasPrefix("b/") ? String(name.dropFirst(2)) : name
+        }
+        let all = text.split(separator: "\n", omittingEmptySubsequences: false)
+        var index = 0
+        while index < all.count {
+            let line = all[index]
+            if line.hasPrefix("--- "), index + 1 < all.count, all[index + 1].hasPrefix("+++ ") {
+                let (old, new) = (path(line), path(all[index + 1]))
+                let note = old == new ? new : old == "/dev/null" ? "New file: \(new)" : new == "/dev/null" ? "File removed: \(old)" : "\(old) is now \(new)"
+                lines.append(Line(kind: .note, text: note))
+                let file = new == "/dev/null" ? old : new
+                isProse = isProse && [".md", ".txt", ".mdx"].contains(where: file.lowercased().hasSuffix)
+                index += 2
+                continue
+            }
+            // Git's own lines; the file's name follows.
+            if line.hasPrefix("diff --git ") || line.firstMatch(of: /^index [0-9a-f]+\.\.[0-9a-f]+/) != nil { index += 1; continue }
+            if let place = line.wholeMatch(of: /@@(?: -[\d,]+ \+[\d,]+ @@)?(.*)/) {
+                let name = place.1.trimmingCharacters(in: CharacterSet(charactersIn: " @"))
+                if !name.isEmpty { lines.append(Line(kind: .note, text: name)) } else if lines.contains(where: { $0.kind != .note }) { lines.append(Line(kind: .note, text: "…")) }
+            } else if line.hasPrefix("+") {
+                lines.append(Line(kind: .added, text: String(line.dropFirst())))
+            } else if line.hasPrefix("-") {
+                lines.append(Line(kind: .removed, text: String(line.dropFirst())))
+            } else {
+                lines.append(Line(kind: .same, text: String(line.hasPrefix(" ") ? line.dropFirst() : line)))
+            }
+            index += 1
+        }
+    }
+
+    /// "1 line added, 2 removed".
+    var summary: String {
+        let added = lines.filter { $0.kind == .added }.count, removed = lines.filter { $0.kind == .removed }.count
+        func named(_ count: Int) -> String { count == 1 ? "1 line" : "\(count) lines" }
+        if added > 0, removed > 0 { return "\(named(added)) added, \(removed) removed" }
+        return added > 0 ? "\(named(added)) added" : removed > 0 ? "\(named(removed)) removed" : "No lines changed"
+    }
+}
+
+/// The lines of a change, each on its own tint with a plus or a minus, and wrapped so nothing hides off the side.
+private struct CodeChangeView: View {
+    let change: CodeChange
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(change.lines.enumerated()), id: \.offset) { _, line in
+                let tint = line.kind == .added ? GS.status("done") : line.kind == .removed ? GS.status("blocked") : .clear
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if line.kind != .note {
+                        Text(line.kind == .added ? "+" : line.kind == .removed ? "\u{2212}" : " ")
+                            .font(.system(.body, design: .monospaced, weight: .bold))
+                            .foregroundStyle(tint)
+                    }
+                    Text(line.text.isEmpty ? " " : line.text)
+                        .font(line.kind == .note ? GS.font(.caption, .semibold) : change.isProse ? GS.font(.subheadline) : .system(.footnote, design: .monospaced))
+                        .foregroundStyle(line.kind == .added || line.kind == .removed ? GS.foreground : GS.mutedForeground)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, line.kind == .note ? 8 : 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(tint.opacity(0.14))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel([line.kind.rawValue.trimmingCharacters(in: .whitespaces), line.text].filter { !$0.isEmpty }.joined(separator: ": "))
+                .accessibilityHidden(line.text.trimmingCharacters(in: .whitespaces).isEmpty && line.kind == .same)
+            }
+        }
+        .padding(.vertical, 4)
+        .textSelection(.enabled)
+    }
+}
+
+/// Monospaced on a quiet card, scrolling sideways, with Copy. A change shows its lines added and removed.
 struct CodeBlockView: View {
     let language: String?
     let code: String
+    var change: CodeChange? = nil
     @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(language ?? "code")
+                Text(change?.summary ?? language ?? "code")
                     .font(GS.font(.caption, .semibold))
                     .foregroundStyle(GS.mutedForeground)
                 Spacer()
@@ -358,16 +449,20 @@ struct CodeBlockView: View {
             .padding(.leading, 10)
             .padding(.trailing, 8)
             Rectangle().fill(GS.border).frame(height: 1)
-            ScrollView(.horizontal) {
-                Text(code)
-                    .font(.system(.footnote, design: .monospaced))
-                    .foregroundStyle(GS.foreground)
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: true, vertical: true)
-                    .padding(10)
+            if let change {
+                CodeChangeView(change: change)
+            } else {
+                ScrollView(.horizontal) {
+                    Text(code)
+                        .font(.system(.footnote, design: .monospaced))
+                        .foregroundStyle(GS.foreground)
+                        .lineSpacing(3)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: true, vertical: true)
+                        .padding(10)
+                }
+                .scrollIndicators(.hidden)
             }
-            .scrollIndicators(.hidden)
         }
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(GS.muted))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(GS.border))

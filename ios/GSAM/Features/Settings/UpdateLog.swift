@@ -64,6 +64,14 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 278...278, date: "2027-01-02", headline: "See the exact change before you say yes",
+              changes: [
+                  "When an agent asks to change something and links to the exact change, the question has a button that opens it, above the answers.",
+                  "It always opens the version you are asked about, even if the document was edited later. If that version is gone, the app says so.",
+                  "Changes read as lines added and lines removed, in colour and with a plus or a minus, here and in chat.",
+                  "A document that could not load has a Try again button.",
+              ],
+              tags: [.decisions, .chat], tryIt: .decisions),
         Build(builds: 277...277, date: "2027-01-02", headline: "Tasks that are easy to read",
               changes: [
                   "A task's page shows its description with headings, tables, bullets and code laid out properly, not as symbols.",
