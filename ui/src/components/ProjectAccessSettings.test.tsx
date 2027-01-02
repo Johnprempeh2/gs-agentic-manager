@@ -49,15 +49,12 @@ describe("ProjectAccessSettings", () => {
     await act(async () => root.render(<QueryClientProvider client={client}>
       <ProjectAccessSettings companyId="company-1" projectId="project-1" />
     </QueryClientProvider>));
-    for (let i = 0; i < 3; i += 1) {
-      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    }
   }
 
   it("shows a read-only note to people who cannot manage access", async () => {
     projectsApi.access.mockResolvedValue({ projectId: "project-1", mode: "restricted", entries: [], canManage: false });
     await render();
-    expect(container.textContent).toContain("This project is restricted");
+    await vi.waitFor(() => expect(container.textContent).toContain("This project is restricted"));
     expect(container.querySelector("input[type=radio]")).toBeNull();
     expect(accessApi.listMembers).not.toHaveBeenCalled();
   });
@@ -66,19 +63,19 @@ describe("ProjectAccessSettings", () => {
     projectsApi.access.mockResolvedValue({ projectId: "project-1", mode: "everyone", entries: [], canManage: true });
     projectsApi.setAccess.mockImplementation(async (_id, _company, data) => ({ projectId: "project-1", mode: data.mode, entries: [], canManage: true }));
     await render();
+    await vi.waitFor(() => expect(container.querySelectorAll("input[type=radio]").length).toBe(2));
     const restricted = [...container.querySelectorAll<HTMLInputElement>("input[type=radio]")][1]!;
     await act(async () => restricted.click());
-    for (let i = 0; i < 3; i += 1) {
-      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    }
-    expect(container.textContent).toContain("Deal team");
-    expect(container.textContent).toContain("Ben");
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain("Deal team");
+      expect(container.textContent).toContain("Ben");
+      expect(container.textContent).toContain("Everest");
+    });
     expect(container.textContent).not.toContain("John");
     const boxes = [...container.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
     await act(async () => boxes.forEach((box) => box.click()));
     const save = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Save who can see this"))!;
     await act(async () => save.click());
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(projectsApi.setAccess).toHaveBeenCalledWith("project-1", "company-1", { mode: "restricted", userIds: ["ben-1"], teamIds: ["team-1"], agentIds: ["agent-1"] });
+    await vi.waitFor(() => expect(projectsApi.setAccess).toHaveBeenCalledWith("project-1", "company-1", { mode: "restricted", userIds: ["ben-1"], teamIds: ["team-1"], agentIds: ["agent-1"] }));
   });
 });
