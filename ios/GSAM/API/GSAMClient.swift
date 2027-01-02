@@ -75,10 +75,21 @@ enum GSAMError: Error, Equatable, LocalizedError {
         case .forbidden:
             "Your GSAM login cannot see this."
         case let .server(status, message):
-            message.map { "GSAM said: \($0)" } ?? "GSAM answered with an error (\(status)). Try again."
+            message.map { "GSAM said: \($0)" }
+                ?? (Self.away.contains(status) ? "GSAM is not answering. It may be starting again after an update. Try again in a minute."
+                    : "GSAM answered with an error (\(status)). Try again.")
         case .unreadableResponse:
             "GSAM sent an answer the app cannot read. Update the app or the server."
         }
+    }
+
+    /// What stands in front of a server that is down or starting answers for it.
+    static let away: Set<Int> = [502, 503, 504]
+
+    /// GSAM itself did not answer: no connection, or the server is away. Worth trying again as it is.
+    var isNoAnswer: Bool {
+        if case let .server(status, _) = self { return Self.away.contains(status) }
+        return self == .cannotReach
     }
 }
 
@@ -490,6 +501,13 @@ struct GSAMClient: Sendable {
         // A write may change an agent (pause, rename, a new lead): ask afresh.
         if method != "GET" { agentsStore.clear() }
         defer { if method != "GET" { agentsStore.clear() } }
+        // The last good answer, if saved, for when the server gives none.
+        func lastGood(serverIsAway: Bool) async -> Response? {
+            guard let url = request.url, let saved = cache?.answer(for: url),
+                  let value = try? Self.decode(Response.self, from: saved.data) else { return nil }
+            await OfflineStatus.shared.servedSaved(from: saved.savedAt, serverIsAway: serverIsAway)
+            return value
+        }
         let data: Data
         let response: URLResponse
         do {
@@ -505,21 +523,33 @@ struct GSAMClient: Sendable {
         } catch let saved as InFlightGETs.AlreadySaved {
             throw saved
         } catch {
-            // No answer at all (not a 401/403/404): show the last good one, if saved.
-            if let url = request.url, let saved = cache?.answer(for: url),
-               let value = try? Self.decode(Response.self, from: saved.data) {
-                await OfflineStatus.shared.servedSaved(from: saved.savedAt)
-                return value
-            }
+            // No answer at all (not a 401/403/404).
+            await watchForReturn()
+            if let value = await lastGood(serverIsAway: false) { return value }
             throw GSAMError.cannotReach
         }
         guard let http = response as? HTTPURLResponse else { throw GSAMError.unreadableResponse }
-        if self.cache != nil { await OfflineStatus.shared.reachedServer() }
+        if GSAMError.away.contains(http.statusCode) {
+            await watchForReturn()
+            if let value = await lastGood(serverIsAway: true) { return value }
+        } else if self.cache != nil {
+            await OfflineStatus.shared.reachedServer()
+        }
         if [403, 404].contains(http.statusCode), let url = request.url { cache?.forget(url) }
         try Self.check(http, data: data)
         let value = try Self.decode(Response.self, from: data)
         if let url = request.url { cache?.store(data, for: url) }
         return value
+    }
+
+    /// Has `OfflineStatus` ask until GSAM answers again, without the sign-in. Only for the app itself, which has saved answers.
+    private func watchForReturn() async {
+        guard cache != nil else { return }
+        let request = URLRequest(url: baseURL.appending(path: "api/health"), timeoutInterval: 10)
+        await OfflineStatus.shared.noAnswer { [transport] in
+            guard let (_, response) = try? await transport.send(request), let http = response as? HTTPURLResponse else { return false }
+            return !GSAMError.away.contains(http.statusCode)
+        }
     }
 
     private static func decode<Response: Decodable>(_ type: Response.Type, from data: Data) throws -> Response {
