@@ -1587,6 +1587,8 @@ export interface ChatChannelServiceOptions {
   nativeBotIdentityClaimBarrier?: () => Promise<void>;
   /** Testable crash boundary after interaction commit and before chat settlement. */
   confirmationResolutionPersistBarrier?: () => Promise<void>;
+  /** Testable boundary between the pending-question and answer-token reads. */
+  questionActionTokenReadBarrier?: () => Promise<void>;
   /** Testable boundary after a question callback claim and before resolution. */
   questionResolutionPersistBarrier?: () => Promise<void>;
   /** Testable boundary before the final question-form opener authorization fence. */
@@ -21436,9 +21438,13 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
       return deny(safelyKnown);
     }
 
-    const interaction = (
-      await issueThreadInteractionService(db).listForIssue(conversation.issueId)
-    ).find((candidate) => candidate.id === payload.interactionId);
+    const loadInteraction = async () =>
+      (
+        await issueThreadInteractionService(db).listForIssue(
+          conversation.issueId,
+        )
+      ).find((candidate) => candidate.id === payload.interactionId);
+    const interaction = await loadInteraction();
     if (
       !interaction ||
       interaction.companyId !== record.endpoint.companyId ||
@@ -21446,8 +21452,11 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
     ) {
       return deny(safelyKnown);
     }
-    if (interaction.status !== "pending") {
-      if (correction) return deny(safelyKnown);
+    // A repeat click by the same person on the answer that already resolved
+    // this interaction is a success, not a stale action.
+    const acknowledgeCompletedReplay = async (
+      resolved: typeof interaction,
+    ): Promise<boolean> => {
       const completedAction = await db
         .select()
         .from(chatActions)
@@ -21465,16 +21474,16 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
       const completedPayload = completedAction?.payload;
       const completedResult = completedAction?.result;
       const completedResultMatches =
-        completedResult?.interactionId === interaction.id &&
-        completedResult?.interactionStatus === interaction.status &&
-        (interaction.kind !== "request_confirmation" ||
+        completedResult?.interactionId === resolved.id &&
+        completedResult?.interactionStatus === resolved.status &&
+        (resolved.kind !== "request_confirmation" ||
           completedResult.code ===
             "confirmation_resolution_committed_by_provider");
       if (
         completedAction &&
         completedResultMatches &&
         completedPayload?.publicationId === issued.publication.id &&
-        completedPayload?.interactionId === interaction.id &&
+        completedPayload?.interactionId === resolved.id &&
         completedPayload?.messageId === event.event.messageId &&
         completedPayload?.actionId === event.event.actionId
       ) {
@@ -21484,8 +21493,13 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
           event.event.threadId,
           event.event.raw,
         );
-        return;
+        return true;
       }
+      return false;
+    };
+    if (interaction.status !== "pending") {
+      if (!correction && (await acknowledgeCompletedReplay(interaction)))
+        return;
       return deny(safelyKnown);
     }
     if (interaction.kind === "request_confirmation") {
@@ -21875,6 +21889,7 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
       return;
     }
 
+    await options.questionActionTokenReadBarrier?.();
     const action = await db
       .select()
       .from(chatActions)
@@ -21888,7 +21903,18 @@ export function chatChannelService(db: Db, options: ChatChannelServiceOptions) {
         ),
       )
       .then((rows) => rows[0] ?? null);
-    if (!action || action.status !== "issued") return deny(safelyKnown);
+    if (!action || action.status !== "issued") {
+      // A concurrent duplicate can commit after the pending read above. Judge
+      // this click against the committed answer, as if it had arrived later.
+      const current = await loadInteraction();
+      if (
+        current &&
+        current.status !== "pending" &&
+        (await acknowledgeCompletedReplay(current))
+      )
+        return;
+      return deny(safelyKnown);
+    }
     const tokenPayload = action.payload;
     const tokenExpiresAt =
       typeof tokenPayload.expiresAt === "string"
