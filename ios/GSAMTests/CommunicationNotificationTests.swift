@@ -50,6 +50,22 @@ struct CommunicationNotificationTests {
         #expect(AgentMessageSender.request("https://evil.example/api/assets/x/content", server: URL(string: "https://gsam.example")!, token: "t") == nil)
     }
 
+    @Test func anAlertAboutAnAgentKeepsItsTitleAndShowsItsPicture() throws {
+        let path = "/api/agent-avatars/gem-v2/gs-tide/refined.hexagon.face.confused.png?size=512&scale=1"
+        func read(_ info: [AnyHashable: Any], category: String = "GSAM_AGENT_STUCK") -> AgentMessageSender? {
+            AgentMessageSender(userInfo: info, category: category, title: "Ridge is stuck")
+        }
+        let ridge = try #require(read(["agentId": "a3", "agentPictureUrl": path]))
+        #expect(ridge.name == "Ridge is stuck")
+        #expect(ridge.pictures == [path])
+        #expect(!ridge.isMessage)
+        // A finished task has no buttons, so no category.
+        #expect(read(["agentId": "a3", "agentPictureUrl": path], category: "") == ridge)
+        // As sent without a picture, and never from another host.
+        #expect(read(["agentId": "a3"]) == nil)
+        #expect(read(["agentId": "a3", "agentPictureUrl": "https://evil.example/api/assets/p1/content"]) == nil)
+    }
+
     @Test func aColleagueAndAPhotoCountToo() throws {
         var push = payload
         push["senderPhotoUrl"] = "/api/assets/p1/content"
@@ -73,8 +89,13 @@ struct CommunicationNotificationTests {
         let file = try #require(wide.pngData())
         let small = try #require(AgentMessageSender.decoded(file))
         #expect(small.size == CGSize(width: 600, height: 300))
-        func top(photo: Bool) throws -> UInt8 {
-            let disc = try #require(AgentMessageSender.disc(small, photo: photo, size: 40).cgImage)
+        // A gem's picture is empty at its edges.
+        let stone = UIGraphicsImageRenderer(size: CGSize(width: 100, height: 100), format: format).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 12, y: 12, width: 76, height: 76))
+        }
+        func top(_ picture: UIImage, photo: Bool) throws -> UInt8 {
+            let disc = try #require(AgentMessageSender.disc(picture, photo: photo, size: 40).cgImage)
             var pixel: [UInt8] = [0, 0, 0, 0]
             let context = try #require(CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
             // One point just inside the top edge, in the middle.
@@ -82,8 +103,8 @@ struct CommunicationNotificationTests {
             context.draw(disc, in: CGRect(x: -side / 2, y: -(side - inset), width: side, height: side))
             return pixel[1]
         }
-        #expect(try top(photo: true) < 40, "red to the edge")
-        #expect(try top(photo: false) > 200, "a gem keeps its light disc")
+        #expect(try top(small, photo: true) < 40, "red to the edge")
+        #expect(try top(stone, photo: false) > 200, "a gem keeps its light disc")
     }
 
     @Test func drawsInitialsAtTheAskedSize() {

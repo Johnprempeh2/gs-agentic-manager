@@ -5,7 +5,8 @@ import UserNotifications
 
 /// The agent or colleague behind a chat push, read from the payload the server
 /// sends (`senderName`, `senderAgentId` or `senderUserId`, `senderPhotoUrl`,
-/// `senderAvatarUrl`, `senderGroup`, `issueId`). Shared by GSAMNotify and the app.
+/// `senderAvatarUrl`, `senderGroup`, `issueId`). An alert about an agent, stuck or done,
+/// is drawn the same way (`agentId`, `agentPictureUrl`). Shared by GSAMNotify and the app.
 struct AgentMessageSender: Equatable, Sendable {
     static let category = "GSAM_AGENT_MESSAGE"
 
@@ -17,19 +18,28 @@ struct AgentMessageSender: Equatable, Sendable {
     let group: String?
     /// Their photo, then their gem. Only the server's own paths, so the token never goes elsewhere.
     let pictures: [String]
+    /// False for an alert about an agent: nobody wrote it, so iOS does not learn it as a conversation.
+    let isMessage: Bool
 
-    /// Nil for anything but a chat message with a known writer: the push shows as sent.
-    init?(userInfo: [AnyHashable: Any], category: String) {
+    /// Nil for anything but a chat message with a known writer, or an alert about an agent with a picture: the push shows as sent.
+    init?(userInfo: [AnyHashable: Any], category: String, title: String = "") {
         func text(_ key: String) -> String? {
             guard let value = (userInfo[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
             return value
+        }
+        func isPicture(_ path: String) -> Bool { path.hasPrefix("/api/agent-avatars/") || Self.isPhoto(path) }
+        if category != Self.category, let id = text("agentId"), let path = text("agentPictureUrl"), isPicture(path) {
+            // The name's place holds the whole title: "Ridge is stuck".
+            (name, senderId, conversationId, group, pictures, isMessage) = (title, id, "agent:\(id)", nil, [path], false)
+            return
         }
         guard category == Self.category, let name = text("senderName"), let senderId = text("senderAgentId") ?? text("senderUserId"), let issueId = text("issueId") else { return nil }
         self.name = name
         self.senderId = senderId
         conversationId = issueId
         group = text("senderGroup")
-        pictures = ["senderPhotoUrl", "senderAvatarUrl"].compactMap(text).filter { $0.hasPrefix("/api/agent-avatars/") || Self.isPhoto($0) }
+        pictures = ["senderPhotoUrl", "senderAvatarUrl"].compactMap(text).filter(isPicture)
+        isMessage = true
     }
 
     static func isPhoto(_ path: String) -> Bool { path.hasPrefix("/api/assets/") }
@@ -49,7 +59,8 @@ struct AgentMessageSender: Equatable, Sendable {
             let circle = UIBezierPath(ovalIn: box)
             UIColor.white.setFill()
             circle.fill()
-            guard photo else { return picture.draw(in: box.insetBy(dx: size * 0.1, dy: size * 0.1)) }
+            // A gem's picture has its own empty edges, and its corners stay inside the circle.
+            guard photo else { return picture.draw(in: box) }
             circle.addClip()
             let scale = size / max(1, min(picture.size.width, picture.size.height))
             let filled = CGSize(width: picture.size.width * scale, height: picture.size.height * scale)
@@ -89,8 +100,8 @@ struct AgentMessageSender: Equatable, Sendable {
 }
 
 extension AgentMessageSender {
-    /// Their photo or gem from the server, signed in as the app; initials when there is none.
-    private func picture() async -> UIImage {
+    /// Their photo or gem from the server, signed in as the app; a writer with none gets initials.
+    private func picture() async -> UIImage? {
         if let credential = WidgetCredential.read() {
             for path in pictures {
                 guard let request = Self.request(path, server: credential.server, token: credential.token),
@@ -101,12 +112,13 @@ extension AgentMessageSender {
                 return Self.disc(picture, photo: Self.isPhoto(path))
             }
         }
-        return Self.initialsImage(name: name)
+        return isMessage ? Self.initialsImage(name: name) : nil
     }
 
     /// The alert as a message from this person; nil leaves it as sent.
     func shown(_ content: UNNotificationContent) async -> UNNotificationContent? {
-        let picture = await picture().pngData().map { INImage(imageData: $0) }
+        let picture = await picture()?.pngData().map { INImage(imageData: $0) }
+        guard isMessage || picture != nil else { return nil }
         let person = INPerson(
             personHandle: INPersonHandle(value: senderId, type: .unknown),
             nameComponents: nil,
@@ -135,7 +147,7 @@ extension AgentMessageSender {
         let interaction = INInteraction(intent: intent, response: nil)
         interaction.direction = .incoming
         do {
-            try await interaction.donate()
+            if isMessage { try await interaction.donate() }
             return try content.updating(from: intent)
         } catch {
             return nil

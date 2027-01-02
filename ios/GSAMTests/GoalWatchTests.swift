@@ -105,11 +105,12 @@ struct GoalWatchTests {
         let row = try #require(rows().first)
         #expect(row.isReached)
 
-        await model.markAchieved(row.goal)
+        await model.markAchieved(row.goal, of: row.company)
+        #expect(model.goodMoment?.detail == "Renew")
         #expect(rows().isEmpty)
         #expect(model.lastChange == .init(id: "g", said: "Achieved: Renew", undo: ["status": .string("active")]))
         await model.undo()
-        #expect(rows().count == 1 && model.lastChange == nil)
+        #expect(rows().count == 1 && model.lastChange == nil && model.goodMoment == nil)
 
         await model.move(row.goal, to: "2099-01-10")
         #expect(rows().isEmpty)

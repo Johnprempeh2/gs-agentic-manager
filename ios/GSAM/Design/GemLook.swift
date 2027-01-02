@@ -1,24 +1,30 @@
 import SwiftUI
 
-/// How an agent looks: a gem's shape, colours and style, and what is on its front. Read from
+/// How an agent looks: a gem's shape, colours and style, what is on its front and what it wears. Read from
 /// the picture's address, so every place that shows an agent's picture can draw it here.
 struct GemLook: Hashable, Sendable {
     var palette: String
     var style = Style.refined
     var shape = Shape.brilliant
     var front = Front.face(.smile)
+    var wears: Wear?
 
     /// "Flat" stays the server's drawing: it is meant to be flat.
     enum Style: String, CaseIterable, Sendable {
-        case refined, playful, glass, metal, marble, opal, obsidian, badge
+        case refined, playful, candy, glass, metal, marble, opal, agate, galaxy, obsidian, lava, badge
         var title: String { self == .refined ? "Classic" : rawValue.capitalized }
         /// The ones every GSAM server knows.
         static let first: [Style] = [.refined, .playful, .glass, .obsidian, .badge]
+        /// Seen by the light on their surface, not by light broken up inside. Glass too: it shows what is behind it.
+        var isSolid: Bool { [.metal, .marble, .opal, .agate, .obsidian, .glass, .candy, .galaxy, .lava].contains(self) }
+        /// Dark stones: the face is light.
+        var glows: Bool { [.obsidian, .galaxy, .lava].contains(self) }
     }
 
     enum Shape: String, CaseIterable, Sendable {
         case brilliant, round, cushion, emerald, oval, heart, hexagon
         case pear, trillion, star, crystal, pebble, stack
+        case cat, cloud, flower, mountain, shield
         var title: String {
             switch self {
             case .brilliant: "Diamond"
@@ -34,12 +40,29 @@ struct GemLook: Hashable, Sendable {
 
     enum Face: String, CaseIterable, Sendable {
         case smile = "face", grin, laughing, wink, cheeky, calm, curious, wow, focused, shy, love, starry, glasses, monocle, shades, visor, moustache, sleepy, cat
+        /// Only ever shown, on an agent that hit a problem; never picked, and no server knows it.
+        case worried
+        static let picks = allCases.filter { $0 != .worried }
         var title: String {
             switch self {
             case .smile: "Smile"
             case .shades: "Sunglasses"
             case .starry: "Star eyes"
             case .love: "Heart eyes"
+            default: rawValue.capitalized
+            }
+        }
+    }
+
+    enum Wear: String, CaseIterable, Sendable {
+        case headphones, beanie, cap, hardhat, graduation, tophat, crown, party
+        var title: String {
+            switch self {
+            case .beanie: "Woolly hat"
+            case .hardhat: "Hard hat"
+            case .graduation: "Graduation"
+            case .tophat: "Top hat"
+            case .party: "Party hat"
             default: rawValue.capitalized
             }
         }
@@ -119,14 +142,15 @@ struct GemLook: Hashable, Sendable {
 }
 
 extension GemLook {
-    /// `/api/agent-avatars/gem-v1/<palette>/<style>.<shape>.<pose>.png`; gem-v2 has the front before the pose.
+    /// `/api/agent-avatars/gem-v1/<palette>/<style>.<shape>.<pose>.png`; gem-v2 has the front before the pose, and what it wears after the front.
     init?(path: String) {
         let parts = path.prefix { $0 != "?" }.split(separator: "/").map(String.init)
         guard parts.count == 5, parts[0] == "api", parts[1] == "agent-avatars", ["gem-v1", "gem-v2"].contains(parts[2]),
               Self.colours(parts[3]) != nil else { return nil }
         let names = parts[4].split(separator: ".").map(String.init)
-        guard names.count == (parts[2] == "gem-v1" ? 4 : 5), let style = Style(rawValue: names[0]), let shape = Shape(rawValue: names[1]) else { return nil }
-        self.init(palette: parts[3], style: style, shape: shape, front: parts[2] == "gem-v1" ? .face(.smile) : Front(mark: names[2]))
+        let wears = parts[2] == "gem-v2" && names.count == 6 ? Wear(rawValue: names[3]) : nil
+        guard names.count == (parts[2] == "gem-v1" ? 4 : wears == nil ? 5 : 6), let style = Style(rawValue: names[0]), let shape = Shape(rawValue: names[1]) else { return nil }
+        self.init(palette: parts[3], style: style, shape: shape, front: parts[2] == "gem-v1" ? .face(.smile) : Front(mark: names[2]), wears: wears)
     }
 
     /// Whether its face has open eyes to shut.
@@ -135,8 +159,8 @@ extension GemLook {
         return ![.laughing, .calm, .shy, .love, .starry, .shades, .visor, .sleepy].contains(face)
     }
 
-    /// Needs a server that knows the newer shapes and fronts.
-    var isNew: Bool { front != .face(.smile) || !Shape.first.contains(shape) }
+    /// Needs a server that knows the newer shapes and fronts, and things to wear.
+    var isNew: Bool { front != .face(.smile) || wears != nil || !Shape.first.contains(shape) }
 
     /// What `PATCH /api/agents/:id` takes. The older form whenever it can say it, for older servers.
     var saved: JSONValue { saved(photo: nil) }
@@ -149,12 +173,13 @@ extension GemLook {
             "gemStyle": .string(style.rawValue), "gemCut": .string(shape.rawValue),
         ]
         if newer { fields["mark"] = .string(front.mark) }
+        if let wears { fields["wears"] = .string(wears.rawValue) }
         if let photo { fields["photo"] = .string(photo) }
         return .object(fields)
     }
 
     var path: String {
-        "/api/agent-avatars/gem-\(isNew ? "v2" : "v1")/\(palette)/\(style.rawValue).\(shape.rawValue)\(isNew ? ".\(front.mark)" : "").rest.png"
+        "/api/agent-avatars/gem-\(isNew ? "v2" : "v1")/\(palette)/\(style.rawValue).\(shape.rawValue)\(isNew ? ".\(front.mark)" : "")\(wears.map { ".\($0)" } ?? "").rest.png"
     }
 
     /// Greatstone's own colours, and only what the agent's server knows. A first look is a classic one; after that every style and face comes up. A chosen symbol stays.
@@ -162,13 +187,13 @@ extension GemLook {
         let shapes = newer ? Shape.allCases : Shape.first, styles = old == nil ? [.refined] : newer ? Style.allCases : Style.first
         var look: GemLook
         repeat {
-            look = GemLook(palette: palettes.filter(\.isBrand).randomElement()!.id, style: styles.randomElement()!, shape: shapes.randomElement()!, front: front(instead: old?.front, newer: newer))
+            look = GemLook(palette: palettes.filter(\.isBrand).randomElement()!.id, style: styles.randomElement()!, shape: shapes.randomElement()!, front: front(instead: old?.front, newer: newer), wears: newer && old != nil && .random(in: 0..<3) == 0 ? Wear.allCases.randomElement() : nil)
         } while look == old
         return look
     }
 
     /// A surprise never sleeps: that is how a paused agent looks.
-    static let surprises = Face.allCases.filter { $0 != .sleepy }
+    static let surprises = Face.picks.filter { $0 != .sleepy }
 
     static func front(instead old: Front?, newer: Bool, face: Face = surprises.randomElement()!) -> Front {
         guard let old else { return .face(.smile) }
@@ -184,7 +209,7 @@ extension GemLook {
 
     /// In words, such as "Lime diamond, marble, grin".
     var summary: String {
-        "\(Self.palettes.first { $0.id == palette }?.title ?? "") \(shape.title.lowercased()), \(style.title.lowercased())" + (front == .face(.smile) ? "" : ", \(front.title.lowercased())")
+        "\(Self.palettes.first { $0.id == palette }?.title ?? "") \(shape.title.lowercased()), \(style.title.lowercased())" + (front == .face(.smile) ? "" : ", \(front.title.lowercased())") + (wears.map { ", \($0.title.lowercased())" } ?? "")
     }
 
     static func colours(_ palette: String) -> (a: SIMD3<Float>, b: SIMD3<Float>)? {
