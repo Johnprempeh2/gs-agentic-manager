@@ -98,7 +98,7 @@ struct GemLookTests {
             #expect(zip(a, b).allSatisfy { abs(Int($0) - Int($1)) < 14 }, "\(shape) \(a) \(b)")
             #expect(Bundle.main.url(forResource: "\(shape)-solid-turn", withExtension: "heic") != nil, "\(shape)")
         }
-        for style in [GemLook.Style.metal, .marble, .agate, .glass] {
+        for style in [GemLook.Style.metal, .marble, .agate, .glass, .candy] {
             let look = GemLook(palette: "gs-lime", style: style, shape: .cloud, front: .plain)
             let still = try #require(GemArt.image(look, side: 512)?.cgImage), turned = try #require(GemArt.makeTurned(look))
             #expect(zip(Self.middle(still), Self.middle(turned.stones[8])).allSatisfy { abs(Int($0) - Int($1)) < 14 }, "\(style)")
@@ -133,7 +133,7 @@ struct GemLookTests {
         let middles = GemLook.Style.allCases.filter { ![.playful, .badge].contains($0) }.compactMap { style in
             GemArt.image(GemLook(palette: "gs-emerald", style: style, front: .plain), side: 512)?.cgImage.map { (style, Self.middle($0)) }
         }
-        #expect(middles.count == 8 && Set(middles.map(\.1)).count == 8, "\(middles)")
+        #expect(middles.count == 9 && Set(middles.map(\.1)).count == 9, "\(middles)")
         for (style, colour) in middles where [.marble, .opal, .agate].contains(style) { #expect(colour.prefix(3).allSatisfy { $0 > 110 }, "\(style) \(colour)") }
         for (style, colour) in middles where style == .galaxy { #expect(colour.prefix(3).allSatisfy { $0 < 110 }, "\(colour)") }
         for face in GemLook.Face.allCases {

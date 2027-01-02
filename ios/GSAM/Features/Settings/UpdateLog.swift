@@ -64,6 +64,12 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 256...256, date: "2027-01-02", headline: "Candy, a new stone for gems",
+              changes: [
+                  "Gems have an eleventh style: Candy. It is smooth and glossy, in the same shapes and colours, with every face and hat.",
+                  "For your own gem, and for an agent's once your GSAM server is up to date.",
+              ],
+              tags: [.team], tryIt: .open("gsam://settings/profile")),
         Build(builds: 255...255, date: "2027-01-02", headline: "A double tap no longer answers the next decision",
               changes: [
                   "When you answer a decision, the next one comes up in the same place. A second tap could answer it before you had read it. Now a card or button that has just changed takes no tap for half a second.",
