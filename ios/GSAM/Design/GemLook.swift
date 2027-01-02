@@ -34,6 +34,9 @@ struct GemLook: Hashable, Sendable {
 
     enum Face: String, CaseIterable, Sendable {
         case smile = "face", grin, laughing, wink, cheeky, calm, curious, wow, focused, shy, love, starry, glasses, monocle, shades, visor, moustache, sleepy, cat
+        /// Only ever shown, on an agent that hit a problem; never picked, and no server knows it.
+        case worried
+        static let picks = allCases.filter { $0 != .worried }
         var title: String {
             switch self {
             case .smile: "Smile"
@@ -168,7 +171,7 @@ extension GemLook {
     }
 
     /// A surprise never sleeps: that is how a paused agent looks.
-    static let surprises = Face.allCases.filter { $0 != .sleepy }
+    static let surprises = Face.picks.filter { $0 != .sleepy }
 
     static func front(instead old: Front?, newer: Bool, face: Face = surprises.randomElement()!) -> Front {
         guard let old else { return .face(.smile) }

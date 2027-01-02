@@ -64,6 +64,22 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 241...241, date: "2027-01-01", headline: "Today tells you who needs help",
+              changes: [
+                  "When an agent has stopped on a problem, Today says so by name. Tap it for the reason.",
+                  "Your team on Today shows who needs help first, then who is working.",
+                  "A paused agent sleeps in the widgets too.",
+                  "With large text, the signs on Today's rows stay inside their circles.",
+              ],
+              tags: [.today, .team, .widgets, .accessibility]),
+        Build(builds: 240...240, date: "2027-01-01", headline: "See who is stuck, and why",
+              changes: [
+                  "An agent that stopped on a problem looks worried, in every list and chat.",
+                  "Its page says what it was doing and why it stopped, in plain words.",
+                  "Today, chats and the widgets no longer call such an agent idle, and a chat says when its agent is paused.",
+                  "Try again starts the same work once more. Mark as sorted puts the agent back to idle and starts nothing.",
+              ],
+              tags: [.team, .fixes], tryIt: .open("gsam://page/agents")),
         Build(builds: 239...239, date: "2027-01-01", headline: "Ask for GSAM under your own name",
               changes: [
                   "The name you give the sample company is filled in when you ask for your own GSAM.",

@@ -59,18 +59,20 @@ enum DemoExtra {
                 let context = issue.map { #"{"issueId":"\#($0)","wakeReason":"assignment"}"# } ?? #"{"wakeReason":"timer"}"#
                 return #"{"id":"\#(id)","companyId":"c1","agentId":"ag1","status":"\#(status)","startedAt":"\#(Self.ago(seconds + 240))","finishedAt":\#(finished),"createdAt":"\#(Self.ago(seconds + 260))","error":null,"contextSnapshot":\#(context)}"#
             }
-            return "[" + [
+            let since = DemoMode.stuck ? [] : [
                 run("r10", "running", 60, "pr1"),
                 run("r9", "succeeded", 1_500, "pd14"),
                 run("r8", "succeeded", 4_000, "pr2"),
-                run("r7", "failed", 9_000, "pr3"),
+            ]
+            return "[" + (since + [
+                run("r7", "failed", 9_000, DemoMode.stuck ? "t1" : "pr3"),
                 run("r6", "succeeded", 14_000, nil),
                 run("r5", "succeeded", 30_000, "pd13"),
                 run("r4", "timed_out", 60_000, "pd10"),
                 run("r3", "succeeded", 90_000, "pd9"),
                 run("r2", "cancelled", 120_000, nil),
                 run("r1", "succeeded", 170_000, "pd8"),
-            ].joined(separator: ",") + "]"
+            ]).joined(separator: ",") + "]"
         }
         if path.hasSuffix("/instructions-bundle") {
             return #"{"agentId":"ag1","companyId":"c1","mode":"managed","entryFile":"AGENTS.md","editable":true,"warnings":[],"files":[]}"#
