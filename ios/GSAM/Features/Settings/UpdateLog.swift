@@ -64,6 +64,14 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 255...255, date: "2027-01-02", headline: "A double tap no longer answers the next decision",
+              changes: [
+                  "When you answer a decision, the next one comes up in the same place. A second tap could answer it before you had read it. Now a card or button that has just changed takes no tap for half a second.",
+                  "The same for the replies above the message box: some send at once and some only fill the box, and they could change places as you tapped.",
+                  "With several questions, a double tap on Next no longer sends your answers before you have seen the last one.",
+                  "A double tap on Send no longer starts dictation.",
+              ],
+              tags: [.decisions, .chat, .fixes], tryIt: .decisions),
         Build(builds: 254...254, date: "2027-01-02", headline: "Glass gems you can see through",
               changes: [
                   "A glass gem is clear glass now. You see the page through it, its edges catch the light, and it mirrors the room as you turn it. Before, it looked almost the same as the classic stone.",
