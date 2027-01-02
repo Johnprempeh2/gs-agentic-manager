@@ -605,6 +605,8 @@ struct ChatView: View {
                 }
                 .scrollIndicators(.hidden)
                 .scrollClipDisabled()
+                // Some of these send and some only fill the box, and they swap when suggestions are ready.
+                .settles(on: [model.messages.last?.id ?? ""] + (smart ?? fixed))
                 .gsTransition(.move(edge: .bottom).combined(with: .opacity))
             }
             if !model.pending.isEmpty, !recorder.isActive {
@@ -683,6 +685,8 @@ struct ChatView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(dictation.isListening ? "Stop dictating" : "Dictate")
+            // It takes the place of Send: a double tap there must not start listening.
+            .settles(on: true)
         }
         if model.canSend {
             Button {

@@ -281,8 +281,9 @@ struct DecisionsView: View {
             #if compiler(>=6.4)
             if #available(iOS 27, *), cards.contains(where: { $0.card.swipeYes != nil }) { TipView(GSTips.SwipeDecision()).gsTip() }
             #endif
-            ForEach(cards) { decision in
-                swipeable(cardView(decision, project: project(decision, lookup)), decision)
+            ForEach(Array(cards.enumerated()), id: \.element.id) { place, decision in
+                // A card moves when one above it is answered or a new one comes in.
+                swipeable(cardView(decision, project: project(decision, lookup)).settles(on: place), decision)
             }
             if cards.isEmpty, deskCards.isEmpty, selection != DeskFilter.all, !model.phoneCards.isEmpty || !model.deskCards.isEmpty {
                 GSEmptyState(title: "Nothing here needs you", symbol: "checkmark.circle",

@@ -762,6 +762,8 @@ struct TodayView: View {
             // Tap anywhere off the buttons: the whole decision, and its agent to talk to.
             .contentShape(RoundedRectangle(cornerRadius: GS.Radius.card, style: .continuous))
             .onTapGesture { focus = FocusedDecision(id: next.id) }
+            // The next decision comes up in the same place.
+            .settles(on: next.id)
             .transition(reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .scale(scale: 0.9).combined(with: .opacity)))
             .id(next.id)
             .animation(.snappy, value: next.id)
