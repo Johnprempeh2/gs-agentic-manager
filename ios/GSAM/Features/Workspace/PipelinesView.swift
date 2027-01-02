@@ -63,7 +63,7 @@ struct WSPipelinesView: View {
             .padding(.bottom, 24)
         }
         .gsScrollEdgeFade()
-        .refreshable { await load() }
+        .gsRefreshable { await load() }
         .overlay {
             WSListOverlay(
                 model: model, noun: "pipelines", isEmpty: model.sections.isEmpty, isFiltered: false,
@@ -358,6 +358,7 @@ struct WSPipelineBoardView: View {
         }
         .sensoryFeedback(.success, trigger: model.moves)
         .modifier(DealNotice(model: model))
+        .reloadsWhenBack { await model.load() } // here, not once for each column
         .goodMoment($model.goodMoment)
     }
 

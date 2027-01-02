@@ -119,7 +119,7 @@ struct RunWatchView: View {
                 .padding(.vertical, 40)
         case let .failed(message):
             GSEmptyState(title: "Could not load the run", symbol: "wifi.exclamationmark", message: message) {
-                Button("Try again") { Task { await model.retry() } }
+                TryAgainButton { await model.retry() }
                     .buttonStyle(GSPrimaryButtonStyle())
             }
             .frame(maxWidth: .infinity)

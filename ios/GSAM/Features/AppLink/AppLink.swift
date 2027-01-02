@@ -194,7 +194,7 @@ struct AppLinkView: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             case let .failed(message):
                 GSEmptyState(title: "Could not open this", symbol: "exclamationmark.magnifyingglass", message: message) {
-                    Button("Try again") { Task { await load() } }.buttonStyle(GSPrimaryButtonStyle())
+                    TryAgainButton { await load() }.buttonStyle(GSPrimaryButtonStyle())
                 }
             case let .loaded(screen):
                 switch screen {

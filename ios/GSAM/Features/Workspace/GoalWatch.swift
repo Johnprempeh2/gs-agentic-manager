@@ -202,7 +202,7 @@ struct GoalWatchView: View {
             .padding(.bottom, GS.Space.xl)
         }
         .gsScrollEdgeFade()
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .overlay {
             switch model.state {
             case .loading: ProgressView()

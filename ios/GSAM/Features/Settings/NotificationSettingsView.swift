@@ -72,7 +72,7 @@ struct NotificationSettingsView: View {
             case let .failed(message):
                 SettingsSection {
                     Text(message).foregroundStyle(GS.mutedForeground)
-                    Button("Try again") { Task { await load() } }
+                    TryAgainButton { await load() }
                 }
             case let .loaded(p):
                 form(p)

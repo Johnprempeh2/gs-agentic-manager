@@ -68,7 +68,7 @@ struct AgentDetailView: View {
         .toolbar(.hidden, for: .tabBar)
         .toolbar { pauseButton(row) }
         .pageLink(row.agent.name, "agents/\(row.id)", company: row.company)
-        .refreshable {
+        .gsRefreshable {
             model.session.client.agentsStore.clear()
             await model.load()
             await profile.load(current)

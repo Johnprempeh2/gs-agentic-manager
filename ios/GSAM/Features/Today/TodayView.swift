@@ -102,7 +102,7 @@ struct TodayView: View {
                 .padding(.bottom, GS.Space.s)
             }
             .background { AuroraBackground(vivid: true).overlay { Backdrop() } }
-            .refreshable {
+            .gsRefreshable {
                 session.client.agentsStore.clear()
                 await loadAll(force: true)
             }

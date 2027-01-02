@@ -64,6 +64,14 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 253...253, date: "2027-01-02", headline: "Pages come back by themselves",
+              changes: [
+                  "When GSAM was away, such as during an update, the page you have open loads again by itself a few seconds after GSAM is back. Before, a page that failed waited for you to press Try again.",
+                  "A page that was showing saved answers brings itself up to date too, without a pull. Before, the line at the top went away and the page stayed old.",
+                  "Nothing is sent by itself: only pages load again.",
+                  "Your week opens with no signal, once you have seen it with one.",
+              ],
+              tags: [.fixes, .speed]),
         Build(builds: 252...252, date: "2027-01-02", headline: "Metal, marble and agate look real",
               changes: [
                   "Metal gems mirror the light around them, as polished metal does, and the light runs over them as you turn them. Before, they looked like broken glass with rough edges.",

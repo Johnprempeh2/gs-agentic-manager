@@ -523,7 +523,7 @@ struct WSClientsView: View {
         .gsScrollEdgeFade()
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .refreshable {
+        .gsRefreshable {
             async let recent: Void = contact.load()
             await model.load()
             await recent
@@ -741,7 +741,7 @@ struct WSClientDetailView: View {
         .appLink($openLink, session: session, onSessionEnded: onSessionEnded, push: true)
         .filePreview(item: $openFile)
         .logsContact($log, place: place, people: contacts, taskFrom: $taskFrom)
-        .refreshable { await load() }
+        .gsRefreshable { await load() }
         .task { await load() }
         .toolbar {
             // Only once it is all here: the list's rows leave some of it out.
@@ -1006,7 +1006,7 @@ struct WSProjectsView: View {
                 list
             }
         }
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .overlay {
             WSListOverlay(
                 model: model, noun: "projects", isEmpty: visible.isEmpty && (query.isEmpty || layout == .timeline), isFiltered: !query.isEmpty,
@@ -1180,7 +1180,7 @@ struct WSGoalsView: View {
                 list
             }
         }
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .overlay {
             WSListOverlay(
                 model: model, noun: "goals", isEmpty: visible.isEmpty && (query.isEmpty || layout == .timeline), isFiltered: !query.isEmpty,
@@ -1430,7 +1430,7 @@ struct WSGoalDetailView: View {
         .appLink($opened, session: session, onSessionEnded: onSessionEnded)
         .goodMoment($goodMoment)
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
+        .gsRefreshable { await load() }
         .task { await load() }
     }
 
