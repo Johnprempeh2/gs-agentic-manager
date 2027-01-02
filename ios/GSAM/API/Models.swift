@@ -447,6 +447,7 @@ struct TaskItem: Decodable, Equatable, Hashable, Identifiable, Sendable {
     /// brings it back). The compact list leaves both out; the task itself has them.
     var tabledAt: Date? = nil
     var tabledUntil: Date? = nil
+    var tabledByUserId: String? = nil
     var isPaused: Bool { status == "backlog" && tabledAt != nil }
 
     var activityAt: Date { lastActivityAt ?? updatedAt }

@@ -9,6 +9,8 @@ import SwiftUI
 struct CalendarTab: View {
     let session: Session
     let agents: AgentsModel
+    /// A task or another page is open over it.
+    private let isCovered: Bool
     @State private var model: CalendarModel
     @State private var opened: CalendarEntry?
     @State private var showsCalendars = false
@@ -17,10 +19,12 @@ struct CalendarTab: View {
     @State private var direction = 1
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
 
-    init(session: Session, agents: AgentsModel) {
+    init(session: Session, agents: AgentsModel, isCovered: Bool = false) {
         self.session = session
         self.agents = agents
+        self.isCovered = isCovered
         _model = State(initialValue: CalendarModel(source: Self.source, session: session))
     }
 
@@ -112,7 +116,11 @@ struct CalendarTab: View {
             if isDemo, UserDefaults.standard.bool(forKey: "GSAMCalendarSheet") { showsCalendars = true }
             #endif
         }
+        // Each time the page opens, when a task opened over it closes, and when GSAM
+        // comes back to the front: a date moved meanwhile shows.
         .task(id: model.gsamRequest) { await model.loadGSAM() }
+        .onChange(of: isCovered) { _, covered in if !covered { Task { await model.loadGSAM() } } }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await model.loadGSAM() } } }
         // Opened before Today, nobody has asked who the lead is yet.
         .task { await agents.loadIfStale() }
         .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in model.refresh() }
@@ -328,8 +336,7 @@ enum EntryStyle {
 
     /// "9:00 to 9:45", "All day", "Due today".
     static func time(_ entry: CalendarEntry) -> String {
-        if entry.kind == .task { return "Due" }
-        if entry.isAllDay { return "All day" }
+        if entry.isAllDay || entry.kind == .task { return entry.dayWord }
         let start = entry.start.formatted(date: .omitted, time: .shortened)
         if entry.kind == .routine { return start }
         return "\(start) to \(entry.end.formatted(date: .omitted, time: .shortened))"

@@ -399,7 +399,7 @@ actor SampleServer: HTTPTransport {
     private func change(_ id: String, _ sent: Row) {
         var fields = sent
         if let status = sent["status"] as? String {
-            if status == "backlog" { pause(id) } else { fields["tabledAt"] = NSNull(); fields["tabledUntil"] = NSNull() }
+            if status == "backlog" { pause(id) } else { fields["tabledAt"] = NSNull(); fields["tabledUntil"] = NSNull(); fields["tabledByUserId"] = NSNull() }
         }
         if let ids = fields.removeValue(forKey: "blockedByIssueIds") { fields["blockedByIds"] = ids }
         fields["updatedAt"] = Self.stamp(now())
@@ -464,7 +464,7 @@ actor SampleServer: HTTPTransport {
     /// Not now, or a move to Backlog: nobody works on it until it comes back.
     private func pause(_ id: String, until day: String? = nil) {
         guard let task = tasks.first(where: { $0["id"] as? String == id }) else { return }
-        touch(id, ["tabledAt": Self.stamp(now()), "tabledUntil": day ?? NSNull(), "executionRunId": NSNull(),
+        touch(id, ["tabledAt": Self.stamp(now()), "tabledUntil": day ?? NSNull(), "tabledByUserId": Self.me, "executionRunId": NSNull(),
                    "tabledFromStatus": isPaused(task) ? task["tabledFromStatus"] ?? "todo" : task["status"] ?? "todo", "status": "backlog"])
     }
 

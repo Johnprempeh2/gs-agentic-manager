@@ -297,6 +297,32 @@ import Testing
         #expect(scopes() == ["mine", "all", "mine"])
     }
 
+    /// What you paused is back on its day, whoever works on it; what someone else paused, only with everyone's work.
+    @Test func pausedTasksAreBackOnTheirDay() async {
+        let task = { (id: String, until: String?, by: String) -> String in
+            let back = until.map { "\"\($0)\"" } ?? "null"
+            return #"{"id":"\#(id)","companyId":"c1","identifier":"GRE-\#(id)","title":"T\#(id)","status":"backlog","assigneeAgentId":"a1","updatedAt":"2026-12-17T09:00:00Z","tabledAt":"2026-12-17T09:00:00Z","tabledUntil":\#(back),"tabledByUserId":"\#(by)"}"#
+        }
+        transport.on("GET /api/companies/c1/calendar", json: Self.items)
+        transport.on("GET /api/companies/c1/tabled-issues",
+                     json: "[\(task("7", "2026-12-19T07:00:00Z", "ME")),\(task("8", "2026-12-19T07:00:00Z", "other")),\(task("9", nil, "ME"))]"
+                         .replacingOccurrences(of: "ME", with: session.account.userId))
+        let model = CalendarModel(source: CalendarTests.FakeSource(access: .granted), session: session,
+                                  defaults: UserDefaults(suiteName: "calendar-paused-\(UUID())")!, calendar: calendar, now: date("2026-12-18", 10))
+        model.refresh()
+        await model.loadGSAM()
+        let back = model.entries(on: date("2026-12-19"))
+        #expect(back.map(\.title) == ["T7"])
+        #expect(back.first?.dayWord == "Back" && back.first?.href == "/GRE/issues/GRE-7")
+        model.setShowsAgentWork(true)
+        // Opened again, it asks again: a task paused meanwhile shows.
+        await model.loadGSAM()
+        #expect(model.entries(on: date("2026-12-19")).map(\.title) == ["T7", "T8"])
+        let asked = transport.sent.count
+        await model.loadGSAM()
+        #expect(transport.sent.count == asked + 2)
+    }
+
     @Test func agentToggleIsSavedOnlyWhenChanged() {
         let defaults = UserDefaults(suiteName: "calendar-agents-\(UUID())")!
         var writes = 0

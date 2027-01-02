@@ -64,6 +64,14 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 273...273, date: "2027-01-02", headline: "Paused tasks on your calendar",
+              changes: [
+                  "A task you paused until a day shows on your calendar on that day.",
+                  "The calendar reads your tasks again each time you open it. Before, a date you changed could show the old day until you opened GSAM again.",
+                  "With no signal, the Paused list shows what it last loaded.",
+                  "In dark mode, your tasks on the calendar are easier to read.",
+              ],
+              tags: [.workspace, .tasks, .fixes], tryIt: .calendar),
         Build(builds: 272...272, date: "2027-01-02", headline: "See what is paused",
               changes: [
                   "Tasks has a Paused filter: every paused task with the day it comes back, the soonest first.",

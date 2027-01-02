@@ -635,7 +635,7 @@ struct EntryRow: View {
     private func time(alignment: HorizontalAlignment) -> some View {
             VStack(alignment: alignment, spacing: 2) {
                 if entry.isAllDay || entry.kind == .task {
-                    Text(entry.kind == .task ? "Due" : "All day")
+                    Text(entry.dayWord)
                 } else {
                     Text(entry.start, format: .dateTime.hour().minute())
                     if entry.kind == .event {
@@ -676,12 +676,14 @@ struct EntryRow: View {
 
 private struct EntryRowCard: ViewModifier {
     let entry: CalendarEntry
+    private let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
     func body(content: Content) -> some View {
         content
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(entry.isGSAM ? GS.limeWash : GS.card))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(GS.border))
+            // GSAM's tint is see-through in dark mode: on a card, the background's lines stay out of the small text.
+            .background(shape.fill(entry.isGSAM ? GS.limeWash : .clear))
+            .background(CardGround(shape: shape))
             .contentShape(Rectangle())
     }
 }
