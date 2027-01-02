@@ -108,7 +108,157 @@ const STATUS_FILTERS: Record<string, string> = {
   done: "done",
 };
 
+/** When a closed task closed. `updatedAt` cannot say this: a bulk change moves it on every task at once (GRE-10670). */
+function closedDate(issue: Record<string, any>) {
+  if (issue.status === "done") return { completed: issue.completedAt ?? undefined };
+  if (issue.status === "cancelled") return { cancelled: issue.cancelledAt ?? undefined };
+  return {};
+}
+
+/** Null when the caller may not read it, or it has gone. Any other failure is thrown. */
+async function readable<T>(request: Promise<T>): Promise<T | null> {
+  return request.catch((error: unknown) => {
+    if (error instanceof Error && /^GSAM said 40[34]:/.test(error.message)) return null;
+    throw error;
+  });
+}
+
+const NEWS_OPEN_STATUSES = "backlog,todo,in_progress,in_review,blocked";
+const NEWS_CLOSED_STATUSES = "done,cancelled";
+const NEWS_BATCH = 8;
+const NEWS_MAX_READ = 64;
+
+interface NewsItem { at: string; what: string; from?: string; text?: string }
+interface NewsTask { issue: Record<string, any>; news: NewsItem[]; date: string }
+
+function commentNews(comment: Record<string, any>, names: Map<string, string>): NewsItem {
+  return {
+    at: comment.createdAt,
+    what: "comment",
+    from: comment.authorAgentId ? names.get(comment.authorAgentId) ?? "an agent" : "a person",
+    text: String(comment.body ?? "").trim(),
+  };
+}
+
+function documentNews(document: Record<string, any>): NewsItem {
+  return { at: document.updatedAt, what: "document changed", text: document.title ?? document.key };
+}
+
+function newsTask(issue: Record<string, any>, news: NewsItem[]): NewsTask {
+  news.sort((left, right) => Date.parse(right.at) - Date.parse(left.at));
+  const closed = closedDate(issue);
+  return { issue, news, date: news[0]?.at ?? closed.completed ?? closed.cancelled ?? issue.createdAt ?? "" };
+}
+
+/**
+ * The tasks with the newest news. `updatedAt` is never the date of news, but no
+ * news is later than it, so reading can stop once nothing unread can be newer.
+ */
+async function newestNews(
+  issues: Array<Record<string, any>>,
+  want: number,
+  load: (issue: Record<string, any>) => Promise<NewsTask | null>,
+): Promise<NewsTask[]> {
+  const queue = [...issues].sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt)).slice(0, NEWS_MAX_READ);
+  let found: NewsTask[] = [];
+  for (let index = 0; index < queue.length; index += NEWS_BATCH) {
+    const last = found[want - 1];
+    if (last && Date.parse(last.date) >= Date.parse(queue[index]!.updatedAt)) break;
+    const batch = await Promise.all(queue.slice(index, index + NEWS_BATCH).map(load));
+    found = [...found, ...batch.filter((task): task is NewsTask => !!task)]
+      .sort((left, right) => (Date.parse(right.date) || 0) - (Date.parse(left.date) || 0));
+  }
+  return found.slice(0, want);
+}
+
+/** Tasks named after the subject: everything said on them is news about it. */
+async function newsOnSubjectTasks(ctx: VoiceToolContext, subject: string, statuses: string, want: number, names: Map<string, string>) {
+  const params = new URLSearchParams({
+    q: subject, status: statuses, limit: "200", view: "compact", sortField: "updated", sortDir: "desc", excludeRoutineExecutions: "true",
+  });
+  const words = subject.toLowerCase().split(/\s+/);
+  const issues = (await gsam<Array<Record<string, any>>>(ctx, `/companies/${ctx.companyId}/issues?${params}`))
+    .filter((issue) => words.every((word) => String(issue.title).toLowerCase().includes(word)));
+  return newestNews(issues, want, async (issue) => {
+    const [comments, documents] = await Promise.all([
+      readable(gsam<Array<Record<string, any>>>(ctx, `/issues/${issue.id}/comments?order=desc&limit=3`)),
+      readable(gsam<Array<Record<string, any>>>(ctx, `/issues/${issue.id}/documents`)),
+    ]);
+    if (!comments || !documents) return null;
+    return newsTask(issue, [
+      ...comments.filter((comment) => !comment.deletedAt && comment.authorType !== "system").map((comment) => commentNews(comment, names)),
+      ...documents.map(documentNews),
+    ]);
+  });
+}
+
+/** Other tasks where a comment or document title names the subject, such as a chat: only that comment, or a document named after it, is news. */
+async function newsMentions(ctx: VoiceToolContext, subject: string, statuses: string, want: number, names: Map<string, string>) {
+  const searches = await Promise.all(["comments", "documents"].map((scope) => {
+    const params = new URLSearchParams({ q: subject, scope, status: statuses, sort: "updated", limit: "20" });
+    return gsam<{ results: Array<Record<string, any>> }>(ctx, `/companies/${ctx.companyId}/search?${params}`);
+  }));
+  const hits = new Map(searches.flatMap((search) => search.results)
+    .filter((hit) => hit.issue && !hit.matchedFields?.includes("title"))
+    .map((hit) => [hit.issue.id as string, hit]));
+  return newestNews([...hits.values()].map((hit) => hit.issue), want, async (issue) => {
+    const hit = hits.get(issue.id)!;
+    const commentId = /#comment-([0-9a-f-]+)$/i.exec(String(hit.href))?.[1];
+    const [full, comment, documents] = await Promise.all([
+      readable(gsam<Record<string, any>>(ctx, `/issues/${issue.id}`)),
+      commentId ? readable(gsam<Record<string, any>>(ctx, `/issues/${issue.id}/comments/${commentId}`)) : null,
+      hit.matchedFields?.includes("document") ? readable(gsam<Array<Record<string, any>>>(ctx, `/issues/${issue.id}/documents`)) : null,
+    ]);
+    if (!full) return null;
+    // The search snippet is the part of a long comment that names the subject.
+    const snippet = hit.snippets?.find((candidate: Record<string, any>) => candidate.field === "comment")?.text;
+    const news = [
+      ...(comment ? [{ ...commentNews(comment, names), ...(snippet ? { text: String(snippet) } : {}) }] : []),
+      ...(documents ?? [])
+        // A register or log that names the subject somewhere changes for other reasons, so only its title counts.
+        .filter((document) => String(document.title ?? "").toLowerCase().includes(subject.toLowerCase()))
+        .map(documentNews),
+    ];
+    return news.length ? newsTask(full, news) : null;
+  });
+}
+
+function spokenNews(task: NewsTask, items: number, chars: number) {
+  return {
+    key: task.issue.identifier,
+    title: String(task.issue.title).slice(0, 120),
+    status: task.issue.status,
+    ...closedDate(task.issue),
+    news: task.news.slice(0, items).map((item) => ({ ...item, text: item.text?.slice(0, chars) })),
+  };
+}
+
 export const VOICE_CALL_TOOLS: VoiceToolDefinition[] = [
+  {
+    name: "latest_news",
+    description:
+      "The latest news on a client, person, project or subject: the newest comments and document changes, newest first, each with its own date (at). open lists open tasks about it, mentions lists other open tasks or chats that name it, closed lists finished tasks with the date they closed. Use first for \"what is new with\", \"any news on\" or \"where are we with\".",
+    inputSchema: {
+      type: "object",
+      properties: { subject: { type: "string", description: "The client or subject, as short as possible, for example Northwind." } },
+      required: ["subject"],
+    },
+    async run(input, ctx) {
+      const subject = str(input.subject);
+      if (!subject) throw new Error("subject is required");
+      const names = agentNameMap(await listAgents(ctx));
+      const [open, mentions, closed] = await Promise.all([
+        newsOnSubjectTasks(ctx, subject, NEWS_OPEN_STATUSES, 4, names),
+        newsMentions(ctx, subject, NEWS_OPEN_STATUSES, 3, names),
+        newsOnSubjectTasks(ctx, subject, NEWS_CLOSED_STATUSES, 3, names),
+      ]);
+      return {
+        open: open.map((task) => spokenNews(task, 2, 350)),
+        mentions: mentions.map((task) => spokenNews(task, 1, 250)),
+        closed: (closed.length ? closed : await newsMentions(ctx, subject, NEWS_CLOSED_STATUSES, 3, names)).map((task) => spokenNews(task, 1, 200)),
+      };
+    },
+  },
   {
     name: "search_gsam",
     description:
@@ -132,6 +282,12 @@ export const VOICE_CALL_TOOLS: VoiceToolDefinition[] = [
       const scope = str(input.scope);
       if (scope) params.set("scope", scope);
       const body = await gsam<{ results: Array<Record<string, any>> }>(ctx, `/companies/${ctx.companyId}/search?${params}`);
+      const closed = new Map(await Promise.all(body.results
+        .filter((result) => result.issue && NEWS_CLOSED_STATUSES.split(",").includes(result.issue.status))
+        .map(async (result) => {
+          const issue = await readable(gsam<Record<string, any>>(ctx, `/issues/${result.issue.id}`));
+          return [result.issue.id as string, issue ? closedDate(issue) : {}] as const;
+        })));
       return body.results.map((result) => ({
         title: result.title,
         type: result.record?.kind ?? result.type,
@@ -139,13 +295,14 @@ export const VOICE_CALL_TOOLS: VoiceToolDefinition[] = [
         status: result.issue?.status ?? undefined,
         detail: result.record?.subtitle ?? result.snippet ?? undefined,
         link: typeof result.href === "string" ? result.href : undefined,
-        updated: result.updatedAt ?? undefined,
+        // A task's updatedAt can be a bulk change, so it is not passed on as a date of news.
+        ...(result.issue ? closed.get(result.issue.id) : { updated: result.updatedAt ?? undefined }),
       }));
     },
   },
   {
     name: "list_tasks",
-    description: "List the most recently updated tasks, optionally by status or by the agent they are assigned to.",
+    description: "List the most recently updated tasks, optionally by status or by the agent they are assigned to. updated is the last change of any kind, not the date of news.",
     inputSchema: {
       type: "object",
       properties: {
@@ -175,6 +332,7 @@ export const VOICE_CALL_TOOLS: VoiceToolDefinition[] = [
         priority: issue.priority,
         owner: issue.assigneeAgentId ? names.get(issue.assigneeAgentId) ?? "an agent" : issue.assigneeUserId ? "a person" : "nobody",
         due: issue.dueDate ?? undefined,
+        ...closedDate(issue),
         updated: issue.updatedAt,
       }));
     },
@@ -204,6 +362,7 @@ export const VOICE_CALL_TOOLS: VoiceToolDefinition[] = [
         priority: issue.priority,
         owner: issue.assigneeAgentId ? names.get(issue.assigneeAgentId) ?? "an agent" : issue.assigneeUserId ? "a person" : "nobody",
         due: issue.dueDate ?? undefined,
+        ...closedDate(issue),
         description: typeof issue.description === "string" ? issue.description.slice(0, 1200) : undefined,
         latestMessages: comments.reverse().map((comment) => ({
           from: comment.authorAgentId ? names.get(comment.authorAgentId) ?? "an agent" : "a person",
