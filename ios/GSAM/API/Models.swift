@@ -403,6 +403,9 @@ extension DecisionsFeed {
 }
 
 extension DecisionCard {
+    /// What is asked, where the card's title does not say it already.
+    var ask: String? { decision.isEmpty || decision == title ? nil : decision }
+
     /// The card with its tasks named by title alone (APP-71).
     var withoutTaskNumbers: DecisionCard {
         var card = self

@@ -175,6 +175,8 @@ struct WCard: Decodable, Sendable {
     let id: String
     var kind: String? = nil
     var title: String
+    /// What is asked. Widgets show this beside a button that decides in one tap.
+    var decision: String? = nil
     let severity: String
     let recommendation: Recommendation?
     let waiting: Ref?
@@ -185,11 +187,18 @@ struct WCard: Decodable, Sendable {
 
     /// The widget gallery's decision, so it shows the buttons it promises.
     static let sample = try? JSONDecoder().decode(WCard.self, from: Data("""
-        {"id":"sample","kind":"approval","title":"Send the spring newsletter","severity":"low",
+        {"id":"sample","kind":"approval","title":"Send the spring newsletter","decision":"May Mica send it to all clients today?","severity":"low",
          "recommendation":{"text":"Copy and links are checked.","actionId":"approve"},
          "actions":[{"id":"approve","label":"Approve","type":"request","requests":[{"method":"POST","path":"/"}]},
                     {"id":"not_now","label":"Not now","type":"request","requests":[{"method":"POST","path":"/"}]}]}
         """.utf8))
+
+    /// What is asked, where the card's title does not say it already (DecisionCard.ask).
+    var ask: String? {
+        guard let decision, !decision.isEmpty, decision != title else { return nil }
+        let plain = try? AttributedString(markdown: decision, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+        return LockText.oneLine(plain.map { String($0.characters) } ?? decision, limit: 200)
+    }
 
     /// A review card: Review opens the app, as DecisionCard.opensReview.
     var opensReview: Bool {
@@ -224,7 +233,8 @@ struct WCard: Decodable, Sendable {
     /// The yes a widget may send in one tap: a plain request with nothing to
     /// type that the app would not confirm first. Questions and reviews open the app.
     var widgetOneTap: Action? {
-        guard !isQuestion, !opensReview, !needsConfirmation, let pick = primary, pick.isPlainRequest else { return nil }
+        // A question too long for the widget's four lines opens the app: no yes to half a sentence.
+        guard !isQuestion, !opensReview, !needsConfirmation, (ask?.count ?? 0) <= 120, let pick = primary, pick.isPlainRequest else { return nil }
         return pick
     }
 
@@ -262,6 +272,7 @@ struct WFeed: Decodable, Sendable {
             guard case let .object(task) = card.task, case let .string(number) = task["identifier"], case let .string(name) = task["title"] else { return card }
             var card = card
             card.title = card.title.namingTask(number: number, title: name).withoutReference(like: number)
+            card.decision = card.decision?.namingTask(number: number, title: name)
             return card
         }
     }

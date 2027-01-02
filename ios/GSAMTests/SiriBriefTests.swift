@@ -27,7 +27,7 @@ import Testing
 
     @Test func briefSaysTheDayAndTheFirstDecision() async throws {
         let answer = try await commands().0.brief()
-        #expect(answer == "1 decision waits on you, 1 agent is working and 2 tasks are blocked. First up: Release v2 to live. Everest says: Approve. All checks passed.")
+        #expect(answer == "1 decision waits on you, 1 agent is working and 2 tasks are blocked. First up: Release v2 to live. Approve it. Everest says: Approve. All checks passed.")
     }
 
     @Test func briefSaysWhoStoppedOnAProblem() async throws {
