@@ -66,6 +66,7 @@ struct TaskBoardView: View {
             .animation(.snappy, value: columns)
         }
         .padding(.top, 4)
+        .reloadsWhenBack { await model.load() } // here, not once for each column
         .overlay {
             switch model.state {
             case .loading:
@@ -243,6 +244,7 @@ private struct BoardCard: View {
                 .multilineTextAlignment(.leading)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            DueLine(task: row.task)
             HStack(spacing: 8) {
                 if let name = row.assigneeName {
                     Avatar(name: name, who: row.task.assigneeUserId, imagePath: row.agent?.avatarPath, size: 24, live: row.isWorking)

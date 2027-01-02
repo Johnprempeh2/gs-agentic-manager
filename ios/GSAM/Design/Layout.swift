@@ -43,13 +43,15 @@ struct GSSectionHeader: View {
     let title: String
     var count: Int?
     var symbol: String?
+    var onCard: Bool
     var actionTitle: String?
     var action: (() -> Void)?
 
-    init(_ title: String, count: Int? = nil, symbol: String? = nil, actionTitle: String? = nil, action: (() -> Void)? = nil) {
+    init(_ title: String, count: Int? = nil, symbol: String? = nil, onCard: Bool = false, actionTitle: String? = nil, action: (() -> Void)? = nil) {
         self.title = title
         self.count = count
         self.symbol = symbol
+        self.onCard = onCard
         self.actionTitle = actionTitle
         self.action = action
     }
@@ -70,6 +72,7 @@ struct GSSectionHeader: View {
             .textCase(nil)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
+            .gsOffLines(!onCard)
             Spacer(minLength: 0)
             if let actionTitle, let action {
                 Button(action: action) {
@@ -163,13 +166,17 @@ struct GSUndoBar: View {
             Text(text)
                 .font(GS.font(.subheadline, .semibold))
                 .foregroundStyle(GS.foreground)
-                .lineLimit(1)
+                .lineLimit(3)
+                .padding(.vertical, 8)
             Spacer(minLength: 4)
             Button("Undo", action: undo)
                 .font(GS.font(.subheadline, .bold))
                 .foregroundStyle(GS.primary)
                 .buttonStyle(.gsTap(minWidth: GS.Size.control))
+                .fixedSize()
         }
+        // Larger, and neither the words nor "Undo" fit on a phone.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .padding(.horizontal, 16)
         .gsGlass(cornerRadius: 24)
         .padding(.horizontal, 16)

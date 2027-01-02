@@ -121,6 +121,9 @@ extension AgentQuestionSet {
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .first { !$0.isEmpty }
     }
+
+    /// The agent's own summary, when neither the question nor the reasons say it already.
+    var whyLead: String? { summary.flatMap { [whyText, headline, ""].contains($0.trimmed) ? nil : $0 } }
 }
 
 /// Suggested tasks keep their tree: a child needs its parent (as the server checks).
@@ -358,7 +361,7 @@ struct QuestionAnswerSheet: View {
             ProgressView("Loading what to answer…").frame(maxWidth: .infinity, maxHeight: .infinity)
         case let .failed(message):
             GSEmptyState(title: "Could not load the questions", symbol: "wifi.exclamationmark", message: message) {
-                Button("Try again") { Task { await model.load() } }.buttonStyle(GSPrimaryButtonStyle())
+                TryAgainButton { await model.load() }.buttonStyle(GSPrimaryButtonStyle())
             }
         case let .loaded(items) where items.isEmpty:
             GSEmptyState(title: "Already answered", symbol: "checkmark.circle", message: "This question is answered or closed.")
@@ -452,8 +455,9 @@ struct AnswerPageContext {
 
     var payload: AgentQuestionSet.Payload { item.payload ?? AgentQuestionSet.Payload() }
     var sending: Bool { model.sending == item.id }
-    var document: AnswerDocument? {
-        AnswerDocument(item, issueId: decision.card.answerRefs.first { $0.interactionId == item.id }?.issueId)
+    var documents: [AnswerDocument] {
+        let issueId = decision.card.answerRefs.first { $0.interactionId == item.id }?.issueId
+        return [AnswerDocument(item, issueId: issueId), AnswerDocument(exactChangeIn: item, issueId: issueId)].compactMap { $0 }
     }
     func send(_ answer: InteractionAnswer, label: String) { model.send(answer, for: item, label: label) }
 }
@@ -471,19 +475,19 @@ struct AnswerPage<Content: View, Footer: View>: View {
             VStack(alignment: .leading, spacing: 20) {
                 AnswerContextLabel(decision: context.decision, canOpen: context.canOpenTask, link: context.$link)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(context.item.headline)
+                    Text(RichText.words(context.item.headline))
                         .font(GS.font(.title3, .semibold))
                         .foregroundStyle(GS.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
-                    if context.document == nil { howTo }
+                    if context.documents.isEmpty { howTo }
                 }
-                if let document = context.document {
-                    AnswerDocumentRow(document: document, client: context.model.client)
+                if !context.documents.isEmpty {
+                    ForEach(context.documents, id: \.title) { AnswerDocumentRow(document: $0, client: context.model.client) }
                     howTo
                 }
                 content
-                AnswerWhy(points: QuestionExplanation.points(context.item.whyText),
+                AnswerWhy(text: context.item.whyText, ask: context.item.headline, lead: context.item.whyLead,
                           agentName: context.decision.card.waiting?.name ?? "the agent", open: $whyOpen)
             }
             .padding(.horizontal, 20)
@@ -508,6 +512,19 @@ struct AnswerDocument: Equatable {
     let issueId: String
     let key: String
     let title: String
+    /// The version the ask names; the newest when nil.
+    var revisionId: String? = nil
+
+    var symbol: String { revisionId != nil ? "plus.forwardslash.minus" : key == "plan" ? "list.bullet.clipboard" : "doc.text" }
+
+    /// The exact change an approval is for, kept off the card so that reads plainly.
+    init?(exactChangeIn item: AgentQuestionSet, issueId: String?) {
+        guard let proof = item.payload?.proofDocument, let issueId else { return nil }
+        self.issueId = issueId
+        key = proof.key
+        revisionId = proof.revisionId
+        title = "Open the exact change"
+    }
 
     init?(_ item: AgentQuestionSet, issueId: String?) {
         guard let target = item.payload?.target, target.type == "issue_document", let key = target.key,
@@ -524,22 +541,28 @@ private struct AnswerDocumentRow: View {
     let document: AnswerDocument
     let client: GSAMClient
     @State private var reading = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         Button { reading = true } label: {
             HStack(spacing: 12) {
-                Image(systemName: document.key == "plan" ? "list.bullet.clipboard" : "doc.text")
-                    .font(.title3)
-                    .foregroundStyle(GS.primary)
-                    .accessibilityHidden(true)
+                // At the largest text sizes the words need the room.
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: document.symbol)
+                        .font(.title3)
+                        .foregroundStyle(GS.primary)
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(document.title).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
                     Text("What you are agreeing to").font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(GS.mutedForeground)
-                    .accessibilityHidden(true)
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(GS.mutedForeground)
+                        .accessibilityHidden(true)
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
@@ -551,8 +574,9 @@ private struct AnswerDocumentRow: View {
         .buttonStyle(.plain)
         .accessibilityHint("Opens it")
         .sheet(isPresented: $reading) {
-            // The body comes when it opens, so it is always the newest one.
-            TaskDocumentSheet(document: TaskDocument(key: document.key), issueId: document.issueId, client: client)
+            // The body comes when it opens: the version the ask names, else the newest one.
+            TaskDocumentSheet(document: TaskDocument(key: document.key, title: document.revisionId == nil ? nil : "The exact change"),
+                              issueId: document.issueId, client: client, revisionId: document.revisionId)
         }
     }
 }
@@ -718,7 +742,7 @@ private struct SuggestedTasksPage: View {
             VStack(spacing: 10) {
                 ForEach(tasks) { task in
                     let on = chosen.contains(task.clientKey)
-                    AnswerOptionCard(title: task.title, detail: task.description.map { String($0.prefix(220)) },
+                    AnswerOptionCard(title: task.title, detail: task.description.map { String(CatchUp.plainText($0).prefix(220)) },
                                      symbol: on ? "checkmark.square.fill" : "square", picked: on, hint: "Ticked tasks are created") {
                         picked = SuggestedTaskRules.toggled(task.clientKey, in: tasks, selected: chosen)
                     }
@@ -761,9 +785,9 @@ private struct VerdictsPage: View {
             VStack(spacing: 10) {
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: 10) {
-                        Text(item.label).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
+                        Text(RichText.words(item.label)).font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
                         if let description = item.description, !description.isEmpty {
-                            Text(description).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
+                            Text(RichText.words(description)).font(GS.font(.subheadline)).foregroundStyle(GS.mutedForeground)
                         }
                         if let preview = item.previewMarkdown, !preview.trimmed.isEmpty {
                             DisclosureGroup("Read it first") {
@@ -953,7 +977,7 @@ private struct StepsPage: View {
         let typed = secretValue.trimmed
         VStack(alignment: .leading, spacing: 8) {
             Label(secret.secretName, systemImage: "key").font(GS.font(.body, .semibold)).foregroundStyle(GS.foreground)
-            Text(secret.description).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
+            Text(RichText.words(secret.description)).font(GS.font(.footnote)).foregroundStyle(GS.mutedForeground)
             if let whoCan {
                 Text("Only someone who manages this company's secrets can save it" + (whoCan.isEmpty ? "." : ": \(whoCan.joined(separator: ", ")).")).font(GS.font(.subheadline))
             } else {

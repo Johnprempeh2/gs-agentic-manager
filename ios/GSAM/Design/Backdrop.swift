@@ -41,6 +41,14 @@ struct Backdrop: View {
     }
 }
 
+extension View {
+    /// Small text straight on the page: a soft patch of the page's colour behind it, so the background's lines fade out before they reach it.
+    /// Not on a card, where there are no lines and the patch would show.
+    func gsOffLines(_ on: Bool = true) -> some View {
+        background { if on { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(GS.background.opacity(0.62)).padding(-6).blur(radius: 6) } }
+    }
+}
+
 /// One frame of a background; `nil` is the settled picture.
 struct BackdropPicture: View {
     let choice: BackdropChoice

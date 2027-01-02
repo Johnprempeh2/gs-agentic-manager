@@ -24,8 +24,8 @@ protocol CatchUpSummarising: Sendable {
     func inbox(_ input: String) -> AsyncThrowingStream<InboxSummary, any Error>
     /// Three short replies to the chat's last message (SmartReplies.swift).
     func replies(_ input: String) async throws -> [String]
-    /// What a decision card asks, in plain words (ExplainDecision.swift).
-    func explain(_ input: String) -> AsyncThrowingStream<DecisionExplanation, any Error>
+    /// What a decision card asks, or what a task is about, in plain words (ExplainDecision.swift).
+    func explain(_ input: String, of subject: ExplainDecision.Subject) -> AsyncThrowingStream<DecisionExplanation, any Error>
 }
 
 /// "Catch me up": what goes in to the model and what comes out, as pure functions.
@@ -125,6 +125,8 @@ enum CatchUp {
         var text = markdown
         let rules: [(String, String)] = [
             (#"```[^\n]*"#, ""),                    // code fences
+            (#"(?m)^\s*\|?[\s:|-]*-{3,}[\s:|-]*$"#, ""), // the line under a table's header, rules
+            (#"(?m)^\s*\|(.+)\|\s*$"#, "$1"),      // a table row's outer bars
             (#"!\[([^\]]*)\]\([^)]*\)"#, "$1"),    // images
             (#"\[([^\]]*)\]\([^)]*\)"#, "$1"),     // links
             (#"(?m)^\s{0,3}#{1,6}\s+"#, ""),       // headings
@@ -139,6 +141,39 @@ enum CatchUp {
         }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    /// The words of a message for a line or two in a list. What only a machine needs goes: code, long ids,
+    /// commit numbers, and the folders before a file's name. The message itself keeps them all.
+    static func gist(_ markdown: String) -> String {
+        // The start is plenty for a line, and keeps the patterns fast on a huge message.
+        let markdown = String(markdown.prefix(4_000))
+        var text = markdown
+        for (pattern, template) in gistRules {
+            text = pattern.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: template)
+        }
+        text = plainText(RichText.readableTimes(text)).replacingOccurrences(of: #"\s+([,.;:!?])(?=\s|$)"#, with: "$1", options: .regularExpression)
+        return text.isEmpty ? plainText(markdown) : text
+    }
+
+    /// Made once: Updates runs them over 200 messages.
+    private static let gistRules: [(NSRegularExpression, String)] = {
+        let id = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"
+        let short = "(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\\b"
+        let rules: [(String, String)] = [
+            (#"(?s):\s*```.*?(?:```|$)"#, ". "),                             // code, also when the server cut it short
+            (#"(?s)```.*?(?:```|$)"#, " "),
+            (#"!?\[([^\[\]\n]*)\]\([^)\n]*\)"#, "$1"),                       // a link
+            (#"\[([^\]\n]*)(\]\([^)\n]*)?$"#, "$1"),                         // a link it cut short
+            (#"https?://(?:www\.)?([^/\s)>\]]+)[^\s)>\]]*"#, "$1"),         // an address: its site
+            (#"(?<![\w/.:])(?:~|[A-Za-z]:)?(?:[/\\][\w.@%+-]+){2,}[/\\]([\w.@%+-]*\w)"#, "$1"), // a path: its last part
+            (#"(?<![\w/.@-])(?:[\w.@-]+/){2,}([\w.@+-]+\.\w{1,8})\b"#, "$1"),
+            (#"\s?\([^()\n]*"# + id + #"[^()\n]*\)"#, ""),                  // "(interaction 0366…, accepted …)"
+            (#"`?[\w:./#-]{0,60}"# + id + #"[\w:/#-]*`?"#, ""),
+            (#"\s?\((?:[\w -]{0,24} )?`?\b"# + short + #"`?\)"#, ""),
+            (#"\s(?:(?:as|at|in|on|from|commit)\s){0,2}`?\b"# + short + "`?", ""),
+        ]
+        return rules.compactMap { rule in (try? NSRegularExpression(pattern: rule.0)).map { ($0, rule.1) } }
+    }()
 
     static func truncate(_ text: String, words limit: Int) -> String {
         let words = text.split(whereSeparator: \.isWhitespace)

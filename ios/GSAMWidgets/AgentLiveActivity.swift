@@ -31,7 +31,9 @@ struct AgentLiveActivity: Widget {
                     .padding(.top, 4)
                 }
             } compactLeading: {
-                if let lead = state.lead {
+                if let face = ActivityFace(WorkerFaces.lead) {
+                    face.frame(width: 22, height: 22)
+                } else if let lead = state.lead {
                     Text(lead).font(W.font(13)).foregroundStyle(W.night)
                 } else {
                     Image("GreatstoneMark").renderingMode(.template).resizable().scaledToFit()
@@ -128,18 +130,36 @@ struct PlanLine: View {
     }
 }
 
-/// Initial on its tint, name, task and a live timer; opens the agent's chat.
+/// A picture the app left for the activity; nil when there is none.
+struct ActivityFace: View {
+    private let image: UIImage
+
+    init?(_ id: String) {
+        guard let image = WorkerFaces.read()[id].flatMap(UIImage.init) else { return nil }
+        self.image = image
+    }
+
+    var body: some View {
+        Image(uiImage: image).resizable().scaledToFit()
+    }
+}
+
+/// Its picture or initial, name, task and a live timer; opens the agent's chat.
 struct WorkerLine: View {
     let worker: AgentActivityAttributes.Worker
 
     var body: some View {
         Link(destination: worker.link) {
             HStack(spacing: 8) {
-                Text(worker.initial)
-                    .font(W.font(11))
-                    .foregroundStyle(Color(hex: worker.ink))
-                    .frame(width: 22, height: 22)
-                    .background(Circle().fill(Color(hex: worker.fill)))
+                if let face = ActivityFace(worker.id) {
+                    face.frame(width: 26, height: 26).accessibilityHidden(true)
+                } else {
+                    Text(worker.initial)
+                        .font(W.font(11))
+                        .foregroundStyle(Color(hex: worker.ink))
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(Color(hex: worker.fill)))
+                }
                 Text(worker.name).font(W.font(13)).foregroundStyle(.white).lineLimit(1).layoutPriority(1)
                 Text(worker.task).font(W.font(13, "Montserrat-Medium")).foregroundStyle(.white.opacity(0.7))
                     .lineLimit(1).truncationMode(.tail)

@@ -17,7 +17,10 @@ enum WidgetBridge {
         #endif
         let data = server.flatMap { server in token.flatMap { try? JSONEncoder().encode(["server": server.absoluteString, "token": $0]) } }
         store(data, service: service)
-        if data == nil { store(nil, service: ProjectsSnapshot.service) }
+        if data == nil {
+            store(nil, service: ProjectsSnapshot.service)
+            store(nil, service: WorkerFaces.service)
+        }
         WidgetCenter.shared.reloadAllTimelines()
     }
 
@@ -30,6 +33,13 @@ enum WidgetBridge {
 
     static func refresh() {
         WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    /// The Lock Screen activity's pictures. False when nothing changed.
+    static func publish(faces: [String: Data]) -> Bool {
+        guard faces != WorkerFaces.read() else { return false }
+        store(faces.isEmpty ? nil : try? JSONEncoder().encode(faces), service: WorkerFaces.service)
+        return true
     }
 
     /// The Projects widget's snapshot (no server address, no token), then its reload.

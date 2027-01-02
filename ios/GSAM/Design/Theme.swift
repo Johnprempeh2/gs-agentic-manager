@@ -428,6 +428,18 @@ struct GSEmptyState<Actions: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        if typeSize.isAccessibilitySize {
+            // Over a list, the largest words were cut and the button hung over the edge.
+            ViewThatFits(in: .vertical) {
+                words
+                ScrollView { words.padding(.vertical, 24).padding(.bottom, 80).frame(maxWidth: .infinity) }.background(GS.background)
+            }
+        } else {
+            words
+        }
+    }
+
+    private var words: some View {
         VStack(spacing: 10) {
             // At the largest text sizes the words need the room.
             if !typeSize.isAccessibilitySize {

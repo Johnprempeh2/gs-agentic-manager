@@ -45,6 +45,7 @@ struct SignInView: View {
                     Text("Your agents, decisions and messages, wherever you are.")
                         .font(GS.font(.subheadline))
                         .foregroundStyle(GS.mutedForeground)
+                        .gsOffLines()
                 }
                 .padding(.horizontal, 8)
 
@@ -150,6 +151,7 @@ struct SignInView: View {
             Text("GSAM opens its sign-in page. Sign in with your GSAM login and tap Approve.")
                 .font(GS.font(.caption))
                 .foregroundStyle(GS.mutedForeground)
+                .gsOffLines()
                 .padding(.horizontal, 8)
         }
     }
