@@ -90,7 +90,7 @@ struct InboxList: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .gsScrollEdgeFade()
-        .refreshable {
+        .gsRefreshable {
             await model.load()
             await model.loadUpdates()
         }

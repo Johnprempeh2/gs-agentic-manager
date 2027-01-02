@@ -107,6 +107,18 @@ import WidgetKit
         #expect(model.scores(of: ranks[1]) == [])
     }
 
+    @Test func twoNamesAreComparedOnTheDaysTheyShare() throws {
+        func scores(_ days: [(String, Double)]) throws -> [IntelScore] { try days.map { IntelScore(day: try #require(WSDay.date($0.0)), score: $0.1) } }
+        let star = try scores([("2026-12-20", 80), ("2026-12-22", 90), ("2026-12-24", 94.5)])
+        let rising = try scores([("2026-12-22", 91), ("2026-12-24", 93)])
+        #expect(IntelScore.gap("Star", star, and: "Rising", rising)?.hasPrefix("Star is 1.5 above Rising. On ") == true)
+        #expect(IntelScore.gap("Star", star, and: "Rising", rising)?.hasSuffix(" it was 1 below.") == true)
+        #expect(IntelScore.gap("Star", star, and: "New", try scores([("2026-12-24", 94.5)])) == "Star is level with New.")
+        // One has no score for the newest day: nothing to say about today.
+        #expect(IntelScore.gap("Star", star, and: "Gone", try scores([("2026-12-22", 91)])) == nil)
+        #expect(IntelScore.gap("Star", star, and: "Nobody", []) == nil)
+    }
+
     @Test func searchFindsNamesStoriesAndPastHeadlines() async throws {
         transport.on("/intelligence/boards", json: #"{"boards":[{"board":"b","label":"Assistants","entries":[{"name":"North Star","rank":1},{"name":"Other","rank":2}]}]}"#)
         transport.on("/intelligence/reports/", json: #"{"reportDate":"2026-12-24","sections":{"news":[{"headline":"A star is born","sourceName":"Example"}]}}"#)
@@ -206,6 +218,21 @@ import WidgetKit
         let capped = try #require(IntelligenceModel.script(headline: "H", stories: (0 ..< 4).map { story("S\($0)", long) }, trends: [], quickWin: win))
         #expect(capped.count <= IntelligenceModel.maxSpoken)
         #expect(capped.hasSuffix("That is all."))
+    }
+
+    @Test func aStoryAndTheSavedOnesAreReadAloud() {
+        let long = String(repeating: "word ", count: 500)
+        var story = IntelStory(IntelReport.News(headline: "GPT-6 is here", verdict: "It is fast", points: ["See https://example.com/x now", "Twice as quick"], action: "Try it", take: long, lens: "Less waiting", rumoured: true), index: 0)
+        // Each part whole: an analysis that is too long for it goes, with what comes after it.
+        let opening = "Not confirmed. GPT-6 is here. It is fast. See now. Twice as quick. Do this. Try it."
+        let meaning = " What it means for us. Less waiting."
+        #expect(IntelligenceModel.script(story) == opening + " " + long.trimmingCharacters(in: .whitespaces) + "." + meaning)
+        story.analysis = long + long
+        #expect(IntelligenceModel.script(story) == opening)
+        story.analysis = nil
+        #expect(IntelligenceModel.script(story) == opening + meaning)
+        let other = IntelStory(IntelReport.News(headline: "Second"), index: 1)
+        #expect(IntelligenceModel.script(saved: [story, other]) == "Your saved stories. Not confirmed. GPT-6 is here. It is fast. Second. That is all.")
     }
 
     @Test func aStoryLeadsToTheNext() {

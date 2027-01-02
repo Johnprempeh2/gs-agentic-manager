@@ -137,7 +137,7 @@ struct WSDeliverablesView: View {
         }
         .gsScrollEdgeFade()
         .scrollDismissesKeyboard(.immediately)
-        .refreshable { await model.load() }
+        .gsRefreshable { await model.load() }
         .overlay {
             WSListOverlay(
                 model: model, noun: "deliverables", isEmpty: visible.isEmpty && !noMatch, isFiltered: false,
