@@ -88,23 +88,39 @@ function agate(own: Colour, face: number, u: number, v: number): Colour {
   return shaded(colour, face);
 }
 
-/** A night sky inside the stone: a bright band of the gem's colours across it, and stars. */
-function galaxy(own: Colour, lit: number, lean: number, u: number, v: number): Colour {
+/** A night sky inside a polished stone: a bright band of the gem's colours across it, and stars near and far. */
+function galaxy(tint: { own: Colour; bright: Colour }, mirror: number, face: number, across: number, u: number, v: number): Colour {
   const swirl = Math.sin(u * 7.1 + 1.9 * Math.sin(v * 5.3 + 0.8 * Math.sin(u * 9.7 - v * 4.1))) + 0.5 * Math.sin(u * 17 - v * 13 + 1.4 * Math.sin(u * 11 + v * 8));
   const away = Math.abs(0.62 * u + 0.78 * v - 0.70 + 0.05 * swirl), band = (1 - ease(0, 0.34, away)) * (0.62 + 0.25 * swirl);
-  const colour = saturate(own, 1.4);
-  let sky = mix([0.035, 0.035, 0.085], colour, clamp(band) * 0.85 + 0.08);
-  sky = mix(sky, mix(colour, [1, 1, 1], 0.6), ease(0.55, 1, band) * 0.55);
-  sky = each(k => sky[k] * (0.62 + 0.75 * ease(0, 0.8, lit) + lean * 0.5));
-  // One star at most in each square of a grid, and none over the face.
-  const across = u * 17, down = v * 17, column = Math.floor(across), row = Math.floor(down);
-  const n = (column * column * 131 + column * 977 + row * row * 211 + row * 523 + column * row * 67) % 1009;
-  if (n % 7 < 4) {
-    const size = 0.07 + 0.2 * ((((n * 71) % 1009) / 1009) ** 3);
-    const d = Math.hypot(across - column - 0.12 - 0.76 * (n / 1009), down - row - 0.12 - 0.76 * (((n * 37) % 1009) / 1009));
-    sky = mix(sky, [1, 1, 1], (1 - ease(size * 0.4, size, d)) * (1 - 0.85 * middleOf(u, v)));
-  }
-  return mix(sky, mix(colour, [1, 1, 1], 0.5), ease(0.6, 1, lit) * 0.35);
+  const colour = saturate(tint.own, 1.4), light = 0.5 + 0.62 * ease(0.05, 0.85, face), white: Colour = [1, 1, 1];
+  let sky = mix([0.03, 0.03, 0.085], colour, clamp(band) * 0.95 + 0.06);
+  sky = mix(sky, mix(colour, white, 0.7), ease(0.5, 1, band) * 0.7);
+  sky = each(k => sky[k] * light);
+  // None over the face.
+  const clear = 1 - 0.85 * middleOf(u, v);
+  sky = mix(sky, white, starAt(u * 24, v * 24, 5) * 0.55 * clear);
+  sky = mix(sky, white, starAt(u * 14, v * 14, 0) * clear);
+  sky = mix(sky, saturate(tint.bright, 1.2), 0.7 * ease(0.5, 1, across) * (1 - ease(0.1, 0.75, face)));
+  return mix(sky, each(k => Math.min(1, tint.bright[k] * 0.5 + 0.5)), 0.55 * ease(0.6, 1, mirror));
+}
+
+/** One star at most in each square of a grid: 1 in its middle, 0 outside it. */
+function starAt(across: number, down: number, start: number): number {
+  const column = Math.floor(across), row = Math.floor(down), c = column + start;
+  const n = (c * c * 131 + c * 977 + row * row * 211 + row * 523 + c * row * 67) % 1009;
+  if (n % 7 >= 4) return 0;
+  const size = 0.07 + 0.2 * ((((n * 71) % 1009) / 1009) ** 3);
+  return 1 - ease(size * 0.4, size, Math.hypot(across - column - 0.12 - 0.76 * (n / 1009), down - row - 0.12 - 0.76 * (((n * 37) % 1009) / 1009)));
+}
+
+/**
+ * A cut stone's shape in the light: bright where it faces the lamp, dark where it turns away, light gathered
+ * at its far side, and the lamps again in its edges.
+ */
+function litFromOutside(stone: Colour, glow: Colour, mirror: number, face: number, across: number): Colour {
+  const light = 0.46 + 0.7 * ease(0.1, 0.85, face);
+  const shaped = saturate(each(k => Math.min(1, stone[k] * light)), 1.16);
+  return mix(mix(shaped, glow, 0.42 * ease(0.62, 1, across) * (1 - 0.5 * face)), [1, 1, 1], 0.35 * ease(0.8, 1, mirror));
 }
 
 /**
@@ -126,14 +142,15 @@ function glass(tint: { deep: Colour; lit: Colour; glow: Colour }, mirror: number
  * Seen by the light on their surface, not by light broken up inside: they have a map of their own, `<shape>-solid.gem`.
  * Glass too: it shows what is behind it.
  */
-export const isSolidStone = (appearance: GemAgentAppearance) => ["metal", "marble", "opal", "agate", "obsidian", "glass", "candy"].includes(appearance.gemStyle);
+export const isSolidStone = (appearance: GemAgentAppearance) => ["metal", "marble", "opal", "agate", "obsidian", "glass", "candy", "galaxy"].includes(appearance.gemStyle);
 /**
  * The stone alone, as 512 x 512 RGBA. `map` has four planes: light through the stone, which way it leans, shine, and shape.
- * For a solid stone they are what metal and glass mirror, the light on its surface, gloss, and shape.
+ * For a solid stone they are what metal and glass mirror, the light on its surface, gloss, and shape. A cut stone is lit by
+ * both: `outside` is the solid map of its shape.
  */
-export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted = false): Uint8Array {
+export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted = false, outside?: Uint8Array): Uint8Array {
   const plane = GEM_MAP_SIDE * GEM_MAP_SIDE;
-  if (map.length !== plane * 4) throw new Error("Unexpected gem map size");
+  if (map.length !== plane * 4 || (outside && outside.length !== plane * 4)) throw new Error("Unexpected gem map size");
   const named = colours(appearance, muted), a = parse(named.a), b = parse(named.b), bright = parse(named.bright), black = appearance.gemStyle === "obsidian";
   const shine: Colour = black ? each(k => Math.min(1, bright[k] * 0.3 + 0.7)) : [1, 1, 1];
   const metal = appearance.gemStyle === "metal", clear = appearance.gemStyle === "glass", solid = isSolidStone(appearance);
@@ -172,14 +189,10 @@ export function colourGem(map: Uint8Array, appearance: GemAgentAppearance, muted
       : appearance.gemStyle === "opal" ? opal(tint.own, lit, lean, across, x, y)
       : appearance.gemStyle === "obsidian" ? obsidian(tint, lit, lean, across)
       : appearance.gemStyle === "agate" ? agate(tint.own, lean, x, y)
-      : appearance.gemStyle === "galaxy" ? galaxy(tint.own, lit, lean - middle, x, y) : null;
-    for (const k of [0, 1, 2] as const) {
-      let v = tint.deep[k] + (tint.lit[k] - tint.deep[k]) * low[map[i]!]!;
-      v += (tint.glow[k] - v) * high[map[i]!]!;
-      if (other) v = other[k];
-      v += (shine[k] - v) * top;
-      out[i * 4 + k] = Math.round(clamp(v) * 255);
-    }
+      : appearance.gemStyle === "galaxy" ? galaxy({ own: tint.own, bright }, lit, lean, across, x, y) : null;
+    let stone = other ?? mix(mix(tint.deep, tint.lit, low[map[i]!]!), tint.glow, high[map[i]!]!);
+    if (outside && !solid) stone = litFromOutside(stone, tint.glow, outside[i]! / 255, outside[plane + i]! / 255, across);
+    for (const k of [0, 1, 2] as const) out[i * 4 + k] = Math.round(clamp(stone[k] + (shine[k] - stone[k]) * top) * 255);
     out[i * 4 + 3] = alpha;
   }
   return out;

@@ -1337,11 +1337,12 @@ export function TaskChatComposer({
             </div>
           </div>
           <div
-            className={
+            className={cn(
+              "tc-takeover-body",
               takeover.hideLabel && takeover.pendingCount === 1
                 ? "pr-8"
-                : "pr-1"
-            }
+                : "pr-1",
+            )}
             data-testid="task-chat-composer-takeover-body"
           >
             <TaskChatComposerTakeoverActionsContext.Provider
