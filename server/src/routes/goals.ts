@@ -6,11 +6,13 @@ import {
   createGoalSchema,
   createKpiDraftsFromPackSchema,
   isBoardGoalKind,
+  isUuidLike,
   updateGoalSchema,
   type KpiReadingSource,
 } from "@greatstone/shared";
 import { trackGoalCreated } from "@greatstone/shared/telemetry";
-import { forbidden, unprocessable } from "../errors.js";
+import { forbidden, notFound, unprocessable } from "../errors.js";
+import { hiddenGoalIdsFor } from "../services/project-access.js";
 import { validate } from "../middleware/validate.js";
 import { accessService, goalService, logActivity } from "../services/index.js";
 import { authorizationDeniedDetails } from "../services/authorization.js";
@@ -83,7 +85,25 @@ export function goalRoutes(db: Db) {
     assertCompanyAccess(req, companyId);
     await assertGoalAction(req, companyId, "goal:read");
     const result = await svc.listWithProgress(companyId);
-    res.json(result);
+    // Goals that only belong to restricted projects this person is not on (2 Jan 2027).
+    const viewer = req.projectViewer ? await req.projectViewer(companyId) : null;
+    const hidden = await hiddenGoalIdsFor(db, companyId, viewer);
+    res.json(hidden.size ? result.filter((goal) => !hidden.has(goal.id)) : result);
+  });
+
+  router.param("id", async (req, _res, next, id) => {
+    try {
+      if (req.projectViewer && isUuidLike(id)) {
+        const goal = await svc.getById(id);
+        const viewer = goal && req.projectViewer ? await req.projectViewer(goal.companyId) : null;
+        if (goal && viewer !== null && (await hiddenGoalIdsFor(db, goal.companyId, viewer)).has(goal.id)) {
+          throw notFound("Goal not found");
+        }
+      }
+      next();
+    } catch (err) {
+      next(err);
+    }
   });
 
   router.get("/goals/:id", async (req, res) => {

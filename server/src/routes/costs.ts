@@ -42,6 +42,7 @@ import {
   OWNER_OR_ADMIN_REQUIRED_CODE,
   OWNER_OR_ADMIN_REQUIRED_MESSAGE,
 } from "./authz.js";
+import { hiddenProjectIdsFor } from "../services/project-access.js";
 import {
   assertBudgetWithinAuthority,
   assertCanResolveBudgetOverride,
@@ -621,7 +622,14 @@ export function costRoutes(
     if (!(await assertCompanyCostReadAllowed(req, res, companyId))) return;
     const range = parseCostDateRange(req.query);
     const rows = await costs.byProject(companyId, range);
-    res.json(rows);
+    // Restricted projects this person is not on stay out (2 Jan 2027).
+    const viewer = req.projectViewer ? await req.projectViewer(companyId) : null;
+    if (viewer === null) {
+      res.json(rows);
+      return;
+    }
+    const hidden = await hiddenProjectIdsFor(db, companyId, viewer);
+    res.json(rows.filter((row) => !row.projectId || !hidden.has(row.projectId)));
   });
 
   router.patch("/companies/:companyId/budgets", validate(updateBudgetSchema), async (req, res) => {

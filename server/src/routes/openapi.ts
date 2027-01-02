@@ -6533,7 +6533,7 @@ const projectAccessResponse = z.object({
   projectId: z.string().uuid(),
   mode: z.enum(["everyone", "restricted"]),
   entries: z.array(z.object({
-    principalType: z.enum(["user", "team"]),
+    principalType: z.enum(["user", "team", "agent"]),
     principalId: z.string(),
     name: z.string().nullable(),
     memberCount: z.number().int().nullable(),

@@ -44,7 +44,9 @@ declare global {
        * project-access middleware). Absent in unit tests that build a bare
        * request, where no project wall applies.
        */
-      canSeeProject?: (companyId: string, projectId: string, userId: string) => Promise<boolean>;
+      canSeeProject?: (companyId: string, projectId: string) => Promise<boolean>;
+      /** Who this request sees restricted projects as; null means no wall. */
+      projectViewer?: (companyId: string) => Promise<import("../services/project-access.js").ProjectViewer | null>;
     }
   }
 }

@@ -12,7 +12,7 @@ import {
 } from "@greatstone/shared";
 import { validate } from "../middleware/validate.js";
 import { decisionService, type DecisionServiceOptions } from "../services/decisions.js";
-import { assertBoard, assertBoardOrAgent, assertCompanyAccess, getAccessibleResource, getActorInfo, projectViewerUserId } from "./authz.js";
+import { assertBoard, assertBoardOrAgent, assertCompanyAccess, getAccessibleResource, getActorInfo, projectViewerFor } from "./authz.js";
 import { filterDecisionsForProjectViewer } from "../services/project-access.js";
 import { attentionService } from "../services/attention.js";
 import { authorizationDeniedDetails, authorizationService } from "../services/authorization.js";
@@ -152,7 +152,7 @@ export function decisionRoutes(db: Db, options: DecisionServiceOptions) {
     if (!query.success) { res.status(400).json({ error: "Invalid decision filters", details: query.error.flatten() }); return; }
     const listed = await svc.list(companyId, query.data);
     // Restricted projects (2 Jan 2027): hide decisions on tasks this person cannot see.
-    res.json(req.canSeeProject ? await filterDecisionsForProjectViewer(db, companyId, projectViewerUserId(req, companyId), listed) : listed);
+    res.json(req.canSeeProject ? await filterDecisionsForProjectViewer(db, companyId, await projectViewerFor(req, companyId), listed) : listed);
   });
   /**
    * Gardener telemetry contract:

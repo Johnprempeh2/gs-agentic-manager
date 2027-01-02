@@ -101,6 +101,7 @@ import {
   diffDraftWords,
 } from "@greatstone/shared";
 import { z } from "zod";
+import { hiddenProjectIdsForMember } from "./project-access.js";
 import { conflict, forbidden, notFound, unprocessable } from "../errors.js";
 import { sameCompanyAgentIds, stepsSecretAccess } from "./request-steps.js";
 import { getTelemetryClient } from "../telemetry.js";
@@ -4246,6 +4247,7 @@ export function issueThreadInteractionService(
                 id: issues.id,
                 identifier: issues.identifier,
                 companyId: issues.companyId,
+                projectId: issues.projectId,
               })
               .from(issues)
               .where(
@@ -4276,6 +4278,22 @@ export function issueThreadInteractionService(
         SuggestTasksResultCreatedTask
       >();
       const createdWakeTargets: IssueWakeTarget[] = [];
+
+      // Restricted projects (2 Jan 2027): the person accepting must be able to
+      // see every project the agent suggested, and every parent's project.
+      const hiddenForAccepter = await hiddenProjectIdsForMember(db, issue.companyId, actor.userId);
+      if (hiddenForAccepter.size > 0) {
+        for (const task of orderedTasks) {
+          const projectId = task.projectId ?? issue.projectId;
+          // The parent it will really get: its own, else the card's default (a
+          // parent created in this batch is checked through its own entry).
+          const parentId = task.parentClientKey ? null : (task.parentId ?? interaction.payload.defaultParentId ?? null);
+          const parentProjectId = parentId ? parentById.get(parentId)?.projectId ?? null : null;
+          if ((projectId && hiddenForAccepter.has(projectId)) || (parentProjectId && hiddenForAccepter.has(parentProjectId))) {
+            throw notFound("Project not found");
+          }
+        }
+      }
 
       await db.transaction(async (tx) => {
         await assertInteractionRunWriteAllowed(tx as unknown as Db, issue, actor);

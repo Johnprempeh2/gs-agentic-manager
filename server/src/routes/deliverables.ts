@@ -42,7 +42,7 @@ import type { StorageService } from "../storage/types.js";
 import { prototypeService, type PortalPrototypesPush } from "../services/prototypes.js";
 import { buildService } from "../services/builds.js";
 import type { WebsiteBridgeActor } from "../services/website/data-bridge-client.js";
-import { assertBoard, assertCompanyAccess, getAccessibleResource, getActorInfo } from "./authz.js";
+import { assertBoard, assertCompanyAccess, getAccessibleResource, getActorInfo, projectViewerFor, requestCanSeeProject } from "./authz.js";
 
 // Deliverables (GRE-388). Agents register a finished document on an issue they
 // may change; board users list, preview and promote existing artifacts.
@@ -220,17 +220,33 @@ export function deliverableRoutes(
     });
   }
 
+  /** A deliverable in a restricted project this person is not on answers like a missing one. */
+  async function visibleDetail(req: Request, companyId: string, id: string) {
+    const detail = await svc.getDetail(companyId, id);
+    if (!detail || !(await requestCanSeeProject(req, companyId, detail.project?.id))) return null;
+    return detail;
+  }
+
+  /** Drop items in restricted projects this person is not on. */
+  async function visibleItems<T extends { project: { id: string } | null }>(req: Request, companyId: string, items: T[]) {
+    if ((await projectViewerFor(req, companyId)) === null) return items;
+    const keep = await Promise.all(items.map((item) => requestCanSeeProject(req, companyId, item.project?.id)));
+    return items.filter((_, index) => keep[index]);
+  }
+
   router.get("/companies/:companyId/deliverables", async (req, res) => {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
-    const result = await svc.list(companyId, deliverablesQuerySchema.parse(req.query));
+    const result = await svc.list(companyId, deliverablesQuerySchema.parse(req.query), {
+      projectViewer: await projectViewerFor(req, companyId),
+    });
     res.json({ ...result, deliverables: result.deliverables.map((item) => withAppUrl(req, item)) });
   });
 
   router.get("/companies/:companyId/deliverables/:id", async (req, res) => {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
-    const detail = await svc.getDetail(companyId, req.params.id as string);
+    const detail = await visibleDetail(req, companyId, req.params.id as string);
     if (!detail) throw notFound("Deliverable not found");
     res.json(withAppUrl(req, detail));
   });
@@ -238,7 +254,7 @@ export function deliverableRoutes(
   router.patch("/companies/:companyId/deliverables/:id", validate(updateDeliverableSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
-    const current = await svc.getDetail(companyId, req.params.id as string);
+    const current = await visibleDetail(req, companyId, req.params.id as string);
     if (!current) throw notFound("Deliverable not found");
     await assertMayEditDeliverable(req, current.issue.id);
     const patch = req.body as UpdateDeliverable;
@@ -268,7 +284,7 @@ export function deliverableRoutes(
     assertCompanyAccess(req, companyId);
     if (req.actor.type === "agent") throw forbidden("Only a person can move a deliverable to another project");
     assertBoard(req);
-    const current = await svc.getDetail(companyId, req.params.id as string);
+    const current = await visibleDetail(req, companyId, req.params.id as string);
     if (!current) throw notFound("Deliverable not found");
     const { projectId } = req.body as MoveDeliverable;
     const actor = getActorInfo(req);
@@ -305,7 +321,7 @@ export function deliverableRoutes(
   router.post("/companies/:companyId/deliverables/:id/screenshot/upload", screenshotUpload.single("file"), async (req, res) => {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
-    const current = await svc.getDetail(companyId, req.params.id as string);
+    const current = await visibleDetail(req, companyId, req.params.id as string);
     if (!current) throw notFound("Deliverable not found");
     await assertMayEditDeliverable(req, current.issue.id);
     if (!current.external) throw unprocessable("Only link deliverables have a site screenshot");
@@ -325,7 +341,7 @@ export function deliverableRoutes(
   router.post("/companies/:companyId/deliverables/:id/screenshot", async (req, res) => {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
-    const current = await svc.getDetail(companyId, req.params.id as string);
+    const current = await visibleDetail(req, companyId, req.params.id as string);
     if (!current) throw notFound("Deliverable not found");
     await assertMayEditDeliverable(req, current.issue.id);
     if (!current.external) throw unprocessable("Only link deliverables have a site screenshot");
@@ -446,7 +462,7 @@ export function deliverableRoutes(
   router.get("/companies/:companyId/builds", async (req, res) => {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
-    res.json({ builds: await builds.list(companyId, buildsQuerySchema.parse(req.query)) });
+    res.json({ builds: await visibleItems(req, companyId, await builds.list(companyId, buildsQuerySchema.parse(req.query))) });
   });
 
   router.put("/companies/:companyId/builds/:issueId", validate(setIssueBuildSchema), async (req, res) => {
@@ -474,14 +490,16 @@ export function deliverableRoutes(
   router.get("/companies/:companyId/prototypes", async (req, res) => {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
-    const list = await prototypes.list(companyId, prototypesQuerySchema.parse(req.query));
+    const list = await visibleItems(req, companyId, await prototypes.list(companyId, prototypesQuerySchema.parse(req.query)));
     res.json({ prototypes: list.map((item) => withAppUrl(req, item)) });
   });
 
   router.get("/companies/:companyId/prototypes/:id", async (req, res) => {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
-    res.json(withAppUrl(req, await prototypes.get(companyId, req.params.id as string)));
+    const prototype = await prototypes.get(companyId, req.params.id as string);
+    if (!(await requestCanSeeProject(req, companyId, prototype.project?.id))) throw notFound("Prototype not found");
+    res.json(withAppUrl(req, prototype));
   });
 
   router.patch("/companies/:companyId/prototypes/:id/status", validate(setPrototypeStatusSchema), async (req, res) => {
@@ -531,7 +549,7 @@ export function deliverableRoutes(
   async function getDeliverableOr404(req: Request) {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
-    const detail = await svc.getDetail(companyId, req.params.id as string);
+    const detail = await visibleDetail(req, companyId, req.params.id as string);
     if (!detail) throw notFound("Deliverable not found");
     return detail;
   }

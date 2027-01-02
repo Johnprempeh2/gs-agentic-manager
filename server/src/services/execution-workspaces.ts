@@ -1,5 +1,5 @@
 import { createWorkspaceGitInspectionCache } from "./workspace-git-inspection-cache.js";
-import { projectVisibleTo } from "./project-access.js";
+import { projectVisibleTo, type ProjectViewerInput } from "./project-access.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -2236,12 +2236,12 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
       issueId?: string;
       status?: string;
       reuseEligible?: boolean;
-      projectViewerUserId?: string | null;
+      projectViewer?: ProjectViewerInput;
     },
   ) {
     const conditions = [eq(executionWorkspaces.companyId, companyId)];
     // Restricted projects this person is not on (2 Jan 2027).
-    const projectVisible = projectVisibleTo(executionWorkspaces.projectId, filters?.projectViewerUserId);
+    const projectVisible = projectVisibleTo(executionWorkspaces.projectId, filters?.projectViewer);
     if (projectVisible) conditions.push(projectVisible);
     if (filters?.projectId) conditions.push(eq(executionWorkspaces.projectId, filters.projectId));
     if (filters?.projectWorkspaceId) {
@@ -2261,9 +2261,9 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
     return conditions;
   }
 
-  function buildOverviewConditions(companyId: string, filters: WorkspaceOverviewQuery, projectViewerUserId?: string | null) {
+  function buildOverviewConditions(companyId: string, filters: WorkspaceOverviewQuery, projectViewer?: ProjectViewerInput) {
     const conditions = [eq(executionWorkspaces.companyId, companyId)];
-    const projectVisible = projectVisibleTo(executionWorkspaces.projectId, projectViewerUserId);
+    const projectVisible = projectVisibleTo(executionWorkspaces.projectId, projectViewer);
     if (projectVisible) conditions.push(projectVisible);
     if (filters.projectId) conditions.push(eq(executionWorkspaces.projectId, filters.projectId));
     if (filters.status && filters.status.length > 0) {
@@ -2279,9 +2279,9 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
     listOverview: async (
       companyId: string,
       filters: WorkspaceOverviewQuery,
-      projectViewerUserId?: string | null,
+      projectViewer?: ProjectViewerInput,
     ): Promise<WorkspaceOverviewResponse> => {
-      const conditions = buildOverviewConditions(companyId, filters, projectViewerUserId);
+      const conditions = buildOverviewConditions(companyId, filters, projectViewer);
       const whereClause = and(...conditions);
 
       const [totalRow, rows] = await Promise.all([
@@ -2492,7 +2492,7 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
       issueId?: string;
       status?: string;
       reuseEligible?: boolean;
-      projectViewerUserId?: string | null;
+      projectViewer?: ProjectViewerInput;
     }) => {
       const conditions = buildListConditions(companyId, filters);
       const rows = await db
@@ -2519,7 +2519,7 @@ export function executionWorkspaceService(db: Db, opts: ExecutionWorkspaceServic
       issueId?: string;
       status?: string;
       reuseEligible?: boolean;
-      projectViewerUserId?: string | null;
+      projectViewer?: ProjectViewerInput;
     }) => {
       const conditions = buildListConditions(companyId, filters);
       const rows = await db

@@ -1,15 +1,20 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { type Db, companyMemberships, executionWorkspaces, heartbeatRuns, instanceUserRoles, issues } from "@greatstone/db";
 import type { LiveEvent } from "@greatstone/shared";
-import { bypassesProjectRestrictions, hiddenProjectIdsFor } from "../services/project-access.js";
+import {
+  AGENTS_NEED_PROJECT_ACCESS,
+  bypassesProjectRestrictions,
+  hiddenProjectIdsFor,
+  type ProjectViewerInput,
+} from "../services/project-access.js";
 
 /**
  * Live events and restricted projects (2 Jan 2027). Every company event goes
  * to every signed-in member's socket, and some carry a task title or a piece
  * of a comment. For a person who is not on a restricted project, drop the
- * events about it, its tasks and the agent runs on those tasks. Leadership,
- * the local board, instance admins and agent sockets see every event, as they
- * do through the API.
+ * events about it, its tasks and the agent runs on those tasks. An agent
+ * socket gets only the projects the agent works on (same switch as the API).
+ * Leadership, the local board and instance admins see every event.
  */
 
 const HIDDEN_TTL_MS = 10_000;
@@ -62,12 +67,15 @@ export function liveEventSubjects(event: LiveEvent): {
   return { projectIds: [...projectIds], issueIds: [...issueIds], runIds: [...runIds], workspaceIds: [...workspaceIds] };
 }
 
-/** The person a socket's events are filtered for, or null when nothing is hidden from it. */
-export async function liveEventViewerUserId(
+/** Who a socket's events are filtered for, or null when nothing is hidden from it. */
+export async function liveEventViewer(
   db: Pick<Db, "select">,
   context: { companyId: string; actorType: "board" | "agent"; actorId: string },
-): Promise<string | null> {
-  if (context.actorType !== "board" || context.actorId === "board") return null;
+): Promise<ProjectViewerInput> {
+  if (context.actorType === "agent") {
+    return AGENTS_NEED_PROJECT_ACCESS ? { userIds: [], agentId: context.actorId } : null;
+  }
+  if (context.actorId === "board") return null;
   const userId = context.actorId;
   const [adminRow, membership] = await Promise.all([
     db
@@ -96,7 +104,7 @@ export async function liveEventViewerUserId(
  * at most every ten seconds, so a changed access list or a task moved into a
  * restricted project reaches open sockets quickly without a query per event.
  */
-export function createLiveEventProjectFilter(db: Pick<Db, "select">, companyId: string, viewerUserId: string) {
+export function createLiveEventProjectFilter(db: Pick<Db, "select">, companyId: string, viewer: ProjectViewerInput) {
   let hidden: Set<string> = new Set();
   let hiddenAt = 0;
   let hiddenLoad: Promise<Set<string>> | null = null;
@@ -107,7 +115,7 @@ export function createLiveEventProjectFilter(db: Pick<Db, "select">, companyId: 
   async function hiddenProjects() {
     if (Date.now() - hiddenAt < HIDDEN_TTL_MS) return hidden;
     if (!hiddenLoad) {
-      hiddenLoad = hiddenProjectIdsFor(db, companyId, viewerUserId)
+      hiddenLoad = hiddenProjectIdsFor(db, companyId, viewer)
         .then((ids) => {
           hidden = ids;
           hiddenAt = Date.now();

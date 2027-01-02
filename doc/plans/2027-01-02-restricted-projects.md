@@ -44,6 +44,7 @@ project. Projects stay open to everyone by default.
   (`server/src/realtime/live-event-project-filter.ts`). Hidden projects, and
   which project each task is in, are re-read at most every 10 seconds, and an event that can't be checked is not
   sent.
+  An agent's own socket gets only the projects that agent works on.
 - Decisions list (`GET /companies/:id/decisions`) drops decisions that act on a
   task in a hidden project.
 - Work folder lists (`GET /companies/:id/execution-workspaces` and
@@ -51,16 +52,40 @@ project. Projects stay open to everyone by default.
 - Memory already had hard walls (`restricted_project` and `client` scopes need
   a named grant); nothing changed there.
 
-## Known gaps (next slices)
+- Deliverables, builds and prototypes in a hidden project; goals whose only
+  projects are hidden; dashboard task totals; costs by project.
 
-- Aggregate counts on the dashboard and costs pages still count tasks in
-  restricted projects (numbers only, no titles).
-- Agents acting for nobody (routines, the night shift) keep company-wide reach,
-  as they do today. An agent assigned work in a restricted project can still
-  mention it in a group chat or a message to someone not on the list.
-- Standalone documents, deliverables and goals that are not tied to a task in
-  the project are not yet filtered.
-- WhatsApp and iMessage mirrors follow the Messages rules, which follow the
-  chat owner, not project access.
+## Agents
+
+Agent runs usually act for the company's default person, an owner, so the
+person rule alone would let every routine see everything. An agent run
+therefore also follows where it runs (`agentRunProjectViewer`):
+
+- In a person's own chat with the agent: what that person sees.
+- In a group chat: only what every person in the chat can see (owners and
+  admins in the chat add no limit).
+- Anywhere else (routines, task work, the night shift): only projects the
+  agent works on. That is the project's lead agent, agents with a task in it,
+  and agents leadership adds on the project's access list.
+- An agent key used with no run, or naming a run that is not its own, gets the
+  agent rule as well as the person's, so leaving the run out opens nothing.
+- Nobody can place work where they cannot see: creating or moving a task into
+  a restricted project (or under a task in one), a child task, and a routine's
+  create, update, manual run (including a project override) and revision
+  restore (checked against the saved revision) answer like a missing project.
+  Accepting an agent's suggested tasks checks the person accepting. Without this an agent could
+  move its own task into the project and then qualify as working on it.
+- The routines list leaves out routines in projects the requester cannot see.
+
+`AGENTS_NEED_PROJECT_ACCESS` in `server/src/services/project-access.ts`
+switches the third rule off if leadership prefers routines to keep
+company-wide reach.
+
+## Known gaps
+
+- An agent that may see a restricted project (say its lead agent) can still
+  write about it in a place others read, such as a task in an open project.
+  Leadership chooses which agents work on restricted projects.
+- WhatsApp and iMessage mirrors follow the Messages rules for the chat.
 - Restricting a project does not move its memory into a `restricted_project`
   memory scope; an admin does that in Memory.

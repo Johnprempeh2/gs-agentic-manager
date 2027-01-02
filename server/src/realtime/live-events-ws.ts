@@ -11,7 +11,7 @@ import { createRequire } from "node:module";
 import type { Duplex } from "node:stream";
 import { and, eq, isNull } from "drizzle-orm";
 import type { Db } from "@greatstone/db";
-import { createLiveEventProjectFilter, liveEventViewerUserId } from "./live-event-project-filter.js";
+import { createLiveEventProjectFilter, liveEventViewer } from "./live-event-project-filter.js";
 import { agentApiKeys, agents, companyMemberships, instanceUserRoles } from "@greatstone/db";
 import type { DeploymentMode } from "@greatstone/shared";
 import type { BetterAuthSessionResult } from "../auth/better-auth.js";
@@ -326,8 +326,8 @@ export function setupLiveEventsWebSocketServer(
 
     // Restricted projects (2 Jan 2027): a person not on a project gets no
     // events about it. Sends stay in order through one promise chain.
-    const viewerReady = liveEventViewerUserId(db, context)
-      .then((viewerUserId) => (viewerUserId ? createLiveEventProjectFilter(db, context.companyId, viewerUserId) : null))
+    const viewerReady = liveEventViewer(db, context)
+      .then((viewer) => (viewer ? createLiveEventProjectFilter(db, context.companyId, viewer) : null))
       .catch((err: unknown) => {
         logger.warn({ err, companyId: context.companyId }, "live websocket viewer lookup failed");
         return "closed" as const;
