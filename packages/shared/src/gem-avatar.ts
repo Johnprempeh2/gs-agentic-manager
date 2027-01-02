@@ -29,6 +29,7 @@ export const GEM_STYLE_SPECS: Record<AgentGemStyle, Style> = {
   agate: { fill: "gradient", face: "refined", props: "subtle", outline: 1.6, twinkle: true, shadow: true },
   galaxy: { fill: "obsidian", face: "glow", props: "glow", outline: 0, twinkle: false, shadow: true },
   obsidian: { fill: "obsidian", face: "glow", props: "glow", outline: 0, twinkle: false, shadow: true },
+  lava: { fill: "obsidian", face: "glow", props: "glow", outline: 0, twinkle: false, shadow: true },
   flat: { fill: "flat", face: "refined", props: "subtle", outline: 0, twinkle: false, shadow: false },
   badge: { fill: "gradient", face: "refined", props: "subtle", outline: 1.4, twinkle: true, shadow: false, badge: true },
 };
