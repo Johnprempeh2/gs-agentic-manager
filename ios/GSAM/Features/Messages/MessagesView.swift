@@ -122,7 +122,6 @@ struct MessagesView: View {
             ConversationRow(conversation: conversation, showsCompany: session.companies.count > 1)
         }
         .gsHidesDisclosure()
-        .listRowSeparator(.hidden)
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if conversation.unreadCount > 0 {
                 Button {
@@ -143,8 +142,7 @@ struct MessagesView: View {
             if model.canTogglePin(conversation) { pinButton(conversation) }
         }
         .gsTransition(.move(edge: .top).combined(with: .opacity))
-        .listRowBackground(Color.clear)
-        .listRowInsets(EdgeInsets(top: GS.Space.s, leading: GS.Space.margin, bottom: GS.Space.s, trailing: GS.Space.margin))
+        .wsCardRow()
     }
 
     private func pinButton(_ conversation: Conversation) -> some View {

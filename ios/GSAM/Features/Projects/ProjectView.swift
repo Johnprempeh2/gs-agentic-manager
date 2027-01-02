@@ -397,7 +397,7 @@ struct ProjectView: View {
         Section {
             switch model.state {
             case .loading:
-                ForEach(0 ..< 2, id: \.self) { _ in FocusSessionRow.skeleton.wsRow() }
+                ForEach(0 ..< 2, id: \.self) { _ in FocusSessionRow.skeleton.wsCardRow() }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Loading sessions")
             case let .failed(message):
@@ -413,7 +413,7 @@ struct ProjectView: View {
                     Text("Start a session below: one goal, one thread with \(model.lead?.name ?? "your lead"). Its deliverables collect here.")
                         .font(GS.font(.subheadline))
                         .foregroundStyle(GS.mutedForeground)
-                        .wsRow()
+                        .wsCardRow()
                 }
                 ForEach(model.sessions) { row in
                     Button {
@@ -421,9 +421,10 @@ struct ProjectView: View {
                         opened = model.route(for: row.task)
                     } label: {
                         FocusSessionRow(session: row, leadName: (row.workingTask ?? row.task).assigneeAgentId.flatMap { model.names[$0] } ?? "The lead")
+                            .wsCard()
                     }
                     .buttonStyle(.plain)
-                    .wsRow()
+                    .wsCardPlace()
                     .gsTransition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
@@ -492,7 +493,7 @@ struct ProjectView: View {
         Section {
             switch feed.state {
             case .loading:
-                ForEach(0 ..< 2, id: \.self) { _ in TaskDeliverableButton.skeleton.wsRow() }
+                ForEach(0 ..< 2, id: \.self) { _ in TaskDeliverableButton.skeleton.wsCardRow() }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Loading deliverables")
             case let .failed(message):
@@ -503,18 +504,18 @@ struct ProjectView: View {
                     TryAgainButton { await feed.load() }
                         .font(GS.font(.subheadline, .semibold))
                 }
-                .wsRow()
+                .wsCardRow()
             case .loaded:
                 if feed.isOff {
                     Text("Deliverables are switched off for this company.")
                         .font(GS.font(.subheadline))
                         .foregroundStyle(GS.mutedForeground)
-                        .wsRow()
+                        .wsCardRow()
                 } else if feed.all.isEmpty {
                     Text("No deliverables yet. They appear here when the team finishes work in this project.")
                         .font(GS.font(.subheadline))
                         .foregroundStyle(GS.mutedForeground)
-                        .wsRow()
+                        .wsCardRow()
                 } else {
                     ForEach(feed.all.prefix(Self.deliverablesShown)) { item in
                         Button { open(item) } label: { DeskDeliverableRow(deliverable: item.item, project: nil) }
@@ -604,13 +605,12 @@ struct ProjectView: View {
                             .rotationEffect(.degrees(showsBackground ? 0 : -90))
                             .accessibilityHidden(true)
                     }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    .wsCard()
                 }
                 .buttonStyle(.plain)
                 .accessibilityValue(showsBackground ? "Shown" : "Hidden")
                 .accessibilityHint(showsBackground ? "Hides the agents' tasks" : "Shows the agents' tasks")
-                .wsRow()
+                .wsCardPlace()
                 .id(Self.backgroundAnchor)
             }
             if showsBackground {
@@ -732,7 +732,7 @@ struct ProjectView: View {
             }
         }
         .sensoryFeedback(.selection, trigger: pinned)
-        .wsRow()
+        .wsCardRow()
         .gsTransition(.opacity.combined(with: .move(edge: .top)))
     }
 }

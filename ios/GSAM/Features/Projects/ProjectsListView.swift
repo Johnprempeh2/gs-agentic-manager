@@ -89,7 +89,7 @@ struct ProjectsListView: View {
             .wsHeaderRow()
 
             if case .loading = model.state {
-                ForEach(0 ..< 4, id: \.self) { _ in ProjectRowView.skeleton.wsRow() }
+                ForEach(0 ..< 4, id: \.self) { _ in ProjectRowView.skeleton.wsCardRow() }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Loading projects")
             }
@@ -174,7 +174,7 @@ struct ProjectsListView: View {
                 }
                 AskAboutButton(AskAbout.project(card.link))
             }
-            .wsRow()
+            .wsCardRow()
             .gsTransition(.opacity.combined(with: .move(edge: .top)))
         }
     }

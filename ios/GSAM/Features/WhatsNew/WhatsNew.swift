@@ -58,6 +58,8 @@ enum WhatsNew {
     /// The best of each build, in a line; the update log has everything. A test
     /// fails once this falls ten builds behind.
     static let all: [Entry] = [
+        Entry(build: 264, symbol: "rectangle.grid.1x2", title: "Lists that are easier to read",
+              detail: "Chats, tasks, clients and goals sit on cards, clear of the background's lines.", link: .link(.open("gsam://page/clients"))),
         Entry(build: 263, symbol: "headphones", title: "Listen to any story",
               detail: "Open a story in Intelligence and press play. Your saved ones play in a row.", link: .link(.intelligence)),
         Entry(build: 262, symbol: "flame", title: "Lava, a new stone",

@@ -64,6 +64,13 @@ enum UpdateLog {
     static let all: [Build] = newest + middle + first
 
     private static let newest: [Build] = [
+        Build(builds: 264...264, date: "2027-01-02", headline: "Lists that are easier to read",
+              changes: [
+                  "Messages, tasks, projects, clients, goals and agents each sit on a card of their own. Before, the background's lines ran through the words.",
+                  "The cards let a little of your background through. With Reduce Transparency or Increase Contrast on, they are solid.",
+                  "A long task title shows three lines instead of two.",
+              ],
+              tags: [.chat, .tasks, .workspace, .accessibility], tryIt: .open("gsam://page/clients")),
         Build(builds: 263...263, date: "2027-01-02", headline: "Listen to one story, or the ones you saved",
               changes: [
                   "Every story in Intelligence has a Listen button. It reads the whole story: what happened, what to do and what it means for you.",

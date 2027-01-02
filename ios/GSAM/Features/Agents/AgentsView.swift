@@ -129,13 +129,9 @@ struct AgentsView: View {
                 ForEach(rows) { row in
                     NavigationLink(value: row) {
                         AgentRowView(row: row, showsCompany: session.companies.count > 1)
-                            .alignmentGuide(.listRowSeparatorLeading) { _ in -16 }
                     }
                     .gsHidesDisclosure()
-                    .listRowSeparator(row.id == rows.last?.id ? .hidden : .visible, edges: .bottom)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparatorTint(GS.border)
-                    .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                    .wsCardRow()
                 }
                 if !rows.isEmpty {
                     Button { makesPicture = true } label: {
