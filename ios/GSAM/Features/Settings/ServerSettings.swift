@@ -461,7 +461,8 @@ private struct VoiceSections: View {
 
 enum BackupKeep {
     static let choices: [(key: String, title: String, values: [Int], usual: Int, unit: String)] = [
-        ("dailyDays", "Every backup for", [3, 7, 14, 30], 7, "day"),
+        ("hourlyDays", "Every backup for", [2, 3, 7, 14, 30], 2, "day"),
+        ("dailyDays", "Then one a day for", [3, 7, 14, 30], 7, "day"),
         ("weeklyWeeks", "Then one a week for", [1, 2, 4], 4, "week"),
         ("monthlyMonths", "Then one a month for", [1, 3, 6], 1, "month"),
     ]
@@ -478,7 +479,10 @@ private struct BackupSections: View {
         if page.shows("backupRetention") {
             SettingsSection {
                 ForEach(BackupKeep.choices, id: \.key) { choice in
-                    let current = page.general["backupRetention"]?[choice.key]?.int ?? choice.usual
+                    let kept = page.general["backupRetention"]
+                    // A server from before `hourlyDays` keeps every backup for all of `dailyDays`.
+                    let fallback = choice.key == "hourlyDays" ? kept?["dailyDays"]?.int : nil
+                    let current = kept?[choice.key]?.int ?? fallback ?? choice.usual
                     SettingsChoice(title: choice.title, value: current, options: choice.values.map { ($0, "\($0) \(choice.unit)\($0 == 1 ? "" : "s")") }, runner: page.runner,
                                    warn: { BackupKeep.warning($0, was: current, unit: choice.unit) }) { value in
                         try await page.edit("backupRetention") { $0[choice.key] = .number(Double(value)) }

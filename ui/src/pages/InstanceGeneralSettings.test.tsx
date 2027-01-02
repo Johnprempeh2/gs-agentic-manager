@@ -276,6 +276,19 @@ describe("InstanceGeneralSettings operator-hidden sections", () => {
     expect(container.textContent).toContain("How long backups are kept");
   });
 
+  it("saves how long every backup is kept with the rest of the policy", async () => {
+    await renderPage(SELF_HOSTED_HEALTH);
+
+    const row = [...container.querySelectorAll("h3")].find((h) => h.textContent === "Every backup")?.parentElement;
+    const button = [...(row?.querySelectorAll("button") ?? [])].find((b) => b.textContent?.startsWith("3 days"));
+    flushSync(() => button?.click());
+    await vi.waitFor(() =>
+      expect(mockInstanceSettingsApi.updateGeneral.mock.calls[0]?.[0]).toEqual({
+        backupRetention: { hourlyDays: 3, dailyDays: 7, weeklyWeeks: 4, monthlyMonths: 1 },
+      }),
+    );
+  });
+
   it("renders only the sections a Settings tab asks for", async () => {
     mockHealthApi.get.mockResolvedValue(SELF_HOSTED_HEALTH);
     queryClient.setQueryData(queryKeys.health, SELF_HOSTED_HEALTH);

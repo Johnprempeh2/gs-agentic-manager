@@ -12,6 +12,8 @@ import { validateDatabaseBackup } from "./backup-validation.js";
 import { resumeDatabaseCopySession, withDatabaseCopyDeadline, writeDatabaseCopyStream } from "./backup-copy.js";
 
 export type BackupRetentionPolicy = {
+  /** Days that keep every backup; then one a day up to `dailyDays`. Absent: every backup for all of `dailyDays`. */
+  hourlyDays?: number;
   dailyDays: number;
   weeklyWeeks: number;
   monthlyMonths: number;
@@ -121,6 +123,11 @@ function isoWeekKey(date: Date): string {
   return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
 }
 
+/** Local calendar day, the same clock as the backup file names and the week key. */
+function dayKey(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
 function monthKey(date: Date): string {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
 }
@@ -131,51 +138,61 @@ function monthlyRetentionCutoff(nowMs: number, monthlyMonths: number): number {
   return Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - months, 1);
 }
 
+type BackupEntry = { fullPath: string; mtimeMs: number };
+
 /**
- * Tiered backup pruning:
- * - Daily tier: keep ALL backups from the last `dailyDays` days
+ * Tiered backup pruning; returns the backups to delete:
+ * - Hourly tier: keep ALL backups from the last `hourlyDays` days (default: `dailyDays`)
+ * - Daily tier: keep the NEWEST backup per calendar day for `dailyDays` days
  * - Weekly tier: keep the NEWEST backup per calendar week for `weeklyWeeks` weeks
  * - Monthly tier: keep the NEWEST backup per calendar month for `monthlyMonths` months
  * - Everything else is deleted
  */
-function pruneOldBackups(backupDir: string, retention: BackupRetentionPolicy, filenamePrefix: string): number {
-  if (!existsSync(backupDir)) return 0;
-
-  const now = Date.now();
+export function selectBackupsToPrune<T extends BackupEntry>(
+  backups: readonly T[],
+  retention: BackupRetentionPolicy,
+  now: number,
+): T[] {
+  const hourlyCutoff = now - Math.max(1, retention.hourlyDays ?? retention.dailyDays) * 24 * 60 * 60 * 1000;
   const dailyCutoff = now - Math.max(1, retention.dailyDays) * 24 * 60 * 60 * 1000;
   const weeklyCutoff = now - Math.max(1, retention.weeklyWeeks) * 7 * 24 * 60 * 60 * 1000;
   const monthlyCutoff = monthlyRetentionCutoff(now, retention.monthlyMonths);
 
-  type BackupEntry = { name: string; fullPath: string; mtimeMs: number };
-  const entries: BackupEntry[] = [];
+  // Sort newest first so the first entry per day/week/month bucket is the one we keep
+  const entries = [...backups].sort((a, b) => b.mtimeMs - a.mtimeMs);
 
-  for (const name of readdirSync(backupDir)) {
-    if (!name.startsWith(`${filenamePrefix}-`)) continue;
-    if (!name.endsWith(".sql") && !name.endsWith(".sql.gz")) continue;
-    const fullPath = resolve(backupDir, name);
-    const stat = statSync(fullPath);
-    entries.push({ name, fullPath, mtimeMs: stat.mtimeMs });
-  }
-
-  // Sort newest first so the first entry per week/month bucket is the one we keep
-  entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
-
+  const keepDayBuckets = new Set<string>();
   const keepWeekBuckets = new Set<string>();
   const keepMonthBuckets = new Set<string>();
-  const toDelete: string[] = [];
+  const toDelete: T[] = [];
 
   for (const entry of entries) {
-    // Daily tier — keep everything within dailyDays
-    if (entry.mtimeMs >= dailyCutoff) continue;
-
     const date = new Date(entry.mtimeMs);
+    const day = dayKey(date);
+
+    // Hourly tier — keep everything within hourlyDays
+    if (entry.mtimeMs >= hourlyCutoff) {
+      keepDayBuckets.add(day);
+      continue;
+    }
+
+    // Daily tier — keep newest per calendar day
+    if (entry.mtimeMs >= dailyCutoff) {
+      if (keepDayBuckets.has(day)) {
+        toDelete.push(entry);
+      } else {
+        keepDayBuckets.add(day);
+      }
+      continue;
+    }
+
     const week = isoWeekKey(date);
     const month = monthKey(date);
 
     // Weekly tier — keep newest per calendar week
     if (entry.mtimeMs >= weeklyCutoff) {
       if (keepWeekBuckets.has(week)) {
-        toDelete.push(entry.fullPath);
+        toDelete.push(entry);
       } else {
         keepWeekBuckets.add(week);
       }
@@ -185,7 +202,7 @@ function pruneOldBackups(backupDir: string, retention: BackupRetentionPolicy, fi
     // Monthly tier — keep newest per calendar month
     if (entry.mtimeMs >= monthlyCutoff) {
       if (keepMonthBuckets.has(month)) {
-        toDelete.push(entry.fullPath);
+        toDelete.push(entry);
       } else {
         keepMonthBuckets.add(month);
       }
@@ -193,11 +210,27 @@ function pruneOldBackups(backupDir: string, retention: BackupRetentionPolicy, fi
     }
 
     // Beyond all retention tiers — delete
-    toDelete.push(entry.fullPath);
+    toDelete.push(entry);
   }
 
-  for (const filePath of toDelete) {
-    unlinkSync(filePath);
+  return toDelete;
+}
+
+function pruneOldBackups(backupDir: string, retention: BackupRetentionPolicy, filenamePrefix: string): number {
+  if (!existsSync(backupDir)) return 0;
+
+  const entries: BackupEntry[] = [];
+
+  for (const name of readdirSync(backupDir)) {
+    if (!name.startsWith(`${filenamePrefix}-`)) continue;
+    if (!name.endsWith(".sql") && !name.endsWith(".sql.gz")) continue;
+    const fullPath = resolve(backupDir, name);
+    entries.push({ fullPath, mtimeMs: statSync(fullPath).mtimeMs });
+  }
+
+  const toDelete = selectBackupsToPrune(entries, retention, Date.now());
+  for (const entry of toDelete) {
+    unlinkSync(entry.fullPath);
   }
 
   return toDelete.length;
@@ -576,6 +609,8 @@ export async function runDatabaseBackup(opts: RunDatabaseBackupOptions): Promise
   const sqlFile = resolve(opts.backupDir, `${filenamePrefix}-${timestamp()}.sql`);
   const backupFile = `${sqlFile}.gz`;
   const writer = createBufferedTextFileWriter(sqlFile);
+  // A validated backup stays, even when the pruning after it fails.
+  let validated = false;
 
   try {
     if (backupEngine === "pg_dump" || (backupEngine === "auto" && canUsePgDump)) {
@@ -611,6 +646,7 @@ export async function runDatabaseBackup(opts: RunDatabaseBackupOptions): Promise
         await writer.abort();
         const sizeBytes = statSync(backupFile).size;
         await validateDatabaseBackup(backupFile);
+        validated = true;
         const prunedCount = pruneOldBackups(opts.backupDir, retention, filenamePrefix);
         return { backupFile, sizeBytes, prunedCount };
       }
@@ -1133,6 +1169,7 @@ export async function runDatabaseBackup(opts: RunDatabaseBackupOptions): Promise
 
     const sizeBytes = statSync(backupFile).size;
     await validateDatabaseBackup(backupFile);
+    validated = true;
     const prunedCount = pruneOldBackups(opts.backupDir, retention, filenamePrefix);
 
     return {
@@ -1142,7 +1179,7 @@ export async function runDatabaseBackup(opts: RunDatabaseBackupOptions): Promise
     };
   } catch (error) {
     await writer.abort();
-    if (existsSync(backupFile)) {
+    if (!validated && existsSync(backupFile)) {
       try { unlinkSync(backupFile); } catch { /* ignore */ }
     }
     if (existsSync(sqlFile)) {

@@ -1532,6 +1532,11 @@ pnpm gsam db:backup
 pnpm db:backup
 ```
 
+The running server keeps every backup for 2 days, then the newest of each day up
+to 7 days, then one a week for 4 weeks and one a month for 1 month. Change this
+on the instance settings page ("How long backups are kept"). Client installs and
+the CLI keep every backup for the whole daily window.
+
 Environment overrides:
 
 - `GSAM_DB_BACKUP_ENABLED=true|false`
