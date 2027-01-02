@@ -116,11 +116,9 @@ enum GemArt {
     /// `turned` is how far the stone has turned, in radians.
     static func stone(_ look: GemLook, a: SIMD3<Float>, b: SIMD3<Float>, planes source: [UInt8], full: Int, half: Bool, turned: Float = 0) -> CGImage? {
         let step = half ? 2 : 1, side = full / step, plane = full * full
-        var (a, b) = (a, b)
         let white = SIMD3<Float>(repeating: 1), obsidian = look.style == .obsidian
         let bright = luminance(a) >= luminance(b) ? a : b
-        if obsidian { a = SIMD3(repeating: 0.27); b = SIMD3(repeating: 0.11) }
-        let shine = obsidian ? bright : white
+        let shine = obsidian ? simd_min(bright * 0.3 + SIMD3(repeating: 0.7), white) : white
 
         // Everything that depends on one value only is worked out once.
         let metal = look.style == .metal, glass = look.style == .glass, solid = look.style.isSolid
@@ -137,9 +135,11 @@ enum GemArt {
                 let sweet = simd_min(saturate(simd_mix(colour, bright, SIMD3(repeating: 0.35)), 1.15) + SIMD3(repeating: 0.04), white)
                 return (saturate(sweet * 0.52, 1.35), sweet, simd_min(sweet * 0.6 + SIMD3(repeating: 0.45), white))
             }
+            // Black, whatever its colours: the brighter one glows in its edges.
+            if obsidian { return (saturate(bright * 0.6, 1.25), saturate(bright, 1.15), simd_min(bright * 0.5 + SIMD3(repeating: 0.5), white)) }
             if look.style == .marble { return (.zero, saturate(colour * 0.85, 1.25), white) }
             if [.opal, .agate, .galaxy].contains(look.style) { return (.zero, colour, white) }
-            return (saturate(colour * 0.26, 1.35), saturate(colour, 1.12), simd_min(colour * 0.35 + (obsidian ? bright * 0.4 : SIMD3(repeating: 0.68)), white))
+            return (saturate(colour * 0.26, 1.35), saturate(colour, 1.12), simd_min(colour * 0.35 + SIMD3(repeating: 0.68), white))
         }
         let slide: Float = 0.19 * sin(turned), narrow = cos(turned)
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
@@ -175,7 +175,8 @@ enum GemArt {
                         case .marble: colour = marble(mix.lit, face: turn, on, v)
                         case .agate: colour = agate(mix.lit, face: turn, on, v)
                         case .galaxy: colour = galaxy(mix.lit, light: Float(light) / 255, lean: turn - middle, on, v)
-                        case .opal: colour = opal(mix.lit, light: Float(light) / 255, lean: turn, across: across)
+                        case .opal: colour = opal(mix.lit, mirror: Float(light) / 255, face: turn, across: across, turned: turned, on, v)
+                        case .obsidian: colour = Self.obsidian(mix, mirror: Float(light) / 255, face: turn, across: across)
                         default:
                             colour = mix.deep + (mix.lit - mix.deep) * low[light]
                             colour += (mix.glow - colour) * high[light]
@@ -253,15 +254,26 @@ enum GemArt {
         return shaded(stone + (vein - stone) * line, face)
     }
 
-    /// Milky, with every colour in it: which one depends on how each face leans.
-    private static func opal(_ own: SIMD3<Float>, light: Float, lean: Float, across: Float) -> SIMD3<Float> {
-        let hue: Float = lean * 2.2 + light * 1.3 + across * 0.9
-        let white = SIMD3<Float>(repeating: 1)
+    /// Milky, with every colour in it: which one depends on how the stone turns away from the light,
+    /// and they all move on as it is turned.
+    private static func opal(_ own: SIMD3<Float>, mirror: Float, face: Float, across: Float, turned: Float, _ u: Float, _ v: Float) -> SIMD3<Float> {
+        let white = SIMD3<Float>(repeating: 1), light: Float = ease(0.05, 0.8, face)
+        let wave: Float = 0.06 * sin(u * 8 + 2 * sin(v * 6)), start: Float = 0.1 + turned * 0.9
+        let hue: Float = start + face * 1.1 + mirror * 0.5 + across * 0.7 + wave
         let rainbow = SIMD3<Float>(0.5 + 0.5 * cos(2 * .pi * hue), 0.5 + 0.5 * cos(2 * .pi * (hue + 0.33)), 0.5 + 0.5 * cos(2 * .pi * (hue + 0.67)))
-        let colour = own * 0.38 + (rainbow * 0.4 + 0.6) * 0.62
-        let deep = saturate(colour * 0.55, 1.3)
-        let milky = deep + (simd_min(colour * 0.55 + 0.45, white) - deep) * ease(0, 0.55, light)
-        return milky + (simd_min(rainbow * 0.35 + 0.72, white) - milky) * ease(0.5, 1, light) * 0.72
+        let colour = saturate(own, 1.15) * 0.42 + (rainbow * 0.42 + 0.58) * 0.58
+        let shade = saturate(colour * 0.66, 1.45)
+        var stone = shade + (simd_min(colour * 0.8 + 0.2, white) - shade) * light
+        stone += (simd_min(rainbow * 0.35 + 0.65, white) - stone) * 0.45 * ease(0.5, 1, across) * (1 - 0.4 * light)
+        return stone + (rainbow * 0.2 + 0.8 - stone) * 0.6 * ease(0.6, 1, mirror)
+    }
+
+    /// Black volcanic glass: the gem's colour glows in its edges and a little at the far side.
+    private static func obsidian(_ tint: (deep: SIMD3<Float>, lit: SIMD3<Float>, glow: SIMD3<Float>), mirror: Float, face: Float, across: Float) -> SIMD3<Float> {
+        var stone = SIMD3<Float>(0.05, 0.053, 0.055) + SIMD3<Float>(0.1, 0.103, 0.1) * ease(0.1, 0.9, face)
+        stone += (tint.deep - stone) * 0.6 * ease(0.55, 1.05, across) * (1 - 0.6 * ease(0.1, 0.8, face))
+        stone += (tint.lit - stone) * 0.9 * ease(0.52, 0.95, mirror)
+        return stone + (tint.glow - stone) * 0.4 * ease(0.86, 1, mirror)
     }
 
     /// Cut through a geode: rings in light and dark of the gem's colours, pale in the middle, where the face is.

@@ -129,13 +129,13 @@ struct GemLookTests {
             #expect(GemArt.image(GemLook(palette: "gs-lime", style: .metal, shape: shape), side: 96)?.size.width == 96, "\(shape)") // it has maps of its own
         }
         for style in GemLook.Style.allCases { #expect(GemArt.image(GemLook(palette: "deep-tide", style: style), side: 96) != nil, "\(style)") }
-        // Each style is its own stone; marble and opal are pale ones, and so is agate in the middle. A galaxy is dark.
+        // Each style is its own stone; marble and opal are pale ones, and so is agate in the middle. A galaxy and obsidian are dark.
         let middles = GemLook.Style.allCases.filter { ![.playful, .badge].contains($0) }.compactMap { style in
             GemArt.image(GemLook(palette: "gs-emerald", style: style, front: .plain), side: 512)?.cgImage.map { (style, Self.middle($0)) }
         }
         #expect(middles.count == 9 && Set(middles.map(\.1)).count == 9, "\(middles)")
         for (style, colour) in middles where [.marble, .opal, .agate].contains(style) { #expect(colour.prefix(3).allSatisfy { $0 > 110 }, "\(style) \(colour)") }
-        for (style, colour) in middles where style == .galaxy { #expect(colour.prefix(3).allSatisfy { $0 < 110 }, "\(colour)") }
+        for (style, colour) in middles where style.glows { #expect(colour.prefix(3).allSatisfy { $0 < 110 }, "\(colour)") }
         for face in GemLook.Face.allCases {
             #expect(GemArt.image(GemLook(palette: "gs-tide", front: .face(face)), side: 96) != nil, "\(face)")
             #expect(GemLook.Front(mark: face.rawValue) == .face(face))
