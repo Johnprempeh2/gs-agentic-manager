@@ -4,6 +4,7 @@ import { agents, approvals, companies, costEvents, heartbeatRuns, issues } from 
 import { notFound } from "../errors.js";
 import { budgetService } from "./budgets.js";
 import { executionIssueCondition } from "./issue-visibility.js";
+import { projectVisibleTo } from "./project-access.js";
 
 const DASHBOARD_RUN_ACTIVITY_DAYS = 14;
 
@@ -26,7 +27,9 @@ function getRecentUtcDateKeys(now: Date, days: number): string[] {
 export function dashboardService(db: Db) {
   const budgets = budgetService(db);
   return {
-    summary: async (companyId: string) => {
+    summary: async (companyId: string, opts: { projectViewerUserId?: string | null } = {}) => {
+      // Task totals leave out restricted projects this person is not on (2 Jan 2027).
+      const projectVisible = projectVisibleTo(issues.projectId, opts.projectViewerUserId);
       const company = await db
         .select()
         .from(companies)
@@ -44,7 +47,7 @@ export function dashboardService(db: Db) {
       const taskRows = await db
         .select({ status: issues.status, count: sql<number>`count(*)` })
         .from(issues)
-        .where(and(eq(issues.companyId, companyId), executionIssueCondition()))
+        .where(and(eq(issues.companyId, companyId), executionIssueCondition(), projectVisible))
         .groupBy(issues.status);
 
       const overdueTasks = await db
@@ -53,6 +56,7 @@ export function dashboardService(db: Db) {
         .where(and(
           eq(issues.companyId, companyId),
           executionIssueCondition(),
+          projectVisible,
           isNotNull(issues.dueDate),
           lt(issues.dueDate, formatUtcDateKey(new Date())),
           notInArray(issues.status, ["done", "cancelled"]),

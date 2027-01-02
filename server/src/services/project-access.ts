@@ -134,6 +134,32 @@ export async function filterActivityForProjectViewer<T extends { entityType: str
   });
 }
 
+/**
+ * Goals this person should not see: goals linked to at least one project, all
+ * of which are restricted projects they are not on. A goal with no project,
+ * or with any project they can see, stays visible (goals are company strategy).
+ */
+export async function hiddenGoalIdsFor(
+  db: Pick<Db, "execute">,
+  companyId: string,
+  viewerUserId: string | null,
+): Promise<Set<string>> {
+  if (viewerUserId === null) return new Set();
+  const visible = projectVisibleTo(sql`links.project_id`, viewerUserId)!;
+  const rows = await db.execute<{ goal_id: string }>(sql`
+    WITH links AS (
+      SELECT pg.goal_id, pg.project_id FROM project_goals pg
+      JOIN projects p ON p.id = pg.project_id WHERE p.company_id = ${companyId}
+      UNION
+      SELECT p.goal_id, p.id FROM projects p WHERE p.company_id = ${companyId} AND p.goal_id IS NOT NULL
+    )
+    SELECT links.goal_id AS goal_id FROM links
+    GROUP BY links.goal_id
+    HAVING bool_and(NOT ${visible})
+  `);
+  return new Set([...rows].map((row) => row.goal_id));
+}
+
 export function projectAccessService(db: Db) {
   async function get(companyId: string, projectId: string, canManage: boolean): Promise<ProjectAccess> {
     const [project] = await db

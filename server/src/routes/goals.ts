@@ -6,11 +6,13 @@ import {
   createGoalSchema,
   createKpiDraftsFromPackSchema,
   isBoardGoalKind,
+  isUuidLike,
   updateGoalSchema,
   type KpiReadingSource,
 } from "@greatstone/shared";
 import { trackGoalCreated } from "@greatstone/shared/telemetry";
-import { forbidden, unprocessable } from "../errors.js";
+import { forbidden, notFound, unprocessable } from "../errors.js";
+import { hiddenGoalIdsFor } from "../services/project-access.js";
 import { validate } from "../middleware/validate.js";
 import { accessService, goalService, logActivity } from "../services/index.js";
 import { authorizationDeniedDetails } from "../services/authorization.js";
@@ -18,7 +20,7 @@ import { isAcceptingDraftKpi } from "../services/goals.js";
 import { assertEntitled, isEntitled, requireEntitlement } from "../services/entitlements.js";
 import { strategyBoardService } from "../services/strategy-board.js";
 import { logger } from "../middleware/logger.js";
-import { assertCompanyAccess, getAccessibleResource, getActorInfo, hasCompanyBoardRole } from "./authz.js";
+import { assertCompanyAccess, getAccessibleResource, getActorInfo, hasCompanyBoardRole, projectViewerUserId } from "./authz.js";
 import { assertStandardTrustForControlPlaneWrite } from "./agent-request-trust.js";
 import { getTelemetryClient } from "../telemetry.js";
 
@@ -83,7 +85,25 @@ export function goalRoutes(db: Db) {
     assertCompanyAccess(req, companyId);
     await assertGoalAction(req, companyId, "goal:read");
     const result = await svc.listWithProgress(companyId);
-    res.json(result);
+    // Goals that only belong to restricted projects this person is not on (2 Jan 2027).
+    const viewer = req.canSeeProject ? projectViewerUserId(req, companyId) : null;
+    const hidden = await hiddenGoalIdsFor(db, companyId, viewer);
+    res.json(hidden.size ? result.filter((goal) => !hidden.has(goal.id)) : result);
+  });
+
+  router.param("id", async (req, _res, next, id) => {
+    try {
+      if (req.canSeeProject && isUuidLike(id)) {
+        const goal = await svc.getById(id);
+        const viewer = goal ? projectViewerUserId(req, goal.companyId) : null;
+        if (goal && viewer !== null && (await hiddenGoalIdsFor(db, goal.companyId, viewer)).has(goal.id)) {
+          throw notFound("Goal not found");
+        }
+      }
+      next();
+    } catch (err) {
+      next(err);
+    }
   });
 
   router.get("/goals/:id", async (req, res) => {

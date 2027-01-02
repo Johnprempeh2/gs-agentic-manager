@@ -2,12 +2,13 @@ import { randomUUID } from "node:crypto";
 import express from "express";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { agents, companies, companyMemberships, createDb, issues, projects } from "@greatstone/db";
+import { agents, companies, companyMemberships, createDb, goals, issues, projectGoals, projects } from "@greatstone/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { authorizationService, type AuthorizationActor } from "../services/authorization.js";
 import { issueService } from "../services/issues.js";
 import { memberTeamService } from "../services/member-teams.js";
-import { filterActivityForProjectViewer, projectAccessService } from "../services/project-access.js";
+import { filterActivityForProjectViewer, hiddenGoalIdsFor, projectAccessService } from "../services/project-access.js";
+import { dashboardService } from "../services/dashboard.js";
 import { projectAccessRequestHelper } from "../middleware/project-access.js";
 import { getAccessibleResource, projectViewerUserId } from "../routes/authz.js";
 import { errorHandler } from "../middleware/index.js";
@@ -148,6 +149,31 @@ describe("restricted projects", () => {
     expect(await filterActivityForProjectViewer(db, f.companyId, f.ben, rows)).toEqual([rows[2], rows[3]]);
     expect(await filterActivityForProjectViewer(db, f.companyId, f.cara, rows)).toEqual(rows);
     expect(await filterActivityForProjectViewer(db, f.companyId, null, rows)).toEqual(rows);
+  });
+
+  it("hides goals that only belong to restricted projects, and leaves out their tasks from dashboard totals", async () => {
+    const f = await fixture();
+    const secretGoal = randomUUID();
+    const sharedGoal = randomUUID();
+    const companyGoal = randomUUID();
+    await db.insert(goals).values([
+      { id: secretGoal, companyId: f.companyId, title: "Close the acquisition" },
+      { id: sharedGoal, companyId: f.companyId, title: "Grow revenue" },
+      { id: companyGoal, companyId: f.companyId, title: "Be great" },
+    ]);
+    await db.insert(projectGoals).values([
+      { companyId: f.companyId, projectId: f.secretProjectId, goalId: secretGoal },
+      { companyId: f.companyId, projectId: f.secretProjectId, goalId: sharedGoal },
+      { companyId: f.companyId, projectId: f.openProjectId, goalId: sharedGoal },
+    ]);
+    await projectAccessService(db).set(f.companyId, f.secretProjectId, { mode: "restricted", userIds: [f.cara], teamIds: [] }, f.owner);
+    expect([...await hiddenGoalIdsFor(db, f.companyId, f.ben)]).toEqual([secretGoal]);
+    expect((await hiddenGoalIdsFor(db, f.companyId, f.cara)).size).toBe(0);
+    expect((await hiddenGoalIdsFor(db, f.companyId, null)).size).toBe(0);
+
+    const open = (summary: { tasks: Record<string, number> }) => summary.tasks.open;
+    expect(open(await dashboardService(db).summary(f.companyId, { projectViewerUserId: f.ben }))).toBe(1);
+    expect(open(await dashboardService(db).summary(f.companyId, { projectViewerUserId: null }))).toBe(2);
   });
 
   it("refuses unknown people and teams on the list", async () => {
