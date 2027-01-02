@@ -856,6 +856,64 @@ describe("IssueThreadInteractionCard", () => {
     expect(document.querySelector("[data-testid='issue-document-sheet']")).toBeNull();
   });
 
+  describe("proof document", () => {
+    const proofRevisionId = "33333333-3333-4333-8333-333333333333";
+    const withProof = (interaction: typeof genericPendingRequestConfirmationInteraction) => ({
+      ...interaction,
+      payload: {
+        ...interaction.payload,
+        proofDocument: { key: "exact-change", revisionId: proofRevisionId },
+      },
+    });
+
+    async function openProof(host: HTMLElement) {
+      const open = host.querySelector<HTMLButtonElement>("[data-testid='proof-document-open']");
+      expect(open?.textContent).toBe("Open the exact change");
+      await act(async () => {
+        open!.click();
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      return document.querySelector("[data-testid='issue-document-sheet']");
+    }
+
+    it("opens the exact revision with one tap while the card waits for an answer", async () => {
+      issuesApiMocks.listDocumentRevisions.mockResolvedValue([
+        { id: "44444444-4444-4444-8444-444444444444", body: "Later edit." },
+        { id: proofRevisionId, body: "The approved change." },
+      ]);
+      const interaction = withProof(genericPendingRequestConfirmationInteraction);
+      const sheet = await openProof(renderCard({ interaction, onAcceptInteraction: vi.fn() }));
+
+      expect(issuesApiMocks.listDocumentRevisions).toHaveBeenCalledWith(interaction.issueId, "exact-change");
+      expect(sheet?.textContent).toContain("The approved change.");
+      expect(sheet?.textContent).not.toContain("Later edit.");
+    });
+
+    it("never shows the latest text when the named revision cannot be found", async () => {
+      issuesApiMocks.listDocumentRevisions.mockResolvedValue([]);
+      issuesApiMocks.getDocument.mockResolvedValue({ body: "Later edit." });
+      const sheet = await openProof(renderCard({
+        interaction: withProof(genericPendingRequestConfirmationInteraction),
+      }));
+
+      expect(sheet?.textContent).toContain("Could not load the document");
+      expect(sheet?.textContent).not.toContain("Later edit.");
+    });
+
+    it.each(["accepted", "rejected", "expired"] as const)("keeps the exact change open-able once %s", (status) => {
+      const host = renderCard({
+        interaction: {
+          ...withProof(genericPendingRequestConfirmationInteraction),
+          status,
+          result: { version: 1, outcome: status === "expired" ? "superseded_by_comment" : status },
+        },
+      });
+      expect(host.querySelector("[data-testid='proof-document-open']")).not.toBeNull();
+    });
+  });
+
   it("renders a jump link for confirmations expired by comment", () => {
     const host = renderCard({
       interaction: commentExpiredRequestConfirmationInteraction,
