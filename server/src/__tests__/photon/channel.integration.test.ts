@@ -18,6 +18,7 @@ import {
   TypedEventStream,
   type LiveEvent,
   type GrpcAdvancedIMessage,
+  IMessageError,
 } from "@photon-ai/advanced-imessage";
 import { and, eq, sql } from "drizzle-orm";
 import {
@@ -61,6 +62,7 @@ import { PhotonChatAdapter } from "../../services/photon/adapter.js";
 import { buildPaperclipWakePayload } from "../../services/heartbeat.js";
 import { renderPaperclipWakePrompt } from "@greatstone/adapter-utils/server-utils";
 import { PhotonCloudClient, PhotonError } from "../../services/photon/cloud.js";
+import { logger } from "../../middleware/logger.js";
 import { photonFixture, photonEvent, photonChat, stream } from "./fixture.js";
 
 function idleStream<T>(): TypedEventStream<T> {
@@ -598,6 +600,112 @@ describe.sequential("iMessage Photon channel control plane", () => {
     const inbound = comments.find((comment) => comment.body === "Still there?");
     expect(inbound?.chatDelivery ?? null).toBeNull();
   }, 30_000);
+  it("logs the real Photon error and tells the lead once when two messages in a row fail (GRE-10746)", async () => {
+    const t = await setup();
+    const conversation = await t.start();
+    await t.qualify();
+    const leadId = randomUUID();
+    await db.insert(agents).values({
+      id: leadId,
+      companyId: t.companyId,
+      name: "Lead Agent",
+      role: "ceo",
+      status: "idle",
+      adapterType: "paperclip_runner",
+      adapterConfig: {},
+      runtimeConfig: {},
+      permissions: {},
+    });
+    const warn = vi.spyOn(logger, "warn");
+    const lookup = t.f.client.chats.get.getMockImplementation()!;
+    const breakLine = () =>
+      t.f.client.chats.get.mockImplementation(async () => {
+        throw new IMessageError("no upstream for any;-;+15555550101", {
+          code: "serviceUnavailable",
+          grpcCode: 14,
+          retryable: true,
+        });
+      });
+    let sequence = 3;
+    const send = async (body: string, broken = true) => {
+      // Inbound messages need the same lookup, so it breaks only after this one.
+      t.f.client.chats.get.mockImplementation(lookup);
+      await t.deliver(photonEvent(sequence, undefined, `Question ${sequence++}`));
+      if (broken) breakLine();
+      const comment = await t.reply(body);
+      const state = async () =>
+        (
+          await db
+            .select({ state: chatPublications.state })
+            .from(chatPublications)
+            .where(eq(chatPublications.commentId, comment.id))
+        )[0]!.state;
+      for (let attempt = 1; attempt < 5 && (await state()) === "retry"; attempt++) {
+        await db
+          .update(chatPublications)
+          .set({ nextAttemptAt: new Date(Date.now() - 1_000) })
+          .where(eq(chatPublications.commentId, comment.id));
+        await t.service.processPendingPublications();
+      }
+      return state();
+    };
+    const alerts = () =>
+      db
+        .select()
+        .from(issues)
+        .where(
+          and(
+            eq(issues.companyId, t.companyId),
+            eq(issues.originKind, "chat_delivery_failure"),
+          ),
+        );
+
+    expect(await send("First private reply")).toBe("failed");
+    expect(await alerts()).toHaveLength(0);
+    expect(await send("Second private reply")).toBe("failed");
+    const [alert] = await alerts();
+    expect(alert).toMatchObject({
+      assigneeAgentId: leadId,
+      originId: conversation.id,
+      status: "todo",
+    });
+    expect(alert.description).toContain("serviceUnavailable");
+    expect(alert.description).not.toMatch(/5555550101|private reply/);
+    expect(t.wakeup).toHaveBeenCalledWith(
+      leadId,
+      expect.objectContaining({ payload: expect.objectContaining({ issueId: alert.id }) }),
+    );
+
+    // Later failures in the same run of failures add nothing, even after the task is closed.
+    expect(await send("Third private reply")).toBe("failed");
+    await db.update(issues).set({ status: "done" }).where(eq(issues.id, alert.id));
+    expect(await send("Fourth private reply")).toBe("failed");
+    expect(await alerts()).toHaveLength(1);
+
+    // The alert never reaches the person's phone.
+    expect(t.f.client.messages.sendText.mock.calls.filter((call) => /in a row/.test(call[1]))).toEqual([]);
+
+    const logged = warn.mock.calls.filter((call) => call[1] === "chat publication failed");
+    expect(logged.length).toBeGreaterThanOrEqual(20);
+    expect(logged[0]![0]).toMatchObject({
+      error: "Photon connection interrupted; retrying",
+      providerError: {
+        name: "IMessageError",
+        code: "serviceUnavailable",
+        grpcStatus: "UNAVAILABLE",
+        text: "no upstream for [chat]",
+      },
+    });
+    expect(JSON.stringify(logged)).not.toMatch(/5555550101|private reply|private-line-token/);
+
+    // A delivered message ends the run of failures; the next pair tells the lead again.
+    expect(await send("It works again", false)).toBe("published");
+    expect(await send("Fifth private reply")).toBe("failed");
+    expect(await alerts()).toHaveLength(1);
+    expect(await send("Sixth private reply")).toBe("failed");
+    expect(await alerts()).toHaveLength(2);
+  }, 60_000);
+
   it("preserves DM identity across restart, ignores echoes, and reserves a paused number", async () => {
     const t = await setup();
     const first = await t.start();

@@ -379,6 +379,76 @@ describe("Photon publication receipts", () => {
   });
 });
 
+describe("Photon failure evidence (GRE-10746)", () => {
+  it("keeps the real name, code, gRPC status and text of an unmapped read failure", async () => {
+    const f = photonFixture();
+    f.client.chats.get.mockRejectedValue(
+      new IMessageError("upstream line offline for any;-;+15555550101", {
+        code: "serviceUnavailable",
+        grpcCode: 14,
+        retryable: true,
+        source: "upstream",
+        requestId: "req-123",
+      }),
+    );
+    const failure = await f.adapter
+      .publish(f.threadId, "evidence", "private message words", { assertCurrent: guard })
+      .catch((error) => error);
+    // The retry class and the text people see do not change.
+    expect(failure).toMatchObject({
+      code: "network",
+      message: "Photon connection interrupted; retrying",
+    });
+    expect(failure.detail).toEqual({
+      name: "IMessageError",
+      code: "serviceUnavailable",
+      grpcStatus: "UNAVAILABLE",
+      source: "upstream",
+      requestId: "req-123",
+      text: "upstream line offline for [chat]",
+    });
+    expect(f.client.messages.sendText).not.toHaveBeenCalled();
+  });
+
+  it("leaves tokens, addresses and message text out of the detail", () => {
+    const token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwcm9qZWN0In0.c2lnbmF0dXJl";
+    const upstream = (code: string) =>
+      new IMessageError(
+        `Bearer ${token} refused ${token} for +44 7700 900123, 15555550101 and john@example.com`,
+        {
+          code: code as never,
+          grpcCode: 13,
+          retryable: false,
+          requestId: "+447700900123",
+          context: { address: "+447700900123" },
+        },
+      );
+    const read = JSON.stringify(photonFailure(upstream("internalError")).detail);
+    for (const secret of [token, "eyJ", "7700", "900123", "5555550101", "john@example.com"])
+      expect(read).not.toContain(secret);
+    expect(read).toContain("INTERNAL");
+    // A send can echo the message back, so a write keeps no upstream text.
+    const write = photonFailure(upstream("internalError"), true).detail;
+    expect(write).toEqual({ name: "IMessageError", code: "internalError", grpcStatus: "INTERNAL" });
+  });
+
+  it("names the network fault behind a failed Cloud request", async () => {
+    const cloud = new PhotonCloudClient(
+      vi.fn().mockRejectedValue(
+        Object.assign(new TypeError("fetch failed"), {
+          cause: Object.assign(new Error("getaddrinfo"), { code: "ENOTFOUND" }),
+        }),
+      ) as unknown as typeof fetch,
+    );
+    const failure = await cloud.allocation("project", "secret").catch((error) => error);
+    expect(failure).toMatchObject({
+      code: "network",
+      detail: { name: "TypeError", causeName: "Error", causeCode: "ENOTFOUND" },
+    });
+    expect(JSON.stringify(failure.detail)).not.toContain("secret");
+  });
+});
+
 describe("Photon durable event recovery", () => {
   it("records preceding events, deduplicates, and does not checkpoint an unadmitted event", async () => {
     const f = photonFixture();

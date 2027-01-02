@@ -4,10 +4,24 @@ import {
   photonProjectIdSchema,
   type PhotonProjectInspection,
 } from "@greatstone/shared";
+import { status as grpcStatus } from "@grpc/grpc-js";
 import { IMessageError } from "@photon-ai/advanced-imessage";
+import { redactSensitiveText } from "../../redaction.js";
 
 const CLOUD_ORIGIN = "https://spectrum.photon.codes";
 const MAX_RESPONSE_BYTES = 256 * 1024;
+const MAX_DETAIL_TEXT = 200;
+/** What the provider really said, safe to log: no tokens, addresses or message text. */
+export interface PhotonErrorDetail {
+  name?: string;
+  code?: string;
+  grpcStatus?: string;
+  source?: string;
+  requestId?: string;
+  causeName?: string;
+  causeCode?: string;
+  text?: string;
+}
 export class PhotonError extends Error {
   constructor(
     readonly code:
@@ -22,15 +36,66 @@ export class PhotonError extends Error {
       | "rejected",
     message: string,
     readonly retryAfterMs?: number,
+    // Not `details` or `cause`: the publication classifier reads those.
+    readonly detail?: PhotonErrorDetail,
   ) {
     super(message);
     this.name = "PhotonError";
   }
 }
 
+/** An identifier the SDK or Node made; anything that could be an address is dropped. */
+function detailLabel(value: unknown): string | undefined {
+  return typeof value === "string" &&
+    /^[\w.:-]{1,64}$/.test(value) &&
+    !/\d{9,}/.test(value)
+    ? value
+    : undefined;
+}
+function detailText(value: string): string | undefined {
+  const text = redactSensitiveText(value)
+    .replace(/\b\w+;[+-];\S+/g, "[chat]")
+    .replace(/[^\s<>"']+@[^\s<>"']+/g, "[email]")
+    .replace(/[\w+/=.~-]{24,}/g, "[redacted]")
+    .replace(/\+?\d[\d\s().-]{5,}\d/g, "[number]")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text.slice(0, MAX_DETAIL_TEXT) || undefined;
+}
+/** A failed write can echo the message back, so only a read keeps the provider's text. */
+function photonErrorDetail(error: unknown, writing: boolean): PhotonErrorDetail {
+  if (!(error instanceof Error)) return {};
+  const cause = error.cause instanceof Error ? error.cause : undefined;
+  const sdk = error instanceof IMessageError ? error : undefined;
+  const detail: PhotonErrorDetail = {
+    name: detailLabel(error.name),
+    code: detailLabel((error as { code?: unknown }).code),
+    grpcStatus: sdk && detailLabel(grpcStatus[sdk.grpcCode]),
+    source: detailLabel(sdk?.source),
+    requestId: detailLabel(sdk?.requestId),
+    causeName: detailLabel(cause?.name),
+    causeCode: detailLabel((cause as { code?: unknown } | undefined)?.code),
+    text: writing ? undefined : detailText(error.message),
+  };
+  return Object.fromEntries(
+    Object.entries(detail).filter(([, value]) => value !== undefined),
+  );
+}
+/** The provider's own error behind a failure, also when a caller wrapped it. */
+export function photonFailureDetail(error: unknown): PhotonErrorDetail | undefined {
+  let current = error;
+  for (let depth = 0; depth < 5 && current instanceof Error; depth += 1) {
+    if (current instanceof PhotonError) return current.detail;
+    const wrapped = current as { original?: unknown; originalError?: unknown };
+    current = current.cause ?? wrapped.original ?? wrapped.originalError;
+  }
+  return undefined;
+}
+
 /** Only documented semantic rejections prove a write did not happen. */
 export function photonFailure(error: unknown, writing = false): PhotonError {
   if (error instanceof PhotonError) return error;
+  const detail = photonErrorDetail(error, writing);
   if (error instanceof IMessageError) {
     if (
       [
@@ -43,6 +108,8 @@ export function photonFailure(error: unknown, writing = false): PhotonError {
       return new PhotonError(
         "credentials",
         "Photon rejected the selected line credentials; reconnect the channel",
+        undefined,
+        detail,
       );
     if (
       [
@@ -59,11 +126,14 @@ export function photonFailure(error: unknown, writing = false): PhotonError {
         "quota",
         "Photon has temporarily limited this line",
         error.retryAfter,
+        detail,
       );
     if (error.code === "attachmentNotReady")
       return new PhotonError(
         "attachment_not_ready",
         "Photon attachment is still being prepared",
+        undefined,
+        detail,
       );
     if (
       [
@@ -78,14 +148,23 @@ export function photonFailure(error: unknown, writing = false): PhotonError {
       return new PhotonError(
         "rejected",
         `Photon rejected the operation (${error.code})`,
+        undefined,
+        detail,
       );
   }
   return writing
     ? new PhotonError(
         "delivery_unknown",
         "Photon delivery is unknown; reconcile its receipt before retrying",
+        undefined,
+        detail,
       )
-    : new PhotonError("network", "Photon connection interrupted; retrying");
+    : new PhotonError(
+        "network",
+        "Photon connection interrupted; retrying",
+        undefined,
+        detail,
+      );
 }
 /** Shared credentials own one project, not any number in the provider pool. */
 export function photonSharedIdentity(projectId: string): string {
@@ -132,10 +211,12 @@ export class PhotonCloudClient {
           },
         },
       );
-    } catch {
+    } catch (error) {
       throw new PhotonError(
         "network",
         "Photon Cloud could not be reached; retry the connection",
+        undefined,
+        photonErrorDetail(error, false),
       );
     }
     if (response.status === 401 || response.status === 403)
