@@ -159,6 +159,13 @@ enum RichText {
         )) ?? AttributedString(text)
     }
 
+    /// The same with nothing to tap, for a question or a choice that is itself a button.
+    static func words(_ text: String) -> AttributedString {
+        var words = inline(text)
+        words.link = nil
+        return words
+    }
+
     /// Bare "https://…" (or "gsam://…") becomes a Markdown autolink; links already written
     /// as [text](url) or <url>, and code spans, stay as they are.
     static func autolink(_ text: String) -> String {

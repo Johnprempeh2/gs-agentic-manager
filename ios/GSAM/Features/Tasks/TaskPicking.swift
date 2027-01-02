@@ -16,7 +16,7 @@ struct TaskPickRow: View {
                     .accessibilityHidden(true)
                 label
             }
-            .contentShape(Rectangle())
+            .wsCard()
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isPicked ? .isSelected : [])
@@ -58,6 +58,10 @@ struct TaskPickBar: View {
                     ForEach(TaskItem.statusOrder, id: \.self) { status in
                         Button(TaskItem.statusLabel(status), systemImage: TaskItem.statusSymbol(status)) { change(.status(status)) }
                     }
+                    if rows.allSatisfy(\.task.isPaused) { Button("Bring back", systemImage: "play.circle") { change(.bringBack) } }
+                    Menu("Pause", systemImage: "pause.circle") {
+                        ForEach(PutOff.allCases) { choice in Button(choice.title) { change(.pause(until: choice.day())) } }
+                    }
                 }
                 menu("Assign", symbol: "person.crop.circle") {
                     Button("Me") { change(.assignee(agent: nil, userId: model.session.account.userId)) }
@@ -69,6 +73,11 @@ struct TaskPickBar: View {
                     }
                     Button("Nobody") { change(.assignee(agent: nil, userId: nil)) }
                 }
+                NewDateMenu(about: rows.count == 1 ? rows[0].task.title : "\(rows.count) tasks", now: model.session.client.now(), soon: true, clear: { change(.due(nil)) }, move: { change(.due($0)) }) {
+                    face("Due", symbol: "calendar")
+                }
+                .accessibilityLabel("Due date")
+                .accessibilityInputLabels(["Due", "Due date"])
                 menu("Priority", symbol: "exclamationmark.2") {
                     ForEach(TaskItem.priorityOrder, id: \.self) { priority in
                         Button(priority.capitalized, systemImage: TaskItem.prioritySymbol(priority)) { change(.priority(priority)) }
@@ -89,18 +98,21 @@ struct TaskPickBar: View {
     }
 
     private func menu(_ title: String, symbol: String, @ViewBuilder items: () -> some View) -> some View {
-        Menu(content: items) {
-            Group {
-                // Three words do not fit side by side in the largest text.
-                if typeSize.isAccessibilitySize { Image(systemName: symbol) } else { Label(title, systemImage: symbol).labelStyle(CompactLabelStyle()) }
-            }
-            .font(GS.font(.footnote, .semibold))
-            .foregroundStyle(GS.foreground)
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, minHeight: GS.Size.control)
-            .background(Capsule().fill(GS.muted))
+        Menu(content: items) { face(title, symbol: symbol) }
+            .accessibilityLabel(title)
+    }
+
+    private func face(_ title: String, symbol: String) -> some View {
+        Group {
+            // Four words do not fit side by side in the largest text.
+            if typeSize.isAccessibilitySize { Image(systemName: symbol) } else { Label(title, systemImage: symbol).labelStyle(CompactLabelStyle()) }
         }
-        .accessibilityLabel(title)
+        .font(GS.font(.footnote, .semibold))
+        .foregroundStyle(GS.foreground)
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .frame(maxWidth: .infinity, minHeight: GS.Size.control)
+        .background(Capsule().fill(GS.muted))
     }
 
     private func change(_ change: TaskChange) {
